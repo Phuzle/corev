@@ -426,7 +426,21 @@ export function buildPost(job: Job, req: PostRequest, by: string) {
   return { change: c, inline, loose, body };
 }
 
+/** Changes with a post in flight, so two clicks can't post twice. One worker per tenant, so memory is enough. */
+const posting = new Set<string>();
+
 export async function postReview(ws: string, id: string, req: PostRequest) {
+  const key = `${ws}/${id}/${req.change}`;
+  if (posting.has(key)) throw new HttpError(409, "already posting this change");
+  posting.add(key);
+  try {
+    return await postOnce(ws, id, req);
+  } finally {
+    posting.delete(key);
+  }
+}
+
+async function postOnce(ws: string, id: string, req: PostRequest) {
   const w = getWorkspace(ws);
   const job = getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
@@ -441,9 +455,12 @@ export async function postReview(ws: string, id: string, req: PostRequest) {
   const { inline, loose, body } = buildPost(job, req, who.login);
   if (!inline.length && !loose.length && !req.summary.trim()) throw new HttpError(400, "nothing to post");
   const res = await provider.post!(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body, comments: inline });
-  c.posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login };
-  save(job);
-  return c.posted;
+  // Re-read: the review may have been edited while the host was answering.
+  const latest = getJob(ws, id);
+  const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login };
+  latest.changes[req.change].posted = posted;
+  save(latest);
+  return posted;
 }
 
 /** The review as Markdown (for local changes, or to paste anywhere). */
