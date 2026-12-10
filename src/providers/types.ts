@@ -1,6 +1,7 @@
 import type { Workspace } from "../config";
+import type { HostKind } from "./host";
 
-export type ProviderId = "github" | "gitlab" | "local";
+export type ProviderId = HostKind;
 
 export interface ListItem {
   ref: string;

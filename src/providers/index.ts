@@ -6,7 +6,8 @@ import { local, parseLocalRef, repoRoot } from "./local";
 import { realpathSync } from "node:fs";
 import type { Provider, ProviderId } from "./types";
 
-export const providers: Record<ProviderId, Provider> = { github, gitlab, local };
+/** The v1 providers (workspace-configured). v2 hosts (host.ts) join them in M5. */
+export const providers: Record<Extract<ProviderId, "github" | "gitlab" | "local">, Provider> = { github, gitlab, local };
 
 /** Works out which provider a typed or pasted reference belongs to. */
 export function resolveRef(w: Workspace, input: string): { provider: Provider; owner: string } {

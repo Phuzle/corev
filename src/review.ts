@@ -434,7 +434,8 @@ export async function postReview(ws: string, id: string, req: PostRequest) {
   if (!c) throw new HttpError(400, "no such change in this review");
   if (!c.can_post) throw new HttpError(400, "local changes can't be posted: copy the review as Markdown instead");
   if (c.posted) throw new HttpError(409, `already posted: ${c.posted.url}`);
-  const provider = providers[c.provider];
+  const provider = providers[c.provider as keyof typeof providers];
+  if (!provider?.post) throw new HttpError(400, `posting to ${c.provider} isn't supported yet`);
   const who = await provider.whoami(w);
   if (!who) throw new HttpError(401, `not signed in to ${c.provider} in this workspace`);
   const { inline, loose, body } = buildPost(job, req, who.login);
