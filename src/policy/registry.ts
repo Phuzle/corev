@@ -1,3 +1,4 @@
+import { EDITION } from "../edition";
 import type { LayerName } from "./resolve";
 
 // Every setting a policy can hold. The engine reads them through `resolve`, the
@@ -68,8 +69,12 @@ const defs: SettingDef[] = [
   // ---- guardrails
   { key: "guardrails.redact_secrets", group: "guardrails", label: "Redact secrets", help: "Mask keys, tokens and private keys before anything reaches a model.", type: "boolean", default: true, merge: "override", layers: ADMIN },
   { key: "guardrails.redact_emails", group: "guardrails", label: "Redact email addresses", help: "", type: "boolean", default: false, merge: "override", layers: ADMIN },
-  { key: "guardrails.never_send_paths", group: "guardrails", label: "Never send these files", help: "Globs never read or sent to a model.", type: "string[]", default: [".env", ".env.*", "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/id_rsa*", "**/secrets/**"], merge: "union", layers: ADMIN },
+  { key: "guardrails.redact_patterns", group: "guardrails", label: "Also redact", help: "Regexes for your own secret formats, masked like built-in ones.", type: "string[]", default: [], merge: "union", layers: ADMIN },
+  { key: "guardrails.never_send_paths", group: "guardrails", label: "Never send these files", help: "Globs never read or sent to a model, on top of the built-in list (.env files, keys, certificates, credential files).", type: "string[]", default: [], merge: "union", layers: ADMIN },
   { key: "guardrails.forbidden_suggestions", group: "guardrails", label: "Forbidden suggestions", help: "Regexes; findings whose suggestion matches are dropped.", type: "string[]", default: [], merge: "union", layers: ADMIN },
+  { key: "guardrails.outbound_allow_private", group: "guardrails", label: "Allow private addresses", help: "Let connectors, git hosts and webhooks reach loopback and private networks (a local Ollama, a self-hosted Gitea). Cloud metadata addresses are always refused.", type: "boolean", default: EDITION === "personal", merge: "override", layers: ["instance"] },
+  { key: "guardrails.outbound_private_ranges", group: "guardrails", label: "Private ranges allowed", help: "CIDRs to allow when private addresses are otherwise refused, e.g. 10.20.0.0/16.", type: "string[]", default: [], merge: "override", layers: ["instance"] },
+  { key: "guardrails.outbound_allow_http", group: "guardrails", label: "Allow plain http", help: "Let connectors, git hosts and webhooks use http:// URLs.", type: "boolean", default: EDITION === "personal", merge: "override", layers: ["instance"] },
   { key: "guardrails.repo_scope", group: "guardrails", label: "Repositories allowed", help: "Owners or owner/repo patterns; empty: any.", type: "string[]", default: [], merge: "override", layers: ["instance", "tenant", "team"] },
 
   // ---- data

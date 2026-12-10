@@ -74,7 +74,7 @@ describe("policy layers", () => {
   });
   test("lists add up, text appends", () => {
     const r = resolve([L("instance", { "guardrails.never_send_paths": { value: ["**/prod/**"] } }), L("repo", { "guardrails.never_send_paths": { value: ["fixtures/**"] } })], "guardrails.never_send_paths");
-    expect(r.value).toContain("**/*.pem"); // default
+    expect(r.value).toEqual(["**/prod/**", "fixtures/**"]);
     expect(r.value).toContain("**/prod/**");
     expect(r.value).toContain("fixtures/**");
     expect(resolve([L("tenant", { "review.instructions": { value: "Org rule." } }), L("repo", { "review.instructions": { value: "Repo rule." } })], "review.instructions").value).toBe("Org rule.\n\nRepo rule.");
