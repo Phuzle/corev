@@ -1,0 +1,23 @@
+{
+  "description": "A contact sync job gains a dry-run switch that treats any non-empty env value (including \"false\") as on, and swaps its awaited for...of loop for forEach with an async callback that nothing awaits.",
+  "language": "javascript",
+  "diff": "diff --git a/src/jobs/syncContacts.js b/src/jobs/syncContacts.js\n--- a/src/jobs/syncContacts.js\n+++ b/src/jobs/syncContacts.js\n@@ -13,9 +13,13 @@ async function loadChangedContacts(since) {\n \n async function syncContacts(since) {\n   const contacts = await loadChangedContacts(since);\n-  for (const contact of contacts) {\n-    await crm.upsert({ email: contact.email, name: contact.name });\n+  if (process.env.CRM_SYNC_DRY_RUN) {\n+    log.info({ count: contacts.length }, \"dry run: skipping CRM upserts\");\n+    return 0;\n   }\n+  contacts.forEach(async (contact) => {\n+    await crm.upsert({ email: contact.email, name: contact.name, phone: contact.phone });\n+  });\n   log.info({ count: contacts.length }, \"contacts synced\");\n   return contacts.length;\n }\n",
+  "expect": [
+    {
+      "path": "src/jobs/syncContacts.js",
+      "line": 16,
+      "mentions": [
+        "false"
+      ]
+    },
+    {
+      "path": "src/jobs/syncContacts.js",
+      "line": 20,
+      "mentions": [
+        "forEach",
+        "await"
+      ]
+    }
+  ],
+  "clean": false
+}

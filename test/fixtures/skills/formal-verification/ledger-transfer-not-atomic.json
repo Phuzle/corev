@@ -1,0 +1,22 @@
+{
+  "description": "A ledger transfer debits from a stale balance read and credits in separate statements outside a transaction, and accepts a negative amount that reverses the direction of the transfer.",
+  "language": "typescript",
+  "diff": "diff --git a/src/ledger/transfer.ts b/src/ledger/transfer.ts\n--- a/src/ledger/transfer.ts\n+++ b/src/ledger/transfer.ts\n@@ -1,6 +1,28 @@\n import { db } from \"../db\";\n \n+export class InsufficientFunds extends Error {}\n+\n export async function getBalance(accountId: string): Promise<bigint> {\n   const row = await db.selectFrom(\"accounts\").select(\"balance\").where(\"id\", \"=\", accountId).executeTakeFirstOrThrow();\n   return row.balance;\n }\n+\n+/** Moves `amount` minor units from one account to another and records both ledger entries. */\n+export async function transfer(fromId: string, toId: string, amount: bigint): Promise<void> {\n+  if (fromId === toId) throw new Error(\"cannot transfer to the same account\");\n+  const balance = await getBalance(fromId);\n+  if (balance < amount) throw new InsufficientFunds(`account ${fromId} has ${balance}, needs ${amount}`);\n+  await db.updateTable(\"accounts\").set({ balance: balance - amount }).where(\"id\", \"=\", fromId).execute();\n+  await db\n+    .updateTable(\"accounts\")\n+    .set((eb) => ({ balance: eb(\"balance\", \"+\", amount) }))\n+    .where(\"id\", \"=\", toId)\n+    .execute();\n+  await db\n+    .insertInto(\"ledger_entries\")\n+    .values([\n+      { account_id: fromId, amount: -amount },\n+      { account_id: toId, amount },\n+    ])\n+    .execute();\n+}\n",
+  "expect": [
+    {
+      "path": "src/ledger/transfer.ts",
+      "line": 15,
+      "mentions": [
+        "transaction"
+      ]
+    },
+    {
+      "path": "src/ledger/transfer.ts",
+      "line": 14,
+      "mentions": [
+        "negative"
+      ]
+    }
+  ],
+  "clean": false
+}

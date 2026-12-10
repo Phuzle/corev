@@ -1,0 +1,2 @@
+# Same bytes on every OS: generated files are compared exactly, and skills are parsed as text.
+* text=auto eol=lf

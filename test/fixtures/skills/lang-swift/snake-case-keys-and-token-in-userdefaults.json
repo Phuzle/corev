@@ -1,0 +1,22 @@
+{
+  "description": "Token handling is added: explicit snake_case CodingKeys are combined with convertFromSnakeCase (every key fails to match), and the refresh token is persisted in UserDefaults instead of the Keychain.",
+  "language": "swift",
+  "diff": "diff --git a/Sources/Auth/SessionStore.swift b/Sources/Auth/SessionStore.swift\n--- a/Sources/Auth/SessionStore.swift\n+++ b/Sources/Auth/SessionStore.swift\n@@ -1,7 +1,24 @@\n import Foundation\n \n+struct AuthSession: Decodable {\n+    let accessToken: String\n+    let refreshToken: String\n+    let expiresIn: Int\n+\n+    enum CodingKeys: String, CodingKey {\n+        case accessToken = \"access_token\"\n+        case refreshToken = \"refresh_token\"\n+        case expiresIn = \"expires_in\"\n+    }\n+}\n+\n final class SessionStore {\n     private let defaults: UserDefaults\n+    private let decoder: JSONDecoder = {\n+        let decoder = JSONDecoder()\n+        decoder.keyDecodingStrategy = .convertFromSnakeCase\n+        return decoder\n+    }()\n \n     init(defaults: UserDefaults = .standard) {\n         self.defaults = defaults\n@@ -11,4 +28,15 @@ final class SessionStore {\n         get { defaults.bool(forKey: \"hasCompletedOnboarding\") }\n         set { defaults.set(newValue, forKey: \"hasCompletedOnboarding\") }\n     }\n+\n+    /// Decodes the token endpoint's response and remembers the refresh token for the next launch.\n+    func store(tokenResponse data: Data) throws -> AuthSession {\n+        let session = try decoder.decode(AuthSession.self, from: data)\n+        defaults.set(session.refreshToken, forKey: \"refreshToken\")\n+        return session\n+    }\n+\n+    var savedRefreshToken: String? {\n+        defaults.string(forKey: \"refreshToken\")\n+    }\n }\n",
+  "expect": [
+    {
+      "path": "Sources/Auth/SessionStore.swift",
+      "line": 19,
+      "mentions": [
+        "CodingKeys"
+      ]
+    },
+    {
+      "path": "Sources/Auth/SessionStore.swift",
+      "line": 35,
+      "mentions": [
+        "Keychain"
+      ]
+    }
+  ],
+  "clean": false
+}

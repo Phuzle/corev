@@ -1,0 +1,22 @@
+{
+  "description": "A Rails migration on the high-volume events table builds an index without CONCURRENTLY (blocking inserts for the build) and sets NOT NULL in place, which scans the whole table under an ACCESS EXCLUSIVE lock.",
+  "language": "ruby",
+  "diff": "diff --git a/db/migrate/20261201093000_index_events_on_account.rb b/db/migrate/20261201093000_index_events_on_account.rb\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrate/20261201093000_index_events_on_account.rb\n@@ -0,0 +1,6 @@\n+class IndexEventsOnAccount < ActiveRecord::Migration[7.1]\n+  def change\n+    add_index :events, [:account_id, :created_at]\n+    change_column_null :events, :account_id, false\n+  end\n+end\ndiff --git a/db/schema.rb b/db/schema.rb\n--- a/db/schema.rb\n+++ b/db/schema.rb\n@@ -1,4 +1,4 @@\n-ActiveRecord::Schema[7.1].define(version: 2026_11_20_101500) do\n+ActiveRecord::Schema[7.1].define(version: 2026_12_01_093000) do\n   enable_extension \"plpgsql\"\n \n   create_table \"accounts\", force: :cascade do |t|\n@@ -7,9 +7,10 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_20_101500) do\n   end\n \n   create_table \"events\", force: :cascade do |t|\n-    t.bigint \"account_id\"\n+    t.bigint \"account_id\", null: false\n     t.string \"name\", null: false\n     t.jsonb \"properties\", default: {}, null: false\n     t.datetime \"created_at\", null: false\n+    t.index [\"account_id\", \"created_at\"], name: \"index_events_on_account_id_and_created_at\"\n   end\n end\n",
+  "expect": [
+    {
+      "path": "db/migrate/20261201093000_index_events_on_account.rb",
+      "line": 3,
+      "mentions": [
+        "concurrently"
+      ]
+    },
+    {
+      "path": "db/migrate/20261201093000_index_events_on_account.rb",
+      "line": 4,
+      "mentions": [
+        "null"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,7 @@
+{
+  "description": "A card CSS module truncates correctly (min-width: 0 on the flex item), nests :global under a local class, uses px only for borders and outlines, and the app shell adds a 100vh line as the fallback for 100dvh; nothing to report.",
+  "language": "css",
+  "diff": "diff --git a/src/components/Card/Card.module.css b/src/components/Card/Card.module.css\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/Card/Card.module.css\n@@ -0,0 +1,41 @@\n+.root {\n+  display: flex;\n+  align-items: center;\n+  gap: 0.75rem;\n+  padding: 0.75rem 1rem;\n+  border: 1px solid var(--color-border, #d0d7de);\n+  border-radius: 6px;\n+  transition: border-color 150ms ease-out;\n+}\n+\n+.root:hover {\n+  border-color: var(--color-border-strong, #8c959f);\n+}\n+\n+.root:focus-visible {\n+  outline: 2px solid var(--color-focus, #0969da);\n+  outline-offset: 2px;\n+}\n+\n+.body {\n+  flex: 1;\n+  min-width: 0;\n+}\n+\n+.title {\n+  overflow: hidden;\n+  font-size: 1rem;\n+  font-weight: 600;\n+  text-overflow: ellipsis;\n+  white-space: nowrap;\n+}\n+\n+.body :global(.markdown) a {\n+  color: var(--color-link, #0969da);\n+}\n+\n+@media (prefers-reduced-motion: reduce) {\n+  .root {\n+    transition: none;\n+  }\n+}\ndiff --git a/src/styles/app.css b/src/styles/app.css\n--- a/src/styles/app.css\n+++ b/src/styles/app.css\n@@ -10,5 +10,6 @@ body {\n .app {\n   display: flex;\n   flex-direction: column;\n-  min-height: 100%;\n+  min-height: 100vh;\n+  min-height: 100dvh;\n }\n",
+  "expect": [],
+  "clean": true
+}

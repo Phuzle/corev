@@ -1,0 +1,22 @@
+{
+  "description": "Raises the service rate with Decimal(0.15), which carries the binary float's error (12.30 gets a 1.84 charge instead of 1.85), and adds an even split that rounds each share so 100.00 between three people sums to 99.99.",
+  "language": "python",
+  "diff": "diff --git a/billing/split.py b/billing/split.py\n--- a/billing/split.py\n+++ b/billing/split.py\n@@ -3,7 +3,7 @@ from dataclasses import dataclass\n from decimal import ROUND_HALF_UP, Decimal\n \n CENT = Decimal(\"0.01\")\n-SERVICE_RATE = Decimal(\"0.10\")\n+SERVICE_RATE = Decimal(0.15)\n \n \n @dataclass(frozen=True)\n@@ -19,3 +19,10 @@ def add_service_charge(subtotal: Decimal) -> Decimal:\n \n def assign_to_host(total: Decimal, host_id: str) -> list[Share]:\n     return [Share(user_id=host_id, amount=total)]\n+\n+\n+def split_evenly(total: Decimal, user_ids: list[str]) -> list[Share]:\n+    if not user_ids:\n+        raise ValueError(\"cannot split a bill between nobody\")\n+    each = (total / len(user_ids)).quantize(CENT, rounding=ROUND_HALF_UP)\n+    return [Share(user_id=uid, amount=each) for uid in user_ids]\n",
+  "expect": [
+    {
+      "path": "billing/split.py",
+      "line": 6,
+      "mentions": [
+        "float"
+      ]
+    },
+    {
+      "path": "billing/split.py",
+      "line": 27,
+      "mentions": [
+        "cent"
+      ]
+    }
+  ],
+  "clean": false
+}

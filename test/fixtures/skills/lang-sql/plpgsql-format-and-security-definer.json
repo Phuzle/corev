@@ -1,0 +1,22 @@
+{
+  "description": "A new SECURITY DEFINER archive function splices the tenant into a table name with format's %s (injectable) and sets no search_path, while EXECUTE stays granted to PUBLIC.",
+  "language": "sql",
+  "diff": "diff --git a/db/migrations/20241203120000_archive_tenant_events.sql b/db/migrations/20241203120000_archive_tenant_events.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/20241203120000_archive_tenant_events.sql\n@@ -0,0 +1,21 @@\n+-- Moves a tenant's events older than p_before into events_archive.\n+-- Called by the archive worker (role app_worker) once a night per tenant.\n+CREATE OR REPLACE FUNCTION archive_tenant_events(p_tenant text, p_before date)\n+RETURNS bigint\n+LANGUAGE plpgsql\n+SECURITY DEFINER\n+AS $$\n+DECLARE\n+  moved_count bigint;\n+BEGIN\n+  EXECUTE format(\n+    'WITH moved AS (DELETE FROM events_%s WHERE created_at < %L RETURNING id, kind, payload, created_at)\n+     INSERT INTO events_archive (tenant, id, kind, payload, created_at)\n+     SELECT %L, id, kind, payload, created_at FROM moved',\n+    p_tenant, p_before, p_tenant);\n+  GET DIAGNOSTICS moved_count = ROW_COUNT;\n+  RETURN moved_count;\n+END;\n+$$;\n+\n+GRANT EXECUTE ON FUNCTION archive_tenant_events(text, date) TO app_worker;\n",
+  "expect": [
+    {
+      "path": "db/migrations/20241203120000_archive_tenant_events.sql",
+      "line": 12,
+      "mentions": [
+        "%I"
+      ]
+    },
+    {
+      "path": "db/migrations/20241203120000_archive_tenant_events.sql",
+      "line": 6,
+      "mentions": [
+        "search_path"
+      ]
+    }
+  ],
+  "clean": false
+}

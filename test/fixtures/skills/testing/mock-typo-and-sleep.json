@@ -1,0 +1,22 @@
+{
+  "description": "Adds an executor-backed password-changed email and a pytest that sleeps instead of waiting on the returned future and asserts with mock.called_once_with, which is always truthy on Python before 3.12.",
+  "language": "python",
+  "diff": "diff --git a/app/notifications/dispatcher.py b/app/notifications/dispatcher.py\n--- a/app/notifications/dispatcher.py\n+++ b/app/notifications/dispatcher.py\n@@ -1,5 +1,5 @@\n import logging\n-from concurrent.futures import ThreadPoolExecutor\n+from concurrent.futures import Future, ThreadPoolExecutor\n \n from app.notifications.mailer import Mailer\n from app.users.models import User\n@@ -14,3 +14,12 @@ class Dispatcher:\n \n     def send_welcome(self, user: User) -> None:\n         self._mailer.send(to=user.email, template=\"welcome\", context={\"name\": user.first_name})\n+\n+    def send_password_changed(self, user: User) -> Future[None]:\n+        \"\"\"Sends the security notice off the request thread; callers may wait on the future.\"\"\"\n+        return self._executor.submit(\n+            self._mailer.send,\n+            to=user.email,\n+            template=\"password_changed\",\n+            context={\"name\": user.first_name},\n+        )\ndiff --git a/tests/notifications/test_dispatcher.py b/tests/notifications/test_dispatcher.py\n--- a/tests/notifications/test_dispatcher.py\n+++ b/tests/notifications/test_dispatcher.py\n@@ -1,3 +1,4 @@\n+import time\n from unittest.mock import Mock\n \n import pytest\n@@ -21,3 +22,12 @@ def test_send_welcome_uses_welcome_template(mailer, user):\n     Dispatcher(mailer).send_welcome(user)\n \n     mailer.send.assert_called_once_with(to=\"ada@example.com\", template=\"welcome\", context={\"name\": \"Ada\"})\n+\n+\n+def test_send_password_changed_emails_the_user(mailer, user):\n+    Dispatcher(mailer).send_password_changed(user)\n+    time.sleep(0.2)\n+\n+    assert mailer.send.called_once_with(\n+        to=\"ada@example.com\", template=\"password_changed\", context={\"name\": \"Ada\"}\n+    )\n",
+  "expect": [
+    {
+      "path": "tests/notifications/test_dispatcher.py",
+      "line": 29,
+      "mentions": [
+        "sleep"
+      ]
+    },
+    {
+      "path": "tests/notifications/test_dispatcher.py",
+      "line": 31,
+      "mentions": [
+        "assert_called_once_with"
+      ]
+    }
+  ],
+  "clean": false
+}

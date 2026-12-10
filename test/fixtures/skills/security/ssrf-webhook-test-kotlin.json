@@ -1,0 +1,15 @@
+{
+  "description": "A Spring 'test my webhook' endpoint posts to any URL the user types and returns the response status and body, letting users reach and read internal services.",
+  "language": "kotlin",
+  "diff": "diff --git a/src/main/kotlin/com/acme/hooks/WebhookController.kt b/src/main/kotlin/com/acme/hooks/WebhookController.kt\n--- a/src/main/kotlin/com/acme/hooks/WebhookController.kt\n+++ b/src/main/kotlin/com/acme/hooks/WebhookController.kt\n@@ -1,15 +1,44 @@\n package com.acme.hooks\n \n+import org.springframework.http.ResponseEntity\n import org.springframework.security.core.annotation.AuthenticationPrincipal\n import org.springframework.web.bind.annotation.GetMapping\n+import org.springframework.web.bind.annotation.PostMapping\n+import org.springframework.web.bind.annotation.RequestBody\n import org.springframework.web.bind.annotation.RequestMapping\n import org.springframework.web.bind.annotation.RestController\n+import org.springframework.web.client.RestClient\n+import org.springframework.web.client.RestClientResponseException\n+\n+data class TestWebhookRequest(val url: String)\n+data class TestWebhookResult(val status: Int, val body: String)\n \n @RestController\n @RequestMapping(\"/api/webhooks\")\n-class WebhookController(private val hooks: WebhookRepository) {\n+class WebhookController(\n+    private val hooks: WebhookRepository,\n+    private val http: RestClient,\n+) {\n \n     @GetMapping\n     fun list(@AuthenticationPrincipal user: AppUser): List<Webhook> =\n         hooks.findAllByAccountId(user.accountId)\n+\n+    // Lets users check that their endpoint answers before they save it.\n+    @PostMapping(\"/test\")\n+    fun test(@AuthenticationPrincipal user: AppUser, @RequestBody req: TestWebhookRequest): ResponseEntity<TestWebhookResult> {\n+        if (!req.url.startsWith(\"http\")) {\n+            return ResponseEntity.badRequest().build()\n+        }\n+        return try {\n+            val res = http.post()\n+                .uri(req.url)\n+                .body(mapOf(\"type\" to \"ping\", \"account\" to user.accountId))\n+                .retrieve()\n+                .toEntity(String::class.java)\n+            ResponseEntity.ok(TestWebhookResult(res.statusCode.value(), res.body.orEmpty().take(2000)))\n+        } catch (e: RestClientResponseException) {\n+            ResponseEntity.ok(TestWebhookResult(e.statusCode.value(), e.responseBodyAsString.take(2000)))\n+        }\n+    }\n }\n",
+  "expect": [
+    {
+      "path": "src/main/kotlin/com/acme/hooks/WebhookController.kt",
+      "line": 35,
+      "mentions": [
+        "ssrf"
+      ]
+    }
+  ],
+  "clean": false
+}

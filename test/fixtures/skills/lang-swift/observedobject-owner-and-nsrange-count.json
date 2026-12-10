@@ -1,0 +1,23 @@
+{
+  "description": "A SwiftUI profile view moves model creation into its init but declares the model @ObservedObject (recreated on every parent render), and a new mention highlighter builds an NSRange from String.count instead of the UTF-16 length.",
+  "language": "swift",
+  "diff": "diff --git a/Sources/Profile/ProfileView.swift b/Sources/Profile/ProfileView.swift\n--- a/Sources/Profile/ProfileView.swift\n+++ b/Sources/Profile/ProfileView.swift\n@@ -1,8 +1,11 @@\n import SwiftUI\n \n struct ProfileView: View {\n-    let userID: User.ID\n-    @StateObject private var model = ProfileModel()\n+    @ObservedObject private var model: ProfileModel\n+\n+    init(userID: User.ID) {\n+        self.model = ProfileModel(userID: userID)\n+    }\n \n     var body: some View {\n         Group {\n@@ -16,6 +19,6 @@ struct ProfileView: View {\n                 ProgressView()\n             }\n         }\n-        .task(id: userID) { await model.load(userID: userID) }\n+        .task { await model.load() }\n     }\n }\ndiff --git a/Sources/Profile/MentionHighlighter.swift b/Sources/Profile/MentionHighlighter.swift\nnew file mode 100644\n--- /dev/null\n+++ b/Sources/Profile/MentionHighlighter.swift\n@@ -0,0 +1,15 @@\n+import UIKit\n+\n+/// Colors @mentions in user-written text (bios, comments).\n+enum MentionHighlighter {\n+    private static let pattern = try! NSRegularExpression(pattern: \"@[A-Za-z0-9_]+\")\n+\n+    static func attributed(_ text: String, font: UIFont, mentionColor: UIColor) -> NSAttributedString {\n+        let result = NSMutableAttributedString(string: text, attributes: [.font: font])\n+        let fullRange = NSRange(location: 0, length: text.count)\n+        for match in pattern.matches(in: text, range: fullRange) {\n+            result.addAttribute(.foregroundColor, value: mentionColor, range: match.range)\n+        }\n+        return result\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "Sources/Profile/ProfileView.swift",
+      "line": 4,
+      "mentions": [
+        "StateObject"
+      ]
+    },
+    {
+      "path": "Sources/Profile/MentionHighlighter.swift",
+      "line": 9,
+      "mentions": [
+        "NSRange",
+        "count"
+      ]
+    }
+  ],
+  "clean": false
+}

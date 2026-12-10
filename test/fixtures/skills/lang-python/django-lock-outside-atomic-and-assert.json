@@ -1,0 +1,22 @@
+{
+  "description": "A Django payment service calls select_for_update() before entering transaction.atomic() (TransactionManagementError in autocommit, hidden by TestCase) and checks invoice ownership with assert, which python -O strips.",
+  "language": "python",
+  "diff": "diff --git a/billing/services.py b/billing/services.py\nnew file mode 100644\n--- /dev/null\n+++ b/billing/services.py\n@@ -0,0 +1,17 @@\n+from decimal import Decimal\n+\n+from django.db import transaction\n+\n+from billing.models import Invoice, Payment\n+\n+\n+def record_payment(user, invoice_id: int, amount: Decimal) -> Invoice:\n+    invoice = Invoice.objects.select_for_update().get(pk=invoice_id)\n+    assert invoice.account_id == user.account_id, \"invoice belongs to another account\"\n+    with transaction.atomic():\n+        Payment.objects.create(invoice=invoice, amount=amount, created_by=user)\n+        invoice.amount_paid += amount\n+        if invoice.amount_paid >= invoice.total:\n+            invoice.status = Invoice.Status.PAID\n+        invoice.save(update_fields=[\"amount_paid\", \"status\"])\n+    return invoice\n",
+  "expect": [
+    {
+      "path": "billing/services.py",
+      "line": 9,
+      "mentions": [
+        "atomic"
+      ]
+    },
+    {
+      "path": "billing/services.py",
+      "line": 10,
+      "mentions": [
+        "assert"
+      ]
+    }
+  ],
+  "clean": false
+}

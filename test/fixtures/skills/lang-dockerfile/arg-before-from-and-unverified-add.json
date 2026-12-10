@@ -1,0 +1,22 @@
+{
+  "description": "A CI tooling image declares its version ARG before FROM, so the stage sees it empty and the download URL breaks, and fetches the release with ADD and no checksum.",
+  "language": "dockerfile",
+  "diff": "diff --git a/tools/kubeconform/Dockerfile b/tools/kubeconform/Dockerfile\nnew file mode 100644\n--- /dev/null\n+++ b/tools/kubeconform/Dockerfile\n@@ -0,0 +1,16 @@\n+# syntax=docker/dockerfile:1\n+ARG KUBECONFORM_VERSION=0.6.7\n+\n+FROM debian:bookworm-slim\n+ARG TARGETARCH\n+\n+RUN apt-get update \\\n+    && apt-get install -y --no-install-recommends ca-certificates \\\n+    && rm -rf /var/lib/apt/lists/*\n+\n+ADD https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-${TARGETARCH}.tar.gz /tmp/kubeconform.tar.gz\n+RUN tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform \\\n+    && rm /tmp/kubeconform.tar.gz\n+\n+USER 65534\n+ENTRYPOINT [\"kubeconform\"]\n",
+  "expect": [
+    {
+      "path": "tools/kubeconform/Dockerfile",
+      "line": 2,
+      "mentions": [
+        "FROM"
+      ]
+    },
+    {
+      "path": "tools/kubeconform/Dockerfile",
+      "line": 11,
+      "mentions": [
+        "checksum"
+      ]
+    }
+  ],
+  "clean": false
+}

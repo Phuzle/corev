@@ -1,0 +1,22 @@
+{
+  "description": "Adds a Prometheus latency histogram to the HTTP middleware that labels by raw r.URL.Path (unbounded cardinality) and observes milliseconds into a _seconds histogram with default buckets.",
+  "language": "go",
+  "diff": "diff --git a/internal/httpapi/metrics.go b/internal/httpapi/metrics.go\n--- a/internal/httpapi/metrics.go\n+++ b/internal/httpapi/metrics.go\n@@ -3,6 +3,7 @@ package httpapi\n import (\n \t\"net/http\"\n \t\"strconv\"\n+\t\"time\"\n \n \t\"github.com/prometheus/client_golang/prometheus\"\n \t\"github.com/prometheus/client_golang/prometheus/promauto\"\n@@ -13,6 +14,12 @@ var requestsTotal = promauto.NewCounterVec(prometheus.CounterOpts{\n \tHelp: \"HTTP requests by method and status code.\",\n }, []string{\"method\", \"code\"})\n \n+var requestDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{\n+\tName:    \"http_request_duration_seconds\",\n+\tHelp:    \"HTTP request latency by method and path.\",\n+\tBuckets: prometheus.DefBuckets,\n+}, []string{\"method\", \"path\"})\n+\n type statusRecorder struct {\n \thttp.ResponseWriter\n \tstatus int\n@@ -23,11 +30,14 @@ func (r *statusRecorder) WriteHeader(code int) {\n \tr.ResponseWriter.WriteHeader(code)\n }\n \n-// Metrics records request counts for every handler it wraps.\n+// Metrics records request counts and latency for every handler it wraps.\n func Metrics(next http.Handler) http.Handler {\n \treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n+\t\tstart := time.Now()\n \t\trec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}\n \t\tnext.ServeHTTP(rec, r)\n \t\trequestsTotal.WithLabelValues(r.Method, strconv.Itoa(rec.status)).Inc()\n+\t\telapsed := float64(time.Since(start).Milliseconds())\n+\t\trequestDuration.WithLabelValues(r.Method, r.URL.Path).Observe(elapsed)\n \t})\n }\n",
+  "expect": [
+    {
+      "path": "internal/httpapi/metrics.go",
+      "line": 40,
+      "mentions": [
+        "seconds"
+      ]
+    },
+    {
+      "path": "internal/httpapi/metrics.go",
+      "line": 41,
+      "mentions": [
+        "cardinality"
+      ]
+    }
+  ],
+  "clean": false
+}

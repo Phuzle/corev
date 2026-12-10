@@ -1,0 +1,22 @@
+{
+  "description": "Adds the customer's name, email and phone to an LLM ticket-summary prompt that doesn't need them, and adds an unsalted SHA-256 of the email to an export shared with a marketing agency as if it were anonymous.",
+  "language": "python",
+  "diff": "diff --git a/app/support/summarize.py b/app/support/summarize.py\n--- a/app/support/summarize.py\n+++ b/app/support/summarize.py\n@@ -9,5 +9,10 @@ Focus on the problem, what the customer already tried, and the product area.\n \n \n def summarize_ticket(ticket: Ticket) -> str:\n+    customer = ticket.customer\n+    header = (\n+        f\"Customer: {customer.full_name} <{customer.email}>, phone {customer.phone}\\n\"\n+        f\"Plan: {customer.plan}, account age: {customer.account_age_days} days\\n\\n\"\n+    )\n     body = \"\\n\\n\".join(m.body for m in ticket.messages)\n-    return complete(SUMMARY_PROMPT.format(ticket=body), max_tokens=300)\n+    return complete(SUMMARY_PROMPT.format(ticket=header + body), max_tokens=300)\ndiff --git a/app/analytics/export.py b/app/analytics/export.py\n--- a/app/analytics/export.py\n+++ b/app/analytics/export.py\n@@ -1,9 +1,11 @@\n import csv\n+import hashlib\n from typing import IO, Iterable\n \n from app.users.models import User\n \n-FIELDS = [\"user_id\", \"signup_date\", \"plan\", \"country\"]\n+# email_sha256 lets the agency join our users to their campaign lists without seeing raw emails.\n+FIELDS = [\"user_id\", \"email_sha256\", \"signup_date\", \"plan\", \"country\"]\n \n \n def write_user_export(users: Iterable[User], out: IO[str]) -> None:\n@@ -13,6 +15,7 @@ def write_user_export(users: Iterable[User], out: IO[str]) -> None:\n     for user in users:\n         writer.writerow({\n             \"user_id\": user.id,\n+            \"email_sha256\": hashlib.sha256(user.email.strip().lower().encode()).hexdigest(),\n             \"signup_date\": user.created_at.date().isoformat(),\n             \"plan\": user.plan,\n             \"country\": user.country,\n",
+  "expect": [
+    {
+      "path": "app/support/summarize.py",
+      "line": 14,
+      "mentions": [
+        "email"
+      ]
+    },
+    {
+      "path": "app/analytics/export.py",
+      "line": 18,
+      "mentions": [
+        "hash"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,7 @@
+{
+  "description": "A bounded errgroup fan-out in a module on Go 1.22, where capturing the loop variable in the closure is safe; nothing to report.",
+  "language": "go",
+  "diff": "diff --git a/go.mod b/go.mod\nindex 0a1b2c3..4d5e6f7 100644\n--- a/go.mod\n+++ b/go.mod\n@@ -1,3 +1,5 @@\n module example.com/worker\n \n go 1.22\n+\n+require golang.org/x/sync v0.7.0\ndiff --git a/worker/run.go b/worker/run.go\nnew file mode 100644\nindex 0000000..9c3e1b7\n--- /dev/null\n+++ b/worker/run.go\n@@ -0,0 +1,20 @@\n+package worker\n+\n+import (\n+\t\"context\"\n+\n+\t\"golang.org/x/sync/errgroup\"\n+)\n+\n+// RunAll runs jobs with at most eight in flight and returns the first error.\n+// The context passed to each job is cancelled as soon as one job fails.\n+func RunAll(ctx context.Context, jobs []Job) error {\n+\tg, ctx := errgroup.WithContext(ctx)\n+\tg.SetLimit(8)\n+\tfor _, j := range jobs {\n+\t\tg.Go(func() error {\n+\t\t\treturn j.Do(ctx)\n+\t\t})\n+\t}\n+\treturn g.Wait()\n+}\n",
+  "expect": [],
+  "clean": true
+}

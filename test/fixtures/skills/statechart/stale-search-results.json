@@ -1,0 +1,22 @@
+{
+  "description": "A React search hook fires a request per keystroke with no cancellation, so a slow earlier response overwrites results for the latest query, and the error path never clears isLoading, leaving the spinner on next to the error.",
+  "language": "typescript",
+  "diff": "diff --git a/src/features/search/useSearchState.ts b/src/features/search/useSearchState.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/features/search/useSearchState.ts\n@@ -0,0 +1,27 @@\n+import { useEffect, useState } from \"react\";\n+import { searchProducts, type Product } from \"../../api/products\";\n+\n+export function useSearchState(query: string) {\n+  const [results, setResults] = useState<Product[]>([]);\n+  const [isLoading, setIsLoading] = useState(false);\n+  const [error, setError] = useState<string | null>(null);\n+\n+  useEffect(() => {\n+    if (!query.trim()) {\n+      setResults([]);\n+      return;\n+    }\n+    setIsLoading(true);\n+    setError(null);\n+    searchProducts(query)\n+      .then((items) => {\n+        setResults(items);\n+        setIsLoading(false);\n+      })\n+      .catch((e: unknown) => {\n+        setError(e instanceof Error ? e.message : String(e));\n+      });\n+  }, [query]);\n+\n+  return { results, isLoading, error };\n+}\n",
+  "expect": [
+    {
+      "path": "src/features/search/useSearchState.ts",
+      "line": 16,
+      "mentions": [
+        "stale"
+      ]
+    },
+    {
+      "path": "src/features/search/useSearchState.ts",
+      "line": 22,
+      "mentions": [
+        "loading"
+      ]
+    }
+  ],
+  "clean": false
+}

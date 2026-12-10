@@ -1,0 +1,22 @@
+{
+  "description": "Opens the production orders database to 0.0.0.0/0 on 5432 for a BI tool and gives the nightly export task s3:* on every bucket.",
+  "language": "terraform",
+  "diff": "diff --git a/infra/prod/analytics.tf b/infra/prod/analytics.tf\nnew file mode 100644\n--- /dev/null\n+++ b/infra/prod/analytics.tf\n@@ -0,0 +1,35 @@\n+resource \"aws_vpc_security_group_ingress_rule\" \"db_from_metabase\" {\n+  security_group_id = aws_security_group.orders_db.id\n+  description       = \"Metabase Cloud access to the orders database\"\n+  cidr_ipv4         = \"0.0.0.0/0\"\n+  ip_protocol       = \"tcp\"\n+  from_port         = 5432\n+  to_port           = 5432\n+}\n+\n+resource \"aws_iam_role\" \"analytics_export\" {\n+  name = \"analytics-export\"\n+\n+  assume_role_policy = jsonencode({\n+    Version = \"2012-10-17\"\n+    Statement = [{\n+      Effect    = \"Allow\"\n+      Principal = { Service = \"ecs-tasks.amazonaws.com\" }\n+      Action    = \"sts:AssumeRole\"\n+    }]\n+  })\n+}\n+\n+resource \"aws_iam_role_policy\" \"analytics_export\" {\n+  name = \"export-to-s3\"\n+  role = aws_iam_role.analytics_export.id\n+\n+  policy = jsonencode({\n+    Version = \"2012-10-17\"\n+    Statement = [{\n+      Effect   = \"Allow\"\n+      Action   = \"s3:*\"\n+      Resource = \"*\"\n+    }]\n+  })\n+}\n",
+  "expect": [
+    {
+      "path": "infra/prod/analytics.tf",
+      "line": 4,
+      "mentions": [
+        "0.0.0.0/0"
+      ]
+    },
+    {
+      "path": "infra/prod/analytics.tf",
+      "line": 31,
+      "mentions": [
+        "s3:*"
+      ]
+    }
+  ],
+  "clean": false
+}

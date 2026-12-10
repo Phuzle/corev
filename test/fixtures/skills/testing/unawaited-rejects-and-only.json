@@ -1,0 +1,22 @@
+{
+  "description": "Adds a guard against finalizing an invoice twice and a Jest test for it that is left focused with it.only and never awaits its .rejects assertion, so it passes vacuously.",
+  "language": "typescript",
+  "diff": "diff --git a/src/billing/invoice.ts b/src/billing/invoice.ts\n--- a/src/billing/invoice.ts\n+++ b/src/billing/invoice.ts\n@@ -12,6 +12,10 @@ export class InvoiceService {\n   constructor(private readonly repo: InvoiceRepository) {}\n \n   async finalize(invoice: Invoice): Promise<Invoice> {\n+    const current = await this.repo.get(invoice.id);\n+    if (current?.status === InvoiceStatus.Finalized) {\n+      throw new AlreadyFinalizedError(invoice.id);\n+    }\n     const total = invoice.lines.reduce((sum, line) => sum + line.amountCents * line.quantity, 0);\n     const finalized: Invoice = { ...invoice, totalCents: total, status: InvoiceStatus.Finalized };\n     await this.repo.save(finalized);\ndiff --git a/src/billing/invoice.test.ts b/src/billing/invoice.test.ts\n--- a/src/billing/invoice.test.ts\n+++ b/src/billing/invoice.test.ts\n@@ -1,6 +1,6 @@\n import { beforeEach, describe, expect, it } from \"@jest/globals\";\n import { InMemoryInvoiceRepository } from \"./testing/in-memory-repository\";\n-import { InvoiceService } from \"./invoice\";\n+import { AlreadyFinalizedError, InvoiceService } from \"./invoice\";\n import { InvoiceStatus, type Invoice } from \"./types\";\n \n const draft: Invoice = {\n@@ -27,4 +27,9 @@ describe(\"InvoiceService.finalize\", () => {\n     expect(result.totalCents).toBe(4100);\n     expect(result.status).toBe(InvoiceStatus.Finalized);\n   });\n+\n+  it.only(\"rejects finalizing an invoice twice\", async () => {\n+    await service.finalize(draft);\n+    expect(service.finalize(draft)).rejects.toThrow(AlreadyFinalizedError);\n+  });\n });\n",
+  "expect": [
+    {
+      "path": "src/billing/invoice.test.ts",
+      "line": 31,
+      "mentions": [
+        "only"
+      ]
+    },
+    {
+      "path": "src/billing/invoice.test.ts",
+      "line": 33,
+      "mentions": [
+        "await"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "An inventory client moves from .catch to async/try but returns the promise without await, so 404s are no longer mapped to null, and a new cart helper passes this.getStock unbound to map.",
+  "language": "javascript",
+  "diff": "diff --git a/src/services/inventory.js b/src/services/inventory.js\n--- a/src/services/inventory.js\n+++ b/src/services/inventory.js\n@@ -5,13 +5,18 @@ class InventoryService {\n     this.http = http;\n   }\n \n-  getStock(sku) {\n-    return this.http\n-      .get(`/inventory/${encodeURIComponent(sku)}`)\n-      .catch((err) => {\n-        if (err instanceof HttpError && err.status === 404) return null;\n-        throw err;\n-      });\n+  async getStock(sku) {\n+    try {\n+      return this.http.get(`/inventory/${encodeURIComponent(sku)}`);\n+    } catch (err) {\n+      if (err instanceof HttpError && err.status === 404) return null;\n+      throw err;\n+    }\n+  }\n+\n+  async getStockForCart(cart) {\n+    const skus = cart.items.map((item) => item.sku);\n+    return Promise.all(skus.map(this.getStock));\n   }\n }\n \n",
+  "expect": [
+    {
+      "path": "src/services/inventory.js",
+      "line": 10,
+      "mentions": [
+        "await"
+      ]
+    },
+    {
+      "path": "src/services/inventory.js",
+      "line": 19,
+      "mentions": [
+        "this"
+      ]
+    }
+  ],
+  "clean": false
+}

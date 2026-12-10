@@ -1,0 +1,22 @@
+{
+  "description": "A Django migration renames a column the running version still reads and adds a NOT NULL boolean whose default exists only in Python, so inserts and reads from the old code fail during the rollout.",
+  "language": "python",
+  "diff": "diff --git a/accounts/migrations/0042_rename_phone_add_is_verified.py b/accounts/migrations/0042_rename_phone_add_is_verified.py\nnew file mode 100644\n--- /dev/null\n+++ b/accounts/migrations/0042_rename_phone_add_is_verified.py\n@@ -0,0 +1,20 @@\n+from django.db import migrations, models\n+\n+\n+class Migration(migrations.Migration):\n+    dependencies = [\n+        (\"accounts\", \"0041_user_created_at\"),\n+    ]\n+\n+    operations = [\n+        migrations.RenameField(\n+            model_name=\"user\",\n+            old_name=\"phone\",\n+            new_name=\"phone_number\",\n+        ),\n+        migrations.AddField(\n+            model_name=\"user\",\n+            name=\"is_verified\",\n+            field=models.BooleanField(default=False),\n+        ),\n+    ]\ndiff --git a/accounts/models.py b/accounts/models.py\n--- a/accounts/models.py\n+++ b/accounts/models.py\n@@ -3,7 +3,8 @@ from django.db import models\n \n class User(models.Model):\n     email = models.EmailField(unique=True)\n-    phone = models.CharField(max_length=32, blank=True)\n+    phone_number = models.CharField(max_length=32, blank=True)\n+    is_verified = models.BooleanField(default=False)\n     created_at = models.DateTimeField(auto_now_add=True)\n \n     def __str__(self) -> str:\n",
+  "expect": [
+    {
+      "path": "accounts/migrations/0042_rename_phone_add_is_verified.py",
+      "line": 10,
+      "mentions": [
+        "rename"
+      ]
+    },
+    {
+      "path": "accounts/migrations/0042_rename_phone_add_is_verified.py",
+      "line": 18,
+      "mentions": [
+        "default"
+      ]
+    }
+  ],
+  "clean": false
+}

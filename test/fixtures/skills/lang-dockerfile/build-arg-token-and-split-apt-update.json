@@ -1,0 +1,22 @@
+{
+  "description": "A new reports worker image passes the private package index token as a build arg, which lands in the image history, and runs apt-get update in its own cached layer.",
+  "language": "dockerfile",
+  "diff": "diff --git a/services/reports/Dockerfile b/services/reports/Dockerfile\nnew file mode 100644\n--- /dev/null\n+++ b/services/reports/Dockerfile\n@@ -0,0 +1,23 @@\n+FROM python:3.12-slim-bookworm\n+\n+ENV PYTHONDONTWRITEBYTECODE=1 \\\n+    PYTHONUNBUFFERED=1\n+\n+ARG PRIVATE_PYPI_TOKEN\n+\n+RUN apt-get update\n+RUN apt-get install -y --no-install-recommends libpq5 \\\n+    && rm -rf /var/lib/apt/lists/*\n+\n+WORKDIR /srv\n+COPY requirements.txt .\n+RUN pip install --no-cache-dir \\\n+    --index-url \"https://__token__:${PRIVATE_PYPI_TOKEN}@pypi.acme.internal/simple\" \\\n+    -r requirements.txt\n+\n+COPY src/ ./src/\n+\n+RUN useradd --uid 10001 --no-create-home reports\n+USER 10001\n+\n+CMD [\"python\", \"-m\", \"src.reports.worker\"]\n",
+  "expect": [
+    {
+      "path": "services/reports/Dockerfile",
+      "line": 6,
+      "mentions": [
+        "secret"
+      ]
+    },
+    {
+      "path": "services/reports/Dockerfile",
+      "line": 8,
+      "mentions": [
+        "apt-get update"
+      ]
+    }
+  ],
+  "clean": false
+}

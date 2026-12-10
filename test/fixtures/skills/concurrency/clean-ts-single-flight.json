@@ -1,0 +1,7 @@
+{
+  "description": "A single-flight loader checks a module-level Map and then sets it, which looks like check-then-act, but there is no await between the get and the set, so no other caller can interleave. Nothing to report.",
+  "language": "typescript",
+  "diff": "diff --git a/src/users/loader.ts b/src/users/loader.ts\n--- a/src/users/loader.ts\n+++ b/src/users/loader.ts\n@@ -1,5 +1,13 @@\n import { fetchUser, type User } from \"./api\";\n \n-export async function loadUser(id: string): Promise<User> {\n-  return fetchUser(id);\n+// Concurrent callers asking for the same id share one request.\n+const inFlight = new Map<string, Promise<User>>();\n+\n+export function loadUser(id: string): Promise<User> {\n+  const pending = inFlight.get(id);\n+  if (pending) return pending;\n+\n+  const p = fetchUser(id).finally(() => inFlight.delete(id));\n+  inFlight.set(id, p);\n+  return p;\n }\n",
+  "expect": [],
+  "clean": true
+}

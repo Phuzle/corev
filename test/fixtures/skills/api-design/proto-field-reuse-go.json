@@ -1,0 +1,22 @@
+{
+  "description": "A billing proto drops legacy_number and gives its field number 3 to a new int64 field, and adds a status enum whose zero value is a real state (DRAFT) instead of UNSPECIFIED.",
+  "language": "go",
+  "diff": "diff --git a/proto/billing/v1/invoice.proto b/proto/billing/v1/invoice.proto\n--- a/proto/billing/v1/invoice.proto\n+++ b/proto/billing/v1/invoice.proto\n@@ -6,13 +6,21 @@ import \"google/protobuf/timestamp.proto\";\n \n option go_package = \"github.com/acme/billing/gen/billing/v1;billingv1\";\n \n+enum InvoiceStatus {\n+  INVOICE_STATUS_DRAFT = 0;\n+  INVOICE_STATUS_OPEN = 1;\n+  INVOICE_STATUS_PAID = 2;\n+  INVOICE_STATUS_VOID = 3;\n+}\n+\n message Invoice {\n   string id = 1;\n   string customer_id = 2;\n-  string legacy_number = 3;\n+  int64 due_days = 3;\n   int64 total_cents = 4;\n   string currency = 5;\n   google.protobuf.Timestamp issued_at = 6;\n+  InvoiceStatus status = 7;\n }\n \n message GetInvoiceRequest {\n",
+  "expect": [
+    {
+      "path": "proto/billing/v1/invoice.proto",
+      "line": 19,
+      "mentions": [
+        "reserve"
+      ]
+    },
+    {
+      "path": "proto/billing/v1/invoice.proto",
+      "line": 10,
+      "mentions": [
+        "unspecified"
+      ]
+    }
+  ],
+  "clean": false
+}

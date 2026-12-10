@@ -1,0 +1,22 @@
+{
+  "description": "Parses an env-var flag with bool(os.getenv(...)), which is true for 'false', and uses an Unleash flag targeted by user id as the only check on an endpoint that exports every customer of the account.",
+  "language": "python",
+  "diff": "diff --git a/exports/config.py b/exports/config.py\n--- a/exports/config.py\n+++ b/exports/config.py\n@@ -2,3 +2,6 @@ import os\n \n EXPORT_BUCKET = os.environ[\"EXPORT_BUCKET\"]\n EXPORT_URL_TTL_SECONDS = int(os.getenv(\"EXPORT_URL_TTL_SECONDS\", \"900\"))\n+\n+# Streams exports straight to S3 instead of building them in memory. Off until the new writer is proven.\n+EXPORT_STREAMING_ENABLED = bool(os.getenv(\"EXPORT_STREAMING_ENABLED\", False))\ndiff --git a/exports/views.py b/exports/views.py\n--- a/exports/views.py\n+++ b/exports/views.py\n@@ -2,6 +2,8 @@ from django.contrib.auth.decorators import login_required\n from django.http import HttpRequest, JsonResponse\n from django.views.decorators.http import require_POST\n \n+from exports import config\n+from exports.flags import unleash\n from exports.tasks import build_export\n \n \n@@ -10,3 +12,18 @@ from exports.tasks import build_export\n def export_my_orders(request: HttpRequest) -> JsonResponse:\n     job = build_export.delay(scope=\"orders\", account_id=request.user.account_id, requested_by=request.user.id)\n     return JsonResponse({\"job_id\": job.id}, status=202)\n+\n+\n+@login_required\n+@require_POST\n+def export_all_customers(request: HttpRequest) -> JsonResponse:\n+    \"\"\"Exports every customer record of the account (names, emails, addresses).\"\"\"\n+    if not unleash.is_enabled(\"bulk-customer-export\", {\"userId\": str(request.user.id)}):\n+        return JsonResponse({\"error\": \"not_found\"}, status=404)\n+    job = build_export.delay(\n+        scope=\"customers\",\n+        account_id=request.user.account_id,\n+        requested_by=request.user.id,\n+        streaming=config.EXPORT_STREAMING_ENABLED,\n+    )\n+    return JsonResponse({\"job_id\": job.id}, status=202)\n",
+  "expect": [
+    {
+      "path": "exports/config.py",
+      "line": 7,
+      "mentions": [
+        "false"
+      ]
+    },
+    {
+      "path": "exports/views.py",
+      "line": 21,
+      "mentions": [
+        "auth"
+      ]
+    }
+  ],
+  "clean": false
+}

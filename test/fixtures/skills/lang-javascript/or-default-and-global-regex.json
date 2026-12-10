@@ -1,0 +1,22 @@
+{
+  "description": "New TypeScript pricing helpers use || so an explicit 0 discount becomes the default rate, and validate coupons with a module-level /g regex whose lastIndex makes repeated test() calls fail.",
+  "language": "typescript",
+  "diff": "diff --git a/src/pricing/discounts.ts b/src/pricing/discounts.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/pricing/discounts.ts\n@@ -0,0 +1,17 @@\n+import type { Customer } from \"../customers/types\";\n+\n+export const DEFAULT_DISCOUNT_RATE = 0.05;\n+\n+const COUPON_RE = /^[A-Z0-9]{6,12}$/g;\n+\n+/**\n+ * The discount rate for a customer. Sales sets `discountRate` per account:\n+ * undefined means \"use the default\", 0 means the account gets no discount.\n+ */\n+export function discountRate(customer: Customer): number {\n+  return customer.discountRate || DEFAULT_DISCOUNT_RATE;\n+}\n+\n+export function isValidCoupon(code: string): boolean {\n+  return COUPON_RE.test(code.trim().toUpperCase());\n+}\n",
+  "expect": [
+    {
+      "path": "src/pricing/discounts.ts",
+      "line": 12,
+      "mentions": [
+        "??"
+      ]
+    },
+    {
+      "path": "src/pricing/discounts.ts",
+      "line": 5,
+      "mentions": [
+        "lastIndex"
+      ]
+    }
+  ],
+  "clean": false
+}

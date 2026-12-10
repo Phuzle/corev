@@ -1,0 +1,22 @@
+{
+  "description": "A pay endpoint charges the card and then marks the invoice paid with no idempotency key, so a failed save leaves the customer charged and a retry charges again; its catch returns the error message and stack trace to the client.",
+  "language": "typescript",
+  "diff": "diff --git a/src/routes/invoices.ts b/src/routes/invoices.ts\n--- a/src/routes/invoices.ts\n+++ b/src/routes/invoices.ts\n@@ -1,6 +1,7 @@\n import { Router } from \"express\";\n import { requireUser } from \"../auth\";\n import { invoices } from \"../db\";\n+import { stripe } from \"../stripe\";\n \n export const router = Router();\n \n@@ -13,3 +14,22 @@ router.get(\"/invoices/:id\", requireUser, async (req, res, next) => {\n     next(err);\n   }\n });\n+\n+router.post(\"/invoices/:id/pay\", requireUser, async (req, res) => {\n+  try {\n+    const invoice = await invoices.get(req.params.id, req.user.accountId);\n+    if (!invoice) return res.status(404).json({ error: \"not found\" });\n+    if (invoice.status === \"paid\") return res.status(409).json({ error: \"already paid\" });\n+\n+    const charge = await stripe.charges.create({\n+      amount: invoice.totalCents,\n+      currency: invoice.currency,\n+      customer: invoice.stripeCustomerId,\n+    });\n+    await invoices.markPaid(invoice.id, charge.id);\n+    res.json({ ok: true, chargeId: charge.id });\n+  } catch (err) {\n+    const e = err as Error;\n+    res.status(500).json({ error: e.message, stack: e.stack });\n+  }\n+});\n",
+  "expect": [
+    {
+      "path": "src/routes/invoices.ts",
+      "line": 33,
+      "mentions": [
+        "stack"
+      ]
+    },
+    {
+      "path": "src/routes/invoices.ts",
+      "line": 29,
+      "mentions": [
+        "charge"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,15 @@
+{
+  "description": "A Rust quota check adds the requested size to the used bytes in u32; in release builds a huge request wraps around, passes the limit check and corrupts the counter.",
+  "language": "rust",
+  "diff": "diff --git a/src/quota.rs b/src/quota.rs\n--- a/src/quota.rs\n+++ b/src/quota.rs\n@@ -12,4 +12,17 @@ impl Quota {\n     pub fn used(&self) -> u32 {\n         self.used\n     }\n+\n+    /// Reserves `n` bytes for an upload if they fit in what is left.\n+    pub fn try_consume(&mut self, n: u32) -> bool {\n+        if self.used + n > self.limit {\n+            return false;\n+        }\n+        self.used += n;\n+        true\n+    }\n+\n+    pub fn remaining(&self) -> u32 {\n+        self.limit - self.used\n+    }\n }\n",
+  "expect": [
+    {
+      "path": "src/quota.rs",
+      "line": 18,
+      "mentions": [
+        "overflow"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,15 @@
+{
+  "description": "A model field rename from user_name to username flows straight into the v1 account serializer, renaming a field that mobile apps and a partner SDK read and write, with no alias or new version (old PATCH bodies with user_name are now silently ignored).",
+  "language": "python",
+  "diff": "diff --git a/accounts/models.py b/accounts/models.py\n--- a/accounts/models.py\n+++ b/accounts/models.py\n@@ -2,10 +2,10 @@ from django.db import models\n \n \n class Account(models.Model):\n-    user_name = models.CharField(max_length=64, unique=True)\n+    username = models.CharField(max_length=64, unique=True)\n     email = models.EmailField(unique=True)\n     plan = models.CharField(max_length=32, default=\"free\")\n     created_at = models.DateTimeField(auto_now_add=True)\n \n     def __str__(self):\n-        return self.user_name\n+        return self.username\ndiff --git a/accounts/serializers.py b/accounts/serializers.py\n--- a/accounts/serializers.py\n+++ b/accounts/serializers.py\n@@ -4,7 +4,7 @@ from rest_framework import serializers\n \n from .models import Account\n \n-USER_NAME_RE = re.compile(r\"[A-Za-z0-9._]{3,32}\")\n+USERNAME_RE = re.compile(r\"[A-Za-z0-9._]{3,32}\")\n \n \n class AccountSerializer(serializers.ModelSerializer):\n@@ -12,14 +12,14 @@ class AccountSerializer(serializers.ModelSerializer):\n \n     class Meta:\n         model = Account\n-        fields = [\"id\", \"user_name\", \"email\", \"plan\", \"created_at\"]\n+        fields = [\"id\", \"username\", \"email\", \"plan\", \"created_at\"]\n         read_only_fields = [\"id\", \"created_at\"]\n \n-    def validate_user_name(self, value):\n+    def validate_username(self, value):\n         value = value.strip()\n-        if not USER_NAME_RE.fullmatch(value):\n+        if not USERNAME_RE.fullmatch(value):\n             raise serializers.ValidationError(\"Use 3-32 letters, digits, dots or underscores.\")\n-        taken = Account.objects.filter(user_name__iexact=value)\n+        taken = Account.objects.filter(username__iexact=value)\n         if self.instance is not None:\n             taken = taken.exclude(pk=self.instance.pk)\n         if taken.exists():\n",
+  "expect": [
+    {
+      "path": "accounts/serializers.py",
+      "line": 15,
+      "mentions": [
+        "user_name"
+      ]
+    }
+  ],
+  "clean": false
+}

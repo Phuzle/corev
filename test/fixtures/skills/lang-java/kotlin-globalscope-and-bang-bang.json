@@ -1,0 +1,22 @@
+{
+  "description": "Kotlin sign-up gains referral codes, asserting with !! that a user-typed code exists, and sends the welcome mail from GlobalScope.launch, which nothing owns or cancels and which runs before the transaction commits.",
+  "language": "kotlin",
+  "diff": "diff --git a/src/main/kotlin/com/acme/accounts/SignupService.kt b/src/main/kotlin/com/acme/accounts/SignupService.kt\n--- a/src/main/kotlin/com/acme/accounts/SignupService.kt\n+++ b/src/main/kotlin/com/acme/accounts/SignupService.kt\n@@ -1,5 +1,7 @@\n package com.acme.accounts\n \n+import kotlinx.coroutines.GlobalScope\n+import kotlinx.coroutines.launch\n import org.springframework.stereotype.Service\n import org.springframework.transaction.annotation.Transactional\n \n@@ -10,7 +12,11 @@ class SignupService(\n ) {\n     @Transactional\n     fun register(form: SignupForm): User {\n-        val user = users.save(User(email = form.email, name = form.name))\n+        val referrer = form.referralCode?.let { code -> users.findByReferralCode(code)!! }\n+        val user = users.save(User(email = form.email, name = form.name, referredBy = referrer?.id))\n+        GlobalScope.launch {\n+            welcomeMailer.send(user)\n+        }\n         return user\n     }\n \n",
+  "expect": [
+    {
+      "path": "src/main/kotlin/com/acme/accounts/SignupService.kt",
+      "line": 15,
+      "mentions": [
+        "null"
+      ]
+    },
+    {
+      "path": "src/main/kotlin/com/acme/accounts/SignupService.kt",
+      "line": 17,
+      "mentions": [
+        "GlobalScope"
+      ]
+    }
+  ],
+  "clean": false
+}

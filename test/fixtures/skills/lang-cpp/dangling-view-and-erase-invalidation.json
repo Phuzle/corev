@@ -1,0 +1,23 @@
+{
+  "description": "A C++ session registry binds a string_view to the temporary string returned by normalize_sid, and erases from an unordered_map inside a loop that then increments the invalidated iterator.",
+  "language": "cpp",
+  "diff": "diff --git a/src/session/registry.cpp b/src/session/registry.cpp\n--- a/src/session/registry.cpp\n+++ b/src/session/registry.cpp\n@@ -1,10 +1,24 @@\n #include \"session/registry.h\"\n \n+#include <algorithm>\n+#include <cctype>\n #include <mutex>\n #include <random>\n \n namespace session {\n \n+namespace {\n+\n+// Session ids are lower-case hex; some clients upper-case cookie values.\n+std::string normalize_sid(std::string_view raw) {\n+    std::string out(raw);\n+    std::transform(out.begin(), out.end(), out.begin(),\n+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });\n+    return out;\n+}\n+\n+}  // namespace\n+\n SessionRegistry::SessionRegistry(std::chrono::seconds ttl) : ttl_(ttl) {}\n \n std::string SessionRegistry::create(UserId user, std::chrono::steady_clock::time_point now) {\n@@ -14,6 +28,29 @@ std::string SessionRegistry::create(UserId user, std::chrono::steady_clock::time\n     return sid;\n }\n \n+std::optional<UserId> SessionRegistry::user_for(const http::Request& req,\n+                                                std::chrono::steady_clock::time_point now) {\n+    std::string_view sid = normalize_sid(req.cookie(\"sid\"));\n+    if (sid.empty()) {\n+        return std::nullopt;\n+    }\n+    std::lock_guard lock(mu_);\n+    auto it = sessions_.find(std::string(sid));\n+    if (it == sessions_.end() || it->second.expires_at <= now) {\n+        return std::nullopt;\n+    }\n+    return it->second.user;\n+}\n+\n+void SessionRegistry::expire(std::chrono::steady_clock::time_point now) {\n+    std::lock_guard lock(mu_);\n+    for (auto it = sessions_.begin(); it != sessions_.end(); ++it) {\n+        if (it->second.expires_at <= now) {\n+            sessions_.erase(it);\n+        }\n+    }\n+}\n+\n void SessionRegistry::revoke(const std::string& sid) {\n     std::lock_guard lock(mu_);\n     sessions_.erase(sid);\n",
+  "expect": [
+    {
+      "path": "src/session/registry.cpp",
+      "line": 33,
+      "mentions": [
+        "string_view"
+      ]
+    },
+    {
+      "path": "src/session/registry.cpp",
+      "line": 49,
+      "mentions": [
+        "erase",
+        "invalid"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -23,6 +23,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build:web
       - run: bun run embed
+      - run: bun scripts/embed-skills.ts --check
       - run: bun run typecheck
       - run: bun test
       - run: bun build src/main.ts --compile --outfile dist/corev

@@ -1,0 +1,22 @@
+{
+  "description": "Adds an Express endpoint that starts an OpenTelemetry span but only ends it on the success path, and logs an expected unknown-order 404 at error level.",
+  "language": "typescript",
+  "diff": "diff --git a/src/orders/routes.ts b/src/orders/routes.ts\n--- a/src/orders/routes.ts\n+++ b/src/orders/routes.ts\n@@ -17,5 +17,19 @@ export function orderRoutes(orders: OrderRepository, receipts: ReceiptMailer): R\n     res.json(order);\n   });\n \n+  router.post(\"/orders/:id/receipt\", async (req, res) => {\n+    const span = tracer.startSpan(\"orders.resend_receipt\");\n+    span.setAttribute(\"order.id\", req.params.id);\n+    const order = await orders.findById(req.params.id);\n+    if (!order) {\n+      logger.error({ orderId: req.params.id }, \"receipt requested for unknown order\");\n+      return res.status(404).json({ error: \"order_not_found\" });\n+    }\n+    await receipts.send(order);\n+    span.end();\n+    logger.info({ orderId: order.id }, \"receipt resent\");\n+    res.status(202).json({ status: \"sent\" });\n+  });\n+\n   return router;\n }\n",
+  "expect": [
+    {
+      "path": "src/orders/routes.ts",
+      "line": 21,
+      "mentions": [
+        "end"
+      ]
+    },
+    {
+      "path": "src/orders/routes.ts",
+      "line": 25,
+      "mentions": [
+        "404"
+      ]
+    }
+  ],
+  "clean": false
+}

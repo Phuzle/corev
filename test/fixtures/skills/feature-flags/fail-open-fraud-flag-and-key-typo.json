@@ -1,0 +1,22 @@
+{
+  "description": "Gates the fraud screen behind a LaunchDarkly flag whose default false skips screening when the SDK is down or uninitialised, and reads the tax-engine flag in the invoice builder as new_tax_engine while checkout uses new-tax-engine.",
+  "language": "typescript",
+  "diff": "diff --git a/src/payments/checkout.ts b/src/payments/checkout.ts\n--- a/src/payments/checkout.ts\n+++ b/src/payments/checkout.ts\n@@ -15,7 +15,11 @@ export class Checkout {\n   async complete(order: Order, context: LDContext): Promise<CheckoutResult> {\n     const useNewTax = await this.ld.variation(\"new-tax-engine\", context, false);\n     const tax = useNewTax ? await this.taxEngine.compute(order) : this.legacyTax.compute(order);\n-    await this.fraud.screen(order);\n+    // Lets support switch screening off for a merchant while the fraud vendor is degraded.\n+    const fraudCheckEnabled = await this.ld.variation(\"fraud-check-enabled\", context, false);\n+    if (fraudCheckEnabled) {\n+      await this.fraud.screen(order);\n+    }\n     return { orderId: order.id, taxCents: tax.totalCents, totalCents: order.subtotalCents + tax.totalCents };\n   }\n }\ndiff --git a/src/invoices/invoice-builder.ts b/src/invoices/invoice-builder.ts\n--- a/src/invoices/invoice-builder.ts\n+++ b/src/invoices/invoice-builder.ts\n@@ -1,4 +1,5 @@\n import type { LDClient, LDContext } from \"@launchdarkly/node-server-sdk\";\n+import type { TaxEngine } from \"../tax/engine\";\n import type { LegacyTax } from \"../tax/legacy\";\n import { FOOTER_V1, FOOTER_V2 } from \"./footers\";\n import type { Invoice, Order } from \"./types\";\n@@ -6,12 +7,14 @@ import type { Invoice, Order } from \"./types\";\n export class InvoiceBuilder {\n   constructor(\n     private readonly ld: LDClient,\n+    private readonly taxEngine: TaxEngine,\n     private readonly legacyTax: LegacyTax,\n   ) {}\n \n   async build(order: Order, context: LDContext): Promise<Invoice> {\n     const footerV2 = await this.ld.variation(\"invoice-footer-v2\", context, false);\n-    const tax = this.legacyTax.compute(order);\n+    const useNewTax = await this.ld.variation(\"new_tax_engine\", context, false);\n+    const tax = useNewTax ? await this.taxEngine.compute(order) : this.legacyTax.compute(order);\n     return {\n       orderId: order.id,\n       lines: order.lines,\n",
+  "expect": [
+    {
+      "path": "src/payments/checkout.ts",
+      "line": 19,
+      "mentions": [
+        "default"
+      ]
+    },
+    {
+      "path": "src/invoices/invoice-builder.ts",
+      "line": 16,
+      "mentions": [
+        "new_tax_engine"
+      ]
+    }
+  ],
+  "clean": false
+}

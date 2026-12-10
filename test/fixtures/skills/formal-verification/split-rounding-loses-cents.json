@@ -1,0 +1,16 @@
+{
+  "description": "A billing helper splits an invoice evenly by rounding each share to cents, so the shares no longer add up to the invoice total (100.00 over 3 payers charges 99.99).",
+  "language": "python",
+  "diff": "diff --git a/billing/split.py b/billing/split.py\n--- a/billing/split.py\n+++ b/billing/split.py\n@@ -6,3 +6,18 @@ from .models import Invoice, Share\n def charge_single(invoice: Invoice, payer_id: int) -> Share:\n     \"\"\"Charge the whole invoice to one payer.\"\"\"\n     return Share(invoice=invoice, payer_id=payer_id, amount=invoice.total)\n+\n+\n+def split_invoice(invoice: Invoice, payer_ids: list[int]) -> list[Share]:\n+    \"\"\"Split an invoice evenly between payers. Each payer is charged their share.\"\"\"\n+    if not payer_ids:\n+        raise ValueError(\"at least one payer is required\")\n+    if len(set(payer_ids)) != len(payer_ids):\n+        raise ValueError(\"duplicate payer\")\n+    n = len(payer_ids)\n+    share = round(invoice.total / n, 2)\n+    return [Share(invoice=invoice, payer_id=p, amount=share) for p in payer_ids]\n+\n+\n+def total_charged(shares: list[Share]) -> Decimal:\n+    return sum((s.amount for s in shares), Decimal(\"0\"))\n",
+  "expect": [
+    {
+      "path": "billing/split.py",
+      "line": 18,
+      "mentions": [
+        "round",
+        "total"
+      ]
+    }
+  ],
+  "clean": false
+}

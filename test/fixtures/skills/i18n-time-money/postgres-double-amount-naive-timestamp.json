@@ -1,0 +1,22 @@
+{
+  "description": "A Postgres migration stores payout amounts as double precision and the payout instant as timestamp without time zone, next to timestamptz audit columns.",
+  "language": "sql",
+  "diff": "diff --git a/db/migrations/20250310120000_create_payouts.sql b/db/migrations/20250310120000_create_payouts.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/20250310120000_create_payouts.sql\n@@ -0,0 +1,14 @@\n+-- Payouts move a merchant's settled balance to their bank account.\n+CREATE TABLE payouts (\n+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n+    merchant_id    bigint NOT NULL REFERENCES merchants (id),\n+    amount         double precision NOT NULL CHECK (amount > 0),\n+    currency       char(3) NOT NULL,\n+    status         text NOT NULL DEFAULT 'scheduled'\n+                   CHECK (status IN ('scheduled', 'in_transit', 'paid', 'failed')),\n+    scheduled_for  timestamp NOT NULL,\n+    created_at     timestamptz NOT NULL DEFAULT now()\n+);\n+\n+CREATE INDEX payouts_merchant_id_scheduled_for_idx ON payouts (merchant_id, scheduled_for);\n+CREATE INDEX payouts_due_idx ON payouts (scheduled_for) WHERE status = 'scheduled';\n",
+  "expect": [
+    {
+      "path": "db/migrations/20250310120000_create_payouts.sql",
+      "line": 5,
+      "mentions": [
+        "double"
+      ]
+    },
+    {
+      "path": "db/migrations/20250310120000_create_payouts.sql",
+      "line": 9,
+      "mentions": [
+        "timestamptz"
+      ]
+    }
+  ],
+  "clean": false
+}

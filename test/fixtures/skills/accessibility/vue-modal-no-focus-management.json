@@ -1,0 +1,15 @@
+{
+  "description": "A hand-built Vue confirm-delete modal has no dialog role, aria-modal or label, never moves focus into itself, doesn't trap Tab or close on Escape, and leaves focus behind the backdrop.",
+  "language": "typescript",
+  "diff": "diff --git a/src/components/ConfirmDeleteModal.vue b/src/components/ConfirmDeleteModal.vue\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/ConfirmDeleteModal.vue\n@@ -0,0 +1,38 @@\n+<script setup lang=\"ts\">\n+defineProps<{ open: boolean; projectName: string }>();\n+const emit = defineEmits<{ (e: \"confirm\"): void; (e: \"cancel\"): void }>();\n+</script>\n+\n+<template>\n+  <Teleport to=\"body\">\n+    <div v-if=\"open\" class=\"modal-backdrop\" @click.self=\"emit('cancel')\">\n+      <div class=\"modal\">\n+        <h2 class=\"modal__title\">Delete {{ projectName }}?</h2>\n+        <p class=\"modal__body\">\n+          This removes the project, its review history and its settings. It can't be undone.\n+        </p>\n+        <div class=\"modal__actions\">\n+          <button type=\"button\" class=\"btn btn--ghost\" @click=\"emit('cancel')\">Cancel</button>\n+          <button type=\"button\" class=\"btn btn--danger\" @click=\"emit('confirm')\">Delete project</button>\n+        </div>\n+      </div>\n+    </div>\n+  </Teleport>\n+</template>\n+\n+<style scoped>\n+.modal-backdrop {\n+  position: fixed;\n+  inset: 0;\n+  display: grid;\n+  place-items: center;\n+  background: rgb(0 0 0 / 0.5);\n+}\n+\n+.modal {\n+  width: min(28rem, calc(100vw - 2rem));\n+  padding: var(--space-6);\n+  border-radius: var(--radius-lg);\n+  background: var(--surface);\n+}\n+</style>\n",
+  "expect": [
+    {
+      "path": "src/components/ConfirmDeleteModal.vue",
+      "line": 9,
+      "mentions": [
+        "focus"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "Adds an assets bucket tagged with timestamp(), which changes every plan, and a policy document data source that uses depends_on on the bucket instead of referencing its ARN, so its read is deferred to apply whenever the bucket changes.",
+  "language": "terraform",
+  "diff": "diff --git a/modules/service/assets.tf b/modules/service/assets.tf\nnew file mode 100644\n--- /dev/null\n+++ b/modules/service/assets.tf\n@@ -0,0 +1,23 @@\n+resource \"aws_s3_bucket\" \"assets\" {\n+  bucket = \"${var.name}-assets\"\n+\n+  tags = {\n+    Service   = var.name\n+    CreatedAt = timestamp()\n+  }\n+}\n+\n+data \"aws_iam_policy_document\" \"task_assets\" {\n+  depends_on = [aws_s3_bucket.assets]\n+\n+  statement {\n+    actions   = [\"s3:GetObject\", \"s3:PutObject\"]\n+    resources = [\"arn:aws:s3:::${var.name}-assets/*\"]\n+  }\n+}\n+\n+resource \"aws_iam_role_policy\" \"task_assets\" {\n+  name   = \"${var.name}-assets\"\n+  role   = aws_iam_role.task.id\n+  policy = data.aws_iam_policy_document.task_assets.json\n+}\n",
+  "expect": [
+    {
+      "path": "modules/service/assets.tf",
+      "line": 6,
+      "mentions": [
+        "timestamp"
+      ]
+    },
+    {
+      "path": "modules/service/assets.tf",
+      "line": 11,
+      "mentions": [
+        "depends_on"
+      ]
+    }
+  ],
+  "clean": false
+}

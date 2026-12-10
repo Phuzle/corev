@@ -1,0 +1,7 @@
+{
+  "description": "A bash CI check uses [[ ]], arrays and process substitution under a bash shebang, verifies the base ref before the process substitution (whose failure set -e can't see), reads with IFS= read -r, and guards grep -c with || true under pipefail; nothing to report.",
+  "language": "shell",
+  "diff": "diff --git a/scripts/check-migrations.sh b/scripts/check-migrations.sh\nnew file mode 100644\n--- /dev/null\n+++ b/scripts/check-migrations.sh\n@@ -0,0 +1,24 @@\n+#!/usr/bin/env bash\n+# CI check: fail when a migration that already exists on the base branch was edited.\n+set -euo pipefail\n+\n+base_ref=${1:-origin/main}\n+# set -e can't see a failure inside <(...) below, so check the ref up front.\n+git rev-parse --verify --quiet \"${base_ref}^{commit}\" >/dev/null || { echo \"unknown base ref: $base_ref\" >&2; exit 2; }\n+\n+edited=()\n+while IFS= read -r path; do\n+  edited+=(\"$path\")\n+done < <(git diff --name-only --diff-filter=M \"$base_ref\"...HEAD -- 'db/migrations/*.sql')\n+\n+added=$(git diff --name-only --diff-filter=A \"$base_ref\"...HEAD -- 'db/migrations/*.sql' | grep -c '\\.sql$' || true)\n+echo \"new migrations: $added\"\n+\n+if [[ ${#edited[@]} -eq 0 ]]; then\n+  echo \"no edited migrations\"\n+  exit 0\n+fi\n+\n+printf 'edited migration: %s\\n' \"${edited[@]}\" >&2\n+echo \"add a new migration instead of editing one that has shipped\" >&2\n+exit 1\n",
+  "expect": [],
+  "clean": true
+}

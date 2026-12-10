@@ -1,0 +1,22 @@
+{
+  "description": "A new monthly report joins orders and open support tickets per customer, so SUM and COUNT multiply each other, and filters timestamps with BETWEEN a last-day date, dropping everything after midnight on that day.",
+  "language": "sql",
+  "diff": "diff --git a/reports/customer_health.sql b/reports/customer_health.sql\nnew file mode 100644\n--- /dev/null\n+++ b/reports/customer_health.sql\n@@ -0,0 +1,17 @@\n+-- Monthly customer health report.\n+-- $1 = first day of the month, $2 = last day of the month (dates).\n+-- Only customers with at least one order in the month are listed.\n+SELECT\n+  c.id,\n+  c.name,\n+  SUM(o.total_cents) AS revenue_cents,\n+  COUNT(t.id)        AS open_tickets\n+FROM customers c\n+JOIN orders o\n+  ON o.customer_id = c.id\n+ AND o.created_at BETWEEN $1::date AND $2::date\n+LEFT JOIN support_tickets t\n+  ON t.customer_id = c.id\n+ AND t.status = 'open'\n+GROUP BY c.id, c.name\n+ORDER BY revenue_cents DESC, c.id;\n",
+  "expect": [
+    {
+      "path": "reports/customer_health.sql",
+      "line": 13,
+      "mentions": [
+        "ticket"
+      ]
+    },
+    {
+      "path": "reports/customer_health.sql",
+      "line": 12,
+      "mentions": [
+        "BETWEEN"
+      ]
+    }
+  ],
+  "clean": false
+}

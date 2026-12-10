@@ -1,0 +1,22 @@
+{
+  "description": "A shared form stylesheet replaces the focus-visible ring with outline: none on inputs and buttons, and a new newsletter template labels its inputs only with placeholders.",
+  "language": "html",
+  "diff": "diff --git a/static/css/forms.css b/static/css/forms.css\n--- a/static/css/forms.css\n+++ b/static/css/forms.css\n@@ -3,13 +3,15 @@\n   gap: 0.25rem;\n }\n \n-.field input {\n+.field input,\n+.field button {\n   border: 1px solid var(--border);\n   border-radius: var(--radius-sm);\n   padding: 0.5rem 0.75rem;\n }\n \n-.field input:focus-visible {\n-  outline: 2px solid var(--focus-ring);\n-  outline-offset: 2px;\n+/* Drop the default ring: it clashes with the new brand colours. */\n+.field input:focus,\n+.field button:focus {\n+  outline: none;\n }\ndiff --git a/templates/partials/newsletter.html b/templates/partials/newsletter.html\nnew file mode 100644\n--- /dev/null\n+++ b/templates/partials/newsletter.html\n@@ -0,0 +1,13 @@\n+<form class=\"newsletter\" action=\"/newsletter\" method=\"post\">\n+  <h2 class=\"newsletter__title\">Get the monthly changelog</h2>\n+  <div class=\"field\">\n+    <input type=\"email\" name=\"email\" placeholder=\"Email address\" required>\n+  </div>\n+  <div class=\"field\">\n+    <input type=\"text\" name=\"first_name\" placeholder=\"First name (optional)\">\n+  </div>\n+  <div class=\"field\">\n+    <button type=\"submit\">Subscribe</button>\n+  </div>\n+  <p class=\"newsletter__fine-print\">One email a month. Unsubscribe any time.</p>\n+</form>\n",
+  "expect": [
+    {
+      "path": "static/css/forms.css",
+      "line": 16,
+      "mentions": [
+        "focus"
+      ]
+    },
+    {
+      "path": "templates/partials/newsletter.html",
+      "line": 4,
+      "mentions": [
+        "label"
+      ]
+    }
+  ],
+  "clean": false
+}

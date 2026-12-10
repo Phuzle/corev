@@ -1,0 +1,23 @@
+{
+  "description": "A notification service filters subscribers with Array.includes over another per-product list and then loads each user with its own query inside the loop.",
+  "language": "typescript",
+  "diff": "diff --git a/src/services/notify.ts b/src/services/notify.ts\nindex 5c2d1e0..9a7b3f4 100644\n--- a/src/services/notify.ts\n+++ b/src/services/notify.ts\n@@ -1,7 +1,13 @@\n import { db } from \"../db\";\n import { sendEmail } from \"../mail\";\n \n-export async function notifyAdmins(message: string) {\n-  const admins = await db.user.findMany({ where: { role: \"admin\" } });\n-  await sendEmail(admins.map((a) => a.email), message);\n+export async function notifySubscribers(productId: string, message: string) {\n+  const subscribers = await db.subscription.findMany({ where: { productId } });\n+  const optedOut = await db.optOut.findMany({ where: { productId }, select: { userId: true } });\n+  const optedOutIds = optedOut.map((o) => o.userId);\n+  const targets = subscribers.filter((s) => !optedOutIds.includes(s.userId));\n+  for (const sub of targets) {\n+    const user = await db.user.findUnique({ where: { id: sub.userId } });\n+    if (user) await sendEmail([user.email], message);\n+  }\n }\n",
+  "expect": [
+    {
+      "path": "src/services/notify.ts",
+      "line": 8,
+      "mentions": [
+        "Set",
+        "includes"
+      ]
+    },
+    {
+      "path": "src/services/notify.ts",
+      "line": 10,
+      "mentions": [
+        "N+1"
+      ]
+    }
+  ],
+  "clean": false
+}

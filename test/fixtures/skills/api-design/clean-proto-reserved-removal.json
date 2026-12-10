@@ -1,0 +1,7 @@
+{
+  "description": "A catalog proto removes a field that was deprecated with an announced date that has passed, reserves its number and name, and adds new fields on fresh numbers, an enum with an UNSPECIFIED zero value, and an optional request filter; nothing to report.",
+  "language": "go",
+  "diff": "diff --git a/proto/catalog/v1/product.proto b/proto/catalog/v1/product.proto\n--- a/proto/catalog/v1/product.proto\n+++ b/proto/catalog/v1/product.proto\n@@ -9,18 +9,31 @@ message Money {\n   int64 minor_units = 2;\n }\n \n+enum Availability {\n+  AVAILABILITY_UNSPECIFIED = 0;\n+  AVAILABILITY_IN_STOCK = 1;\n+  AVAILABILITY_BACKORDER = 2;\n+  AVAILABILITY_DISCONTINUED = 3;\n+}\n+\n message Product {\n+  reserved 3;\n+  reserved \"price_usd\";\n+\n   string id = 1;\n   string name = 2;\n-  // Deprecated: use price. Announced for removal on 2026-09-01.\n-  double price_usd = 3 [deprecated = true];\n   Money price = 4;\n   repeated string tags = 5;\n+  // Unset for products that have never been discounted.\n+  Money list_price = 6;\n+  Availability availability = 7;\n }\n \n message ListProductsRequest {\n   int32 page_size = 1;\n   string page_token = 2;\n+  // Optional; empty returns every product, as before.\n+  string tag = 3;\n }\n \n message ListProductsResponse {\n",
+  "expect": [],
+  "clean": true
+}

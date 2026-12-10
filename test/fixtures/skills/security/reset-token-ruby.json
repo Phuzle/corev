@@ -1,0 +1,22 @@
+{
+  "description": "A Rails password reset makes its token with Kernel#rand (short and predictable) and writes the token to the application log.",
+  "language": "ruby",
+  "diff": "diff --git a/app/controllers/password_resets_controller.rb b/app/controllers/password_resets_controller.rb\n--- a/app/controllers/password_resets_controller.rb\n+++ b/app/controllers/password_resets_controller.rb\n@@ -3,4 +3,15 @@ class PasswordResetsController < ApplicationController\n \n   def new\n   end\n+\n+  def create\n+    user = User.find_by(email: params[:email].to_s.strip.downcase)\n+    if user\n+      token = rand(36**8).to_s(36)\n+      user.update!(reset_token: token, reset_sent_at: Time.current)\n+      Rails.logger.info(\"password reset requested user=#{user.id} token=#{token}\")\n+      UserMailer.password_reset(user, token).deliver_later\n+    end\n+    redirect_to login_path, notice: \"If that address has an account, we sent a reset link.\"\n+  end\n end\n",
+  "expect": [
+    {
+      "path": "app/controllers/password_resets_controller.rb",
+      "line": 10,
+      "mentions": [
+        "rand"
+      ]
+    },
+    {
+      "path": "app/controllers/password_resets_controller.rb",
+      "line": 12,
+      "mentions": [
+        "log"
+      ]
+    }
+  ],
+  "clean": false
+}

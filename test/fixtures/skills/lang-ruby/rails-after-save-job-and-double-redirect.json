@@ -1,0 +1,22 @@
+{
+  "description": "Rails order changes enqueue fulfilment from after_save (inside the transaction, before commit) and add a cancel action whose guard redirect does not return, so shipped orders are cancelled and the second redirect raises DoubleRenderError.",
+  "language": "ruby",
+  "diff": "diff --git a/app/models/order.rb b/app/models/order.rb\n--- a/app/models/order.rb\n+++ b/app/models/order.rb\n@@ -6,7 +6,15 @@ class Order < ApplicationRecord\n \n   validates :status, presence: true\n \n+  after_save :enqueue_fulfillment, if: -> { saved_change_to_status?(to: \"paid\") }\n+\n   def total_cents\n     line_items.sum(:price_cents)\n   end\n+\n+  private\n+\n+  def enqueue_fulfillment\n+    FulfillmentJob.perform_later(id)\n+  end\n end\ndiff --git a/app/controllers/orders_controller.rb b/app/controllers/orders_controller.rb\n--- a/app/controllers/orders_controller.rb\n+++ b/app/controllers/orders_controller.rb\n@@ -4,6 +4,14 @@ class OrdersController < ApplicationController\n   def show\n   end\n \n+  def cancel\n+    if @order.shipped?\n+      redirect_to @order, alert: \"Shipped orders can't be cancelled.\"\n+    end\n+    @order.update!(status: :cancelled)\n+    redirect_to @order, notice: \"Order cancelled.\"\n+  end\n+\n   private\n \n   def set_order\n",
+  "expect": [
+    {
+      "path": "app/models/order.rb",
+      "line": 9,
+      "mentions": [
+        "commit"
+      ]
+    },
+    {
+      "path": "app/controllers/orders_controller.rb",
+      "line": 9,
+      "mentions": [
+        "return"
+      ]
+    }
+  ],
+  "clean": false
+}

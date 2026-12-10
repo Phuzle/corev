@@ -1,0 +1,22 @@
+{
+  "description": "A new PSR-15 middleware rejects every valid Authorization header because strpos returns 0 for the Bearer prefix and 0 == false, and compares the API token with != instead of hash_equals.",
+  "language": "php",
+  "diff": "diff --git a/src/Http/Middleware/ApiTokenMiddleware.php b/src/Http/Middleware/ApiTokenMiddleware.php\nnew file mode 100644\n--- /dev/null\n+++ b/src/Http/Middleware/ApiTokenMiddleware.php\n@@ -0,0 +1,33 @@\n+<?php\n+\n+declare(strict_types=1);\n+\n+namespace App\\Http\\Middleware;\n+\n+use Psr\\Http\\Message\\ResponseInterface;\n+use Psr\\Http\\Message\\ServerRequestInterface;\n+use Psr\\Http\\Server\\MiddlewareInterface;\n+use Psr\\Http\\Server\\RequestHandlerInterface;\n+use Slim\\Psr7\\Response;\n+\n+final class ApiTokenMiddleware implements MiddlewareInterface\n+{\n+    public function __construct(private readonly string $expectedToken)\n+    {\n+    }\n+\n+    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface\n+    {\n+        $header = $request->getHeaderLine('Authorization');\n+        if (strpos($header, 'Bearer ') == false) {\n+            return new Response(401);\n+        }\n+\n+        $token = substr($header, 7);\n+        if ($token != $this->expectedToken) {\n+            return new Response(401);\n+        }\n+\n+        return $handler->handle($request);\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "src/Http/Middleware/ApiTokenMiddleware.php",
+      "line": 22,
+      "mentions": [
+        "false"
+      ]
+    },
+    {
+      "path": "src/Http/Middleware/ApiTokenMiddleware.php",
+      "line": 27,
+      "mentions": [
+        "hash_equals"
+      ]
+    }
+  ],
+  "clean": false
+}

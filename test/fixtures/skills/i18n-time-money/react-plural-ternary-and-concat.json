@@ -1,0 +1,22 @@
+{
+  "description": "A react-i18next toolbar picks between two keys with count === 1 instead of i18next plural forms, and builds the delete label by concatenating translated fragments and the count, fixing English word order (and printing \"Delete 1 files\").",
+  "language": "typescript",
+  "diff": "diff --git a/web/src/components/files/SelectionBar.tsx b/web/src/components/files/SelectionBar.tsx\n--- a/web/src/components/files/SelectionBar.tsx\n+++ b/web/src/components/files/SelectionBar.tsx\n@@ -3,16 +3,23 @@ import { useTranslation } from \"react-i18next\";\n interface Props {\n   count: number;\n   onClear: () => void;\n+  onDelete: () => void;\n }\n \n-export function SelectionBar({ count, onClear }: Props) {\n+export function SelectionBar({ count, onClear, onDelete }: Props) {\n   const { t } = useTranslation(\"files\");\n   if (count === 0) return null;\n   return (\n     <div role=\"toolbar\" aria-label={t(\"selection.toolbar\")} className=\"selection-bar\">\n+      <span className=\"selection-count\">\n+        {count === 1 ? t(\"selection.oneSelected\") : t(\"selection.manySelected\", { count })}\n+      </span>\n       <button type=\"button\" onClick={onClear}>\n         {t(\"selection.clear\")}\n       </button>\n+      <button type=\"button\" className=\"danger\" onClick={onDelete}>\n+        {t(\"selection.delete\") + \" \" + count + \" \" + t(\"selection.files\")}\n+      </button>\n     </div>\n   );\n }\ndiff --git a/web/public/locales/en/files.json b/web/public/locales/en/files.json\n--- a/web/public/locales/en/files.json\n+++ b/web/public/locales/en/files.json\n@@ -1,6 +1,10 @@\n {\n   \"selection\": {\n     \"toolbar\": \"Selection\",\n-    \"clear\": \"Clear selection\"\n+    \"clear\": \"Clear selection\",\n+    \"oneSelected\": \"1 file selected\",\n+    \"manySelected\": \"{{count}} files selected\",\n+    \"delete\": \"Delete\",\n+    \"files\": \"files\"\n   }\n }\n",
+  "expect": [
+    {
+      "path": "web/src/components/files/SelectionBar.tsx",
+      "line": 15,
+      "mentions": [
+        "plural"
+      ]
+    },
+    {
+      "path": "web/src/components/files/SelectionBar.tsx",
+      "line": 21,
+      "mentions": [
+        "concat"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,23 @@
+{
+  "description": "A Tokio telemetry flusher recreates its select! sleep every iteration (the timed flush never fires under steady traffic) and retries with std::thread::sleep on a runtime worker.",
+  "language": "rust",
+  "diff": "diff --git a/src/telemetry/flusher.rs b/src/telemetry/flusher.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/telemetry/flusher.rs\n@@ -0,0 +1,56 @@\n+use std::time::Duration;\n+\n+use tokio::sync::mpsc;\n+use tracing::warn;\n+\n+use crate::telemetry::{Event, Sink, SinkError};\n+\n+const MAX_BATCH: usize = 500;\n+const FLUSH_EVERY: Duration = Duration::from_secs(5);\n+const MAX_ATTEMPTS: u32 = 3;\n+\n+/// Ships events to the sink in batches: when MAX_BATCH events are queued,\n+/// or FLUSH_EVERY after the last flush, whichever comes first.\n+pub async fn run(mut rx: mpsc::Receiver<Event>, sink: Sink) {\n+    let mut batch = Vec::with_capacity(MAX_BATCH);\n+    loop {\n+        tokio::select! {\n+            ev = rx.recv() => match ev {\n+                Some(ev) => {\n+                    batch.push(ev);\n+                    if batch.len() >= MAX_BATCH {\n+                        flush(&sink, &mut batch).await;\n+                    }\n+                }\n+                None => {\n+                    flush(&sink, &mut batch).await;\n+                    return;\n+                }\n+            },\n+            _ = tokio::time::sleep(FLUSH_EVERY) => flush(&sink, &mut batch).await,\n+        }\n+    }\n+}\n+\n+async fn flush(sink: &Sink, batch: &mut Vec<Event>) {\n+    if batch.is_empty() {\n+        return;\n+    }\n+    for attempt in 1..=MAX_ATTEMPTS {\n+        match sink.send(batch.as_slice()).await {\n+            Ok(()) => {\n+                batch.clear();\n+                return;\n+            }\n+            Err(SinkError::Retryable(e)) if attempt < MAX_ATTEMPTS => {\n+                warn!(attempt, error = %e, \"telemetry flush failed, retrying\");\n+                std::thread::sleep(Duration::from_millis(200 * u64::from(attempt)));\n+            }\n+            Err(e) => {\n+                warn!(error = %e, dropped = batch.len(), \"telemetry flush failed, dropping batch\");\n+                batch.clear();\n+                return;\n+            }\n+        }\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "src/telemetry/flusher.rs",
+      "line": 30,
+      "mentions": [
+        "sleep"
+      ]
+    },
+    {
+      "path": "src/telemetry/flusher.rs",
+      "line": 47,
+      "mentions": [
+        "thread::sleep",
+        "block"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,24 @@
+{
+  "description": "A sequential job runner becomes concurrent, but collects errors into a nil map and returns early on cancellation while senders block on an unbuffered channel.",
+  "language": "go",
+  "diff": "diff --git a/worker/pool.go b/worker/pool.go\nindex 1f2e3d4..5a6b7c8 100644\n--- a/worker/pool.go\n+++ b/worker/pool.go\n@@ -20,10 +20,23 @@ type Result struct {\n \tErr error\n }\n \n-func Run(ctx context.Context, jobs []Job) []Result {\n-\tresults := make([]Result, 0, len(jobs))\n-\tfor _, j := range jobs {\n-\t\tresults = append(results, Result{ID: j.ID, Err: j.Do(ctx)})\n-\t}\n-\treturn results\n+func Run(ctx context.Context, jobs []Job) (map[string]error, error) {\n+\tvar errs map[string]error\n+\tdone := make(chan Result)\n+\tfor _, j := range jobs {\n+\t\tgo func(j Job) {\n+\t\t\tdone <- Result{ID: j.ID, Err: j.Do(ctx)}\n+\t\t}(j)\n+\t}\n+\tfor range jobs {\n+\t\tselect {\n+\t\tcase r := <-done:\n+\t\t\tif r.Err != nil {\n+\t\t\t\terrs[r.ID] = r.Err\n+\t\t\t}\n+\t\tcase <-ctx.Done():\n+\t\t\treturn errs, ctx.Err()\n+\t\t}\n+\t}\n+\treturn errs, nil\n }\n",
+  "expect": [
+    {
+      "path": "worker/pool.go",
+      "line": 24,
+      "mentions": [
+        "nil map",
+        "make"
+      ]
+    },
+    {
+      "path": "worker/pool.go",
+      "line": 25,
+      "mentions": [
+        "leak",
+        "buffer"
+      ]
+    }
+  ],
+  "clean": false
+}

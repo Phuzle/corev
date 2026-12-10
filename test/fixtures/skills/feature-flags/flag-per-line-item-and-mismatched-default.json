@@ -1,0 +1,22 @@
+{
+  "description": "Adds a pricing-v2 OpenFeature flag evaluated once per line item inside the pricing loop (a mid-loop flip mixes price books in one cart) and read again in savings() with default true where total() uses false.",
+  "language": "java",
+  "diff": "diff --git a/src/main/java/com/acme/pricing/CartPricer.java b/src/main/java/com/acme/pricing/CartPricer.java\n--- a/src/main/java/com/acme/pricing/CartPricer.java\n+++ b/src/main/java/com/acme/pricing/CartPricer.java\n@@ -8,20 +8,37 @@ import java.math.BigDecimal;\n public class CartPricer {\n     private final Client flags;\n     private final PriceBookV1 priceBookV1;\n+    private final PriceBookV2 priceBookV2;\n \n-    public CartPricer(Client flags, PriceBookV1 priceBookV1) {\n+    public CartPricer(Client flags, PriceBookV1 priceBookV1, PriceBookV2 priceBookV2) {\n         this.flags = flags;\n         this.priceBookV1 = priceBookV1;\n+        this.priceBookV2 = priceBookV2;\n     }\n \n     public BigDecimal total(Cart cart) {\n+        EvaluationContext ctx = new MutableContext(cart.customerId());\n         BigDecimal total = BigDecimal.ZERO;\n         for (LineItem item : cart.items()) {\n-            total = total.add(priceBookV1.price(item));\n+            boolean useV2 = flags.getBooleanValue(\"pricing-v2\", false, ctx);\n+            total = total.add(useV2 ? priceBookV2.price(item) : priceBookV1.price(item));\n         }\n         return total;\n     }\n \n+    /** How much cheaper the cart is under the v2 price book; zero when v2 pricing is off. */\n+    public BigDecimal savings(Cart cart) {\n+        EvaluationContext ctx = new MutableContext(cart.customerId());\n+        if (!flags.getBooleanValue(\"pricing-v2\", true, ctx)) {\n+            return BigDecimal.ZERO;\n+        }\n+        BigDecimal v1Total = BigDecimal.ZERO;\n+        for (LineItem item : cart.items()) {\n+            v1Total = v1Total.add(priceBookV1.price(item));\n+        }\n+        return v1Total.subtract(total(cart));\n+    }\n+\n     public Quote quote(Cart cart) {\n         EvaluationContext ctx = new MutableContext(cart.customerId());\n         boolean showSavings = flags.getBooleanValue(\"quote-show-savings\", false, ctx);\n",
+  "expect": [
+    {
+      "path": "src/main/java/com/acme/pricing/CartPricer.java",
+      "line": 23,
+      "mentions": [
+        "loop"
+      ]
+    },
+    {
+      "path": "src/main/java/com/acme/pricing/CartPricer.java",
+      "line": 32,
+      "mentions": [
+        "default"
+      ]
+    }
+  ],
+  "clean": false
+}

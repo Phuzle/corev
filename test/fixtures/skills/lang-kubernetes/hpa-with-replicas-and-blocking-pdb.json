@@ -1,0 +1,22 @@
+{
+  "description": "Scales checkout for peak season by raising replicas to 4 while adding an HPA that manages the count, and adds a PDB whose minAvailable equals the HPA minimum, so no pod can be evicted at that size.",
+  "language": "kubernetes",
+  "diff": "diff --git a/k8s/checkout/deployment.yaml b/k8s/checkout/deployment.yaml\n--- a/k8s/checkout/deployment.yaml\n+++ b/k8s/checkout/deployment.yaml\n@@ -6,7 +6,7 @@ metadata:\n   labels:\n     app.kubernetes.io/name: checkout\n spec:\n-  replicas: 2\n+  replicas: 4\n   selector:\n     matchLabels:\n       app.kubernetes.io/name: checkout\ndiff --git a/k8s/checkout/hpa.yaml b/k8s/checkout/hpa.yaml\nnew file mode 100644\n--- /dev/null\n+++ b/k8s/checkout/hpa.yaml\n@@ -0,0 +1,19 @@\n+apiVersion: autoscaling/v2\n+kind: HorizontalPodAutoscaler\n+metadata:\n+  name: checkout\n+  namespace: shop\n+spec:\n+  scaleTargetRef:\n+    apiVersion: apps/v1\n+    kind: Deployment\n+    name: checkout\n+  minReplicas: 4\n+  maxReplicas: 12\n+  metrics:\n+    - type: Resource\n+      resource:\n+        name: cpu\n+        target:\n+          type: Utilization\n+          averageUtilization: 65\ndiff --git a/k8s/checkout/pdb.yaml b/k8s/checkout/pdb.yaml\nnew file mode 100644\n--- /dev/null\n+++ b/k8s/checkout/pdb.yaml\n@@ -0,0 +1,10 @@\n+apiVersion: policy/v1\n+kind: PodDisruptionBudget\n+metadata:\n+  name: checkout\n+  namespace: shop\n+spec:\n+  minAvailable: 4\n+  selector:\n+    matchLabels:\n+      app.kubernetes.io/name: checkout\n",
+  "expect": [
+    {
+      "path": "k8s/checkout/deployment.yaml",
+      "line": 9,
+      "mentions": [
+        "HPA"
+      ]
+    },
+    {
+      "path": "k8s/checkout/pdb.yaml",
+      "line": 7,
+      "mentions": [
+        "minAvailable"
+      ]
+    }
+  ],
+  "clean": false
+}

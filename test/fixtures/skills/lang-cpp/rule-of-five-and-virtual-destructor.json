@@ -1,0 +1,23 @@
+{
+  "description": "A new audio header adds a FrameBuffer that owns a raw new[] array with implicit copies (double delete[] on copy), and a polymorphic Sink with no virtual destructor that is deleted through unique_ptr<Sink>.",
+  "language": "cpp",
+  "diff": "diff --git a/include/audio/sink.h b/include/audio/sink.h\nnew file mode 100644\n--- /dev/null\n+++ b/include/audio/sink.h\n@@ -0,0 +1,52 @@\n+#pragma once\n+\n+#include <cstddef>\n+#include <cstdio>\n+#include <memory>\n+\n+namespace audio {\n+\n+class Sink {\n+public:\n+    virtual bool write(const float* samples, std::size_t n) = 0;\n+};\n+\n+// Interleaved sample storage for one mixing period.\n+class FrameBuffer {\n+public:\n+    explicit FrameBuffer(std::size_t samples) : size_(samples), data_(new float[samples]()) {}\n+    ~FrameBuffer() { delete[] data_; }\n+\n+    float* data() { return data_; }\n+    const float* data() const { return data_; }\n+    std::size_t size() const { return size_; }\n+\n+private:\n+    std::size_t size_;\n+    float* data_;\n+};\n+\n+class FileSink final : public Sink {\n+public:\n+    explicit FileSink(std::FILE* f) : file_(f) {}\n+\n+    bool write(const float* samples, std::size_t n) override {\n+        return std::fwrite(samples, sizeof(float), n, file_.get()) == n;\n+    }\n+\n+private:\n+    struct Closer {\n+        void operator()(std::FILE* f) const { std::fclose(f); }\n+    };\n+    std::unique_ptr<std::FILE, Closer> file_;\n+};\n+\n+inline std::unique_ptr<Sink> open_file_sink(const char* path) {\n+    std::FILE* f = std::fopen(path, \"wb\");\n+    if (f == nullptr) {\n+        return nullptr;\n+    }\n+    return std::make_unique<FileSink>(f);\n+}\n+\n+}  // namespace audio\n",
+  "expect": [
+    {
+      "path": "include/audio/sink.h",
+      "line": 9,
+      "mentions": [
+        "virtual",
+        "destructor"
+      ]
+    },
+    {
+      "path": "include/audio/sink.h",
+      "line": 26,
+      "mentions": [
+        "copy"
+      ]
+    }
+  ],
+  "clean": false
+}

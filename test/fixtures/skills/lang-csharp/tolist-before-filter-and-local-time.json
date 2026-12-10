@@ -1,0 +1,22 @@
+{
+  "description": "An EF Core renewal query materialises the whole Subscriptions table before filtering, and compares UTC renewal times with a cutoff built from DateTime.Now.",
+  "language": "csharp",
+  "diff": "diff --git a/src/Shop.Api/Services/RenewalService.cs b/src/Shop.Api/Services/RenewalService.cs\n--- a/src/Shop.Api/Services/RenewalService.cs\n+++ b/src/Shop.Api/Services/RenewalService.cs\n@@ -11,4 +11,16 @@ public sealed class RenewalService\n \n     public async Task<Subscription?> FindAsync(Guid id, CancellationToken ct) =>\n         await _db.Subscriptions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct);\n+\n+    /// <summary>Active subscriptions on a plan that renew within the next seven days, soonest first.</summary>\n+    public async Task<IReadOnlyList<RenewalDto>> UpcomingAsync(string planId, CancellationToken ct)\n+    {\n+        var cutoff = DateTime.Now.AddDays(7);\n+        var subscriptions = await _db.Subscriptions.AsNoTracking().ToListAsync(ct);\n+        return subscriptions\n+            .Where(s => s.PlanId == planId && s.Active && s.RenewsAtUtc <= cutoff)\n+            .OrderBy(s => s.RenewsAtUtc)\n+            .Select(s => new RenewalDto(s.Id, s.CustomerEmail, s.RenewsAtUtc))\n+            .ToList();\n+    }\n }\n",
+  "expect": [
+    {
+      "path": "src/Shop.Api/Services/RenewalService.cs",
+      "line": 18,
+      "mentions": [
+        "UTC"
+      ]
+    },
+    {
+      "path": "src/Shop.Api/Services/RenewalService.cs",
+      "line": 19,
+      "mentions": [
+        "ToList"
+      ]
+    }
+  ],
+  "clean": false
+}

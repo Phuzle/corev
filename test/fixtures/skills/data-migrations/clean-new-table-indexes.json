@@ -1,0 +1,7 @@
+{
+  "description": "A goose migration creates a new table with a foreign key, NOT NULL columns with defaults and plain CREATE INDEX statements; the table is new and empty, so none of these need CONCURRENTLY or NOT VALID.",
+  "language": "sql",
+  "diff": "diff --git a/migrations/00031_create_webhook_deliveries.sql b/migrations/00031_create_webhook_deliveries.sql\nnew file mode 100644\n--- /dev/null\n+++ b/migrations/00031_create_webhook_deliveries.sql\n@@ -0,0 +1,16 @@\n+-- +goose Up\n+CREATE TABLE webhook_deliveries (\n+    id           bigserial PRIMARY KEY,\n+    webhook_id   bigint NOT NULL REFERENCES webhooks (id) ON DELETE CASCADE,\n+    event_type   text NOT NULL,\n+    status       text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed')),\n+    attempts     integer NOT NULL DEFAULT 0,\n+    created_at   timestamptz NOT NULL DEFAULT now(),\n+    delivered_at timestamptz\n+);\n+\n+CREATE INDEX webhook_deliveries_webhook_id_idx ON webhook_deliveries (webhook_id);\n+CREATE INDEX webhook_deliveries_pending_idx ON webhook_deliveries (created_at) WHERE status = 'pending';\n+\n+-- +goose Down\n+DROP TABLE webhook_deliveries;\n",
+  "expect": [],
+  "clean": true
+}

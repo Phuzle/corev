@@ -1,0 +1,29 @@
+{
+  "description": "A chart change adds the app version to the Deployment's selector labels (immutable, so the next upgrade fails), renders the SMTP port unquoted into an env value, and guards the metrics port with default true, which can never be turned off.",
+  "language": "kubernetes",
+  "diff": "diff --git a/charts/notifier/templates/deployment.yaml b/charts/notifier/templates/deployment.yaml\n--- a/charts/notifier/templates/deployment.yaml\n+++ b/charts/notifier/templates/deployment.yaml\n@@ -12,11 +12,13 @@ spec:\n     matchLabels:\n       app.kubernetes.io/name: {{ include \"notifier.name\" . }}\n       app.kubernetes.io/instance: {{ .Release.Name }}\n+      app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}\n   template:\n     metadata:\n       labels:\n         app.kubernetes.io/name: {{ include \"notifier.name\" . }}\n         app.kubernetes.io/instance: {{ .Release.Name }}\n+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}\n     spec:\n       securityContext:\n         {{- toYaml .Values.podSecurityContext | nindent 8 }}\n@@ -29,9 +31,15 @@ spec:\n           env:\n             - name: SMTP_HOST\n               value: {{ .Values.smtp.host | quote }}\n+            - name: SMTP_PORT\n+              value: {{ .Values.smtp.port }}\n           ports:\n             - name: http\n               containerPort: 8080\n+            {{- if .Values.metrics.enabled | default true }}\n+            - name: metrics\n+              containerPort: 9090\n+            {{- end }}\n           readinessProbe:\n             httpGet:\n               path: /readyz\ndiff --git a/charts/notifier/values.yaml b/charts/notifier/values.yaml\n--- a/charts/notifier/values.yaml\n+++ b/charts/notifier/values.yaml\n@@ -7,6 +7,10 @@ image:\n \n smtp:\n   host: smtp.internal.example.com\n+  port: 587\n+\n+metrics:\n+  enabled: true\n \n autoscaling:\n   enabled: false\n",
+  "expect": [
+    {
+      "path": "charts/notifier/templates/deployment.yaml",
+      "line": 15,
+      "mentions": [
+        "selector"
+      ]
+    },
+    {
+      "path": "charts/notifier/templates/deployment.yaml",
+      "line": 35,
+      "mentions": [
+        "quote"
+      ]
+    },
+    {
+      "path": "charts/notifier/templates/deployment.yaml",
+      "line": 39,
+      "mentions": [
+        "default"
+      ]
+    }
+  ],
+  "clean": false
+}

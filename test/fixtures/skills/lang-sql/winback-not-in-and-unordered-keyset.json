@@ -1,0 +1,22 @@
+{
+  "description": "Guest checkout makes orders.user_id nullable, and a new win-back query excludes recent buyers with NOT IN over that column (no rows once any guest order exists) and pages by id > $1 with LIMIT but no ORDER BY.",
+  "language": "sql",
+  "diff": "diff --git a/db/schema.sql b/db/schema.sql\n--- a/db/schema.sql\n+++ b/db/schema.sql\n@@ -7,9 +7,11 @@ CREATE TABLE users (\n \n CREATE TABLE orders (\n   id           bigserial PRIMARY KEY,\n-  user_id      bigint NOT NULL REFERENCES users (id),\n+  user_id      bigint REFERENCES users (id),  -- NULL for guest checkouts\n+  guest_email  text,\n   total_cents  bigint NOT NULL,\n-  created_at   timestamptz NOT NULL DEFAULT now()\n+  created_at   timestamptz NOT NULL DEFAULT now(),\n+  CHECK ((user_id IS NULL) <> (guest_email IS NULL))\n );\n \n CREATE INDEX orders_user_id_created_at_idx ON orders (user_id, created_at);\ndiff --git a/db/queries/winback.sql b/db/queries/winback.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/queries/winback.sql\n@@ -0,0 +1,13 @@\n+-- name: ListWinbackCandidates :many\n+-- Opted-in users with no order in the last 90 days, fetched in pages of $2 after id $1\n+-- by the nightly win-back email job.\n+SELECT u.id, u.email\n+FROM users u\n+WHERE u.marketing_opt_in\n+  AND u.id > $1\n+  AND u.id NOT IN (\n+    SELECT o.user_id\n+    FROM orders o\n+    WHERE o.created_at >= now() - interval '90 days'\n+  )\n+LIMIT $2;\n",
+  "expect": [
+    {
+      "path": "db/queries/winback.sql",
+      "line": 8,
+      "mentions": [
+        "NULL"
+      ]
+    },
+    {
+      "path": "db/queries/winback.sql",
+      "line": 13,
+      "mentions": [
+        "ORDER BY"
+      ]
+    }
+  ],
+  "clean": false
+}

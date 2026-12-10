@@ -1,0 +1,22 @@
+{
+  "description": "A file row turns from a button into a div with onClick so a delete button can sit beside it, which makes the row unreachable by keyboard, and the new delete button holds only a Lucide icon (aria-hidden by default) so it has no accessible name.",
+  "language": "typescript",
+  "diff": "diff --git a/src/components/files/FileRow.tsx b/src/components/files/FileRow.tsx\n--- a/src/components/files/FileRow.tsx\n+++ b/src/components/files/FileRow.tsx\n@@ -1,19 +1,24 @@\n-import { FileText } from \"lucide-react\";\n+import { FileText, Trash2 } from \"lucide-react\";\n import { formatBytes } from \"@/lib/format\";\n import type { StoredFile } from \"@/api/files\";\n \n interface FileRowProps {\n   file: StoredFile;\n   onOpen: (file: StoredFile) => void;\n+  onDelete: (file: StoredFile) => void;\n }\n \n-export function FileRow({ file, onOpen }: FileRowProps) {\n+// The row can't be a <button> any more: a delete button can't sit inside another button.\n+export function FileRow({ file, onOpen, onDelete }: FileRowProps) {\n   return (\n     <li className=\"file-row\">\n-      <button type=\"button\" className=\"file-row__main\" onClick={() => onOpen(file)}>\n+      <div className=\"file-row__main\" onClick={() => onOpen(file)}>\n         <FileText className=\"file-row__icon\" />\n         <span className=\"file-row__name\">{file.name}</span>\n         <span className=\"file-row__meta\">{formatBytes(file.size)}</span>\n+      </div>\n+      <button type=\"button\" className=\"file-row__delete\" onClick={() => onDelete(file)}>\n+        <Trash2 size={16} />\n       </button>\n     </li>\n   );\n",
+  "expect": [
+    {
+      "path": "src/components/files/FileRow.tsx",
+      "line": 15,
+      "mentions": [
+        "button"
+      ]
+    },
+    {
+      "path": "src/components/files/FileRow.tsx",
+      "line": 20,
+      "mentions": [
+        "label"
+      ]
+    }
+  ],
+  "clean": false
+}

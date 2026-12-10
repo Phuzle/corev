@@ -1,0 +1,22 @@
+{
+  "description": "Laravel order creation dispatches the confirmation job inside DB::transaction (it can run before the commit), and a new shipping-rates service reads its API key with env(), which returns null once config is cached.",
+  "language": "php",
+  "diff": "diff --git a/app/Http/Controllers/OrderController.php b/app/Http/Controllers/OrderController.php\n--- a/app/Http/Controllers/OrderController.php\n+++ b/app/Http/Controllers/OrderController.php\n@@ -3,8 +3,10 @@\n namespace App\\Http\\Controllers;\n \n use App\\Http\\Requests\\StoreOrderRequest;\n+use App\\Jobs\\SendOrderConfirmation;\n use Illuminate\\Http\\JsonResponse;\n use Illuminate\\Http\\Request;\n+use Illuminate\\Support\\Facades\\DB;\n \n class OrderController extends Controller\n {\n@@ -15,8 +17,14 @@ class OrderController extends Controller\n \n     public function store(StoreOrderRequest $request): JsonResponse\n     {\n-        $order = $request->user()->orders()->create($request->validated());\n+        $order = DB::transaction(function () use ($request) {\n+            $order = $request->user()->orders()->create($request->safe()->except('lines'));\n+            $order->lines()->createMany($request->validated('lines'));\n+            SendOrderConfirmation::dispatch($order);\n \n-        return response()->json($order, 201);\n+            return $order;\n+        });\n+\n+        return response()->json($order->load('lines'), 201);\n     }\n }\ndiff --git a/app/Services/ShippingRates.php b/app/Services/ShippingRates.php\nnew file mode 100644\n--- /dev/null\n+++ b/app/Services/ShippingRates.php\n@@ -0,0 +1,24 @@\n+<?php\n+\n+namespace App\\Services;\n+\n+use Illuminate\\Support\\Facades\\Http;\n+\n+class ShippingRates\n+{\n+    /**\n+     * @param  array{weight_grams: int, length_cm: int, width_cm: int, height_cm: int}  $parcel\n+     * @return array<int, array{carrier: string, service: string, amount_cents: int}>\n+     */\n+    public function quote(array $parcel, string $postcode): array\n+    {\n+        return Http::withToken(env('CARRIER_API_KEY'))\n+            ->timeout(5)\n+            ->post('https://rates.example-carrier.com/v1/quotes', [\n+                'parcel' => $parcel,\n+                'destination' => ['postcode' => $postcode, 'country' => 'GB'],\n+            ])\n+            ->throw()\n+            ->json('rates', []);\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "app/Http/Controllers/OrderController.php",
+      "line": 23,
+      "mentions": [
+        "commit"
+      ]
+    },
+    {
+      "path": "app/Services/ShippingRates.php",
+      "line": 15,
+      "mentions": [
+        "config"
+      ]
+    }
+  ],
+  "clean": false
+}

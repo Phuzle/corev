@@ -1,0 +1,15 @@
+{
+  "description": "A Laravel product search binds the category id but interpolates the search term straight into a LIKE clause of a raw DB::select.",
+  "language": "php",
+  "diff": "diff --git a/app/Http/Controllers/ProductController.php b/app/Http/Controllers/ProductController.php\n--- a/app/Http/Controllers/ProductController.php\n+++ b/app/Http/Controllers/ProductController.php\n@@ -4,6 +4,7 @@ namespace App\\Http\\Controllers;\n \n use App\\Models\\Product;\n use Illuminate\\Http\\Request;\n+use Illuminate\\Support\\Facades\\DB;\n \n class ProductController extends Controller\n {\n@@ -16,4 +17,19 @@ class ProductController extends Controller\n \n         return response()->json($products);\n     }\n+\n+    public function search(Request $request)\n+    {\n+        $term = $request->input('q', '');\n+        $category = (int) $request->input('category_id');\n+\n+        $rows = DB::select(\n+            \"SELECT id, name, price FROM products\n+             WHERE active = 1 AND category_id = ? AND name LIKE '%{$term}%'\n+             ORDER BY name LIMIT 50\",\n+            [$category]\n+        );\n+\n+        return response()->json(['data' => $rows]);\n+    }\n }\n",
+  "expect": [
+    {
+      "path": "app/Http/Controllers/ProductController.php",
+      "line": 28,
+      "mentions": [
+        "injection"
+      ]
+    }
+  ],
+  "clean": false
+}

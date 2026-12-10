@@ -1,0 +1,29 @@
+{
+  "description": "Adds a production deploy job from a shared template included without a pinned ref, combines rules with only in the same job, and leaves the job inheriting interruptible: true from default.",
+  "language": "ci",
+  "diff": "diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n--- a/.gitlab-ci.yml\n+++ b/.gitlab-ci.yml\n@@ -1,3 +1,7 @@\n+include:\n+  - project: platform/ci-templates\n+    file: /templates/deploy-ecs.yml\n+\n stages:\n   - test\n   - build\n@@ -37,3 +41,16 @@ build:\n   artifacts:\n     paths: [dist/]\n     expire_in: 1 week\n+\n+deploy:\n+  stage: deploy\n+  extends: .deploy-ecs\n+  variables:\n+    ECS_SERVICE: storefront\n+  environment:\n+    name: production\n+  resource_group: production\n+  rules:\n+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n+  only:\n+    - main\n",
+  "expect": [
+    {
+      "path": ".gitlab-ci.yml",
+      "line": 2,
+      "mentions": [
+        "ref"
+      ]
+    },
+    {
+      "path": ".gitlab-ci.yml",
+      "line": 45,
+      "mentions": [
+        "interruptible"
+      ]
+    },
+    {
+      "path": ".gitlab-ci.yml",
+      "line": 55,
+      "mentions": [
+        "only"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "Adds a cancelled status to a Go job queue: Cancel overwrites any status including done and failed, and the worker checks for cancellation only before a long run, so a job cancelled mid-run is later marked done.",
+  "language": "go",
+  "diff": "diff --git a/internal/jobs/status.go b/internal/jobs/status.go\n--- a/internal/jobs/status.go\n+++ b/internal/jobs/status.go\n@@ -8,10 +8,11 @@ import (\n type Status string\n \n const (\n-\tStatusQueued  Status = \"queued\"\n-\tStatusRunning Status = \"running\"\n-\tStatusDone    Status = \"done\"\n-\tStatusFailed  Status = \"failed\"\n+\tStatusQueued    Status = \"queued\"\n+\tStatusRunning   Status = \"running\"\n+\tStatusDone      Status = \"done\"\n+\tStatusFailed    Status = \"failed\"\n+\tStatusCancelled Status = \"cancelled\"\n )\n \n type Store struct {\n@@ -22,3 +23,9 @@ func (s *Store) SetStatus(ctx context.Context, id int64, st Status) error {\n \t_, err := s.db.ExecContext(ctx, `UPDATE jobs SET status = $1, updated_at = now() WHERE id = $2`, st, id)\n \treturn err\n }\n+\n+// Cancel stops a job: a queued job never starts and a running one stops.\n+func (s *Store) Cancel(ctx context.Context, id int64) error {\n+\t_, err := s.db.ExecContext(ctx, `UPDATE jobs SET status = $1, updated_at = now() WHERE id = $2`, StatusCancelled, id)\n+\treturn err\n+}\ndiff --git a/internal/jobs/worker.go b/internal/jobs/worker.go\n--- a/internal/jobs/worker.go\n+++ b/internal/jobs/worker.go\n@@ -11,6 +11,11 @@ type Worker struct {\n }\n \n func (w *Worker) process(ctx context.Context, job Job) {\n+\tcurrent, err := w.store.Get(ctx, job.ID)\n+\tif err != nil || current.Status == StatusCancelled {\n+\t\tslog.Info(\"skipping job\", \"id\", job.ID, \"err\", err)\n+\t\treturn\n+\t}\n \tif err := w.run(ctx, job); err != nil {\n \t\tslog.Error(\"job failed\", \"id\", job.ID, \"err\", err)\n \t\t_ = w.store.SetStatus(ctx, job.ID, StatusFailed)\n",
+  "expect": [
+    {
+      "path": "internal/jobs/status.go",
+      "line": 29,
+      "mentions": [
+        "done"
+      ]
+    },
+    {
+      "path": "internal/jobs/worker.go",
+      "line": 15,
+      "mentions": [
+        "cancel"
+      ]
+    }
+  ],
+  "clean": false
+}

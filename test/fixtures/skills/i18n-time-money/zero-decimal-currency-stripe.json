@@ -1,0 +1,15 @@
+{
+  "description": "New multi-currency PaymentIntent creation multiplies the decimal order total by 100 for every currency, so JPY orders are charged 100 times the price and three-digit currencies such as KWD are mis-scaled.",
+  "language": "typescript",
+  "diff": "diff --git a/src/payments/intent.ts b/src/payments/intent.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/payments/intent.ts\n@@ -0,0 +1,22 @@\n+import Stripe from \"stripe\";\n+import { prisma } from \"../db\";\n+\n+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);\n+\n+/** Creates the PaymentIntent for a pending order and returns its client secret. */\n+export async function createPaymentIntent(orderId: string): Promise<string> {\n+  const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });\n+  if (order.status !== \"pending\") throw new Error(`order ${orderId} is ${order.status}`);\n+\n+  const intent = await stripe.paymentIntents.create(\n+    {\n+      amount: order.total.mul(100).toNumber(),\n+      currency: order.currency.toLowerCase(),\n+      customer: order.stripeCustomerId ?? undefined,\n+      metadata: { orderId: order.id },\n+    },\n+    { idempotencyKey: `order-${order.id}` },\n+  );\n+  await prisma.order.update({ where: { id: order.id }, data: { paymentIntentId: intent.id } });\n+  return intent.client_secret!;\n+}\n",
+  "expect": [
+    {
+      "path": "src/payments/intent.ts",
+      "line": 13,
+      "mentions": [
+        "currenc"
+      ]
+    }
+  ],
+  "clean": false
+}

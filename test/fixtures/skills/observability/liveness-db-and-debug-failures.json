@@ -1,0 +1,22 @@
+{
+  "description": "Makes the Kubernetes liveness probe query the database, and makes the refund sync skip provider errors with only a debug log, so failed refunds are invisible in production.",
+  "language": "python",
+  "diff": "diff --git a/app/health.py b/app/health.py\n--- a/app/health.py\n+++ b/app/health.py\n@@ -1,11 +1,21 @@\n-from fastapi import APIRouter\n+from fastapi import APIRouter, Response\n+from sqlalchemy import text\n+from sqlalchemy.exc import SQLAlchemyError\n+\n+from app.db import engine\n \n router = APIRouter()\n \n \n @router.get(\"/livez\")\n-async def livez() -> dict[str, str]:\n+async def livez(response: Response) -> dict[str, str]:\n     \"\"\"Kubernetes liveness probe: the process is up and can serve requests.\"\"\"\n+    try:\n+        async with engine.connect() as conn:\n+            await conn.execute(text(\"SELECT 1\"))\n+    except SQLAlchemyError:\n+        response.status_code = 503\n+        return {\"status\": \"database unavailable\"}\n     return {\"status\": \"ok\"}\n \n \ndiff --git a/app/billing/sync.py b/app/billing/sync.py\n--- a/app/billing/sync.py\n+++ b/app/billing/sync.py\n@@ -11,8 +11,12 @@ async def sync_pending_refunds(repo: RefundRepository, client: httpx.AsyncClient\n     \"\"\"Poll the payment provider for refunds still pending and record their final status.\"\"\"\n     updated = 0\n     for refund in await repo.pending(limit=200):\n-        resp = await client.get(f\"/v1/refunds/{refund.provider_id}\")\n-        resp.raise_for_status()\n+        try:\n+            resp = await client.get(f\"/v1/refunds/{refund.provider_id}\")\n+            resp.raise_for_status()\n+        except httpx.HTTPError as exc:\n+            log.debug(\"refund_status_fetch_failed\", refund_id=refund.id, error=str(exc))\n+            continue\n         status = RefundStatus(resp.json()[\"status\"])\n         if status != refund.status:\n             await repo.set_status(refund.id, status)\n",
+  "expect": [
+    {
+      "path": "app/health.py",
+      "line": 14,
+      "mentions": [
+        "liveness"
+      ]
+    },
+    {
+      "path": "app/billing/sync.py",
+      "line": 18,
+      "mentions": [
+        "debug"
+      ]
+    }
+  ],
+  "clean": false
+}

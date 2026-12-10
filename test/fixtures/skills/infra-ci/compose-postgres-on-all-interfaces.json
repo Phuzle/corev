@@ -1,0 +1,22 @@
+{
+  "description": "The staging VM's compose file replaces the managed database with a local Postgres that uses a default password and publishes 5432 on every host interface.",
+  "language": "yaml",
+  "diff": "diff --git a/deploy/staging/compose.yaml b/deploy/staging/compose.yaml\n--- a/deploy/staging/compose.yaml\n+++ b/deploy/staging/compose.yaml\n@@ -3,14 +3,33 @@ services:\n     image: ghcr.io/acme/api:1.42.0\n     restart: unless-stopped\n     environment:\n-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}\n+      DATABASE_URL: postgres://acme:acme@postgres:5432/acme\n       REDIS_URL: redis://redis:6379/0\n     ports:\n       - \"127.0.0.1:8080:8080\"\n     depends_on:\n+      postgres:\n+        condition: service_healthy\n       redis:\n         condition: service_started\n \n+  postgres:\n+    image: postgres:16.3\n+    restart: unless-stopped\n+    environment:\n+      POSTGRES_USER: acme\n+      POSTGRES_PASSWORD: acme\n+      POSTGRES_DB: acme\n+    ports:\n+      - \"5432:5432\"\n+    healthcheck:\n+      test: [\"CMD-SHELL\", \"pg_isready -U acme -d acme\"]\n+      interval: 5s\n+      timeout: 3s\n+      retries: 10\n+    volumes:\n+      - pg-data:/var/lib/postgresql/data\n+\n   redis:\n     image: redis:7.2-alpine\n     restart: unless-stopped\n@@ -18,4 +37,5 @@ services:\n       - redis-data:/data\n \n volumes:\n+  pg-data:\n   redis-data:\n",
+  "expect": [
+    {
+      "path": "deploy/staging/compose.yaml",
+      "line": 24,
+      "mentions": [
+        "5432"
+      ]
+    },
+    {
+      "path": "deploy/staging/compose.yaml",
+      "line": 21,
+      "mentions": [
+        "password"
+      ]
+    }
+  ],
+  "clean": false
+}

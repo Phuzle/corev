@@ -1,0 +1,15 @@
+{
+  "description": "API usage quotas are enforced by reading used, checking it in code and writing used + units back, so concurrent requests for one account both pass the limit check and overwrite each other's count. The single-statement resetQuotas is fine.",
+  "language": "typescript",
+  "diff": "diff --git a/src/billing/quota.ts b/src/billing/quota.ts\n--- a/src/billing/quota.ts\n+++ b/src/billing/quota.ts\n@@ -1,5 +1,22 @@\n import { db } from \"../db\";\n+import { QuotaExceededError } from \"./errors\";\n \n export async function getUsage(accountId: string) {\n   return db.quota.findUnique({ where: { accountId }, select: { used: true, limit: true } });\n }\n+\n+export async function consumeQuota(accountId: string, units: number): Promise<void> {\n+  const quota = await db.quota.findUniqueOrThrow({ where: { accountId } });\n+  if (quota.used + units > quota.limit) {\n+    throw new QuotaExceededError(accountId, quota.limit);\n+  }\n+  await db.quota.update({ where: { accountId }, data: { used: quota.used + units } });\n+}\n+\n+export async function resetQuotas(periodStart: Date): Promise<number> {\n+  const { count } = await db.quota.updateMany({\n+    where: { periodStart: { lt: periodStart } },\n+    data: { used: 0, periodStart },\n+  });\n+  return count;\n+}\n",
+  "expect": [
+    {
+      "path": "src/billing/quota.ts",
+      "line": 13,
+      "mentions": [
+        "concurrent"
+      ]
+    }
+  ],
+  "clean": false
+}

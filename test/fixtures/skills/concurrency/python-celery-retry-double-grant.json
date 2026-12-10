@@ -1,0 +1,22 @@
+{
+  "description": "A Celery task grants referral credits, then calls a partner API that triggers autoretry on failure; the retry reruns the grant because the referral is marked rewarded only at the end, and the credit increment is a read-modify-write that loses updates when two referrals for one user run at once.",
+  "language": "python",
+  "diff": "diff --git a/rewards/tasks.py b/rewards/tasks.py\nnew file mode 100644\n--- /dev/null\n+++ b/rewards/tasks.py\n@@ -0,0 +1,23 @@\n+from celery import shared_task\n+from requests import RequestException\n+\n+from .models import Referral\n+from .partners import notify_partner\n+\n+BONUS_CREDITS = 500\n+\n+\n+@shared_task(bind=True, autoretry_for=(RequestException,), retry_backoff=True, max_retries=5)\n+def grant_referral_bonus(self, referral_id: int) -> None:\n+    referral = Referral.objects.select_related(\"referrer\").get(id=referral_id)\n+    if referral.status == \"rewarded\":\n+        return\n+\n+    referrer = referral.referrer\n+    referrer.credits += BONUS_CREDITS\n+    referrer.save(update_fields=[\"credits\"])\n+\n+    notify_partner(referral)\n+\n+    referral.status = \"rewarded\"\n+    referral.save(update_fields=[\"status\"])\n",
+  "expect": [
+    {
+      "path": "rewards/tasks.py",
+      "line": 20,
+      "mentions": [
+        "retry"
+      ]
+    },
+    {
+      "path": "rewards/tasks.py",
+      "line": 17,
+      "mentions": [
+        "concurrent"
+      ]
+    }
+  ],
+  "clean": false
+}

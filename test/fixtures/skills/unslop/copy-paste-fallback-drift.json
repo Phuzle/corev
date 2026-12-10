@@ -1,0 +1,15 @@
+{
+  "description": "New plan limits are added by copying the burst line; the concurrentJobs fallback still reads defaults.burst, so a free plan gets 10 concurrent jobs instead of 1.",
+  "language": "typescript",
+  "diff": "diff --git a/src/billing/limits.ts b/src/billing/limits.ts\n--- a/src/billing/limits.ts\n+++ b/src/billing/limits.ts\n@@ -2,16 +2,21 @@ import type { Plan, Tier } from \"./plans\";\n \n export interface Limits {\n   requestsPerMinute: number;\n+  burst: number;\n+  concurrentJobs: number;\n }\n \n const DEFAULTS: Record<Tier, Limits> = {\n-  free: { requestsPerMinute: 60 },\n-  team: { requestsPerMinute: 600 },\n-  enterprise: { requestsPerMinute: 6000 },\n+  free: { requestsPerMinute: 60, burst: 10, concurrentJobs: 1 },\n+  team: { requestsPerMinute: 600, burst: 100, concurrentJobs: 5 },\n+  enterprise: { requestsPerMinute: 6000, burst: 1000, concurrentJobs: 50 },\n };\n \n export function limitsFor(plan: Plan): Limits {\n+  const defaults = DEFAULTS[plan.tier];\n   return {\n-    requestsPerMinute: plan.overrides?.requestsPerMinute ?? DEFAULTS[plan.tier].requestsPerMinute,\n+    requestsPerMinute: plan.overrides?.requestsPerMinute ?? defaults.requestsPerMinute,\n+    burst: plan.overrides?.burst ?? defaults.burst,\n+    concurrentJobs: plan.overrides?.concurrentJobs ?? defaults.burst,\n   };\n }\n",
+  "expect": [
+    {
+      "path": "src/billing/limits.ts",
+      "line": 20,
+      "mentions": [
+        "burst"
+      ]
+    }
+  ],
+  "clean": false
+}

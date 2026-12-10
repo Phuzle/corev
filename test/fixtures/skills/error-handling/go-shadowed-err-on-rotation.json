@@ -1,0 +1,15 @@
+{
+  "description": "Token rotation declares newTok, err with := inside the if block, so the vault write error lands in the shadowed err and Refresh returns the outer nil; the rotated token is never persisted and nobody hears about it.",
+  "language": "go",
+  "diff": "diff --git a/internal/vaultauth/client.go b/internal/vaultauth/client.go\n--- a/internal/vaultauth/client.go\n+++ b/internal/vaultauth/client.go\n@@ -4,6 +4,7 @@ import (\n \t\"context\"\n \t\"fmt\"\n \t\"sync\"\n+\t\"time\"\n )\n \n type Client struct {\n@@ -16,14 +17,22 @@ type Client struct {\n \ttoken Token\n }\n \n-// Refresh reloads the token from the vault.\n+// Refresh reloads the token from the vault and rotates it when it expires within a day.\n func (c *Client) Refresh(ctx context.Context) error {\n \ttok, err := c.vault.Read(ctx, c.path)\n \tif err != nil {\n \t\treturn fmt.Errorf(\"read token %s: %w\", c.path, err)\n \t}\n+\tif tok.ExpiresWithin(24 * time.Hour) {\n+\t\tnewTok, err := c.issuer.Issue(ctx, c.subject)\n+\t\tif err != nil {\n+\t\t\treturn fmt.Errorf(\"issue token for %s: %w\", c.subject, err)\n+\t\t}\n+\t\terr = c.vault.Write(ctx, c.path, newTok)\n+\t\ttok = newTok\n+\t}\n \tc.mu.Lock()\n \tc.token = tok\n \tc.mu.Unlock()\n-\treturn nil\n+\treturn err\n }\n",
+  "expect": [
+    {
+      "path": "internal/vaultauth/client.go",
+      "line": 31,
+      "mentions": [
+        "shadow"
+      ]
+    }
+  ],
+  "clean": false
+}

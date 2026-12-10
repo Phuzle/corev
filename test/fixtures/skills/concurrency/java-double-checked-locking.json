@@ -1,0 +1,22 @@
+{
+  "description": "A token cache singleton uses double-checked locking on a non-volatile field, and get() refreshes the shared token with no synchronization, so threads can see a partly built instance and every thread near expiry fetches its own token.",
+  "language": "java",
+  "diff": "diff --git a/src/main/java/com/acme/auth/TokenCache.java b/src/main/java/com/acme/auth/TokenCache.java\nnew file mode 100644\n--- /dev/null\n+++ b/src/main/java/com/acme/auth/TokenCache.java\n@@ -0,0 +1,33 @@\n+package com.acme.auth;\n+\n+import java.time.Duration;\n+import java.time.Instant;\n+\n+public final class TokenCache {\n+    private static TokenCache instance;\n+\n+    private final AuthClient client;\n+    private Token token;\n+\n+    private TokenCache(AuthClient client) {\n+        this.client = client;\n+    }\n+\n+    public static TokenCache getInstance(AuthClient client) {\n+        if (instance == null) {\n+            synchronized (TokenCache.class) {\n+                if (instance == null) {\n+                    instance = new TokenCache(client);\n+                }\n+            }\n+        }\n+        return instance;\n+    }\n+\n+    public Token get() {\n+        if (token == null || token.expiresAt().isBefore(Instant.now().plus(Duration.ofMinutes(1)))) {\n+            token = client.fetchToken();\n+        }\n+        return token;\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "src/main/java/com/acme/auth/TokenCache.java",
+      "line": 7,
+      "mentions": [
+        "volatile"
+      ]
+    },
+    {
+      "path": "src/main/java/com/acme/auth/TokenCache.java",
+      "line": 29,
+      "mentions": [
+        "thread"
+      ]
+    }
+  ],
+  "clean": false
+}

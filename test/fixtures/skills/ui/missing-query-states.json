@@ -1,0 +1,22 @@
+{
+  "description": "A new invoice table reads only `data` from useQuery, so loading and failed requests render the 'No invoices yet' empty row, and the Paid badge hard-codes hex colours in Tailwind arbitrary values instead of theme tokens.",
+  "language": "typescript",
+  "diff": "diff --git a/src/features/billing/InvoiceList.tsx b/src/features/billing/InvoiceList.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/features/billing/InvoiceList.tsx\n@@ -0,0 +1,51 @@\n+import { useQuery } from \"@tanstack/react-query\";\n+import { Badge } from \"@/components/ui/badge\";\n+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from \"@/components/ui/table\";\n+import { getInvoices, type Invoice } from \"@/api/invoices\";\n+import { formatMoney } from \"@/lib/format\";\n+\n+export function InvoiceList({ accountId }: { accountId: string }) {\n+  const { data } = useQuery({\n+    queryKey: [\"invoices\", accountId],\n+    queryFn: () => getInvoices(accountId),\n+  });\n+  const invoices = data ?? [];\n+\n+  return (\n+    <Table>\n+      <TableHeader>\n+        <TableRow>\n+          <TableHead>Number</TableHead>\n+          <TableHead>Due</TableHead>\n+          <TableHead className=\"text-right\">Amount</TableHead>\n+          <TableHead>Status</TableHead>\n+        </TableRow>\n+      </TableHeader>\n+      <TableBody>\n+        {invoices.length === 0 && (\n+          <TableRow>\n+            <TableCell colSpan={4} className=\"text-muted-foreground\">\n+              No invoices yet. They show up here after your first billing cycle.\n+            </TableCell>\n+          </TableRow>\n+        )}\n+        {invoices.map((inv) => (\n+          <TableRow key={inv.id}>\n+            <TableCell className=\"font-mono\">{inv.number}</TableCell>\n+            <TableCell>{inv.dueDate}</TableCell>\n+            <TableCell className=\"text-right\">{formatMoney(inv.total, inv.currency)}</TableCell>\n+            <TableCell>\n+              <StatusBadge status={inv.status} />\n+            </TableCell>\n+          </TableRow>\n+        ))}\n+      </TableBody>\n+    </Table>\n+  );\n+}\n+\n+function StatusBadge({ status }: { status: Invoice[\"status\"] }) {\n+  if (status === \"paid\") return <Badge className=\"bg-[#dcfce7] text-[#15803d]\">Paid</Badge>;\n+  if (status === \"overdue\") return <Badge variant=\"destructive\">Overdue</Badge>;\n+  return <Badge variant=\"secondary\">Open</Badge>;\n+}\n",
+  "expect": [
+    {
+      "path": "src/features/billing/InvoiceList.tsx",
+      "line": 12,
+      "mentions": [
+        "error"
+      ]
+    },
+    {
+      "path": "src/features/billing/InvoiceList.tsx",
+      "line": 48,
+      "mentions": [
+        "token"
+      ]
+    }
+  ],
+  "clean": false
+}

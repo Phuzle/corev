@@ -1,0 +1,22 @@
+{
+  "description": "A report fetch gains a retry loop that drops the request timeout, retries every exception including 404s and bugs, and returns None after the last attempt, which monthly_totals turns into a total of 0.",
+  "language": "python",
+  "diff": "diff --git a/analytics/report_client.py b/analytics/report_client.py\n--- a/analytics/report_client.py\n+++ b/analytics/report_client.py\n@@ -1,9 +1,27 @@\n+import logging\n+import time\n+\n import requests\n \n BASE_URL = \"https://reports.internal.example.com/api\"\n+log = logging.getLogger(__name__)\n+\n+\n+def fetch_report(session: requests.Session, report_id: str) -> dict | None:\n+    for attempt in range(5):\n+        try:\n+            resp = session.get(f\"{BASE_URL}/reports/{report_id}\")\n+            resp.raise_for_status()\n+            return resp.json()\n+        except Exception as e:\n+            log.warning(\"fetch_report %s attempt %d failed: %s\", report_id, attempt, e)\n+            time.sleep(1)\n+    return None\n \n \n-def fetch_report(session: requests.Session, report_id: str) -> dict:\n-    resp = session.get(f\"{BASE_URL}/reports/{report_id}\", timeout=10)\n-    resp.raise_for_status()\n-    return resp.json()\n+def monthly_totals(session: requests.Session, report_ids: list[str]) -> dict[str, float]:\n+    totals = {}\n+    for report_id in report_ids:\n+        report = fetch_report(session, report_id) or {}\n+        totals[report_id] = sum(row[\"amount\"] for row in report.get(\"rows\", []))\n+    return totals\n",
+  "expect": [
+    {
+      "path": "analytics/report_client.py",
+      "line": 13,
+      "mentions": [
+        "timeout"
+      ]
+    },
+    {
+      "path": "analytics/report_client.py",
+      "line": 19,
+      "mentions": [
+        "none"
+      ]
+    }
+  ],
+  "clean": false
+}

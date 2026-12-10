@@ -1,0 +1,22 @@
+{
+  "description": "A README section for a new export command opens with marketing filler and emoji, and documents a --watch flag that the export command in the same PR does not define.",
+  "language": "markdown",
+  "diff": "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -15,3 +15,20 @@ tally start \"writing docs\"\n tally stop\n tally report --week\n ```\n+\n+## 🚀 Exporting your data\n+\n+In today's fast-paced world, your time data is more valuable than ever. tally's powerful, seamless export feature lets you effortlessly unlock insights from every hour you track! ✨\n+\n+```bash\n+tally export --format csv --out hours.csv\n+tally export --format json --since 2024-01-01\n+tally export --watch --out hours.csv\n+```\n+\n+- `--format`: `csv` or `json` (default `csv`)\n+- `--out`: file to write; prints to stdout when omitted\n+- `--since`: only include entries on or after this date\n+- `--watch`: keep the file up to date as you track time\n+\n+That's it! Happy tracking! 🎉\ndiff --git a/src/cli/export.ts b/src/cli/export.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/cli/export.ts\n@@ -0,0 +1,11 @@\n+import { Command } from \"commander\";\n+import { exportEntries } from \"../export\";\n+\n+export const exportCommand = new Command(\"export\")\n+  .description(\"Export tracked time\")\n+  .option(\"--format <format>\", \"csv or json\", \"csv\")\n+  .option(\"--out <file>\", \"file to write (default: stdout)\")\n+  .option(\"--since <date>\", \"only entries on or after this date\")\n+  .action(async (opts) => {\n+    await exportEntries({ format: opts.format, out: opts.out, since: opts.since });\n+  });\n",
+  "expect": [
+    {
+      "path": "README.md",
+      "line": 32,
+      "mentions": [
+        "watch"
+      ]
+    },
+    {
+      "path": "README.md",
+      "line": 21,
+      "mentions": [
+        "marketing"
+      ]
+    }
+  ],
+  "clean": false
+}

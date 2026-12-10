@@ -1,0 +1,22 @@
+{
+  "description": "An invoice helper gains a docstring that repeats the signature, line-by-line comments that restate the code, a comment narrating the edit, and a comment that says amounts are in dollars right above code that divides them by 100 as cents.",
+  "language": "python",
+  "diff": "diff --git a/billing/invoices.py b/billing/invoices.py\n--- a/billing/invoices.py\n+++ b/billing/invoices.py\n@@ -4,4 +4,28 @@ from .models import Invoice\n \n \n def invoice_total(invoice: Invoice) -> Decimal:\n-    return sum((line.amount for line in invoice.lines), Decimal(\"0\"))\n+    \"\"\"Calculate the invoice total.\n+\n+    Args:\n+        invoice: The invoice.\n+\n+    Returns:\n+        The total.\n+    \"\"\"\n+    # Initialize the total to zero\n+    total = Decimal(\"0\")\n+    # Loop through each line in the invoice\n+    for line in invoice.lines:\n+        # Add the line amount to the total\n+        total += line.amount\n+    # Updated to apply the discount\n+    if invoice.discount_pct:\n+        total -= total * invoice.discount_pct / 100\n+    # Return the total\n+    return total\n+\n+\n+def format_total(invoice: Invoice) -> str:\n+    # Amounts are stored in dollars, so no conversion is needed here.\n+    cents = invoice_total(invoice)\n+    return f\"${cents / 100:,.2f}\"\n",
+  "expect": [
+    {
+      "path": "billing/invoices.py",
+      "line": 29,
+      "mentions": [
+        "cents"
+      ]
+    },
+    {
+      "path": "billing/invoices.py",
+      "line": 15,
+      "mentions": [
+        "comment"
+      ]
+    }
+  ],
+  "clean": false
+}

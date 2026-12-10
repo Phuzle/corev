@@ -1,0 +1,29 @@
+{
+  "description": "A new SCSS toolbar uses the deprecated Sass @import and slash division, and its flex item .toolbar-main lacks min-width: 0, so the nowrap title never truncates and pushes the actions off-screen.",
+  "language": "css",
+  "diff": "diff --git a/src/components/Toolbar/_toolbar.scss b/src/components/Toolbar/_toolbar.scss\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/Toolbar/_toolbar.scss\n@@ -0,0 +1,36 @@\n+@import \"../../styles/variables\";\n+\n+.toolbar {\n+  display: flex;\n+  align-items: center;\n+  gap: $space-2;\n+  padding: $space-2 $space-4;\n+  border-bottom: 1px solid $color-border;\n+}\n+\n+.toolbar-main {\n+  display: flex;\n+  flex: 1;\n+  flex-direction: column;\n+}\n+\n+.toolbar-title {\n+  overflow: hidden;\n+  font-size: 1rem;\n+  font-weight: 600;\n+  text-overflow: ellipsis;\n+  white-space: nowrap;\n+}\n+\n+.toolbar-actions {\n+  display: flex;\n+  flex-shrink: 0;\n+  gap: $space-2;\n+  margin-inline-start: auto;\n+}\n+\n+.toolbar-avatar {\n+  width: $avatar-size / 2;\n+  aspect-ratio: 1;\n+  border-radius: 50%;\n+}\n",
+  "expect": [
+    {
+      "path": "src/components/Toolbar/_toolbar.scss",
+      "line": 1,
+      "mentions": [
+        "@use"
+      ]
+    },
+    {
+      "path": "src/components/Toolbar/_toolbar.scss",
+      "line": 13,
+      "mentions": [
+        "min-width"
+      ]
+    },
+    {
+      "path": "src/components/Toolbar/_toolbar.scss",
+      "line": 33,
+      "mentions": [
+        "math.div"
+      ]
+    }
+  ],
+  "clean": false
+}

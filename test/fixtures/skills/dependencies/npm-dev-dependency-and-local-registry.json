@@ -1,0 +1,22 @@
+{
+  "description": "Adds helmet and moves zod to devDependencies although the orders route validates every request with it at runtime, and the regenerated lockfile resolves helmet from a developer's local registry at http://localhost:4873.",
+  "language": "json",
+  "diff": "diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -10,12 +10,13 @@\n   },\n   \"dependencies\": {\n     \"express\": \"^4.21.2\",\n-    \"pino\": \"^9.5.0\",\n-    \"zod\": \"^3.23.8\"\n+    \"helmet\": \"^8.0.0\",\n+    \"pino\": \"^9.5.0\"\n   },\n   \"devDependencies\": {\n     \"@types/express\": \"^5.0.0\",\n     \"typescript\": \"^5.7.2\",\n-    \"vitest\": \"^2.1.8\"\n+    \"vitest\": \"^2.1.8\",\n+    \"zod\": \"^3.23.8\"\n   }\n }\ndiff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -9,13 +9,14 @@\n       \"version\": \"1.8.0\",\n       \"dependencies\": {\n         \"express\": \"^4.21.2\",\n-        \"pino\": \"^9.5.0\",\n-        \"zod\": \"^3.23.8\"\n+        \"helmet\": \"^8.0.0\",\n+        \"pino\": \"^9.5.0\"\n       },\n       \"devDependencies\": {\n         \"@types/express\": \"^5.0.0\",\n         \"typescript\": \"^5.7.2\",\n-        \"vitest\": \"^2.1.8\"\n+        \"vitest\": \"^2.1.8\",\n+        \"zod\": \"^3.23.8\"\n       }\n     },\n     \"node_modules/express\": {\n@@ -36,6 +37,15 @@\n         \"node\": \">= 0.4\"\n       }\n     },\n+    \"node_modules/helmet\": {\n+      \"version\": \"8.0.0\",\n+      \"resolved\": \"http://localhost:4873/helmet/-/helmet-8.0.0.tgz\",\n+      \"integrity\": \"sha512-Do/xhGOw5LK6KXA0dPBkrGj3APWwKz3GZvRb3qosyu3NK1FXQQ5N7krys09DCgc0R95jbA6AbJV7poTWQx+16g==\",\n+      \"license\": \"MIT\",\n+      \"engines\": {\n+        \"node\": \">=18.0.0\"\n+      }\n+    },\n     \"node_modules/http-errors\": {\n       \"version\": \"2.0.0\",\n       \"resolved\": \"https://registry.npmjs.org/http-errors/-/http-errors-2.0.0.tgz\",\n@@ -49,6 +59,7 @@\n       \"version\": \"3.24.1\",\n       \"resolved\": \"https://registry.npmjs.org/zod/-/zod-3.24.1.tgz\",\n       \"integrity\": \"sha512-10JNCeFdAkxYSPI9H6b3Nh1/YY0VMucOIOKmZo3n9H6EZ+VG1T7I4qEle9slbJs+T7tJgUbvcDDL+VNyUtzOrQ==\",\n+      \"dev\": true,\n       \"license\": \"MIT\",\n       \"funding\": {\n         \"url\": \"https://github.com/sponsors/colinhacks\"\ndiff --git a/src/server.ts b/src/server.ts\n--- a/src/server.ts\n+++ b/src/server.ts\n@@ -1,10 +1,12 @@\n import express from \"express\";\n+import helmet from \"helmet\";\n import pino from \"pino\";\n import { orders } from \"./routes/orders.js\";\n \n const log = pino();\n const app = express();\n \n+app.use(helmet());\n app.use(express.json({ limit: \"100kb\" }));\n app.use(orders);\n \ndiff --git a/src/routes/orders.ts b/src/routes/orders.ts\n--- a/src/routes/orders.ts\n+++ b/src/routes/orders.ts\n@@ -5,6 +5,7 @@ import { createOrder } from \"../services/orders.js\";\n const CreateOrder = z.object({\n   sku: z.string().min(1),\n   quantity: z.number().int().positive(),\n+  note: z.string().max(500).optional(),\n });\n \n export const orders = Router();\n",
+  "expect": [
+    {
+      "path": "package.json",
+      "line": 20,
+      "mentions": [
+        "devDependencies"
+      ]
+    },
+    {
+      "path": "package-lock.json",
+      "line": 42,
+      "mentions": [
+        "localhost"
+      ]
+    }
+  ],
+  "clean": false
+}

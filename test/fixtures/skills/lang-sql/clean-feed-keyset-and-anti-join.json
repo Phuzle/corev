@@ -1,0 +1,7 @@
+{
+  "description": "Feed and stats queries that use a LEFT JOIN anti-join with IS NULL, keyset pagination with a unique tiebreaker, COALESCE around SUM and a half-open timestamptz range; nothing to report.",
+  "language": "sql",
+  "diff": "diff --git a/db/queries/feed.sql b/db/queries/feed.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/queries/feed.sql\n@@ -0,0 +1,27 @@\n+-- follows is unique on (follower_id, followee_id); muted_authors on (user_id, author_id).\n+\n+-- name: ListFeedPage :many\n+-- Posts from followed, unmuted authors, newest first, keyset-paginated on (published_at, id).\n+SELECT p.id, p.author_id, p.title, p.published_at\n+FROM posts p\n+JOIN follows f\n+  ON f.followee_id = p.author_id\n+ AND f.follower_id = $1\n+LEFT JOIN muted_authors m\n+  ON m.author_id = p.author_id\n+ AND m.user_id = $1\n+WHERE m.author_id IS NULL\n+  AND p.published_at IS NOT NULL\n+  AND (p.published_at, p.id) < ($2::timestamptz, $3::bigint)\n+ORDER BY p.published_at DESC, p.id DESC\n+LIMIT 50;\n+\n+-- name: AuthorStatsBetween :one\n+-- $2 inclusive, $3 exclusive.\n+SELECT\n+  COUNT(*)                         AS posts,\n+  COALESCE(SUM(p.word_count), 0)   AS words\n+FROM posts p\n+WHERE p.author_id = $1\n+  AND p.published_at >= $2::timestamptz\n+  AND p.published_at <  $3::timestamptz;\n",
+  "expect": [],
+  "clean": true
+}

@@ -1,0 +1,22 @@
+{
+  "description": "Adds an e2e job and makes the production deploy run with if: always() so flaky e2e can't block it (it now also deploys after failed unit tests or a cancel), and adds a deploy concurrency group with cancel-in-progress.",
+  "language": "ci",
+  "diff": "diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml\n--- a/.github/workflows/deploy.yml\n+++ b/.github/workflows/deploy.yml\n@@ -7,6 +7,10 @@ on:\n permissions:\n   contents: read\n \n+concurrency:\n+  group: deploy-production\n+  cancel-in-progress: true\n+\n jobs:\n   test:\n     runs-on: ubuntu-latest\n@@ -20,10 +24,22 @@ jobs:\n           go-version-file: go.mod\n       - run: go test ./...\n \n-  deploy:\n+  e2e:\n     needs: test\n     runs-on: ubuntu-latest\n     timeout-minutes: 30\n+    steps:\n+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n+        with:\n+          persist-credentials: false\n+      - run: docker compose -f e2e/compose.yaml up --abort-on-container-exit --exit-code-from e2e\n+\n+  deploy:\n+    needs: [test, e2e]\n+    # e2e is still flaky; don't let it block deploys\n+    if: always()\n+    runs-on: ubuntu-latest\n+    timeout-minutes: 30\n     environment: production\n     permissions:\n       contents: read\n",
+  "expect": [
+    {
+      "path": ".github/workflows/deploy.yml",
+      "line": 12,
+      "mentions": [
+        "cancel-in-progress"
+      ]
+    },
+    {
+      "path": ".github/workflows/deploy.yml",
+      "line": 40,
+      "mentions": [
+        "always"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "A Vue comment thread switches to optimistic posting: a failed post leaves the fake comment in the list with only a console.error, and the in-flight guard and disabled button were removed, so a double click posts the comment twice.",
+  "language": "typescript",
+  "diff": "diff --git a/src/components/CommentThread.vue b/src/components/CommentThread.vue\n--- a/src/components/CommentThread.vue\n+++ b/src/components/CommentThread.vue\n@@ -1,23 +1,27 @@\n <script setup lang=\"ts\">\n import { ref } from \"vue\";\n import { api } from \"@/lib/api\";\n+import { useSession } from \"@/stores/session\";\n import type { Comment } from \"@/types\";\n \n const props = defineProps<{ postId: string; initial: Comment[] }>();\n+const session = useSession();\n const comments = ref<Comment[]>([...props.initial]);\n const draft = ref(\"\");\n-const posting = ref(false);\n \n+// Show the comment right away instead of waiting for the server.\n async function addComment() {\n   const body = draft.value.trim();\n-  if (!body || posting.value) return;\n-  posting.value = true;\n+  if (!body) return;\n+  const tempId = `temp-${Date.now()}`;\n+  comments.value.push({ id: tempId, body, author: session.user, pending: true });\n   try {\n     const saved = await api.post<Comment>(`/posts/${props.postId}/comments`, { body });\n-    comments.value.push(saved);\n+    const i = comments.value.findIndex((c) => c.id === tempId);\n+    comments.value[i] = saved;\n     draft.value = \"\";\n-  } finally {\n-    posting.value = false;\n+  } catch (err) {\n+    console.error(\"failed to post comment\", err);\n   }\n }\n </script>\n@@ -25,7 +29,7 @@ async function addComment() {\n <template>\n   <section class=\"thread\">\n     <ul class=\"thread__list\">\n-      <li v-for=\"c in comments\" :key=\"c.id\" class=\"comment\">\n+      <li v-for=\"c in comments\" :key=\"c.id\" class=\"comment\" :class=\"{ 'comment--pending': c.pending }\">\n         <strong class=\"comment__author\">{{ c.author.name }}</strong>\n         <p class=\"comment__body\">{{ c.body }}</p>\n       </li>\n@@ -33,7 +37,7 @@ async function addComment() {\n     <form class=\"thread__form\" @submit.prevent=\"addComment\">\n       <label for=\"new-comment\">Add a comment</label>\n       <textarea id=\"new-comment\" v-model=\"draft\" rows=\"3\" />\n-      <button type=\"submit\" :disabled=\"posting\">{{ posting ? \"Posting…\" : \"Post\" }}</button>\n+      <button type=\"submit\">Post</button>\n     </form>\n   </section>\n </template>\n",
+  "expect": [
+    {
+      "path": "src/components/CommentThread.vue",
+      "line": 24,
+      "mentions": [
+        "optimistic"
+      ]
+    },
+    {
+      "path": "src/components/CommentThread.vue",
+      "line": 40,
+      "mentions": [
+        "double"
+      ]
+    }
+  ],
+  "clean": false
+}

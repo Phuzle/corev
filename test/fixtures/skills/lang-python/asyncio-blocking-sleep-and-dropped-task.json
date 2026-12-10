@@ -1,0 +1,22 @@
+{
+  "description": "A FastAPI checkout retries a rate-limited call with time.sleep inside async def, blocking the event loop, and fires the receipt email with asyncio.create_task without keeping a reference to the task.",
+  "language": "python",
+  "diff": "diff --git a/app/api/checkout.py b/app/api/checkout.py\nnew file mode 100644\n--- /dev/null\n+++ b/app/api/checkout.py\n@@ -0,0 +1,32 @@\n+import asyncio\n+import time\n+\n+from fastapi import APIRouter\n+\n+from app.db import orders\n+from app.emails import send_receipt\n+from app.http import http_client\n+from app.schemas import CheckoutRequest, CheckoutResponse\n+\n+router = APIRouter()\n+\n+FRAUD_URL = \"https://fraud.internal.example.com/v1/score\"\n+\n+\n+async def fraud_score(cart_id: str) -> float:\n+    for attempt in range(3):\n+        if attempt:\n+            time.sleep(2 ** attempt)\n+        resp = await http_client.post(FRAUD_URL, json={\"cart_id\": cart_id}, timeout=5)\n+        if resp.status_code != 429:\n+            resp.raise_for_status()\n+            return resp.json()[\"score\"]\n+    raise RuntimeError(\"fraud service is rate limiting us\")\n+\n+\n+@router.post(\"/checkout\", response_model=CheckoutResponse)\n+async def checkout(req: CheckoutRequest) -> CheckoutResponse:\n+    score = await fraud_score(req.cart_id)\n+    order = await orders.create(req, fraud_score=score)\n+    asyncio.create_task(send_receipt(order.id))\n+    return CheckoutResponse(order_id=order.id, status=\"created\")\n",
+  "expect": [
+    {
+      "path": "app/api/checkout.py",
+      "line": 19,
+      "mentions": [
+        "asyncio.sleep"
+      ]
+    },
+    {
+      "path": "app/api/checkout.py",
+      "line": 31,
+      "mentions": [
+        "reference"
+      ]
+    }
+  ],
+  "clean": false
+}

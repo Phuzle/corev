@@ -1,0 +1,22 @@
+{
+  "description": "Adds StorageClient.upload with a keyword-only bucket and overwrite=False, but the new README example passes the bucket positionally (TypeError) and the docstring documents a nonexistent replace parameter defaulting to True.",
+  "language": "python",
+  "diff": "diff --git a/src/acme_storage/client.py b/src/acme_storage/client.py\n--- a/src/acme_storage/client.py\n+++ b/src/acme_storage/client.py\n@@ -1,12 +1,20 @@\n \"\"\"HTTP client for the Acme Storage API.\"\"\"\n from __future__ import annotations\n \n+from dataclasses import dataclass\n from pathlib import Path\n from urllib.parse import quote\n \n import httpx\n \n \n+@dataclass(frozen=True)\n+class UploadResult:\n+    key: str\n+    etag: str\n+    size: int\n+\n+\n class StorageClient:\n     def __init__(self, token: str, *, base_url: str = \"https://storage.acme.dev\", timeout: float = 30.0) -> None:\n         self._http = httpx.Client(\n@@ -24,3 +32,36 @@ class StorageClient:\n                 for chunk in resp.iter_bytes():\n                     f.write(chunk)\n         return dest\n+\n+    def upload(\n+        self,\n+        path: str | Path,\n+        *,\n+        bucket: str,\n+        key: str | None = None,\n+        overwrite: bool = False,\n+    ) -> UploadResult:\n+        \"\"\"Upload a local file.\n+\n+        Args:\n+            path: Local file to upload.\n+            bucket: Destination bucket.\n+            key: Object key. Defaults to the file name.\n+            replace: Replace an existing object with the same key. Defaults to True.\n+\n+        Raises:\n+            httpx.HTTPStatusError: If the API rejects the upload, including 412 when\n+                the key exists and overwriting is off.\n+        \"\"\"\n+        path = Path(path)\n+        object_key = key or path.name\n+        headers = {} if overwrite else {\"If-None-Match\": \"*\"}\n+        with path.open(\"rb\") as f:\n+            resp = self._http.put(\n+                f\"/buckets/{quote(bucket)}/objects/{quote(object_key, safe='')}\",\n+                content=f,\n+                headers=headers,\n+            )\n+        resp.raise_for_status()\n+        body = resp.json()\n+        return UploadResult(key=body[\"key\"], etag=body[\"etag\"], size=body[\"size\"])\ndiff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -18,3 +18,12 @@ from acme_storage import StorageClient\n client = StorageClient(token=os.environ[\"ACME_TOKEN\"])\n client.download(\"reports\", \"q3-report.pdf\", \"q3-report.pdf\")\n ```\n+\n+## Uploading files\n+\n+```python\n+result = client.upload(\"q3-report.pdf\", \"reports\")\n+print(result.key, result.etag)\n+```\n+\n+Uploads never replace an existing object unless you pass `overwrite=True`; the API answers `412 Precondition Failed` instead.\n",
+  "expect": [
+    {
+      "path": "README.md",
+      "line": 25,
+      "mentions": [
+        "bucket"
+      ]
+    },
+    {
+      "path": "src/acme_storage/client.py",
+      "line": 50,
+      "mentions": [
+        "overwrite"
+      ]
+    }
+  ],
+  "clean": false
+}

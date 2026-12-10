@@ -1,0 +1,22 @@
+{
+  "description": "Adds POST /webhooks to the OpenAPI spec alongside its FastAPI handler, but the spec documents a 200 response where the handler returns 201, and names the request field events where the handler's model requires event_types.",
+  "language": "yaml",
+  "diff": "diff --git a/api/openapi.yaml b/api/openapi.yaml\n--- a/api/openapi.yaml\n+++ b/api/openapi.yaml\n@@ -21,6 +21,25 @@ paths:\n                 $ref: \"#/components/schemas/Invoice\"\n         \"404\":\n           description: No invoice with that id.\n+  /webhooks:\n+    post:\n+      operationId: createWebhook\n+      summary: Register a webhook endpoint.\n+      requestBody:\n+        required: true\n+        content:\n+          application/json:\n+            schema:\n+              $ref: \"#/components/schemas/WebhookIn\"\n+      responses:\n+        \"200\":\n+          description: The webhook was registered.\n+          content:\n+            application/json:\n+              schema:\n+                $ref: \"#/components/schemas/Webhook\"\n+        \"422\":\n+          description: The request body failed validation.\n components:\n   schemas:\n     Invoice:\n@@ -39,3 +58,27 @@ components:\n           type: string\n           minLength: 3\n           maxLength: 3\n+    WebhookIn:\n+      type: object\n+      required: [url, events]\n+      properties:\n+        url:\n+          type: string\n+          format: uri\n+        events:\n+          type: array\n+          minItems: 1\n+          items:\n+            type: string\n+            enum: [invoice.paid, invoice.overdue]\n+    Webhook:\n+      allOf:\n+        - $ref: \"#/components/schemas/WebhookIn\"\n+        - type: object\n+          required: [id, created_at]\n+          properties:\n+            id:\n+              type: string\n+            created_at:\n+              type: string\n+              format: date-time\ndiff --git a/app/api/webhooks.py b/app/api/webhooks.py\nnew file mode 100644\n--- /dev/null\n+++ b/app/api/webhooks.py\n@@ -0,0 +1,40 @@\n+from datetime import datetime\n+from typing import Literal\n+\n+from fastapi import APIRouter, Depends\n+from pydantic import BaseModel, ConfigDict, Field, HttpUrl\n+from sqlalchemy.orm import Session\n+\n+from app.auth import Account, current_account\n+from app.db import get_session\n+from app.models import Webhook\n+\n+router = APIRouter()\n+\n+EventType = Literal[\"invoice.paid\", \"invoice.overdue\"]\n+\n+\n+class WebhookIn(BaseModel):\n+    url: HttpUrl\n+    event_types: list[EventType] = Field(min_length=1)\n+\n+\n+class WebhookOut(BaseModel):\n+    model_config = ConfigDict(from_attributes=True)\n+\n+    id: str\n+    url: HttpUrl\n+    event_types: list[EventType]\n+    created_at: datetime\n+\n+\n+@router.post(\"/webhooks\", status_code=201, response_model=WebhookOut)\n+def create_webhook(\n+    body: WebhookIn,\n+    account: Account = Depends(current_account),\n+    session: Session = Depends(get_session),\n+) -> Webhook:\n+    hook = Webhook(account_id=account.id, url=str(body.url), event_types=body.event_types)\n+    session.add(hook)\n+    session.commit()\n+    return hook\n",
+  "expect": [
+    {
+      "path": "api/openapi.yaml",
+      "line": 35,
+      "mentions": [
+        "201"
+      ]
+    },
+    {
+      "path": "api/openapi.yaml",
+      "line": 68,
+      "mentions": [
+        "event_types"
+      ]
+    }
+  ],
+  "clean": false
+}

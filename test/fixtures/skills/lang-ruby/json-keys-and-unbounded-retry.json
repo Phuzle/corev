@@ -1,0 +1,22 @@
+{
+  "description": "A new FX rates client reads JSON.parse output with a symbol key (always nil, so rate raises NoMethodError) and retries timeouts with no attempt limit.",
+  "language": "ruby",
+  "diff": "diff --git a/lib/pricing/fx_rates_client.rb b/lib/pricing/fx_rates_client.rb\nnew file mode 100644\n--- /dev/null\n+++ b/lib/pricing/fx_rates_client.rb\n@@ -0,0 +1,43 @@\n+# frozen_string_literal: true\n+\n+require \"json\"\n+require \"net/http\"\n+\n+module Pricing\n+  class FxRatesClient\n+    BASE_URL = URI(\"https://fx.example.com/v2/rates\")\n+\n+    FetchError = Class.new(StandardError)\n+    UnknownCurrency = Class.new(StandardError)\n+\n+    def initialize(api_key: ENV.fetch(\"FX_API_KEY\"))\n+      @api_key = api_key\n+    end\n+\n+    def rate(from, to)\n+      rates_for(from).fetch(to) { raise UnknownCurrency, to }\n+    end\n+\n+    private\n+\n+    def rates_for(base)\n+      uri = BASE_URL.dup\n+      uri.query = URI.encode_www_form(base: base)\n+      response = fetch(uri)\n+      raise FetchError, \"fx rates: HTTP #{response.code}\" unless response.is_a?(Net::HTTPSuccess)\n+\n+      data = JSON.parse(response.body)\n+      data[:rates]\n+    end\n+\n+    def fetch(uri)\n+      request = Net::HTTP::Get.new(uri)\n+      request[\"Authorization\"] = \"Bearer #{@api_key}\"\n+      Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: 2, read_timeout: 5) do |http|\n+        http.request(request)\n+      end\n+    rescue Net::OpenTimeout, Net::ReadTimeout\n+      retry\n+    end\n+  end\n+end\n",
+  "expect": [
+    {
+      "path": "lib/pricing/fx_rates_client.rb",
+      "line": 30,
+      "mentions": [
+        "string"
+      ]
+    },
+    {
+      "path": "lib/pricing/fx_rates_client.rb",
+      "line": 40,
+      "mentions": [
+        "retry"
+      ]
+    }
+  ],
+  "clean": false
+}

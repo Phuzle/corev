@@ -1,0 +1,22 @@
+{
+  "description": "Adds an ownership check that compares two Long ids with != and a per-SKU quantity map built with Collectors.toMap without a merge function, although an invoice can list one SKU on several lines.",
+  "language": "java",
+  "diff": "diff --git a/src/main/java/com/acme/billing/InvoiceService.java b/src/main/java/com/acme/billing/InvoiceService.java\n--- a/src/main/java/com/acme/billing/InvoiceService.java\n+++ b/src/main/java/com/acme/billing/InvoiceService.java\n@@ -4,6 +4,7 @@ import java.util.List;\n import java.util.Map;\n import java.util.stream.Collectors;\n \n+import org.springframework.security.access.AccessDeniedException;\n import org.springframework.stereotype.Service;\n \n @Service\n@@ -18,6 +19,21 @@ public class InvoiceService {\n         return invoices.findById(id).orElseThrow(() -> new InvoiceNotFoundException(id));\n     }\n \n+    public Invoice getForCustomer(long id, Long callerCustomerId) {\n+        Invoice invoice = get(id);\n+        Long ownerId = invoice.getCustomerId();\n+        if (ownerId != callerCustomerId) {\n+            throw new AccessDeniedException(\"invoice \" + id + \" belongs to another customer\");\n+        }\n+        return invoice;\n+    }\n+\n+    /** Quantities per SKU, used to reconcile the invoice against the warehouse shipment. */\n+    public Map<String, Integer> quantitiesBySku(Invoice invoice) {\n+        return invoice.getLines().stream()\n+            .collect(Collectors.toMap(InvoiceLine::getSku, InvoiceLine::getQuantity));\n+    }\n+\n     public List<Invoice> openInvoices(long customerId) {\n         return invoices.findByCustomerIdAndStatus(customerId, InvoiceStatus.OPEN);\n     }\n",
+  "expect": [
+    {
+      "path": "src/main/java/com/acme/billing/InvoiceService.java",
+      "line": 25,
+      "mentions": [
+        "equals"
+      ]
+    },
+    {
+      "path": "src/main/java/com/acme/billing/InvoiceService.java",
+      "line": 34,
+      "mentions": [
+        "duplicate"
+      ]
+    }
+  ],
+  "clean": false
+}

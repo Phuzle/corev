@@ -1,0 +1,22 @@
+{
+  "description": "A new JSX session countdown returns early before calling useEffect (breaking the rules of hooks), and its mount-only interval computes the next value from a stale remaining instead of using the updater form.",
+  "language": "javascript",
+  "diff": "diff --git a/src/components/SessionTimer.jsx b/src/components/SessionTimer.jsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/SessionTimer.jsx\n@@ -0,0 +1,21 @@\n+import { useEffect, useState } from \"react\";\n+\n+export function SessionTimer({ initialSeconds }) {\n+  const [remaining, setRemaining] = useState(initialSeconds);\n+  if (!initialSeconds) return null;\n+\n+  useEffect(() => {\n+    const id = setInterval(() => {\n+      setRemaining(Math.max(remaining - 1, 0));\n+    }, 1000);\n+    return () => clearInterval(id);\n+  }, []);\n+\n+  const minutes = Math.floor(remaining / 60);\n+  const seconds = String(remaining % 60).padStart(2, \"0\");\n+  return (\n+    <span className=\"session-timer\">\n+      Session expires in {minutes}:{seconds}\n+    </span>\n+  );\n+}\n",
+  "expect": [
+    {
+      "path": "src/components/SessionTimer.jsx",
+      "line": 5,
+      "mentions": [
+        "hook"
+      ]
+    },
+    {
+      "path": "src/components/SessionTimer.jsx",
+      "line": 9,
+      "mentions": [
+        "stale"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "Adds a cancellation fee to prorated refunds and weakens the exact amount assertion to 'greater than zero' instead of updating it, with no test for the new fee-exceeds-refund branch.",
+  "language": "java",
+  "diff": "diff --git a/src/main/java/com/acme/refunds/RefundCalculator.java b/src/main/java/com/acme/refunds/RefundCalculator.java\n--- a/src/main/java/com/acme/refunds/RefundCalculator.java\n+++ b/src/main/java/com/acme/refunds/RefundCalculator.java\n@@ -7,8 +7,9 @@ import java.time.temporal.ChronoUnit;\n import java.util.List;\n \n public class RefundCalculator {\n+    private static final BigDecimal CANCELLATION_FEE = new BigDecimal(\"2.50\");\n \n-    /** Prorated refund for the unused days of the current period after a cancellation. */\n+    /** Prorated refund for the unused days of the current period, less the cancellation fee. */\n     public List<Refund> refundsFor(Subscription sub, LocalDate cancelledOn) {\n         if (!cancelledOn.isBefore(sub.periodEnd())) {\n             return List.of();\n@@ -17,7 +18,11 @@ public class RefundCalculator {\n         long unusedDays = ChronoUnit.DAYS.between(cancelledOn, sub.periodEnd());\n         BigDecimal amount = sub.price()\n                 .multiply(BigDecimal.valueOf(unusedDays))\n-                .divide(BigDecimal.valueOf(totalDays), 2, RoundingMode.HALF_EVEN);\n+                .divide(BigDecimal.valueOf(totalDays), 2, RoundingMode.HALF_EVEN)\n+                .subtract(CANCELLATION_FEE);\n+        if (amount.signum() <= 0) {\n+            return List.of();\n+        }\n         return List.of(new Refund(sub.id(), amount, RefundReason.CANCELLATION));\n     }\n }\ndiff --git a/src/test/java/com/acme/refunds/RefundCalculatorTest.java b/src/test/java/com/acme/refunds/RefundCalculatorTest.java\n--- a/src/test/java/com/acme/refunds/RefundCalculatorTest.java\n+++ b/src/test/java/com/acme/refunds/RefundCalculatorTest.java\n@@ -1,6 +1,7 @@\n package com.acme.refunds;\n \n import static org.junit.jupiter.api.Assertions.assertEquals;\n+import static org.junit.jupiter.api.Assertions.assertTrue;\n \n import java.math.BigDecimal;\n import java.time.LocalDate;\n@@ -24,7 +25,7 @@ class RefundCalculatorTest {\n         List<Refund> refunds = calculator.refundsFor(sub, LocalDate.parse(\"2024-03-21\"));\n \n         assertEquals(1, refunds.size());\n-        assertEquals(new BigDecimal(\"10.00\"), refunds.get(0).amount());\n+        assertTrue(refunds.get(0).amount().signum() > 0);\n         assertEquals(RefundReason.CANCELLATION, refunds.get(0).reason());\n     }\n \n",
+  "expect": [
+    {
+      "path": "src/test/java/com/acme/refunds/RefundCalculatorTest.java",
+      "line": 28,
+      "mentions": [
+        "amount"
+      ]
+    },
+    {
+      "path": "src/main/java/com/acme/refunds/RefundCalculator.java",
+      "line": 23,
+      "mentions": [
+        "test"
+      ]
+    }
+  ],
+  "clean": false
+}

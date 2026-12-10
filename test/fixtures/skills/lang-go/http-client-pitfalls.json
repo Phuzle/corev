@@ -1,0 +1,30 @@
+{
+  "description": "A new status fetcher defers Body.Close before checking the error, uses an http.Client with no timeout, and tags an unexported struct field that encoding/json will never fill.",
+  "language": "go",
+  "diff": "diff --git a/internal/fetch/fetch.go b/internal/fetch/fetch.go\nnew file mode 100644\nindex 0000000..4b1e2a9\n--- /dev/null\n+++ b/internal/fetch/fetch.go\n@@ -0,0 +1,30 @@\n+package fetch\n+\n+import (\n+\t\"encoding/json\"\n+\t\"fmt\"\n+\t\"net/http\"\n+)\n+\n+type Status struct {\n+\tHealthy bool   `json:\"healthy\"`\n+\tversion string `json:\"version\"`\n+}\n+\n+var client = &http.Client{}\n+\n+func GetStatus(url string) (*Status, error) {\n+\tresp, err := client.Get(url)\n+\tdefer resp.Body.Close()\n+\tif err != nil {\n+\t\treturn nil, fmt.Errorf(\"get status: %w\", err)\n+\t}\n+\tif resp.StatusCode != http.StatusOK {\n+\t\treturn nil, fmt.Errorf(\"get status: unexpected %s\", resp.Status)\n+\t}\n+\tvar s Status\n+\tif err := json.NewDecoder(resp.Body).Decode(&s); err != nil {\n+\t\treturn nil, fmt.Errorf(\"decode status: %w\", err)\n+\t}\n+\treturn &s, nil\n+}\n",
+  "expect": [
+    {
+      "path": "internal/fetch/fetch.go",
+      "line": 11,
+      "mentions": [
+        "unexported"
+      ]
+    },
+    {
+      "path": "internal/fetch/fetch.go",
+      "line": 14,
+      "mentions": [
+        "timeout"
+      ]
+    },
+    {
+      "path": "internal/fetch/fetch.go",
+      "line": 18,
+      "mentions": [
+        "nil",
+        "defer"
+      ]
+    }
+  ],
+  "clean": false
+}

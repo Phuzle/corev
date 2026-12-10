@@ -1,0 +1,22 @@
+{
+  "description": "The deploy script now derives the image tag with `local tag=$(git describe ...)`, which hides the failure on an untagged commit and deploys an empty tag, and downloads values with curl without --fail, so an HTTP error body becomes the Helm values file.",
+  "language": "shell",
+  "diff": "diff --git a/scripts/deploy.sh b/scripts/deploy.sh\n--- a/scripts/deploy.sh\n+++ b/scripts/deploy.sh\n@@ -2,17 +2,27 @@\n set -euo pipefail\n \n APP=billing-api\n+CONFIG_URL=https://config.internal.example.com/apps\n \n usage() {\n-  echo \"usage: $0 <environment> <image-tag>\" >&2\n+  echo \"usage: $0 <environment>\" >&2\n   exit 64\n }\n \n-[ \"$#\" -eq 2 ] || usage\n+[ \"$#\" -eq 1 ] || usage\n ENVIRONMENT=$1\n-TAG=$2\n \n-helm upgrade --install \"$APP\" ./chart \\\n-  --namespace \"$ENVIRONMENT\" \\\n-  -f \"chart/values-$ENVIRONMENT.yaml\" \\\n-  --set image.tag=\"$TAG\"\n+WORKDIR=$(mktemp -d)\n+trap 'rm -rf \"$WORKDIR\"' EXIT\n+\n+deploy() {\n+  local tag=$(git describe --tags --exact-match HEAD)\n+\n+  curl -sS -o \"$WORKDIR/values.yaml\" \"$CONFIG_URL/$APP/$ENVIRONMENT/values.yaml\"\n+  helm upgrade --install \"$APP\" ./chart \\\n+    --namespace \"$ENVIRONMENT\" \\\n+    -f \"$WORKDIR/values.yaml\" \\\n+    --set image.tag=\"$tag\"\n+}\n+\n+deploy\n",
+  "expect": [
+    {
+      "path": "scripts/deploy.sh",
+      "line": 19,
+      "mentions": [
+        "local"
+      ]
+    },
+    {
+      "path": "scripts/deploy.sh",
+      "line": 21,
+      "mentions": [
+        "fail"
+      ]
+    }
+  ],
+  "clean": false
+}

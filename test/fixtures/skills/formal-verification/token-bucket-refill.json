@@ -1,0 +1,22 @@
+{
+  "description": "A new Go token bucket refills without capping at capacity (an idle hour allows a burst of thousands) and resets the refill clock on every call, so callers faster than one interval never earn a token again.",
+  "language": "go",
+  "diff": "diff --git a/internal/ratelimit/bucket.go b/internal/ratelimit/bucket.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/ratelimit/bucket.go\n@@ -0,0 +1,35 @@\n+package ratelimit\n+\n+import (\n+\t\"sync\"\n+\t\"time\"\n+)\n+\n+// Bucket is a token bucket: bursts of up to capacity requests, refilled at\n+// one token per interval.\n+type Bucket struct {\n+\tmu       sync.Mutex\n+\tcapacity int64\n+\ttokens   int64\n+\tinterval time.Duration\n+\tlast     time.Time\n+\tnow      func() time.Time\n+}\n+\n+func NewBucket(capacity int64, interval time.Duration, now func() time.Time) *Bucket {\n+\treturn &Bucket{capacity: capacity, tokens: capacity, interval: interval, last: now(), now: now}\n+}\n+\n+// Allow reports whether one request may proceed, and takes a token if so.\n+func (b *Bucket) Allow() bool {\n+\tb.mu.Lock()\n+\tdefer b.mu.Unlock()\n+\tnow := b.now()\n+\tb.tokens += int64(now.Sub(b.last) / b.interval)\n+\tb.last = now\n+\tif b.tokens <= 0 {\n+\t\treturn false\n+\t}\n+\tb.tokens--\n+\treturn true\n+}\n",
+  "expect": [
+    {
+      "path": "internal/ratelimit/bucket.go",
+      "line": 28,
+      "mentions": [
+        "capacity"
+      ]
+    },
+    {
+      "path": "internal/ratelimit/bucket.go",
+      "line": 29,
+      "mentions": [
+        "last"
+      ]
+    }
+  ],
+  "clean": false
+}

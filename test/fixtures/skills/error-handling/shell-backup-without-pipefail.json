@@ -1,0 +1,15 @@
+{
+  "description": "A backup script pipes pg_dump into gzip under set -eu without pipefail, so a failed dump still produces a small .gz that is uploaded, reported as ok, and pushes a good backup out of the 7-file rotation.",
+  "language": "shell",
+  "diff": "diff --git a/scripts/backup-db.sh b/scripts/backup-db.sh\n--- a/scripts/backup-db.sh\n+++ b/scripts/backup-db.sh\n@@ -3,5 +3,14 @@ set -eu\n \n BACKUP_DIR=/var/backups/db\n STAMP=$(date +%Y%m%d-%H%M)\n+FILE=\"$BACKUP_DIR/app-$STAMP.sql.gz\"\n \n-pg_dump --format=custom \"$DATABASE_URL\" > \"$BACKUP_DIR/app-$STAMP.dump\"\n+mkdir -p \"$BACKUP_DIR\"\n+echo \"dumping to $FILE\"\n+pg_dump \"$DATABASE_URL\" | gzip > \"$FILE\"\n+aws s3 cp \"$FILE\" \"s3://$BACKUP_BUCKET/db/\"\n+\n+# Keep the newest 7 local backups.\n+cd \"$BACKUP_DIR\"\n+ls -1t app-*.sql.gz | tail -n +8 | xargs -r rm --\n+echo \"backup ok: $FILE\"\n",
+  "expect": [
+    {
+      "path": "scripts/backup-db.sh",
+      "line": 10,
+      "mentions": [
+        "pipefail"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "Invoice numbers use the week-based-year token YYYY (invoices from 2024-12-30 read 2025-12) and upper-case the tenant code with the JVM's default locale, which maps i to a dotted capital I under a Turkish locale.",
+  "language": "java",
+  "diff": "diff --git a/src/main/java/com/acme/billing/InvoiceNumbers.java b/src/main/java/com/acme/billing/InvoiceNumbers.java\nnew file mode 100644\n--- /dev/null\n+++ b/src/main/java/com/acme/billing/InvoiceNumbers.java\n@@ -0,0 +1,19 @@\n+package com.acme.billing;\n+\n+import java.time.LocalDate;\n+import java.time.format.DateTimeFormatter;\n+import java.util.Locale;\n+import java.util.Objects;\n+\n+/** Formats human-readable invoice numbers such as {@code ACME-2025-03-000042}. */\n+public final class InvoiceNumbers {\n+    private static final DateTimeFormatter PERIOD = DateTimeFormatter.ofPattern(\"YYYY-MM\");\n+\n+    private InvoiceNumbers() {}\n+\n+    public static String format(String tenantCode, LocalDate issuedOn, long sequence) {\n+        Objects.requireNonNull(tenantCode, \"tenantCode\");\n+        String prefix = tenantCode.toUpperCase();\n+        return prefix + \"-\" + PERIOD.format(issuedOn) + \"-\" + String.format(Locale.ROOT, \"%06d\", sequence);\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "src/main/java/com/acme/billing/InvoiceNumbers.java",
+      "line": 10,
+      "mentions": [
+        "week"
+      ]
+    },
+    {
+      "path": "src/main/java/com/acme/billing/InvoiceNumbers.java",
+      "line": 16,
+      "mentions": [
+        "locale"
+      ]
+    }
+  ],
+  "clean": false
+}

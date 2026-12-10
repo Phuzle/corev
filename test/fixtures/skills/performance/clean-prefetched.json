@@ -1,0 +1,7 @@
+{
+  "description": "The same Django list view done right: eager-loaded customer, annotated item count, and the 50-row slice kept; the relation read in the comprehension is not an N+1.",
+  "language": "python",
+  "diff": "diff --git a/shop/views.py b/shop/views.py\nindex 3a1b2c4..8c0d4e2 100644\n--- a/shop/views.py\n+++ b/shop/views.py\n@@ -1,6 +1,7 @@\n from django.contrib.auth.decorators import login_required\n+from django.db.models import Count\n from django.http import JsonResponse\n from django.shortcuts import render\n \n from .models import Order\n \n@@ -12,7 +13,17 @@ from .models import Order\n @login_required\n def order_list(request):\n     orders = Order.objects.filter(shop=request.user.shop).order_by(\"-created_at\")\n-    return render(request, \"orders/list.html\", {\"orders\": orders[:50]})\n+    page = orders.select_related(\"customer\").annotate(item_count=Count(\"items\"))[:50]\n+    rows = [\n+        {\n+            \"id\": o.id,\n+            \"customer\": o.customer.email,\n+            \"items\": o.item_count,\n+            \"total\": str(o.total),\n+        }\n+        for o in page\n+    ]\n+    return JsonResponse({\"orders\": rows})\n \n \n @login_required\n",
+  "expect": [],
+  "clean": true
+}

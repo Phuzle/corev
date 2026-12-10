@@ -1,0 +1,22 @@
+{
+  "description": "go.mod points the new internal ledger module at ../ledger with a replace directive that only resolves on the author's machine, and adds the unmaintained github.com/dgrijalva/jwt-go instead of github.com/golang-jwt/jwt.",
+  "language": "go",
+  "diff": "diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -3,6 +3,8 @@ module github.com/acme/payments\n go 1.23\n \n require (\n+\tgithub.com/acme/ledger v1.6.0\n+\tgithub.com/dgrijalva/jwt-go v3.2.0+incompatible\n \tgithub.com/go-chi/chi/v5 v5.1.0\n \tgithub.com/jackc/pgx/v5 v5.7.1\n \tgithub.com/shopspring/decimal v1.4.0\n@@ -16,3 +18,5 @@ require (\n \tgolang.org/x/crypto v0.31.0 // indirect\n \tgolang.org/x/text v0.21.0 // indirect\n )\n+\n+replace github.com/acme/ledger => ../ledger\ndiff --git a/go.sum b/go.sum\n--- a/go.sum\n+++ b/go.sum\n@@ -1,5 +1,7 @@\n github.com/davecgh/go-spew v1.1.1 h1:12S2oy+7Ca3q4QnEqZcgOXU1K4eLFFyKQtiEz0z9py0=\n github.com/davecgh/go-spew v1.1.1/go.mod h1:jh1d2SWJCC2FKnEihz7oBa3ViUIWejhShhlcZ5+caZQ=\n+github.com/dgrijalva/jwt-go v3.2.0+incompatible h1:vIRnCtPE02vAiq0f/464QG4vin/EzOTdnwtBENny+gA=\n+github.com/dgrijalva/jwt-go v3.2.0+incompatible/go.mod h1:Jcjv5X83ck9NN+orFABAdxObQYDfOTIkmWLGhXIABZo=\n github.com/go-chi/chi/v5 v5.1.0 h1:5FuKsQmAEgcJYfN95Dbd/cmdbnWvZUfPsRtCBySC3FM=\n github.com/go-chi/chi/v5 v5.1.0/go.mod h1:HCvDkHyWF+teUInkAYa6qKV9EZ5vtl0Aq8Mq845mfwI=\n github.com/jackc/pgpassfile v1.0.0 h1:LoctScwVyQuZm3crT8em/UyRShbbRwh1Kw8VRLg1wOc=\ndiff --git a/internal/auth/jwt.go b/internal/auth/jwt.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/auth/jwt.go\n@@ -0,0 +1,32 @@\n+package auth\n+\n+import (\n+\t\"errors\"\n+\t\"fmt\"\n+\n+\t\"github.com/dgrijalva/jwt-go\"\n+)\n+\n+// Claims are the claims our session tokens carry.\n+type Claims struct {\n+\tTenantID string `json:\"tid\"`\n+\tjwt.StandardClaims\n+}\n+\n+// ParseToken verifies an HS256 token signed with secret and returns its claims.\n+func ParseToken(raw string, secret []byte) (*Claims, error) {\n+\tclaims := &Claims{}\n+\ttok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (interface{}, error) {\n+\t\tif t.Method != jwt.SigningMethodHS256 {\n+\t\t\treturn nil, fmt.Errorf(\"unexpected signing method %v\", t.Header[\"alg\"])\n+\t\t}\n+\t\treturn secret, nil\n+\t})\n+\tif err != nil {\n+\t\treturn nil, err\n+\t}\n+\tif !tok.Valid {\n+\t\treturn nil, errors.New(\"invalid token\")\n+\t}\n+\treturn claims, nil\n+}\ndiff --git a/internal/settlement/ledger.go b/internal/settlement/ledger.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/settlement/ledger.go\n@@ -0,0 +1,13 @@\n+package settlement\n+\n+import (\n+\t\"context\"\n+\n+\t\"github.com/acme/ledger\"\n+\t\"github.com/shopspring/decimal\"\n+)\n+\n+// Post records a settled payment in the ledger.\n+func Post(ctx context.Context, c *ledger.Client, accountID string, amount decimal.Decimal, currency string) error {\n+\treturn c.Post(ctx, ledger.Entry{Account: accountID, Amount: amount, Currency: currency})\n+}\n",
+  "expect": [
+    {
+      "path": "go.mod",
+      "line": 22,
+      "mentions": [
+        "replace"
+      ]
+    },
+    {
+      "path": "go.mod",
+      "line": 7,
+      "mentions": [
+        "jwt-go"
+      ]
+    }
+  ],
+  "clean": false
+}

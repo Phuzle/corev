@@ -1,0 +1,32 @@
+{
+  "description": "A Django list view replaces a sliced queryset with a loop that reads a foreign key and counts a reverse relation per order, and drops the 50-row limit.",
+  "language": "python",
+  "diff": "diff --git a/shop/views.py b/shop/views.py\nindex 3a1b2c4..7d8e9f0 100644\n--- a/shop/views.py\n+++ b/shop/views.py\n@@ -12,7 +12,15 @@ from .models import Order\n @login_required\n def order_list(request):\n     orders = Order.objects.filter(shop=request.user.shop).order_by(\"-created_at\")\n-    return render(request, \"orders/list.html\", {\"orders\": orders[:50]})\n+    rows = []\n+    for order in orders:\n+        rows.append({\n+            \"id\": order.id,\n+            \"customer\": order.customer.email,\n+            \"items\": order.items.count(),\n+            \"total\": str(order.total),\n+        })\n+    return JsonResponse({\"orders\": rows})\n \n \n @login_required\n",
+  "expect": [
+    {
+      "path": "shop/views.py",
+      "line": 16,
+      "mentions": [
+        "unbounded",
+        "limit"
+      ]
+    },
+    {
+      "path": "shop/views.py",
+      "line": 19,
+      "mentions": [
+        "N+1",
+        "select_related"
+      ]
+    },
+    {
+      "path": "shop/views.py",
+      "line": 20,
+      "mentions": [
+        "N+1",
+        "count"
+      ]
+    }
+  ],
+  "clean": false
+}

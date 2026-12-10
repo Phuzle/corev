@@ -1,0 +1,22 @@
+{
+  "description": "A new product importer calls its own @Transactional saveBatch through this (no proxy, so batches are not atomic and dirty-checked updates are never flushed) and wipes a supplier's catalogue in a @Transactional method that commits when the parser throws a checked IOException.",
+  "language": "java",
+  "diff": "diff --git a/src/main/java/com/acme/catalog/importer/ProductImportService.java b/src/main/java/com/acme/catalog/importer/ProductImportService.java\nnew file mode 100644\n--- /dev/null\n+++ b/src/main/java/com/acme/catalog/importer/ProductImportService.java\n@@ -0,0 +1,56 @@\n+package com.acme.catalog.importer;\n+\n+import java.io.IOException;\n+import java.io.Reader;\n+import java.util.ArrayList;\n+import java.util.List;\n+\n+import org.springframework.stereotype.Service;\n+import org.springframework.transaction.annotation.Transactional;\n+\n+@Service\n+public class ProductImportService {\n+    private static final int BATCH_SIZE = 500;\n+\n+    private final ProductRepository products;\n+    private final CsvProductParser parser;\n+\n+    public ProductImportService(ProductRepository products, CsvProductParser parser) {\n+        this.products = products;\n+        this.parser = parser;\n+    }\n+\n+    /** Replaces a supplier's whole catalogue with the rows in the CSV. */\n+    @Transactional(timeout = 300)\n+    public int replaceCatalog(String supplierId, Reader csv) throws IOException {\n+        products.deleteBySupplierId(supplierId);\n+        return importCsv(csv); // CsvProductParser throws IOException on a malformed row\n+    }\n+\n+    /** Upserts the CSV rows in batches of 500, each batch all-or-nothing. */\n+    public int importCsv(Reader csv) throws IOException {\n+        List<Product> batch = new ArrayList<>(BATCH_SIZE);\n+        int imported = 0;\n+        for (ProductRow row : parser.rows(csv)) {\n+            batch.add(row.toProduct());\n+            if (batch.size() == BATCH_SIZE) {\n+                imported += saveBatch(batch);\n+                batch.clear();\n+            }\n+        }\n+        if (!batch.isEmpty()) {\n+            imported += saveBatch(batch);\n+        }\n+        return imported;\n+    }\n+\n+    @Transactional\n+    public int saveBatch(List<Product> batch) {\n+        for (Product p : batch) {\n+            products.findBySku(p.getSku()).ifPresentOrElse(\n+                existing -> existing.updateFrom(p),\n+                () -> products.save(p));\n+        }\n+        return batch.size();\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "src/main/java/com/acme/catalog/importer/ProductImportService.java",
+      "line": 24,
+      "mentions": [
+        "rollback"
+      ]
+    },
+    {
+      "path": "src/main/java/com/acme/catalog/importer/ProductImportService.java",
+      "line": 37,
+      "mentions": [
+        "proxy"
+      ]
+    }
+  ],
+  "clean": false
+}

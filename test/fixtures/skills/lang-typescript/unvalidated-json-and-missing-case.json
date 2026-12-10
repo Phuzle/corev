@@ -1,0 +1,22 @@
+{
+  "description": "A new SQS consumer casts JSON.parse output to a union type without validation, and its switch has no case or never check for order.cancelled, so those messages are acknowledged and silently dropped.",
+  "language": "typescript",
+  "diff": "diff --git a/src/workers/orderEvents.ts b/src/workers/orderEvents.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/workers/orderEvents.ts\n@@ -0,0 +1,20 @@\n+import type { Message } from \"@aws-sdk/client-sqs\";\n+import { markPaid, markShipped } from \"../orders/service\";\n+\n+export type OrderEvent =\n+  | { type: \"order.paid\"; orderId: string; paidAt: string }\n+  | { type: \"order.shipped\"; orderId: string; trackingNumber: string }\n+  | { type: \"order.cancelled\"; orderId: string; reason: string };\n+\n+/** Handles one SQS message; the caller deletes the message when this resolves. */\n+export async function handleOrderMessage(message: Message): Promise<void> {\n+  const event = JSON.parse(message.Body ?? \"{}\") as OrderEvent;\n+  switch (event.type) {\n+    case \"order.paid\":\n+      await markPaid(event.orderId, new Date(event.paidAt));\n+      break;\n+    case \"order.shipped\":\n+      await markShipped(event.orderId, event.trackingNumber);\n+      break;\n+  }\n+}\n",
+  "expect": [
+    {
+      "path": "src/workers/orderEvents.ts",
+      "line": 11,
+      "mentions": [
+        "validat"
+      ]
+    },
+    {
+      "path": "src/workers/orderEvents.ts",
+      "line": 12,
+      "mentions": [
+        "cancelled"
+      ]
+    }
+  ],
+  "clean": false
+}

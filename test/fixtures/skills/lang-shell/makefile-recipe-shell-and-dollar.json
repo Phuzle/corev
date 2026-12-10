@@ -1,0 +1,22 @@
+{
+  "description": "New Makefile targets pass the shell loop variable as $f (make expands it to empty; it needs $$f) and run `cd web` on its own recipe line, so npm ci and npm run build run in the repository root.",
+  "language": "shell",
+  "diff": "diff --git a/Makefile b/Makefile\n--- a/Makefile\n+++ b/Makefile\n@@ -1,9 +1,9 @@\n GO ?= go\n BIN := bin/server\n \n-.PHONY: build test lint\n+.PHONY: build test lint proto web\n \n-build:\n+build: proto web\n \t$(GO) build -o $(BIN) ./cmd/server\n \n test:\n@@ -11,3 +11,11 @@ test:\n \n lint:\n \tgolangci-lint run\n+\n+proto:\n+\tfor f in proto/*.proto; do protoc --go_out=. --go-grpc_out=. $f; done\n+\n+web:\n+\tcd web\n+\tnpm ci\n+\tnpm run build\n",
+  "expect": [
+    {
+      "path": "Makefile",
+      "line": 16,
+      "mentions": [
+        "$$"
+      ]
+    },
+    {
+      "path": "Makefile",
+      "line": 19,
+      "mentions": [
+        "shell"
+      ]
+    }
+  ],
+  "clean": false
+}

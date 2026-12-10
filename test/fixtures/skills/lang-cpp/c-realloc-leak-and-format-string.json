@@ -1,0 +1,22 @@
+{
+  "description": "C helpers are added: strbuf_append assigns realloc's result straight back to the buffer (leaks it on failure) and log_rejected passes a request-derived line to syslog as the format string.",
+  "language": "c",
+  "diff": "diff --git a/src/util/strbuf.c b/src/util/strbuf.c\n--- a/src/util/strbuf.c\n+++ b/src/util/strbuf.c\n@@ -22,3 +22,24 @@ const char *strbuf_cstr(const struct strbuf *sb)\n {\n     return sb->data ? sb->data : \"\";\n }\n+\n+/* Appends n bytes of s and keeps the buffer NUL-terminated. */\n+int strbuf_append(struct strbuf *sb, const char *s, size_t n)\n+{\n+    if (n > SIZE_MAX - sb->len - 1)\n+        return -EOVERFLOW;\n+    size_t need = sb->len + n + 1;\n+    if (need > sb->cap) {\n+        size_t cap = sb->cap ? sb->cap : 64;\n+        while (cap < need)\n+            cap = cap > SIZE_MAX / 2 ? need : cap * 2;\n+        sb->data = realloc(sb->data, cap);\n+        if (sb->data == NULL)\n+            return -ENOMEM;\n+        sb->cap = cap;\n+    }\n+    memcpy(sb->data + sb->len, s, n);\n+    sb->len += n;\n+    sb->data[sb->len] = '\\0';\n+    return 0;\n+}\ndiff --git a/src/server/log.c b/src/server/log.c\n--- a/src/server/log.c\n+++ b/src/server/log.c\n@@ -13,3 +13,11 @@ void log_request(const struct request *req, int status)\n {\n     syslog(LOG_INFO, \"%s %s -> %d\", req->method, req->path, status);\n }\n+\n+void log_rejected(const struct request *req, const char *reason)\n+{\n+    char line[512];\n+    /* Truncation is fine here: this is a log line. */\n+    snprintf(line, sizeof line, \"rejected %s %s: %s\", req->method, req->path, reason);\n+    syslog(LOG_WARNING, line);\n+}\n",
+  "expect": [
+    {
+      "path": "src/util/strbuf.c",
+      "line": 36,
+      "mentions": [
+        "realloc"
+      ]
+    },
+    {
+      "path": "src/server/log.c",
+      "line": 22,
+      "mentions": [
+        "format"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,15 @@
+{
+  "description": "A FastAPI documents router adds rename and delete endpoints; rename scopes the lookup to the owner like the existing GET, but delete loads any document by id, so any signed-in user can delete anyone's document.",
+  "language": "python",
+  "diff": "diff --git a/app/routers/documents.py b/app/routers/documents.py\n--- a/app/routers/documents.py\n+++ b/app/routers/documents.py\n@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session\n from app.auth import current_user\n from app.db import get_db\n from app.models import Document, User\n-from app.schemas import DocumentOut\n+from app.schemas import DocumentOut, DocumentRename\n \n router = APIRouter(prefix=\"/documents\", tags=[\"documents\"])\n \n@@ -19,3 +19,28 @@ def get_document(doc_id: int, user: User = Depends(current_user), db: Session =\n     if doc is None:\n         raise HTTPException(status_code=404, detail=\"document not found\")\n     return doc\n+\n+\n+@router.patch(\"/{doc_id}\", response_model=DocumentOut)\n+def rename_document(\n+    doc_id: int, body: DocumentRename, user: User = Depends(current_user), db: Session = Depends(get_db)\n+):\n+    doc = (\n+        db.query(Document)\n+        .filter(Document.id == doc_id, Document.owner_id == user.id)\n+        .first()\n+    )\n+    if doc is None:\n+        raise HTTPException(status_code=404, detail=\"document not found\")\n+    doc.title = body.title\n+    db.commit()\n+    return doc\n+\n+\n+@router.delete(\"/{doc_id}\", status_code=204)\n+def delete_document(doc_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):\n+    doc = db.get(Document, doc_id)\n+    if doc is None:\n+        raise HTTPException(status_code=404, detail=\"document not found\")\n+    db.delete(doc)\n+    db.commit()\n",
+  "expect": [
+    {
+      "path": "app/routers/documents.py",
+      "line": 42,
+      "mentions": [
+        "owner"
+      ]
+    }
+  ],
+  "clean": false
+}

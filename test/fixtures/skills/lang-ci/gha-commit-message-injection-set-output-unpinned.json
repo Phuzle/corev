@@ -1,0 +1,29 @@
+{
+  "description": "A new changelog workflow interpolates the head commit message into a run script, sets an output with the deprecated ::set-output command, and uses a third-party action on a mutable tag in a job with contents: write.",
+  "language": "ci",
+  "diff": "diff --git a/.github/workflows/changelog.yml b/.github/workflows/changelog.yml\nnew file mode 100644\n--- /dev/null\n+++ b/.github/workflows/changelog.yml\n@@ -0,0 +1,30 @@\n+name: Changelog\n+\n+on:\n+  push:\n+    branches: [main]\n+\n+permissions:\n+  contents: write\n+\n+concurrency:\n+  group: changelog\n+\n+jobs:\n+  append:\n+    runs-on: ubuntu-latest\n+    timeout-minutes: 10\n+    steps:\n+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n+      - name: Compute next version\n+        id: version\n+        run: |\n+          next=$(./scripts/next-version.sh)\n+          echo \"::set-output name=next::$next\"\n+      - name: Append entry\n+        run: |\n+          echo \"- ${{ github.event.head_commit.message }}\" >> CHANGELOG.md\n+      - uses: stefanzweifel/git-auto-commit-action@v5\n+        with:\n+          commit_message: \"chore: changelog for ${{ steps.version.outputs.next }}\"\n+          file_pattern: CHANGELOG.md\n",
+  "expect": [
+    {
+      "path": ".github/workflows/changelog.yml",
+      "line": 26,
+      "mentions": [
+        "injection"
+      ]
+    },
+    {
+      "path": ".github/workflows/changelog.yml",
+      "line": 23,
+      "mentions": [
+        "GITHUB_OUTPUT"
+      ]
+    },
+    {
+      "path": ".github/workflows/changelog.yml",
+      "line": 27,
+      "mentions": [
+        "SHA"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,15 @@
+{
+  "description": "A Django Stripe webhook handler sets an order to paid on every charge.succeeded with no check of the current status, so a redelivered or out-of-order event moves a refunded or cancelled order back to paid.",
+  "language": "python",
+  "diff": "diff --git a/orders/order_status.py b/orders/order_status.py\n--- a/orders/order_status.py\n+++ b/orders/order_status.py\n@@ -1,5 +1,7 @@\n import logging\n \n+from django.utils import timezone\n+\n from .models import Order, OrderStatus\n \n log = logging.getLogger(__name__)\n@@ -9,3 +11,15 @@ def mark_cancelled(order_id: int) -> bool:\n     \"\"\"Cancel an order that has not been paid yet.\"\"\"\n     updated = Order.objects.filter(id=order_id, status=OrderStatus.PENDING).update(status=OrderStatus.CANCELLED)\n     return updated == 1\n+\n+\n+def handle_stripe_event(event: dict) -> None:\n+    \"\"\"Apply a verified Stripe webhook event to its order.\"\"\"\n+    obj = event[\"data\"][\"object\"]\n+    order_id = int(obj[\"metadata\"][\"order_id\"])\n+    if event[\"type\"] == \"charge.succeeded\":\n+        Order.objects.filter(id=order_id).update(status=OrderStatus.PAID, paid_at=timezone.now())\n+    elif event[\"type\"] == \"charge.refunded\":\n+        Order.objects.filter(id=order_id, status=OrderStatus.PAID).update(status=OrderStatus.REFUNDED)\n+    else:\n+        log.debug(\"ignoring %s for order %s\", event[\"type\"], order_id)\n",
+  "expect": [
+    {
+      "path": "orders/order_status.py",
+      "line": 21,
+      "mentions": [
+        "paid"
+      ]
+    }
+  ],
+  "clean": false
+}

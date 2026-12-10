@@ -1,0 +1,22 @@
+{
+  "description": "Adds PostHog to a Next.js app that already has a consent hook, initialising it on mount without checking consent, and sends the user's email and phone with the checkout_started event.",
+  "language": "typescript",
+  "diff": "diff --git a/src/app/providers.tsx b/src/app/providers.tsx\n--- a/src/app/providers.tsx\n+++ b/src/app/providers.tsx\n@@ -1,17 +1,26 @@\n \"use client\";\n \n import { ReactNode, useEffect } from \"react\";\n+import posthog from \"posthog-js\";\n+import { PostHogProvider } from \"posthog-js/react\";\n import { useConsent } from \"@/lib/consent\";\n import { loadIntercom } from \"@/lib/intercom\";\n \n export function Providers({ children }: { children: ReactNode }) {\n   const { functional } = useConsent();\n \n+  useEffect(() => {\n+    posthog.init(process.env.NEXT_PUBLIC_POSTHOG_KEY!, {\n+      api_host: \"https://eu.i.posthog.com\",\n+      capture_pageview: true,\n+    });\n+  }, []);\n+\n   useEffect(() => {\n     if (functional === \"granted\") {\n       loadIntercom(process.env.NEXT_PUBLIC_INTERCOM_APP_ID!);\n     }\n   }, [functional]);\n \n-  return <>{children}</>;\n+  return <PostHogProvider client={posthog}>{children}</PostHogProvider>;\n }\ndiff --git a/src/analytics/checkout.ts b/src/analytics/checkout.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/analytics/checkout.ts\n@@ -0,0 +1,13 @@\n+import posthog from \"posthog-js\";\n+import type { SessionUser } from \"@/lib/auth\";\n+import type { Cart } from \"@/lib/cart\";\n+\n+export function trackCheckoutStarted(user: SessionUser, cart: Cart): void {\n+  posthog.capture(\"checkout_started\", {\n+    user_id: user.id,\n+    email: user.email,\n+    phone: user.phone,\n+    item_count: cart.items.length,\n+    cart_total_cents: cart.totalCents,\n+  });\n+}\n",
+  "expect": [
+    {
+      "path": "src/app/providers.tsx",
+      "line": 13,
+      "mentions": [
+        "consent"
+      ]
+    },
+    {
+      "path": "src/analytics/checkout.ts",
+      "line": 8,
+      "mentions": [
+        "email"
+      ]
+    }
+  ],
+  "clean": false
+}

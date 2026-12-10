@@ -1,0 +1,22 @@
+{
+  "description": "Speeds up deploys with needs: [build], which lets the production deploy start without waiting for the test stage, and adds an integration test job with allow_failure: true so its failures never block a merge or deploy.",
+  "language": "ci",
+  "diff": "diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n--- a/.gitlab-ci.yml\n+++ b/.gitlab-ci.yml\n@@ -26,9 +26,24 @@ unit:\n   script:\n     - go test ./...\n \n+integration:\n+  stage: test\n+  image: golang:1.22-bookworm\n+  interruptible: true\n+  services:\n+    - name: postgres:16.3\n+      alias: db\n+  variables:\n+    POSTGRES_PASSWORD: ci-only\n+    DATABASE_URL: postgres://postgres:ci-only@db:5432/postgres?sslmode=disable\n+  script:\n+    - go test -tags=integration ./...\n+  allow_failure: true\n+\n deploy:\n   stage: deploy\n   image: registry.example.com/platform/deployer:2.3.1\n+  needs: [build]\n   script:\n     - deployer push bin/api --env production\n   environment:\n",
+  "expect": [
+    {
+      "path": ".gitlab-ci.yml",
+      "line": 46,
+      "mentions": [
+        "needs"
+      ]
+    },
+    {
+      "path": ".gitlab-ci.yml",
+      "line": 41,
+      "mentions": [
+        "allow_failure"
+      ]
+    }
+  ],
+  "clean": false
+}

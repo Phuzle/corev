@@ -1,0 +1,22 @@
+{
+  "description": "A new POST /v1/payments charges the card with no idempotency key, so a client retry after a timeout charges twice, and it answers invalid input with a 200 and an error shape unlike the API's apiError.",
+  "language": "typescript",
+  "diff": "diff --git a/src/routes/payments.ts b/src/routes/payments.ts\n--- a/src/routes/payments.ts\n+++ b/src/routes/payments.ts\n@@ -1,11 +1,40 @@\n import { Hono } from \"hono\";\n+import { z } from \"zod\";\n import { db } from \"../db\";\n import { apiError } from \"../errors\";\n+import { stripe } from \"../stripe\";\n \n export const payments = new Hono<{ Variables: { accountId: string } }>();\n \n+const CreatePayment = z.object({\n+  amount: z.number().int().positive(),\n+  currency: z.string().length(3),\n+  customerId: z.string(),\n+});\n+\n payments.get(\"/v1/payments/:id\", async (c) => {\n   const payment = await db.payment.findFirst({ where: { id: c.req.param(\"id\"), accountId: c.get(\"accountId\") } });\n   if (!payment) return apiError(c, 404, \"payment_not_found\", \"No such payment.\");\n   return c.json(payment);\n });\n+\n+payments.post(\"/v1/payments\", async (c) => {\n+  const parsed = CreatePayment.safeParse(await c.req.json());\n+  if (!parsed.success) {\n+    return c.json({ error: parsed.error.message });\n+  }\n+  const { amount, currency, customerId } = parsed.data;\n+  const customer = await db.customer.findFirst({ where: { id: customerId, accountId: c.get(\"accountId\") } });\n+  if (!customer) return apiError(c, 404, \"customer_not_found\", \"No such customer.\");\n+\n+  const intent = await stripe.paymentIntents.create({\n+    amount,\n+    currency,\n+    customer: customer.stripeId,\n+    confirm: true,\n+  });\n+  const payment = await db.payment.create({\n+    data: { accountId: c.get(\"accountId\"), customerId, amount, currency, stripeId: intent.id, status: intent.status },\n+  });\n+  return c.json(payment, 201);\n+});\n",
+  "expect": [
+    {
+      "path": "src/routes/payments.ts",
+      "line": 24,
+      "mentions": [
+        "200"
+      ]
+    },
+    {
+      "path": "src/routes/payments.ts",
+      "line": 30,
+      "mentions": [
+        "idempoten"
+      ]
+    }
+  ],
+  "clean": false
+}

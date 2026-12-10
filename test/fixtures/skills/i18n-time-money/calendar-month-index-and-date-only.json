@@ -1,0 +1,22 @@
+{
+  "description": "Browser calendar helpers pass a 1-12 month straight to new Date(year, month, 1), which is 0-indexed and yields the next month, and parse \"YYYY-MM-DD\" stay dates as UTC midnight before reading the local day, putting bookings on the previous day for users west of UTC.",
+  "language": "typescript",
+  "diff": "diff --git a/web/src/features/bookings/calendar.ts b/web/src/features/bookings/calendar.ts\nnew file mode 100644\n--- /dev/null\n+++ b/web/src/features/bookings/calendar.ts\n@@ -0,0 +1,23 @@\n+import type { Booking } from \"../../api/types\";\n+\n+// `month` is 1-12 everywhere in this module, as in the page URL (`/bookings?month=2025-03`).\n+\n+export function firstDayOfMonth(year: number, month: number): Date {\n+  return new Date(year, month, 1);\n+}\n+\n+export function daysInMonth(year: number, month: number): number {\n+  return new Date(year, month, 0).getDate();\n+}\n+\n+/** Groups one month's bookings by day of month. `booking.date` is the stay date as \"YYYY-MM-DD\". */\n+export function groupByDay(bookings: Booking[]): Map<number, Booking[]> {\n+  const byDay = new Map<number, Booking[]>();\n+  for (const booking of bookings) {\n+    const day = new Date(booking.date).getDate();\n+    const list = byDay.get(day) ?? [];\n+    list.push(booking);\n+    byDay.set(day, list);\n+  }\n+  return byDay;\n+}\n",
+  "expect": [
+    {
+      "path": "web/src/features/bookings/calendar.ts",
+      "line": 6,
+      "mentions": [
+        "month"
+      ]
+    },
+    {
+      "path": "web/src/features/bookings/calendar.ts",
+      "line": 17,
+      "mentions": [
+        "UTC"
+      ]
+    }
+  ],
+  "clean": false
+}

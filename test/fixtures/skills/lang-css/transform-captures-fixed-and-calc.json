@@ -1,0 +1,22 @@
+{
+  "description": "The app shell gains transform: translateZ(0), which makes it the containing block for the fixed toast stack, and a new search width uses calc(100%-12rem), which is invalid without spaces and gets dropped.",
+  "language": "css",
+  "diff": "diff --git a/src/layouts/AppShell.module.css b/src/layouts/AppShell.module.css\n--- a/src/layouts/AppShell.module.css\n+++ b/src/layouts/AppShell.module.css\n@@ -3,6 +3,7 @@\n   grid-template-columns: 16rem minmax(0, 1fr);\n   min-height: 100vh;\n   min-height: 100dvh;\n+  transform: translateZ(0);\n }\n \n .sidebar {\n@@ -14,6 +15,19 @@\n   border-inline-end: 1px solid var(--color-border, #d0d7de);\n }\n \n+.header {\n+  display: flex;\n+  align-items: center;\n+  gap: 1rem;\n+  height: 3.5rem;\n+  padding-inline: 2rem;\n+}\n+\n+.search {\n+  width: calc(100%-12rem);\n+  max-width: 32rem;\n+}\n+\n .main {\n   padding: 1.5rem 2rem;\n }\n",
+  "expect": [
+    {
+      "path": "src/layouts/AppShell.module.css",
+      "line": 6,
+      "mentions": [
+        "fixed"
+      ]
+    },
+    {
+      "path": "src/layouts/AppShell.module.css",
+      "line": 27,
+      "mentions": [
+        "space"
+      ]
+    }
+  ],
+  "clean": false
+}

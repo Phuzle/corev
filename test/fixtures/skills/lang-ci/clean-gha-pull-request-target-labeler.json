@@ -1,0 +1,7 @@
+{
+  "description": "A triage workflow on pull_request_target that never checks out PR code, uses a GitHub-owned action on its major tag, scopes the token, and interpolates only the PR number and repository into run; nothing to report.",
+  "language": "ci",
+  "diff": "diff --git a/.github/workflows/triage.yml b/.github/workflows/triage.yml\nnew file mode 100644\n--- /dev/null\n+++ b/.github/workflows/triage.yml\n@@ -0,0 +1,26 @@\n+name: Triage\n+\n+on:\n+  pull_request_target:\n+    types: [opened, synchronize, reopened]\n+\n+permissions:\n+  contents: read\n+  pull-requests: write\n+\n+jobs:\n+  label:\n+    runs-on: ubuntu-latest\n+    timeout-minutes: 5\n+    steps:\n+      - uses: actions/labeler@v5\n+        with:\n+          sync-labels: true\n+      - name: Flag large PRs\n+        env:\n+          GH_TOKEN: ${{ github.token }}\n+        run: |\n+          changed=$(gh pr view ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --json changedFiles --jq .changedFiles)\n+          if [ \"$changed\" -gt 50 ]; then\n+            gh pr edit ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --add-label size/xl\n+          fi\n",
+  "expect": [],
+  "clean": true
+}

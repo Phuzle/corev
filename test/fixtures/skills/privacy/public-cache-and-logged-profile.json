@@ -1,0 +1,22 @@
+{
+  "description": "Marks the signed-in user's /v1/me profile response as publicly cacheable by the CDN and logs the whole profile (email, phone, address) with %+v.",
+  "language": "go",
+  "diff": "diff --git a/internal/account/handler.go b/internal/account/handler.go\n--- a/internal/account/handler.go\n+++ b/internal/account/handler.go\n@@ -32,5 +32,8 @@ func (h *Handler) GetMe(w http.ResponseWriter, r *http.Request) {\n \t\treturn\n \t}\n \tw.Header().Set(\"Content-Type\", \"application/json\")\n+\t// The profile page polls this endpoint; let the CDN absorb the load.\n+\tw.Header().Set(\"Cache-Control\", \"public, max-age=300\")\n+\tlog.Printf(\"account: served profile %+v\", p)\n \tjson.NewEncoder(w).Encode(p)\n }\n",
+  "expect": [
+    {
+      "path": "internal/account/handler.go",
+      "line": 36,
+      "mentions": [
+        "cache"
+      ]
+    },
+    {
+      "path": "internal/account/handler.go",
+      "line": 37,
+      "mentions": [
+        "log"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "requirements.txt adds an unscoped internal package through --extra-index-url, which lets a public PyPI upload of the same name with a higher version win (dependency confusion), and replaces a pinned weasyprint with a fork tracking the main branch.",
+  "language": "python",
+  "diff": "diff --git a/requirements.txt b/requirements.txt\n--- a/requirements.txt\n+++ b/requirements.txt\n@@ -4,5 +4,9 @@ djangorestframework==3.15.2\n psycopg[binary]==3.2.3\n celery==5.4.0\n redis==5.2.1\n-weasyprint==63.1\n+weasyprint @ git+https://github.com/acme-forks/weasyprint.git@main\n gunicorn==23.0.0\n+\n+# Internal packages\n+--extra-index-url https://pypi.internal.acme.dev/simple\n+acme-telemetry==2.3.0\n",
+  "expect": [
+    {
+      "path": "requirements.txt",
+      "line": 11,
+      "mentions": [
+        "index"
+      ]
+    },
+    {
+      "path": "requirements.txt",
+      "line": 7,
+      "mentions": [
+        "branch"
+      ]
+    }
+  ],
+  "clean": false
+}

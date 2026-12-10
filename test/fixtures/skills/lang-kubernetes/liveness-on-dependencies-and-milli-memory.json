@@ -1,0 +1,22 @@
+{
+  "description": "Adds a liveness probe on the readiness endpoint that checks Postgres and Redis, and raises the memory limit as 768m (millibytes) instead of 768Mi.",
+  "language": "kubernetes",
+  "diff": "diff --git a/k8s/api/deployment.yaml b/k8s/api/deployment.yaml\n--- a/k8s/api/deployment.yaml\n+++ b/k8s/api/deployment.yaml\n@@ -22,10 +22,16 @@ spec:\n           type: RuntimeDefault\n       containers:\n         - name: api\n-          image: registry.example.com/shop/api:3.8.1\n+          image: registry.example.com/shop/api:3.9.0\n           ports:\n             - name: http\n               containerPort: 8080\n+          livenessProbe:\n+            httpGet:\n+              path: /readyz\n+              port: http\n+            periodSeconds: 10\n+            failureThreshold: 3\n           readinessProbe:\n             # /readyz checks Postgres and Redis connectivity\n             httpGet:\n@@ -38,7 +44,7 @@ spec:\n               cpu: 500m\n               memory: 512Mi\n             limits:\n-              memory: 512Mi\n+              memory: 768m\n           securityContext:\n             allowPrivilegeEscalation: false\n             readOnlyRootFilesystem: true\n",
+  "expect": [
+    {
+      "path": "k8s/api/deployment.yaml",
+      "line": 29,
+      "mentions": [
+        "restart"
+      ]
+    },
+    {
+      "path": "k8s/api/deployment.yaml",
+      "line": 47,
+      "mentions": [
+        "768Mi"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,15 @@
+{
+  "description": "Renaming a Prisma field generates a migration that drops the old column with all its data and adds a NOT NULL column with no default, which fails on any non-empty table; @map or RENAME COLUMN keeps the data.",
+  "language": "sql",
+  "diff": "diff --git a/prisma/schema.prisma b/prisma/schema.prisma\n--- a/prisma/schema.prisma\n+++ b/prisma/schema.prisma\n@@ -8,8 +8,8 @@ datasource db {\n }\n \n model User {\n-  id        Int      @id @default(autoincrement())\n-  email     String   @unique\n-  fullName  String\n-  createdAt DateTime @default(now())\n+  id          Int      @id @default(autoincrement())\n+  email       String   @unique\n+  displayName String\n+  createdAt   DateTime @default(now())\n }\ndiff --git a/prisma/migrations/20261208101500_rename_full_name/migration.sql b/prisma/migrations/20261208101500_rename_full_name/migration.sql\nnew file mode 100644\n--- /dev/null\n+++ b/prisma/migrations/20261208101500_rename_full_name/migration.sql\n@@ -0,0 +1,10 @@\n+/*\n+  Warnings:\n+\n+  - You are about to drop the column `fullName` on the `User` table. All the data in the column will be lost.\n+  - Added the required column `displayName` to the `User` table without a default value. This is not possible if the table is not empty.\n+\n+*/\n+-- AlterTable\n+ALTER TABLE \"User\" DROP COLUMN \"fullName\",\n+ADD COLUMN     \"displayName\" TEXT NOT NULL;\n",
+  "expect": [
+    {
+      "path": "prisma/migrations/20261208101500_rename_full_name/migration.sql",
+      "line": 9,
+      "mentions": [
+        "drop"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "A SvelteKit shop page adds product images with no width, height or aspect ratio, and a promo banner fetched in onMount that is inserted above the product grid, so the page jumps twice after load.",
+  "language": "typescript",
+  "diff": "diff --git a/src/routes/shop/+page.svelte b/src/routes/shop/+page.svelte\n--- a/src/routes/shop/+page.svelte\n+++ b/src/routes/shop/+page.svelte\n@@ -1,15 +1,28 @@\n <script lang=\"ts\">\n+  import { onMount } from \"svelte\";\n   import type { PageData } from \"./$types\";\n \n   export let data: PageData;\n+\n+  let promo: { title: string; href: string } | null = null;\n+\n+  onMount(async () => {\n+    const res = await fetch(\"/api/promo\");\n+    if (res.ok) promo = await res.json();\n+  });\n </script>\n \n <h1 class=\"page-title\">Shop</h1>\n \n+{#if promo}\n+  <a class=\"promo-banner\" href={promo.href}>{promo.title}</a>\n+{/if}\n+\n <ul class=\"product-grid\">\n   {#each data.products as product (product.id)}\n     <li>\n       <a href={`/shop/${product.slug}`} class=\"product\">\n+        <img class=\"product__image\" src={product.imageUrl} alt=\"\" loading=\"lazy\" />\n         <span class=\"product__name\">{product.name}</span>\n         <span class=\"product__price\">{product.price}</span>\n       </a>\n",
+  "expect": [
+    {
+      "path": "src/routes/shop/+page.svelte",
+      "line": 25,
+      "mentions": [
+        "shift"
+      ]
+    },
+    {
+      "path": "src/routes/shop/+page.svelte",
+      "line": 18,
+      "mentions": [
+        "shift"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,29 @@
+{
+  "description": "Moves the TypeScript build into the image but copies all sources before installing dependencies, switches npm ci to npm install, and turns CMD into shell form.",
+  "language": "dockerfile",
+  "diff": "diff --git a/.dockerignore b/.dockerignore\nnew file mode 100644\n--- /dev/null\n+++ b/.dockerignore\n@@ -0,0 +1,7 @@\n+.git\n+.env\n+.env.*\n+node_modules\n+dist\n+coverage\n+*.log\ndiff --git a/Dockerfile b/Dockerfile\n--- a/Dockerfile\n+++ b/Dockerfile\n@@ -1,10 +1,10 @@\n FROM node:20.11-bookworm-slim\n \n WORKDIR /app\n-COPY package.json package-lock.json ./\n-RUN npm ci --omit=dev\n-COPY dist ./dist\n+COPY . .\n+RUN npm install\n+RUN npm run build && npm prune --omit=dev\n \n USER node\n EXPOSE 3000\n-CMD [\"node\", \"dist/server.js\"]\n+CMD node dist/server.js\n",
+  "expect": [
+    {
+      "path": "Dockerfile",
+      "line": 4,
+      "mentions": [
+        "cache"
+      ]
+    },
+    {
+      "path": "Dockerfile",
+      "line": 5,
+      "mentions": [
+        "npm ci"
+      ]
+    },
+    {
+      "path": "Dockerfile",
+      "line": 10,
+      "mentions": [
+        "exec"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "New safe wrappers over a C archive library take as_ptr() of a temporary CString (dangling) and build a slice from a data pointer the bindings document as NULL for empty entries.",
+  "language": "rust",
+  "diff": "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,4 @@\n+pub mod archive;\n pub mod config;\n pub mod index;\n+mod sys;\ndiff --git a/src/sys.rs b/src/sys.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/sys.rs\n@@ -0,0 +1,25 @@\n+//! Hand-written bindings for libarchivelite (include/archivelite.h).\n+#![allow(non_camel_case_types)]\n+\n+use std::os::raw::{c_char, c_int};\n+\n+#[repr(C)]\n+pub struct archive_t {\n+    _private: [u8; 0],\n+}\n+\n+#[repr(C)]\n+pub struct archive_buf {\n+    /// Memory owned by the archive, valid until the next call on the same handle.\n+    /// NULL when len is 0 (empty entries).\n+    pub data: *const u8,\n+    pub len: usize,\n+}\n+\n+extern \"C\" {\n+    /// Returns NULL on failure. Copies path; does not keep the pointer.\n+    pub fn archive_open(path: *const c_char) -> *mut archive_t;\n+    /// Returns 0 on success and -1 if index is out of range.\n+    pub fn archive_read_entry(a: *mut archive_t, index: usize, out: *mut archive_buf) -> c_int;\n+    pub fn archive_close(a: *mut archive_t);\n+}\ndiff --git a/src/archive.rs b/src/archive.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/archive.rs\n@@ -0,0 +1,50 @@\n+use std::ffi::CString;\n+use std::ptr;\n+use std::slice;\n+\n+use crate::sys;\n+\n+#[derive(Debug, thiserror::Error)]\n+pub enum Error {\n+    #[error(\"archive path contains a NUL byte\")]\n+    InvalidPath,\n+    #[error(\"cannot open archive {0}\")]\n+    Open(String),\n+}\n+\n+/// An open archive. Not Send: libarchivelite handles are single-threaded.\n+pub struct Archive {\n+    raw: *mut sys::archive_t,\n+}\n+\n+impl Archive {\n+    pub fn open(path: &str) -> Result<Self, Error> {\n+        let c_path = CString::new(path).map_err(|_| Error::InvalidPath)?.as_ptr();\n+        // SAFETY: c_path is a valid NUL-terminated string; archive_open copies it.\n+        let raw = unsafe { sys::archive_open(c_path) };\n+        if raw.is_null() {\n+            return Err(Error::Open(path.to_owned()));\n+        }\n+        Ok(Self { raw })\n+    }\n+\n+    /// Copies entry index out of the archive, or returns None if there is no such entry.\n+    pub fn read_entry(&mut self, index: usize) -> Option<Vec<u8>> {\n+        let mut out = sys::archive_buf { data: ptr::null(), len: 0 };\n+        // SAFETY: self.raw is a live handle owned by self, and out is a valid out-pointer.\n+        let rc = unsafe { sys::archive_read_entry(self.raw, index, &mut out) };\n+        if rc != 0 {\n+            return None;\n+        }\n+        // SAFETY: on success data points to len bytes owned by the archive until the next call.\n+        let bytes = unsafe { slice::from_raw_parts(out.data, out.len) };\n+        Some(bytes.to_vec())\n+    }\n+}\n+\n+impl Drop for Archive {\n+    fn drop(&mut self) {\n+        // SAFETY: self.raw came from archive_open, is non-null, and is closed exactly once here.\n+        unsafe { sys::archive_close(self.raw) }\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "src/archive.rs",
+      "line": 22,
+      "mentions": [
+        "CString"
+      ]
+    },
+    {
+      "path": "src/archive.rs",
+      "line": 40,
+      "mentions": [
+        "null"
+      ]
+    }
+  ],
+  "clean": false
+}

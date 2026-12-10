@@ -1,0 +1,7 @@
+{
+  "description": "A debounced React search box keeps the latest callback in a ref, omits stable refs and setters from dependency arrays, and uses key={index} on a static as-const list; all correct.",
+  "language": "typescript",
+  "diff": "diff --git a/src/components/SearchBox.tsx b/src/components/SearchBox.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/SearchBox.tsx\n@@ -0,0 +1,40 @@\n+import { useEffect, useRef, useState } from \"react\";\n+\n+type Props = {\n+  onSearch: (query: string) => void;\n+  label?: string;\n+};\n+\n+const TIPS = [\"Use quotes for an exact phrase\", \"Prefix a word with - to exclude it\"] as const;\n+\n+export function SearchBox({ onSearch, label = \"Search\" }: Props) {\n+  const [query, setQuery] = useState(\"\");\n+  const onSearchRef = useRef(onSearch);\n+\n+  useEffect(() => {\n+    onSearchRef.current = onSearch;\n+  }, [onSearch]);\n+\n+  // Debounced; an empty query is a valid search that lists everything.\n+  useEffect(() => {\n+    const id = setTimeout(() => onSearchRef.current(query.trim()), 300);\n+    return () => clearTimeout(id);\n+  }, [query]);\n+\n+  return (\n+    <div className=\"search-box\">\n+      <input\n+        type=\"search\"\n+        aria-label={label}\n+        placeholder={label}\n+        value={query}\n+        onChange={(e) => setQuery(e.target.value)}\n+      />\n+      <ul className=\"search-box__tips\">\n+        {TIPS.map((tip, i) => (\n+          <li key={i}>{tip}</li>\n+        ))}\n+      </ul>\n+    </div>\n+  );\n+}\n",
+  "expect": [],
+  "clean": true
+}

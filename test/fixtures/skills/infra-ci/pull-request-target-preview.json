@@ -1,0 +1,22 @@
+{
+  "description": "A new preview workflow runs on pull_request_target, checks out and builds the PR head with the deploy token in the same job, and grants the token write-all.",
+  "language": "ci",
+  "diff": "diff --git a/.github/workflows/preview.yml b/.github/workflows/preview.yml\nnew file mode 100644\n--- /dev/null\n+++ b/.github/workflows/preview.yml\n@@ -0,0 +1,31 @@\n+name: Preview deploy\n+\n+on:\n+  pull_request_target:\n+    types: [opened, synchronize, reopened]\n+\n+permissions: write-all\n+\n+jobs:\n+  preview:\n+    runs-on: ubuntu-latest\n+    timeout-minutes: 15\n+    steps:\n+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n+        with:\n+          ref: ${{ github.event.pull_request.head.sha }}\n+          persist-credentials: false\n+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0\n+        with:\n+          node-version: 20\n+      - run: npm ci\n+      - run: npm run build\n+      - name: Deploy preview\n+        env:\n+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}\n+        run: ./node_modules/.bin/vercel deploy --token \"$VERCEL_TOKEN\" > url.txt\n+      - name: Comment preview URL\n+        env:\n+          GH_TOKEN: ${{ github.token }}\n+          PR_NUMBER: ${{ github.event.pull_request.number }}\n+        run: gh pr comment \"$PR_NUMBER\" --body \"Preview: $(cat url.txt)\"\n",
+  "expect": [
+    {
+      "path": ".github/workflows/preview.yml",
+      "line": 16,
+      "mentions": [
+        "pull_request_target"
+      ]
+    },
+    {
+      "path": ".github/workflows/preview.yml",
+      "line": 7,
+      "mentions": [
+        "write-all"
+      ]
+    }
+  ],
+  "clean": false
+}

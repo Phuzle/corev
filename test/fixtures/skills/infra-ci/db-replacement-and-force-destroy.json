@@ -1,0 +1,22 @@
+{
+  "description": "Renames the production RDS identifier to a new naming scheme, which forces replacement of the database, and adds an audit-log bucket with force_destroy enabled.",
+  "language": "terraform",
+  "diff": "diff --git a/infra/prod/storage.tf b/infra/prod/storage.tf\n--- a/infra/prod/storage.tf\n+++ b/infra/prod/storage.tf\n@@ -1,7 +1,7 @@\n resource \"aws_db_instance\" \"orders\" {\n-  identifier                  = \"orders-prod\"\n+  identifier                  = \"prod-orders-pg\"\n   engine                      = \"postgres\"\n-  engine_version              = \"15.5\"\n+  engine_version              = \"15.7\"\n   instance_class              = \"db.r6g.large\"\n   allocated_storage           = 200\n   max_allocated_storage       = 500\n@@ -22,3 +22,20 @@ resource \"aws_db_instance\" \"orders\" {\n     Service = \"orders\"\n   }\n }\n+\n+resource \"aws_s3_bucket\" \"audit_logs\" {\n+  bucket        = \"acme-prod-audit-logs\"\n+  force_destroy = true\n+\n+  tags = {\n+    Service = \"audit\"\n+  }\n+}\n+\n+resource \"aws_s3_bucket_versioning\" \"audit_logs\" {\n+  bucket = aws_s3_bucket.audit_logs.id\n+\n+  versioning_configuration {\n+    status = \"Enabled\"\n+  }\n+}\n",
+  "expect": [
+    {
+      "path": "infra/prod/storage.tf",
+      "line": 2,
+      "mentions": [
+        "identifier"
+      ]
+    },
+    {
+      "path": "infra/prod/storage.tf",
+      "line": 28,
+      "mentions": [
+        "force_destroy"
+      ]
+    }
+  ],
+  "clean": false
+}

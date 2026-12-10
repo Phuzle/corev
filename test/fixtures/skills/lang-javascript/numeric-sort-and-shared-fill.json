@@ -1,0 +1,22 @@
+{
+  "description": "A latency report sorts the collector's live number buffer in place with the default string comparison, and builds histogram buckets with Array(n).fill({}) so every bucket is the same object.",
+  "language": "javascript",
+  "diff": "diff --git a/src/metrics/latencyReport.js b/src/metrics/latencyReport.js\nnew file mode 100644\n--- /dev/null\n+++ b/src/metrics/latencyReport.js\n@@ -0,0 +1,24 @@\n+/**\n+ * Summarises request latencies (milliseconds) for the admin dashboard.\n+ * `samples` is the collector's live buffer, oldest first; the collector drops\n+ * entries from the front when the buffer is full.\n+ */\n+export function latencyReport(samples, bucketMs = 50, bucketCount = 20) {\n+  if (samples.length === 0) return { p50: 0, p95: 0, histogram: [] };\n+\n+  const sorted = samples.sort();\n+  const p50 = sorted[Math.floor(sorted.length * 0.5)];\n+  const p95 = sorted[Math.floor(sorted.length * 0.95)];\n+\n+  const histogram = Array(bucketCount).fill({ count: 0 });\n+  for (const ms of sorted) {\n+    const i = Math.min(bucketCount - 1, Math.floor(ms / bucketMs));\n+    histogram[i].count += 1;\n+  }\n+\n+  return {\n+    p50,\n+    p95,\n+    histogram: histogram.map((bucket, i) => ({ fromMs: i * bucketMs, count: bucket.count })),\n+  };\n+}\n",
+  "expect": [
+    {
+      "path": "src/metrics/latencyReport.js",
+      "line": 9,
+      "mentions": [
+        "sort"
+      ]
+    },
+    {
+      "path": "src/metrics/latencyReport.js",
+      "line": 13,
+      "mentions": [
+        "fill"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,23 @@
+{
+  "description": "An ingest handler adds a dedupe map that every request goroutine reads and writes without a lock (concurrent map writes kill the process), and moves the save into a goroutine that is handed r.Context(), which is cancelled as soon as the handler returns.",
+  "language": "go",
+  "diff": "diff --git a/internal/ingest/handler.go b/internal/ingest/handler.go\n--- a/internal/ingest/handler.go\n+++ b/internal/ingest/handler.go\n@@ -1,16 +1,21 @@\n package ingest\n \n import (\n+\t\"context\"\n \t\"encoding/json\"\n+\t\"log\"\n \t\"net/http\"\n+\t\"time\"\n )\n \n type Handler struct {\n \tstore Store\n+\tseen  map[string]time.Time\n+\tttl   time.Duration\n }\n \n func NewHandler(store Store) *Handler {\n-\treturn &Handler{store: store}\n+\treturn &Handler{store: store, seen: make(map[string]time.Time), ttl: 10 * time.Minute}\n }\n \n func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {\n@@ -19,9 +24,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {\n \t\thttp.Error(w, \"bad payload\", http.StatusBadRequest)\n \t\treturn\n \t}\n-\tif err := h.store.Save(r.Context(), evt); err != nil {\n-\t\thttp.Error(w, \"store failed\", http.StatusInternalServerError)\n+\tif h.duplicate(evt.ID) {\n+\t\tw.WriteHeader(http.StatusOK)\n \t\treturn\n \t}\n-\tw.WriteHeader(http.StatusOK)\n+\tgo h.process(r.Context(), evt)\n+\tw.WriteHeader(http.StatusAccepted)\n+}\n+\n+func (h *Handler) duplicate(id string) bool {\n+\tif t, ok := h.seen[id]; ok && time.Since(t) < h.ttl {\n+\t\treturn true\n+\t}\n+\th.seen[id] = time.Now()\n+\treturn false\n+}\n+\n+func (h *Handler) process(ctx context.Context, evt Event) {\n+\tif err := h.store.Save(ctx, evt); err != nil {\n+\t\tlog.Printf(\"save event %s: %v\", evt.ID, err)\n+\t}\n }\n",
+  "expect": [
+    {
+      "path": "internal/ingest/handler.go",
+      "line": 39,
+      "mentions": [
+        "map",
+        "concurrent"
+      ]
+    },
+    {
+      "path": "internal/ingest/handler.go",
+      "line": 31,
+      "mentions": [
+        "context"
+      ]
+    }
+  ],
+  "clean": false
+}

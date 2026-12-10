@@ -1,0 +1,22 @@
+{
+  "description": "An invoice service gains a fire-and-forget async void accounting notification (an HTTP failure crashes the process) and a synchronous balance method that blocks on .Result.",
+  "language": "csharp",
+  "diff": "diff --git a/src/Billing/Services/InvoiceService.cs b/src/Billing/Services/InvoiceService.cs\n--- a/src/Billing/Services/InvoiceService.cs\n+++ b/src/Billing/Services/InvoiceService.cs\n@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;\n \n namespace Billing.Services;\n \n-public sealed class InvoiceService\n+public sealed class InvoiceService : IBalanceProvider\n {\n     private readonly HttpClient _http;\n     private readonly IInvoiceRepository _repo;\n@@ -23,6 +23,22 @@ public sealed class InvoiceService\n         var invoice = await response.Content.ReadFromJsonAsync<Invoice>(ct)\n             ?? throw new InvalidOperationException(\"Empty invoice response\");\n         await _repo.AddAsync(invoice, ct);\n+        NotifyAccounting(invoice);\n         return invoice;\n     }\n+\n+    // IBalanceProvider is synchronous: it is called from the legacy pricing rules engine.\n+    public decimal GetOutstandingBalance(Guid customerId)\n+    {\n+        return _repo.SumUnpaidAsync(customerId, CancellationToken.None).Result;\n+    }\n+\n+    private async void NotifyAccounting(Invoice invoice)\n+    {\n+        using var response = await _http.PostAsJsonAsync(\n+            \"v1/accounting/events\",\n+            new AccountingEvent(invoice.Id, invoice.CustomerId, invoice.Total));\n+        response.EnsureSuccessStatusCode();\n+        _log.LogInformation(\"Accounting notified for invoice {InvoiceId}\", invoice.Id);\n+    }\n }\n",
+  "expect": [
+    {
+      "path": "src/Billing/Services/InvoiceService.cs",
+      "line": 36,
+      "mentions": [
+        "async void"
+      ]
+    },
+    {
+      "path": "src/Billing/Services/InvoiceService.cs",
+      "line": 33,
+      "mentions": [
+        "Result"
+      ]
+    }
+  ],
+  "clean": false
+}

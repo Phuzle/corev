@@ -1,0 +1,22 @@
+{
+  "description": "Adding omitempty to an existing Go response struct makes total_cents: 0 and paid: false disappear from responses clients already read, and a new list handler takes limit from the query with no maximum.",
+  "language": "go",
+  "diff": "diff --git a/internal/api/orders.go b/internal/api/orders.go\n--- a/internal/api/orders.go\n+++ b/internal/api/orders.go\n@@ -2,14 +2,18 @@ package api\n \n import (\n \t\"encoding/json\"\n+\t\"errors\"\n \t\"net/http\"\n+\t\"strconv\"\n )\n \n+// Smaller payloads for the mobile list view: skip empty fields.\n type orderJSON struct {\n \tID         string `json:\"id\"`\n \tStatus     string `json:\"status\"`\n-\tTotalCents int64  `json:\"total_cents\"`\n-\tPaid       bool   `json:\"paid\"`\n+\tTotalCents int64  `json:\"total_cents,omitempty\"`\n+\tPaid       bool   `json:\"paid,omitempty\"`\n+\tNote       string `json:\"note,omitempty\"`\n }\n \n func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {\n@@ -21,3 +25,26 @@ func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {\n \tw.Header().Set(\"Content-Type\", \"application/json\")\n \tjson.NewEncoder(w).Encode(toJSON(o))\n }\n+\n+func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {\n+\tlimit, _ := strconv.Atoi(r.URL.Query().Get(\"limit\"))\n+\tif limit <= 0 {\n+\t\tlimit = 50\n+\t}\n+\tcursor := r.URL.Query().Get(\"cursor\")\n+\torders, next, err := h.store.Orders(r.Context(), accountID(r), cursor, limit)\n+\tif errors.Is(err, ErrBadCursor) {\n+\t\twriteError(w, http.StatusBadRequest, \"invalid_cursor\", \"cursor is not valid\")\n+\t\treturn\n+\t}\n+\tif err != nil {\n+\t\twriteError(w, http.StatusInternalServerError, \"internal\", \"could not list orders\")\n+\t\treturn\n+\t}\n+\tout := make([]orderJSON, 0, len(orders))\n+\tfor _, o := range orders {\n+\t\tout = append(out, toJSON(o))\n+\t}\n+\tw.Header().Set(\"Content-Type\", \"application/json\")\n+\tjson.NewEncoder(w).Encode(map[string]any{\"data\": out, \"next_cursor\": next})\n+}\n",
+  "expect": [
+    {
+      "path": "internal/api/orders.go",
+      "line": 15,
+      "mentions": [
+        "omitempty"
+      ]
+    },
+    {
+      "path": "internal/api/orders.go",
+      "line": 30,
+      "mentions": [
+        "limit"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,22 @@
+{
+  "description": "Renames the shared uploads bucket's resource label without a moved block and adds per-tenant buckets with count over a list, so removing a tenant shifts every later index.",
+  "language": "terraform",
+  "diff": "diff --git a/modules/tenants/main.tf b/modules/tenants/main.tf\n--- a/modules/tenants/main.tf\n+++ b/modules/tenants/main.tf\n@@ -1,4 +1,15 @@\n-resource \"aws_s3_bucket\" \"uploads\" {\n+variable \"tenants\" {\n+  description = \"Tenant slugs; each gets a dedicated uploads bucket.\"\n+  type        = list(string)\n+  default     = []\n+\n+  validation {\n+    condition     = alltrue([for t in var.tenants : can(regex(\"^[a-z0-9-]{3,40}$\", t))])\n+    error_message = \"Tenant slugs must be 3-40 lowercase letters, digits or hyphens.\"\n+  }\n+}\n+\n+resource \"aws_s3_bucket\" \"shared_uploads\" {\n   bucket = \"acme-uploads-shared\"\n \n   tags = {\n@@ -7,13 +18,27 @@ resource \"aws_s3_bucket\" \"uploads\" {\n }\n \n resource \"aws_s3_bucket_versioning\" \"uploads\" {\n-  bucket = aws_s3_bucket.uploads.id\n+  bucket = aws_s3_bucket.shared_uploads.id\n \n   versioning_configuration {\n     status = \"Enabled\"\n   }\n }\n \n+resource \"aws_s3_bucket\" \"tenant\" {\n+  count  = length(var.tenants)\n+  bucket = \"acme-uploads-${var.tenants[count.index]}\"\n+\n+  tags = {\n+    Purpose = \"customer-uploads\"\n+    Tenant  = var.tenants[count.index]\n+  }\n+}\n+\n output \"shared_bucket_arn\" {\n-  value = aws_s3_bucket.uploads.arn\n+  value = aws_s3_bucket.shared_uploads.arn\n+}\n+\n+output \"tenant_bucket_arns\" {\n+  value = aws_s3_bucket.tenant[*].arn\n }\n",
+  "expect": [
+    {
+      "path": "modules/tenants/main.tf",
+      "line": 12,
+      "mentions": [
+        "moved"
+      ]
+    },
+    {
+      "path": "modules/tenants/main.tf",
+      "line": 29,
+      "mentions": [
+        "for_each"
+      ]
+    }
+  ],
+  "clean": false
+}

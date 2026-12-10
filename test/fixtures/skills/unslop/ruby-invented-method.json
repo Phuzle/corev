@@ -1,0 +1,15 @@
+{
+  "description": "A seat assigner skips users who are already members by calling Array#contains?, which Ruby does not have, so every assign raises NoMethodError.",
+  "language": "ruby",
+  "diff": "diff --git a/app/services/seat_assigner.rb b/app/services/seat_assigner.rb\n--- a/app/services/seat_assigner.rb\n+++ b/app/services/seat_assigner.rb\n@@ -4,8 +4,20 @@ class SeatAssigner\n   end\n \n   def assign(user)\n+    return if already_member?(user)\n     raise SeatLimitReached if @team.seats_used >= @team.seat_limit\n \n     @team.memberships.create!(user: user)\n   end\n+\n+  def assign_all(users)\n+    users.each { |user| assign(user) }\n+  end\n+\n+  private\n+\n+  def already_member?(user)\n+    member_ids = @team.memberships.pluck(:user_id)\n+    member_ids.contains?(user.id)\n+  end\n end\n",
+  "expect": [
+    {
+      "path": "app/services/seat_assigner.rb",
+      "line": 21,
+      "mentions": [
+        "contains?"
+      ]
+    }
+  ],
+  "clean": false
+}

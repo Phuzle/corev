@@ -1,0 +1,7 @@
+{
+  "description": "A multi-stage Go build that runs as root only in the build stage and ships a static binary on distroless as UID 65532, with no HEALTHCHECK because it runs on Kubernetes; nothing to report.",
+  "language": "dockerfile",
+  "diff": "diff --git a/.dockerignore b/.dockerignore\nnew file mode 100644\n--- /dev/null\n+++ b/.dockerignore\n@@ -0,0 +1,5 @@\n+.git\n+.env\n+bin/\n+*.test\n+coverage.out\ndiff --git a/Dockerfile b/Dockerfile\nnew file mode 100644\n--- /dev/null\n+++ b/Dockerfile\n@@ -0,0 +1,15 @@\n+# syntax=docker/dockerfile:1\n+FROM golang:1.22-bookworm AS build\n+WORKDIR /src\n+COPY go.mod go.sum ./\n+RUN --mount=type=cache,target=/go/pkg/mod go mod download\n+COPY . .\n+RUN --mount=type=cache,target=/go/pkg/mod \\\n+    --mount=type=cache,target=/root/.cache/go-build \\\n+    CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/api ./cmd/api\n+\n+FROM gcr.io/distroless/static-debian12:nonroot\n+COPY --from=build /out/api /api\n+USER 65532:65532\n+EXPOSE 8080\n+ENTRYPOINT [\"/api\"]\n",
+  "expect": [],
+  "clean": true
+}

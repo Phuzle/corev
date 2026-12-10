@@ -1,0 +1,22 @@
+{
+  "description": "A new React order history fetches in an effect keyed on customerId with no abort or ignore flag (a slow response for the previous customer can win), and renders orders.length && ..., which prints 0 when the list is empty.",
+  "language": "typescript",
+  "diff": "diff --git a/src/components/OrderHistory.tsx b/src/components/OrderHistory.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/src/components/OrderHistory.tsx\n@@ -0,0 +1,32 @@\n+import { useEffect, useState } from \"react\";\n+import { fetchOrders, type Order } from \"../api/orders\";\n+import { Spinner } from \"./Spinner\";\n+import { OrderTable } from \"./OrderTable\";\n+\n+type Props = { customerId: string };\n+\n+export function OrderHistory({ customerId }: Props) {\n+  const [orders, setOrders] = useState<Order[]>([]);\n+  const [loading, setLoading] = useState(true);\n+  const [error, setError] = useState<string | null>(null);\n+\n+  useEffect(() => {\n+    setLoading(true);\n+    setError(null);\n+    fetchOrders(customerId)\n+      .then(setOrders)\n+      .catch(() => setError(\"Could not load orders.\"))\n+      .finally(() => setLoading(false));\n+  }, [customerId]);\n+\n+  if (loading) return <Spinner label=\"Loading orders\" />;\n+  if (error) return <p role=\"alert\">{error}</p>;\n+\n+  return (\n+    <section aria-labelledby=\"order-history-title\">\n+      <h2 id=\"order-history-title\">Orders</h2>\n+      {orders.length === 0 && <p>No orders yet.</p>}\n+      {orders.length && <OrderTable orders={orders} />}\n+    </section>\n+  );\n+}\n",
+  "expect": [
+    {
+      "path": "src/components/OrderHistory.tsx",
+      "line": 16,
+      "mentions": [
+        "race"
+      ]
+    },
+    {
+      "path": "src/components/OrderHistory.tsx",
+      "line": 29,
+      "mentions": [
+        "0"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,23 @@
+{
+  "description": "A country lookup is registered as a singleton while taking the scoped AppDbContext in its constructor, and it creates a new HttpClient for every cache miss.",
+  "language": "csharp",
+  "diff": "diff --git a/src/Shop.Api/Program.cs b/src/Shop.Api/Program.cs\n--- a/src/Shop.Api/Program.cs\n+++ b/src/Shop.Api/Program.cs\n@@ -7,6 +7,7 @@ var builder = WebApplication.CreateBuilder(args);\n builder.Services.AddDbContext<AppDbContext>(options =>\n     options.UseNpgsql(builder.Configuration.GetConnectionString(\"Shop\")));\n builder.Services.AddScoped<IOrderService, OrderService>();\n+builder.Services.AddSingleton<CountryDirectory>();\n builder.Services.AddControllers();\n \n var app = builder.Build();\ndiff --git a/src/Shop.Api/Services/CountryDirectory.cs b/src/Shop.Api/Services/CountryDirectory.cs\nnew file mode 100644\n--- /dev/null\n+++ b/src/Shop.Api/Services/CountryDirectory.cs\n@@ -0,0 +1,34 @@\n+using System.Collections.Concurrent;\n+using System.Net.Http.Json;\n+using Microsoft.EntityFrameworkCore;\n+using Shop.Api.Data;\n+\n+namespace Shop.Api.Services;\n+\n+/// <summary>Country metadata (currency, VAT rules) by ISO 3166-1 alpha-2 code, cached for the process lifetime.</summary>\n+public sealed class CountryDirectory\n+{\n+    private readonly AppDbContext _db;\n+    private readonly ConcurrentDictionary<string, Country> _cache = new(StringComparer.Ordinal);\n+\n+    public CountryDirectory(AppDbContext db) => _db = db;\n+\n+    public async Task<Country> GetAsync(string isoCode, CancellationToken ct)\n+    {\n+        if (isoCode.Length != 2 || !isoCode.All(char.IsAsciiLetterUpper))\n+            throw new ArgumentException($\"Invalid country code '{isoCode}'\", nameof(isoCode));\n+        if (_cache.TryGetValue(isoCode, out var cached))\n+            return cached;\n+\n+        var country = await _db.Countries.AsNoTracking().FirstOrDefaultAsync(c => c.IsoCode == isoCode, ct);\n+        if (country is null)\n+        {\n+            using var http = new HttpClient { BaseAddress = new Uri(\"https://countries.example.com/\") };\n+            country = await http.GetFromJsonAsync<Country>($\"v1/countries/{isoCode}\", ct)\n+                ?? throw new KeyNotFoundException($\"Unknown country '{isoCode}'\");\n+        }\n+\n+        _cache[isoCode] = country;\n+        return country;\n+    }\n+}\n",
+  "expect": [
+    {
+      "path": "src/Shop.Api/Program.cs",
+      "line": 10,
+      "mentions": [
+        "singleton",
+        "DbContext"
+      ]
+    },
+    {
+      "path": "src/Shop.Api/Services/CountryDirectory.cs",
+      "line": 26,
+      "mentions": [
+        "HttpClient"
+      ]
+    }
+  ],
+  "clean": false
+}

@@ -1,0 +1,15 @@
+{
+  "description": "An Angular one-time-code screen splits the code into six boxes that block paste and turn autocomplete off, so users can't paste the emailed code or let the browser fill it (accessible authentication).",
+  "language": "html",
+  "diff": "diff --git a/src/app/auth/verify-code/verify-code.component.html b/src/app/auth/verify-code/verify-code.component.html\nnew file mode 100644\n--- /dev/null\n+++ b/src/app/auth/verify-code/verify-code.component.html\n@@ -0,0 +1,25 @@\n+<form class=\"verify\" [formGroup]=\"form\" (ngSubmit)=\"submit()\">\n+  <h1>Check your email</h1>\n+  <p>We sent a 6-digit code to {{ email }}. It expires in 10 minutes.</p>\n+\n+  <fieldset class=\"code-boxes\">\n+    <legend>Verification code</legend>\n+    @for (box of boxes; track $index) {\n+      <input\n+        #digit\n+        class=\"code-box\"\n+        type=\"text\"\n+        inputmode=\"numeric\"\n+        maxlength=\"1\"\n+        [attr.aria-label]=\"'Digit ' + ($index + 1) + ' of 6'\"\n+        [formControlName]=\"'d' + $index\"\n+        (input)=\"focusNext($index)\"\n+        autocomplete=\"off\"\n+        (paste)=\"$event.preventDefault()\"\n+      />\n+    }\n+  </fieldset>\n+\n+  <button type=\"submit\" [disabled]=\"form.invalid || verifying()\">Verify</button>\n+  <button type=\"button\" class=\"link-button\" (click)=\"resend()\">Send a new code</button>\n+</form>\n",
+  "expect": [
+    {
+      "path": "src/app/auth/verify-code/verify-code.component.html",
+      "line": 18,
+      "mentions": [
+        "paste"
+      ]
+    }
+  ],
+  "clean": false
+}

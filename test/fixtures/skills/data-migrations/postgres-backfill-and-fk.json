@@ -1,0 +1,22 @@
+{
+  "description": "A dbmate migration adds a column, backfills every invoice in one UPDATE inside the same transaction (holding ACCESS EXCLUSIVE from the ALTER), and adds a foreign key without NOT VALID; the companion index migration is done correctly.",
+  "language": "sql",
+  "diff": "diff --git a/db/migrations/20261205120000_invoice_org.sql b/db/migrations/20261205120000_invoice_org.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/20261205120000_invoice_org.sql\n@@ -0,0 +1,15 @@\n+-- migrate:up\n+-- Invoices get the customer's org so invoice lists can filter by org directly.\n+ALTER TABLE invoices ADD COLUMN org_id bigint;\n+\n+UPDATE invoices\n+SET org_id = customers.org_id\n+FROM customers\n+WHERE customers.id = invoices.customer_id;\n+\n+ALTER TABLE invoices\n+  ADD CONSTRAINT invoices_org_id_fkey FOREIGN KEY (org_id) REFERENCES orgs (id);\n+\n+-- migrate:down\n+ALTER TABLE invoices DROP CONSTRAINT invoices_org_id_fkey;\n+ALTER TABLE invoices DROP COLUMN org_id;\ndiff --git a/db/migrations/20261205120100_invoice_org_index.sql b/db/migrations/20261205120100_invoice_org_index.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/20261205120100_invoice_org_index.sql\n@@ -0,0 +1,5 @@\n+-- migrate:up transaction:false\n+CREATE INDEX CONCURRENTLY IF NOT EXISTS invoices_org_id_idx ON invoices (org_id);\n+\n+-- migrate:down transaction:false\n+DROP INDEX CONCURRENTLY IF EXISTS invoices_org_id_idx;\n",
+  "expect": [
+    {
+      "path": "db/migrations/20261205120000_invoice_org.sql",
+      "line": 5,
+      "mentions": [
+        "batch"
+      ]
+    },
+    {
+      "path": "db/migrations/20261205120000_invoice_org.sql",
+      "line": 11,
+      "mentions": [
+        "not valid"
+      ]
+    }
+  ],
+  "clean": false
+}

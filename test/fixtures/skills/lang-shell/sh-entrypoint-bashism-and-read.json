@@ -1,0 +1,22 @@
+{
+  "description": "A /bin/sh container entrypoint gains a secrets loader that uses read without -r (backslashes in secret values are eaten) and a [[ == ]] test, which dash rejects.",
+  "language": "shell",
+  "diff": "diff --git a/docker/entrypoint.sh b/docker/entrypoint.sh\n--- a/docker/entrypoint.sh\n+++ b/docker/entrypoint.sh\n@@ -1,6 +1,13 @@\n #!/bin/sh\n set -eu\n \n+# Docker secrets are mounted as KEY=value lines.\n+if [ -f /run/secrets/app.env ]; then\n+  while IFS='=' read key value; do\n+    export \"$key=$value\"\n+  done < /run/secrets/app.env\n+fi\n+\n if [ -n \"${WAIT_FOR_DB:-}\" ]; then\n   until pg_isready -h \"$DB_HOST\" -p \"${DB_PORT:-5432}\" -q; do\n     echo \"waiting for database...\"\n@@ -8,4 +15,8 @@ if [ -n \"${WAIT_FOR_DB:-}\" ]; then\n   done\n fi\n \n+if [[ \"${1:-}\" == \"migrate\" ]]; then\n+  exec python manage.py migrate --noinput\n+fi\n+\n exec \"$@\"\n",
+  "expect": [
+    {
+      "path": "docker/entrypoint.sh",
+      "line": 6,
+      "mentions": [
+        "-r"
+      ]
+    },
+    {
+      "path": "docker/entrypoint.sh",
+      "line": 18,
+      "mentions": [
+        "[["
+      ]
+    }
+  ],
+  "clean": false
+}

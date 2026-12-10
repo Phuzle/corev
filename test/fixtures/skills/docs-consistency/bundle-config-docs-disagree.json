@@ -1,0 +1,22 @@
+{
+  "description": "Simulated bundle of an app change and its docs change: the app adds UPLOAD_MAX_BYTES (default 10 MiB) to its zod env schema, while the docs table documents UPLOAD_MAX_MB with a default of 25 and lists a trace log level that the schema's enum rejects at startup.",
+  "language": "markdown",
+  "diff": "diff --git a/app/src/config.ts b/app/src/config.ts\n--- a/app/src/config.ts\n+++ b/app/src/config.ts\n@@ -5,6 +5,7 @@ const EnvSchema = z.object({\n   DATABASE_URL: z.string().url(),\n   LOG_LEVEL: z.enum([\"debug\", \"info\", \"warn\", \"error\"]).default(\"info\"),\n   CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(300),\n+  UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),\n });\n \n export type Env = z.infer<typeof EnvSchema>;\ndiff --git a/docs/configuration.md b/docs/configuration.md\n--- a/docs/configuration.md\n+++ b/docs/configuration.md\n@@ -2,12 +2,13 @@\n \n The API reads its settings from environment variables at startup. An invalid value stops the process with a validation error that names the variable.\n \n-| Variable | Default | Description |\n-| --- | --- | --- |\n-| `PORT` | `8080` | Port the HTTP server listens on. |\n-| `DATABASE_URL` | (required) | Postgres connection string. |\n-| `LOG_LEVEL` | `info` | One of `debug`, `info`, `warn`, `error`. |\n-| `CACHE_TTL_SECONDS` | `300` | How long cached responses are kept, in seconds. |\n+| Variable | Type | Default | Description |\n+| --- | --- | --- | --- |\n+| `PORT` | integer | `8080` | Port the HTTP server listens on. |\n+| `DATABASE_URL` | URL | (required) | Postgres connection string. |\n+| `LOG_LEVEL` | string | `info` | One of `trace`, `debug`, `info`, `warn`, `error`. |\n+| `CACHE_TTL_SECONDS` | integer | `300` | How long cached responses are kept, in seconds. |\n+| `UPLOAD_MAX_MB` | integer | `25` | Largest accepted upload, in megabytes. |\n \n ## Example\n \n",
+  "expect": [
+    {
+      "path": "docs/configuration.md",
+      "line": 11,
+      "mentions": [
+        "UPLOAD_MAX_BYTES"
+      ]
+    },
+    {
+      "path": "docs/configuration.md",
+      "line": 9,
+      "mentions": [
+        "trace"
+      ]
+    }
+  ],
+  "clean": false
+}
