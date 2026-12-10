@@ -1,0 +1,14 @@
+{
+  "properties": { "repositoryId": 42 },
+  "id": 2209,
+  "version": 0,
+  "text": "(the comment)",
+  "author": { "name": "corev-bot", "id": 140, "displayName": "corev bot", "active": true, "slug": "corev-bot", "type": "NORMAL" },
+  "createdDate": 1796896882000,
+  "updatedDate": 1796896882000,
+  "comments": [],
+  "tasks": [],
+  "severity": "NORMAL",
+  "state": "OPEN",
+  "permittedOperations": { "editable": true, "transitionable": true, "deletable": true }
+}

@@ -1,0 +1,15 @@
+{
+  "id": 512340987,
+  "type": "pullrequest_comment",
+  "created_on": "2026-12-10T10:01:22.734512+00:00",
+  "updated_on": "2026-12-10T10:01:22.734512+00:00",
+  "content": { "type": "rendered", "raw": "(the comment)", "markup": "markdown", "html": "<p>(the comment)</p>" },
+  "user": { "display_name": "corev bot", "nickname": "corev-bot", "uuid": "{6b4c2a8e-1f3d-4e5a-9b7c-0d2e4f6a8b1c}", "type": "user" },
+  "deleted": false,
+  "pending": false,
+  "links": {
+    "self": { "href": "https://api.bitbucket.org/2.0/repositories/acme/widgets/pullrequests/7/comments/512340987" },
+    "html": { "href": "https://bitbucket.org/acme/widgets/pull-requests/7/_/diff#comment-512340987" }
+  },
+  "pullrequest": { "type": "pullrequest", "id": 7, "title": "Validate quantities before checkout" }
+}

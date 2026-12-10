@@ -1,0 +1,43 @@
+{
+  "subscriptionId": "00000000-0000-0000-0000-000000000000",
+  "notificationId": 3,
+  "id": "2ab4e3d3-b7a6-425e-92b1-5a9982c1269e",
+  "eventType": "git.pullrequest.created",
+  "publisherId": "tfs",
+  "message": { "text": "Alice Example created a new pull request", "html": "Alice Example created a new pull request", "markdown": "Alice Example created a new pull request" },
+  "detailedMessage": { "text": "Alice Example created a new pull request\r\n\r\n- Validate quantities\r\n" },
+  "resource": {
+    "repository": {
+      "id": "3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f",
+      "name": "widgets",
+      "url": "https://dev.azure.com/acme/_apis/git/repositories/3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f",
+      "project": { "id": "6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c", "name": "Storefront", "url": "https://dev.azure.com/acme/_apis/projects/6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c", "state": "wellFormed" },
+      "remoteUrl": "https://acme@dev.azure.com/acme/Storefront/_git/widgets"
+    },
+    "pullRequestId": 42,
+    "status": "active",
+    "createdBy": { "displayName": "Alice Example", "uniqueName": "alice@acme.example", "id": "d6245f20-2af8-44f4-9451-8107cb2767db" },
+    "creationDate": "2026-12-08T09:30:11.4872Z",
+    "title": "Validate quantities before checkout",
+    "description": "Rejects zero and negative quantities.",
+    "sourceRefName": "refs/heads/validate-qty",
+    "targetRefName": "refs/heads/main",
+    "mergeStatus": "succeeded",
+    "mergeId": "f5fc8381-3fb2-49fe-8a0d-27dcc2d6ef82",
+    "lastMergeSourceCommit": { "commitId": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3" },
+    "lastMergeTargetCommit": { "commitId": "1f2e3d4c5b6a79881726354453627180a9b8c7d6" },
+    "reviewers": [],
+    "url": "https://dev.azure.com/acme/_apis/git/repositories/3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f/pullRequests/42",
+    "_links": {
+      "web": { "href": "https://dev.azure.com/acme/Storefront/_git/widgets/pullrequest/42" },
+      "statuses": { "href": "https://dev.azure.com/acme/_apis/git/repositories/3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f/pullRequests/42/statuses" }
+    }
+  },
+  "resourceVersion": "1.0",
+  "resourceContainers": {
+    "collection": { "id": "c12d0eb8-e382-443b-9f9c-c52cba5014c2" },
+    "account": { "id": "f844ec47-a9db-4511-8281-8b63f4eaf94e" },
+    "project": { "id": "6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c" }
+  },
+  "createdDate": "2026-12-08T09:30:12.512Z"
+}

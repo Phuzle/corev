@@ -1,0 +1,19 @@
+{
+  "repository": { "type": "repository", "full_name": "acme/widgets", "name": "widgets", "links": { "html": { "href": "https://bitbucket.org/acme/widgets" } } },
+  "actor": { "display_name": "Alice Example", "nickname": "alice", "type": "user" },
+  "pullrequest": {
+    "type": "pullrequest",
+    "id": 7,
+    "title": "Validate quantities before checkout",
+    "state": "OPEN",
+    "destination": { "branch": { "name": "main" }, "repository": { "full_name": "acme/widgets" } },
+    "links": { "html": { "href": "https://bitbucket.org/acme/widgets/pull-requests/7" } }
+  },
+  "comment": {
+    "id": 512340990,
+    "type": "pullrequest_comment",
+    "content": { "type": "rendered", "raw": "@corev review quick", "markup": "markdown", "html": "<p>@corev review quick</p>" },
+    "user": { "display_name": "Alice Example", "nickname": "alice", "type": "user" },
+    "created_on": "2026-12-10T10:05:00.000000+00:00"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "value": [
+    {
+      "id": 1,
+      "description": "Validate quantities before checkout",
+      "author": { "displayName": "Alice Example", "uniqueName": "alice@acme.example", "id": "d6245f20-2af8-44f4-9451-8107cb2767db" },
+      "createdDate": "2026-12-08T09:30:11.4872Z",
+      "updatedDate": "2026-12-08T09:30:11.4872Z",
+      "sourceRefCommit": { "commitId": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f" },
+      "targetRefCommit": { "commitId": "1f2e3d4c5b6a79881726354453627180a9b8c7d6" },
+      "commonRefCommit": { "commitId": "0d1c2b3a49586776655443322110ffeeddccbbaa" },
+      "hasMoreCommits": false,
+      "reason": "create"
+    },
+    {
+      "id": 2,
+      "description": "Wrap the existing-item branch",
+      "author": { "displayName": "Alice Example", "uniqueName": "alice@acme.example", "id": "d6245f20-2af8-44f4-9451-8107cb2767db" },
+      "createdDate": "2026-12-09T16:03:10.1180Z",
+      "updatedDate": "2026-12-09T16:03:10.1180Z",
+      "sourceRefCommit": { "commitId": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3" },
+      "targetRefCommit": { "commitId": "1f2e3d4c5b6a79881726354453627180a9b8c7d6" },
+      "commonRefCommit": { "commitId": "0d1c2b3a49586776655443322110ffeeddccbbaa" },
+      "hasMoreCommits": false,
+      "reason": "push"
+    }
+  ],
+  "count": 2
+}

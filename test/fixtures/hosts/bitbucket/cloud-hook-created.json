@@ -1,0 +1,20 @@
+{
+  "repository": {
+    "type": "repository",
+    "full_name": "acme/widgets",
+    "name": "widgets",
+    "uuid": "{a9b8c7d6-e5f4-4a3b-9c2d-1e0f9a8b7c6d}",
+    "links": { "html": { "href": "https://bitbucket.org/acme/widgets" } }
+  },
+  "actor": { "display_name": "Alice Example", "nickname": "alice", "type": "user" },
+  "pullrequest": {
+    "type": "pullrequest",
+    "id": 7,
+    "title": "Validate quantities before checkout",
+    "state": "OPEN",
+    "draft": false,
+    "source": { "branch": { "name": "validate-qty" }, "commit": { "hash": "9a8b7c6d5e4f" }, "repository": { "full_name": "alice/widgets" } },
+    "destination": { "branch": { "name": "main" }, "commit": { "hash": "1f2e3d4c5b6a" }, "repository": { "full_name": "acme/widgets" } },
+    "links": { "html": { "href": "https://bitbucket.org/acme/widgets/pull-requests/7" } }
+  }
+}

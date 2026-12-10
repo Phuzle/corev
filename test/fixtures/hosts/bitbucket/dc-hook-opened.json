@@ -1,0 +1,31 @@
+{
+  "eventKey": "pr:opened",
+  "date": "2026-12-10T10:12:44+0000",
+  "actor": { "name": "alice", "emailAddress": "alice@example.com", "id": 101, "displayName": "Alice Example", "active": true, "slug": "alice", "type": "NORMAL" },
+  "pullRequest": {
+    "id": 7,
+    "version": 0,
+    "title": "Validate quantities before checkout",
+    "state": "OPEN",
+    "open": true,
+    "closed": false,
+    "fromRef": { "id": "refs/heads/validate-qty", "displayId": "validate-qty", "latestCommit": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3", "repository": { "slug": "widgets", "project": { "key": "~ALICE" } } },
+    "toRef": {
+      "id": "refs/heads/main",
+      "displayId": "main",
+      "latestCommit": "1f2e3d4c5b6a79881726354453627180a9b8c7d6",
+      "repository": {
+        "slug": "widgets",
+        "id": 42,
+        "name": "widgets",
+        "project": { "key": "WID", "id": 3, "name": "Widgets" },
+        "links": { "self": [{ "href": "https://git.example.com/projects/WID/repos/widgets/browse" }] }
+      }
+    },
+    "locked": false,
+    "author": { "user": { "name": "alice", "slug": "alice" }, "role": "AUTHOR", "approved": false, "status": "UNAPPROVED" },
+    "reviewers": [],
+    "participants": [],
+    "links": { "self": [{ "href": "https://git.example.com/projects/WID/repos/widgets/pull-requests/7" }] }
+  }
+}

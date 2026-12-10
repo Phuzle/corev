@@ -1,0 +1,37 @@
+{
+  "subscriptionId": "00000000-0000-0000-0000-000000000000",
+  "notificationId": 9,
+  "id": "af07be1b-f3ad-44c8-a7f1-c4835f2df06b",
+  "eventType": "ms.vss-code.git-pullrequest-comment-event",
+  "publisherId": "tfs",
+  "message": { "text": "Alice Example has replied to a pull request comment" },
+  "resource": {
+    "comment": {
+      "id": 2,
+      "parentCommentId": 1,
+      "author": { "displayName": "Alice Example", "uniqueName": "alice@acme.example", "id": "d6245f20-2af8-44f4-9451-8107cb2767db" },
+      "content": "@corev review deep",
+      "publishedDate": "2026-12-10T10:05:00.143Z",
+      "lastUpdatedDate": "2026-12-10T10:05:00.143Z",
+      "lastContentUpdatedDate": "2026-12-10T10:05:00.143Z",
+      "commentType": "text",
+      "_links": { "self": { "href": "https://dev.azure.com/acme/_apis/git/repositories/3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f/pullRequests/42/threads/1187/comments/2" } }
+    },
+    "pullRequest": {
+      "repository": {
+        "id": "3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f",
+        "name": "widgets",
+        "project": { "id": "6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c", "name": "Storefront", "state": "wellFormed" },
+        "remoteUrl": "https://acme@dev.azure.com/acme/Storefront/_git/widgets"
+      },
+      "pullRequestId": 42,
+      "status": "active",
+      "createdBy": { "displayName": "Alice Example", "uniqueName": "alice@acme.example" },
+      "title": "Validate quantities before checkout",
+      "sourceRefName": "refs/heads/validate-qty",
+      "targetRefName": "refs/heads/main"
+    }
+  },
+  "resourceVersion": "2.0",
+  "createdDate": "2026-12-10T10:05:01.000Z"
+}

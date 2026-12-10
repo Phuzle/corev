@@ -1,0 +1,39 @@
+{
+  "id": 7,
+  "version": 3,
+  "title": "Validate quantities before checkout",
+  "description": "Rejects zero and negative quantities.",
+  "state": "OPEN",
+  "open": true,
+  "closed": false,
+  "draft": false,
+  "createdDate": 1796116364000,
+  "updatedDate": 1796832190000,
+  "fromRef": {
+    "id": "refs/heads/validate-qty",
+    "displayId": "validate-qty",
+    "latestCommit": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3",
+    "type": "BRANCH",
+    "repository": { "slug": "widgets", "id": 57, "name": "widgets", "project": { "key": "~ALICE", "id": 12, "name": "Alice Example", "type": "PERSONAL" } }
+  },
+  "toRef": {
+    "id": "refs/heads/main",
+    "displayId": "main",
+    "latestCommit": "1f2e3d4c5b6a79881726354453627180a9b8c7d6",
+    "type": "BRANCH",
+    "repository": { "slug": "widgets", "id": 42, "name": "widgets", "project": { "key": "WID", "id": 3, "name": "Widgets", "type": "NORMAL" } }
+  },
+  "locked": false,
+  "author": {
+    "user": { "name": "alice", "emailAddress": "alice@example.com", "id": 101, "displayName": "Alice Example", "active": true, "slug": "alice", "type": "NORMAL" },
+    "role": "AUTHOR",
+    "approved": false,
+    "status": "UNAPPROVED"
+  },
+  "reviewers": [
+    { "user": { "name": "corev-bot", "id": 140, "displayName": "corev bot", "active": true, "slug": "corev-bot", "type": "NORMAL" }, "role": "REVIEWER", "approved": false, "status": "UNAPPROVED" }
+  ],
+  "participants": [],
+  "properties": { "mergeResult": { "outcome": "CLEAN", "current": true }, "resolvedTaskCount": 0, "commentCount": 0, "openTaskCount": 0 },
+  "links": { "self": [{ "href": "https://git.example.com/projects/WID/repos/widgets/pull-requests/7" }] }
+}

@@ -1,0 +1,16 @@
+{
+  "id": 5512,
+  "user": { "id": 4021, "login": "corev-bot" },
+  "team": null,
+  "state": "COMMENT",
+  "body": "(the review body)",
+  "commit_id": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3",
+  "stale": false,
+  "official": false,
+  "dismissed": false,
+  "comments_count": 2,
+  "submitted_at": "2026-12-10T10:01:22Z",
+  "updated_at": "2026-12-10T10:01:22Z",
+  "html_url": "https://codeberg.org/acme/widgets/pulls/12#issuecomment-5512",
+  "pull_request_url": "https://codeberg.org/acme/widgets/pulls/12"
+}

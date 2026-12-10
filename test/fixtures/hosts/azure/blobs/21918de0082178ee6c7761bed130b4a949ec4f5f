@@ -1,0 +1,17 @@
+import type { Cart } from "./types";
+
+export function newCart(): Cart {
+  return { items: [], updated: Date.now() };
+}
+
+export function total(cart: Cart, prices: Record<string, number>) {
+  return cart.items.reduce((sum, i) => sum + (prices[i.sku] ?? 0) * i.qty, 0);
+}
+
+export function addItem(cart: Cart, sku: string, qty: number) {
+  const item = cart.items.find((i) => i.sku === sku);
+  if (item) item.qty += qty;
+  else cart.items.push({ sku, qty });
+  cart.updated = Date.now();
+  return cart;
+}

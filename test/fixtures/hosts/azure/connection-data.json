@@ -1,0 +1,22 @@
+{
+  "authenticatedUser": {
+    "id": "8c3f2a71-4b5d-4e6f-9a0b-1c2d3e4f5a6b",
+    "descriptor": "Microsoft.IdentityModel.Claims.ClaimsIdentity;72f988bf-86f1-41af-91ab-2d7cd011db47\\corev-bot@acme.example",
+    "subjectDescriptor": "aad.OGMzZjJhNzEtNGI1ZC03ZTZmLTlhMGItMWMyZDNlNGY1YTZi",
+    "providerDisplayName": "corev bot",
+    "isActive": true,
+    "properties": { "Account": { "$type": "System.String", "$value": "corev-bot@acme.example" } },
+    "resourceVersion": 2,
+    "metaTypeId": 0
+  },
+  "authorizedUser": {
+    "id": "8c3f2a71-4b5d-4e6f-9a0b-1c2d3e4f5a6b",
+    "providerDisplayName": "corev bot",
+    "isActive": true,
+    "properties": { "Account": { "$type": "System.String", "$value": "corev-bot@acme.example" } }
+  },
+  "instanceId": "5d8e3c1a-2b4f-4a6d-8e0c-9f1b3d5a7c2e",
+  "deploymentId": "a1b2c3d4-e5f6-4789-abcd-ef0123456789",
+  "deploymentType": "hosted",
+  "locationServiceData": { "serviceOwner": "00025394-6065-48ca-87d9-7f5672854ef7", "defaultAccessMappingMoniker": "PublicAccessMapping", "lastChangeId": 412938, "lastChangeId64": 412938 }
+}

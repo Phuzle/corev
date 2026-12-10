@@ -1,0 +1,25 @@
+{
+  "pullRequestThreadContext": null,
+  "id": 1187,
+  "publishedDate": "2026-12-10T10:01:22.733Z",
+  "lastUpdatedDate": "2026-12-10T10:01:22.733Z",
+  "comments": [
+    {
+      "id": 1,
+      "parentCommentId": 0,
+      "author": { "displayName": "corev bot", "uniqueName": "corev-bot@acme.example", "id": "8c3f2a71-4b5d-4e6f-9a0b-1c2d3e4f5a6b" },
+      "content": "(the comment)",
+      "publishedDate": "2026-12-10T10:01:22.733Z",
+      "lastUpdatedDate": "2026-12-10T10:01:22.733Z",
+      "lastContentUpdatedDate": "2026-12-10T10:01:22.733Z",
+      "commentType": "text",
+      "usersLiked": []
+    }
+  ],
+  "status": "active",
+  "threadContext": null,
+  "properties": {},
+  "identities": null,
+  "isDeleted": false,
+  "_links": { "self": { "href": "https://dev.azure.com/acme/6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c/_apis/git/repositories/3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f/pullRequests/42/threads/1187" } }
+}

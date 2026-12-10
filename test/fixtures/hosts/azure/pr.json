@@ -1,0 +1,28 @@
+{
+  "repository": {
+    "id": "3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f",
+    "name": "widgets",
+    "url": "https://dev.azure.com/acme/6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c/_apis/git/repositories/3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f",
+    "project": { "id": "6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c", "name": "Storefront", "state": "wellFormed", "visibility": "private" },
+    "webUrl": "https://dev.azure.com/acme/Storefront/_git/widgets"
+  },
+  "pullRequestId": 42,
+  "codeReviewId": 42,
+  "status": "active",
+  "createdBy": { "displayName": "Alice Example", "uniqueName": "alice@acme.example", "id": "d6245f20-2af8-44f4-9451-8107cb2767db" },
+  "creationDate": "2026-12-08T09:30:11.4872Z",
+  "title": "Validate quantities before checkout",
+  "description": "Rejects zero and negative quantities.",
+  "sourceRefName": "refs/heads/validate-qty",
+  "targetRefName": "refs/heads/main",
+  "mergeStatus": "succeeded",
+  "isDraft": false,
+  "mergeId": "f5fc8381-3fb2-49fe-8a0d-27dcc2d6ef82",
+  "lastMergeSourceCommit": { "commitId": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3" },
+  "lastMergeTargetCommit": { "commitId": "1f2e3d4c5b6a79881726354453627180a9b8c7d6" },
+  "lastMergeCommit": { "commitId": "b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7" },
+  "reviewers": [{ "vote": 0, "hasDeclined": false, "isFlagged": false, "displayName": "corev bot", "id": "8c3f2a71-4b5d-4e6f-9a0b-1c2d3e4f5a6b", "uniqueName": "corev-bot@acme.example" }],
+  "url": "https://dev.azure.com/acme/6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c/_apis/git/repositories/3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f/pullRequests/42",
+  "supportsIterations": true,
+  "artifactId": "vstfs:///Git/PullRequestId/6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c%2f3b9f6c2e-7d1a-4e5b-8c0f-2a4d6e8b0c1f%2f42"
+}

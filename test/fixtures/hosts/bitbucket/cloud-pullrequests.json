@@ -1,0 +1,24 @@
+{
+  "pagelen": 50,
+  "size": 1,
+  "page": 1,
+  "values": [
+    {
+      "type": "pullrequest",
+      "id": 9,
+      "title": "Draft: retry webhooks",
+      "description": "",
+      "state": "OPEN",
+      "draft": true,
+      "author": { "display_name": "corev bot", "nickname": "corev-bot", "uuid": "{6b4c2a8e-1f3d-4e5a-9b7c-0d2e4f6a8b1c}", "type": "user" },
+      "source": { "branch": { "name": "retry-hooks" }, "commit": { "hash": "77aa31c0de12" }, "repository": { "full_name": "acme/hooks", "name": "hooks", "type": "repository" } },
+      "destination": { "branch": { "name": "main" }, "commit": { "hash": "4c0ffee12345" }, "repository": { "full_name": "acme/hooks", "name": "hooks", "type": "repository" } },
+      "comment_count": 0,
+      "task_count": 0,
+      "close_source_branch": true,
+      "created_on": "2026-12-07T08:00:00.000000+00:00",
+      "updated_on": "2026-12-09T16:03:10.448210+00:00",
+      "links": { "html": { "href": "https://bitbucket.org/acme/hooks/pull-requests/9" } }
+    }
+  ]
+}

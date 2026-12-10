@@ -1,0 +1,16 @@
+{
+  "display_name": "corev bot",
+  "links": {
+    "self": { "href": "https://api.bitbucket.org/2.0/users/%7B6b4c2a8e-1f3d-4e5a-9b7c-0d2e4f6a8b1c%7D" },
+    "avatar": { "href": "https://secure.gravatar.com/avatar/00000000000000000000000000000000?d=identicon" },
+    "html": { "href": "https://bitbucket.org/%7B6b4c2a8e-1f3d-4e5a-9b7c-0d2e4f6a8b1c%7D/" }
+  },
+  "type": "user",
+  "uuid": "{6b4c2a8e-1f3d-4e5a-9b7c-0d2e4f6a8b1c}",
+  "account_id": "712020:5f2b9c3e-8a4d-4b6e-a1c7-3d9e0f2b4a6c",
+  "nickname": "corev-bot",
+  "created_on": "2026-02-11T10:22:31.511404+00:00",
+  "is_staff": false,
+  "account_status": "active",
+  "has_2fa_enabled": null
+}
