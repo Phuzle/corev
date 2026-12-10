@@ -135,7 +135,9 @@ describe("tenant storage", () => {
     expect(w.github.token).toBe("ghp_sealedtoken");
     expect(w.orgs).toEqual(["LyzrCore"]);
     store.close();
-    expect(() => new TenantStore("lyzr-ab12", vault.tenantKey("personal")).secret("github.token")).toThrow();
+    const wrong = new TenantStore("lyzr-ab12", vault.tenantKey("personal"));
+    expect(() => wrong.secret("github.token")).toThrow();
+    wrong.close();
     control.close();
   });
 });

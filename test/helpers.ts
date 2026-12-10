@@ -14,7 +14,8 @@ import { Supervisor } from "../src/worker/supervisor";
 export function tempHome(prefix = "corev-test-") {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   process.env.COREV_HOME = dir;
-  return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
+  // Windows can hold a file a moment after its last handle closes; the OS cleans temp anyway.
+  return { dir, done: () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) };
 }
 
 export const MAIN = join(import.meta.dir, "..", "src", "main.ts");
