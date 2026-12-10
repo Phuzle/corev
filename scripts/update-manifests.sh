@@ -6,7 +6,7 @@ set -eu
 TAG=$1
 SUMS=$2
 VERSION=${TAG#v}
-REPO=shivamdevs/corev
+REPO=phuzle/corev
 BASE="https://github.com/$REPO/releases/download/$TAG"
 DESC="AI code review you run yourself, for GitHub, GitLab and plain git"
 

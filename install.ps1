@@ -1,8 +1,8 @@
 # Install corev from the latest GitHub release (Windows).
-#   irm https://raw.githubusercontent.com/shivamdevs/corev/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/phuzle/corev/main/install.ps1 | iex
 # Options (env): $env:COREV_VERSION = "v0.1.0"; $env:COREV_INSTALL_DIR = "$HOME\.corev\bin"
 $ErrorActionPreference = "Stop"
-$repo = "shivamdevs/corev"
+$repo = "phuzle/corev"
 $dir = if ($env:COREV_INSTALL_DIR) { $env:COREV_INSTALL_DIR } else { Join-Path $HOME ".corev\bin" }
 $base = if ($env:COREV_VERSION) { "https://github.com/$repo/releases/download/$($env:COREV_VERSION)" } else { "https://github.com/$repo/releases/latest/download" }
 $file = "corev_windows_amd64.zip"

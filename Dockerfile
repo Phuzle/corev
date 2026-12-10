@@ -1,4 +1,4 @@
-# corev in a container: docker run -p 127.0.0.1:4985:4985 -v corev:/data ghcr.io/shivamdevs/corev
+# corev in a container: docker run -p 127.0.0.1:4985:4985 -v corev:/data ghcr.io/phuzle/corev
 FROM oven/bun:1 AS build
 WORKDIR /src
 COPY package.json bun.lock* ./
@@ -7,7 +7,7 @@ RUN bun install --frozen-lockfile --ignore-scripts
 COPY . .
 ARG VERSION=0.0.0-docker
 RUN bun run build:web && bun run embed \
- && COREV_VERSION=$VERSION bun build src/main.ts --compile --minify --env='COREV_VERSION*' --outfile /out/corev
+ && COREV_BUILD_VERSION=$VERSION COREV_BUILD_YEAR=$(date +%Y) bun build src/main.ts --compile --minify --env='COREV_BUILD_*' --outfile /out/corev
 
 FROM debian:bookworm-slim
 RUN apt-get update \

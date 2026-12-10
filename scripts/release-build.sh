@@ -21,7 +21,7 @@ for t in darwin-arm64 darwin-x64 linux-arm64 linux-x64 windows-x64; do
   mkdir -p "$dir"
   exe=corev
   [ "$os" = windows ] && exe=corev.exe
-  COREV_VERSION=$VERSION bun build src/main.ts --compile --minify --target="bun-$t" --env='COREV_VERSION*' --outfile "$dir/$exe"
+  COREV_BUILD_VERSION=$VERSION COREV_BUILD_YEAR=$(date +%Y) bun build src/main.ts --compile --minify --target="bun-$t" --env='COREV_BUILD_*' --outfile "$dir/$exe"
   cp LICENSE README.md "$dir/"
   if [ "$os" = windows ]; then
     (cd "$dir" && zip -q "../$name.zip" "$exe" LICENSE README.md)

@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { HttpError } from "./exec";
 
-export const VERSION = process.env.COREV_VERSION ?? "0.0.0-dev";
+export const VERSION = process.env.COREV_BUILD_VERSION ?? "0.0.0-dev";
+export const COPYRIGHT = `© ${process.env.COREV_BUILD_YEAR ?? "2026"} Phuzle Labs`;
 export const DEFAULT_PORT = 4985;
 
 /** ~/.config/corev, or $COREV_HOME, $XDG_CONFIG_HOME/corev, %APPDATA%\corev. */

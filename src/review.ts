@@ -408,7 +408,7 @@ function cleanFindings(raw: any[], anchors: Anchors[], n: number): Finding[] {
 // ---------------------------------------------------------------- posting
 
 export function agentLine(model: string, by: string) {
-  return `🤖 **AI agent review**: written by an AI model (${model}) with [corev](https://github.com/shivamdevs/corev) and posted by ${by}. It only leaves comments; it never approves or requests changes.`;
+  return `🤖 **AI agent review**: written by an AI model (${model}) with [corev](https://github.com/phuzle/corev) and posted by ${by}. It only leaves comments; it never approves or requests changes.`;
 }
 
 export function commentBody(f: Pick<Finding, "severity" | "category" | "title" | "body" | "suggestion" | "side">) {

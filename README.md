@@ -1,5 +1,7 @@
 # corev
 
+[corev.phuzle.com](https://corev.phuzle.com) · by [Phuzle Labs](https://github.com/phuzle)
+
 AI code review that you run yourself. corev reviews pull requests on **GitHub**, merge requests on **GitLab**, and changes in **any local git repo**, with your own model key. You start every review from its local web page, read and edit what the model found, and post it only if you choose. It never approves or requests changes.
 
 - **Bring your own key**: Anthropic (Claude) or any OpenAI-compatible API (OpenAI, OpenRouter, Groq, Ollama, vLLM…).
@@ -14,31 +16,31 @@ AI code review that you run yourself. corev reviews pull requests on **GitHub**,
 **Homebrew** (macOS, Linux)
 
 ```bash
-brew tap shivamdevs/corev https://github.com/shivamdevs/corev
+brew tap phuzle/corev https://github.com/phuzle/corev
 brew install corev
 ```
 
 **Script** (macOS, Linux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/shivamdevs/corev/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/phuzle/corev/main/install.sh | sh
 ```
 
 **Windows** (PowerShell, or Scoop)
 
 ```powershell
-irm https://raw.githubusercontent.com/shivamdevs/corev/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/phuzle/corev/main/install.ps1 | iex
 ```
 
 ```powershell
-scoop bucket add corev https://github.com/shivamdevs/corev
+scoop bucket add corev https://github.com/phuzle/corev
 scoop install corev
 ```
 
 **Docker** (ghcr.io)
 
 ```bash
-docker run -d --name corev -p 127.0.0.1:4985:4985 -v corev:/data ghcr.io/shivamdevs/corev
+docker run -d --name corev -p 127.0.0.1:4985:4985 -v corev:/data ghcr.io/phuzle/corev
 ```
 
 Keep the `127.0.0.1:` part so only your machine can reach it. In a container there's no `gh` login, so use a token or a GitHub App (Settings → GitHub), and local-repo reviews only see folders you mount.
@@ -46,7 +48,7 @@ Keep the `127.0.0.1:` part so only your machine can reach it. In a container the
 **From source** (needs [Bun](https://bun.sh))
 
 ```bash
-git clone https://github.com/shivamdevs/corev && cd corev
+git clone https://github.com/phuzle/corev && cd corev
 bun install && bun run build
 ./dist/corev
 ```
@@ -127,8 +129,8 @@ bun run build      # dist/corev with the page embedded
 
 The server is [Hono](https://hono.dev) on Bun; the page is React with [shadcn/ui](https://ui.shadcn.com), Tailwind and TanStack Query, built with Vite and embedded in the binary by `bun build --compile`.
 
-Releases: run the **Release** workflow (patch, minor or major). It builds binaries for macOS, Linux and Windows, publishes the GitHub release and the `ghcr.io/shivamdevs/corev` image, and updates `Formula/` and `bucket/`.
+Releases: run the **Release** workflow (patch, minor or major). It builds binaries for macOS, Linux and Windows, publishes the GitHub release and the `ghcr.io/phuzle/corev` image, and updates `Formula/` and `bucket/`.
 
 ## License
 
-MIT
+MIT © 2026 [Phuzle Labs](https://github.com/phuzle). Home page: [corev.phuzle.com](https://corev.phuzle.com).

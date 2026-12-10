@@ -1,10 +1,10 @@
 #!/bin/sh
 # Install corev from the latest GitHub release (macOS, Linux).
-#   curl -fsSL https://raw.githubusercontent.com/shivamdevs/corev/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/phuzle/corev/main/install.sh | sh
 # Options (env): COREV_VERSION=v0.1.0  COREV_INSTALL_DIR=~/.local/bin
 set -eu
 
-REPO=shivamdevs/corev
+REPO=phuzle/corev
 DIR=${COREV_INSTALL_DIR:-$HOME/.local/bin}
 
 case $(uname -s) in

@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { DEFAULT_PORT, VERSION, loadConfig, paths, updateWorkspace } from "./config";
+import { COPYRIGHT, DEFAULT_PORT, VERSION, loadConfig, paths, updateWorkspace } from "./config";
 import { recoverJobs } from "./review";
 import { createApp } from "./server";
 
 const HELP = `corev ${VERSION}: AI code review you run yourself, for GitHub, GitLab and plain git.
+${COPYRIGHT} · MIT licence · https://corev.phuzle.com
 
 Usage:
   corev [up]                start in the background and open the UI
@@ -45,6 +46,7 @@ function parse(argv: string[]): Opts {
     else if (k === "--no-open") o.open = false;
     else if (k === "--workspace") o.workspace = v;
     else if (k === "--dev") {}
+    else if (a === "--version" || a === "-v" || a === "--help" || a === "-h") o.rest.unshift(a);
     else if (a.startsWith("-")) die(`unknown option ${a} (corev --help)`);
     else o.rest.push(a);
   }
@@ -192,9 +194,10 @@ async function main() {
     case "key":
       return key(o);
     case "version":
+      return console.log(VERSION);
     case "--version":
     case "-v":
-      return console.log(VERSION);
+      return console.log(`corev ${VERSION} · ${COPYRIGHT}`);
     case "help":
     case "--help":
     case "-h":

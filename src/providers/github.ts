@@ -278,7 +278,7 @@ export function appManifest(w: Workspace, origin: string, org: string) {
   const suffix = randomBytes(2).toString("hex");
   const manifest = {
     name: `corev ${w.name}`.slice(0, 28) + ` ${suffix}`,
-    url: "https://github.com/shivamdevs/corev",
+    url: "https://github.com/phuzle/corev",
     description: "corev: AI code review that you run yourself. It only comments; it never approves.",
     redirect_url: `${origin}/api/github/app/callback`,
     setup_url: `${origin}/?ws=${encodeURIComponent(w.id)}&app=installed`,
