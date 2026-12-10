@@ -1,0 +1,1208 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`render: snapshots email / review.critical_finding 1`] = `
+{
+  "headers": {
+    "X-Corev-Event": "review.critical_finding",
+    "X-Corev-Severity": "critical",
+  },
+  "html": 
+"<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Critical finding in acme/api</title></head>
+<body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#111827">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;border-top:4px solid #DC2626">
+<tr><td style="padding:24px">
+<div style="font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#DC2626">Critical · Critical finding</div>
+<h1 style="margin:8px 0 12px;font-size:20px;line-height:1.3">Critical finding in acme/api</h1>
+<p style="margin:0 0 16px">SQL built from user input at src/export.ts:88.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;font-size:13px"><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Repo</td><td style="padding:4px 0;color:#111827;word-break:break-word">acme/api</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Finding</td><td style="padding:4px 0;color:#111827;word-break:break-word">SQL built from user input</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">File</td><td style="padding:4px 0;color:#111827;word-break:break-word">src/export.ts:88</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Category</td><td style="padding:4px 0;color:#111827;word-break:break-word">security</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Change</td><td style="padding:4px 0;color:#111827;word-break:break-word">Add billing export (#123)</td></tr></table>
+<a href="https://corev.acme.dev/#/reviews/rv_42" style="display:inline-block;padding:8px 16px;background:#111827;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600">Open in corev</a>
+</td></tr>
+<tr><td style="padding:16px 24px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280">Acme · 2026-12-10 09:30 UTC · <a href="https://corev.acme.dev/#/settings/alerts" style="color:#6b7280">Manage alerts</a></td></tr>
+</table>
+</body></html>
+"
+,
+  "subject": "[corev] Critical finding in acme/api",
+  "text": 
+"Critical finding in acme/api
+
+SQL built from user input at src/export.ts:88.
+
+Repo: acme/api
+Finding: SQL built from user input
+File: src/export.ts:88
+Category: security
+Change: Add billing export (#123)
+
+Open in corev: https://corev.acme.dev/#/reviews/rv_42
+
+-- 
+Critical · Critical finding · Acme · 2026-12-10 09:30 UTC
+Manage alerts: https://corev.acme.dev/#/settings/alerts
+"
+,
+}
+`;
+
+exports[`render: snapshots email / auth.signin.failed 1`] = `
+{
+  "headers": {
+    "X-Corev-Event": "auth.signin.failed",
+    "X-Corev-Severity": "warning",
+  },
+  "html": 
+"<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Failed sign-in for dana@example.com</title></head>
+<body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#111827">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;border-top:4px solid #D97706">
+<tr><td style="padding:24px">
+<div style="font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#D97706">Warning · Failed sign-in</div>
+<h1 style="margin:8px 0 12px;font-size:20px;line-height:1.3">Failed sign-in for dana@example.com</h1>
+<p style="margin:0 0 16px">3 sign-in attempts failed for dana@example.com from 203.0.113.7: the code expired.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;font-size:13px"><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">User</td><td style="padding:4px 0;color:#111827;word-break:break-word">dana@example.com</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">IP</td><td style="padding:4px 0;color:#111827;word-break:break-word">203.0.113.7</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Method</td><td style="padding:4px 0;color:#111827;word-break:break-word">email</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Reason</td><td style="padding:4px 0;color:#111827;word-break:break-word">the code expired</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Attempts</td><td style="padding:4px 0;color:#111827;word-break:break-word">3</td></tr></table>
+<a href="https://corev.acme.dev/#/audit" style="display:inline-block;padding:8px 16px;background:#111827;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600">Open in corev</a>
+</td></tr>
+<tr><td style="padding:16px 24px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280">Acme · 2026-12-10 09:30 UTC · <a href="https://corev.acme.dev/#/settings/alerts" style="color:#6b7280">Manage alerts</a></td></tr>
+</table>
+</body></html>
+"
+,
+  "subject": "[corev] Failed sign-in for dana@example.com",
+  "text": 
+"Failed sign-in for dana@example.com
+
+3 sign-in attempts failed for dana@example.com from 203.0.113.7: the code expired.
+
+User: dana@example.com
+IP: 203.0.113.7
+Method: email
+Reason: the code expired
+Attempts: 3
+
+Open in corev: https://corev.acme.dev/#/audit
+
+-- 
+Warning · Failed sign-in · Acme · 2026-12-10 09:30 UTC
+Manage alerts: https://corev.acme.dev/#/settings/alerts
+"
+,
+}
+`;
+
+exports[`render: snapshots email / limits.budget.100 1`] = `
+{
+  "headers": {
+    "X-Corev-Event": "limits.budget.100",
+    "X-Corev-Severity": "critical",
+  },
+  "html": 
+"<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Acme reached its daily budget</title></head>
+<body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#111827">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;border-top:4px solid #DC2626">
+<tr><td style="padding:24px">
+<div style="font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#DC2626">Critical · Budget reached</div>
+<h1 style="margin:8px 0 12px;font-size:20px;line-height:1.3">Acme reached its daily budget</h1>
+<p style="margin:0 0 16px">Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;font-size:13px"><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Scope</td><td style="padding:4px 0;color:#111827;word-break:break-word">Acme</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Used</td><td style="padding:4px 0;color:#111827;word-break:break-word">2,000,000 tokens (100%)</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Limit</td><td style="padding:4px 0;color:#111827;word-break:break-word">2,000,000 tokens</td></tr><tr><td style="padding:4px 12px 4px 0;color:#6b7280;white-space:nowrap;vertical-align:top">Period</td><td style="padding:4px 0;color:#111827;word-break:break-word">daily</td></tr></table>
+<a href="https://corev.acme.dev/#/usage" style="display:inline-block;padding:8px 16px;background:#111827;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600">Open in corev</a>
+</td></tr>
+<tr><td style="padding:16px 24px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280">Acme · 2026-12-10 09:30 UTC · <a href="https://corev.acme.dev/#/settings/alerts" style="color:#6b7280">Manage alerts</a></td></tr>
+</table>
+</body></html>
+"
+,
+  "subject": "[corev] Acme reached its daily budget",
+  "text": 
+"Acme reached its daily budget
+
+Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.
+
+Scope: Acme
+Used: 2,000,000 tokens (100%)
+Limit: 2,000,000 tokens
+Period: daily
+
+Open in corev: https://corev.acme.dev/#/usage
+
+-- 
+Critical · Budget reached · Acme · 2026-12-10 09:30 UTC
+Manage alerts: https://corev.acme.dev/#/settings/alerts
+"
+,
+}
+`;
+
+exports[`render: snapshots webhook / review.critical_finding 1`] = `
+{
+  "body": {
+    "at": "2026-12-10T09:30:00.000Z",
+    "data": {
+      "category": "security",
+      "finding": "SQL built from user input",
+      "line": 88,
+      "path": "src/export.ts",
+      "review_id": "rv_42",
+      "title": "Add billing export (#123)",
+    },
+    "id": "evt_review_critical_finding",
+    "label": "Critical finding",
+    "repo": "acme/api",
+    "severity": "critical",
+    "summary": "SQL built from user input at src/export.ts:88.",
+    "tenant": "acme",
+    "title": "Critical finding in acme/api",
+    "type": "review.critical_finding",
+    "url": "https://corev.acme.dev/#/reviews/rv_42",
+    "version": 1,
+  },
+}
+`;
+
+exports[`render: snapshots webhook / auth.signin.failed 1`] = `
+{
+  "body": {
+    "at": "2026-12-10T09:30:00.000Z",
+    "data": {
+      "count": 3,
+      "ip": "203.0.113.7",
+      "method": "email",
+      "reason": "the code expired",
+      "user": "dana@example.com",
+    },
+    "id": "evt_auth_signin_failed",
+    "label": "Failed sign-in",
+    "severity": "warning",
+    "summary": "3 sign-in attempts failed for dana@example.com from 203.0.113.7: the code expired.",
+    "tenant": "acme",
+    "title": "Failed sign-in for dana@example.com",
+    "type": "auth.signin.failed",
+    "url": "https://corev.acme.dev/#/audit",
+    "version": 1,
+  },
+}
+`;
+
+exports[`render: snapshots webhook / limits.budget.100 1`] = `
+{
+  "body": {
+    "at": "2026-12-10T09:30:00.000Z",
+    "data": {
+      "limit": 2000000,
+      "metric": "tokens",
+      "period": "day",
+      "scope": "tenant",
+      "used": 2000000,
+    },
+    "id": "evt_limits_budget_100",
+    "label": "Budget reached",
+    "severity": "critical",
+    "summary": "Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.",
+    "tenant": "acme",
+    "title": "Acme reached its daily budget",
+    "type": "limits.budget.100",
+    "url": "https://corev.acme.dev/#/usage",
+    "version": 1,
+  },
+}
+`;
+
+exports[`render: snapshots slack / review.critical_finding 1`] = `
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":rotating_light: Critical finding in acme/api",
+        "type": "plain_text",
+      },
+      "type": "header",
+    },
+    {
+      "text": {
+        "text": 
+"SQL built from user input at src/export.ts:88.
+<https://corev.acme.dev/#/reviews/rv_42|Open in corev>"
+,
+        "type": "mrkdwn",
+      },
+      "type": "section",
+    },
+    {
+      "fields": [
+        {
+          "text": 
+"*Repo*
+acme/api"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Finding*
+SQL built from user input"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*File*
+src/export.ts:88"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Category*
+security"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Change*
+Add billing export (#123)"
+,
+          "type": "mrkdwn",
+        },
+      ],
+      "type": "section",
+    },
+    {
+      "elements": [
+        {
+          "text": "Critical · Acme · 2026-12-10 09:30 UTC",
+          "type": "mrkdwn",
+        },
+      ],
+      "type": "context",
+    },
+  ],
+  "text": "Critical finding in acme/api: SQL built from user input at src/export.ts:88.",
+}
+`;
+
+exports[`render: snapshots slack / auth.signin.failed 1`] = `
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":warning: Failed sign-in for dana@example.com",
+        "type": "plain_text",
+      },
+      "type": "header",
+    },
+    {
+      "text": {
+        "text": 
+"3 sign-in attempts failed for dana@example.com from 203.0.113.7: the code expired.
+<https://corev.acme.dev/#/audit|Open in corev>"
+,
+        "type": "mrkdwn",
+      },
+      "type": "section",
+    },
+    {
+      "fields": [
+        {
+          "text": 
+"*User*
+dana@example.com"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*IP*
+203.0.113.7"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Method*
+email"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Reason*
+the code expired"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Attempts*
+3"
+,
+          "type": "mrkdwn",
+        },
+      ],
+      "type": "section",
+    },
+    {
+      "elements": [
+        {
+          "text": "Warning · Acme · 2026-12-10 09:30 UTC",
+          "type": "mrkdwn",
+        },
+      ],
+      "type": "context",
+    },
+  ],
+  "text": "Failed sign-in for dana@example.com: 3 sign-in attempts failed for dana@example.com from 203.0.113.7: the code expired.",
+}
+`;
+
+exports[`render: snapshots slack / limits.budget.100 1`] = `
+{
+  "blocks": [
+    {
+      "text": {
+        "emoji": true,
+        "text": ":rotating_light: Acme reached its daily budget",
+        "type": "plain_text",
+      },
+      "type": "header",
+    },
+    {
+      "text": {
+        "text": 
+"Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.
+<https://corev.acme.dev/#/usage|Open in corev>"
+,
+        "type": "mrkdwn",
+      },
+      "type": "section",
+    },
+    {
+      "fields": [
+        {
+          "text": 
+"*Scope*
+Acme"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Used*
+2,000,000 tokens (100%)"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Limit*
+2,000,000 tokens"
+,
+          "type": "mrkdwn",
+        },
+        {
+          "text": 
+"*Period*
+daily"
+,
+          "type": "mrkdwn",
+        },
+      ],
+      "type": "section",
+    },
+    {
+      "elements": [
+        {
+          "text": "Critical · Acme · 2026-12-10 09:30 UTC",
+          "type": "mrkdwn",
+        },
+      ],
+      "type": "context",
+    },
+  ],
+  "text": "Acme reached its daily budget: Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.",
+}
+`;
+
+exports[`render: snapshots teams / review.critical_finding 1`] = `
+{
+  "attachments": [
+    {
+      "content": {
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "actions": [
+          {
+            "title": "Open in corev",
+            "type": "Action.OpenUrl",
+            "url": "https://corev.acme.dev/#/reviews/rv_42",
+          },
+        ],
+        "body": [
+          {
+            "color": "Attention",
+            "size": "Small",
+            "text": "CRITICAL · Critical finding",
+            "type": "TextBlock",
+            "weight": "Bolder",
+            "wrap": true,
+          },
+          {
+            "size": "Large",
+            "text": "Critical finding in acme/api",
+            "type": "TextBlock",
+            "weight": "Bolder",
+            "wrap": true,
+          },
+          {
+            "text": "SQL built from user input at src/export.ts:88.",
+            "type": "TextBlock",
+            "wrap": true,
+          },
+          {
+            "facts": [
+              {
+                "title": "Repo",
+                "value": "acme/api",
+              },
+              {
+                "title": "Finding",
+                "value": "SQL built from user input",
+              },
+              {
+                "title": "File",
+                "value": "src/export.ts:88",
+              },
+              {
+                "title": "Category",
+                "value": "security",
+              },
+              {
+                "title": "Change",
+                "value": "Add billing export (#123)",
+              },
+            ],
+            "type": "FactSet",
+          },
+          {
+            "isSubtle": true,
+            "size": "Small",
+            "text": "Acme · 2026-12-10 09:30 UTC",
+            "type": "TextBlock",
+            "wrap": true,
+          },
+        ],
+        "msteams": {
+          "width": "Full",
+        },
+        "type": "AdaptiveCard",
+        "version": "1.4",
+      },
+      "contentType": "application/vnd.microsoft.card.adaptive",
+      "contentUrl": null,
+    },
+  ],
+  "type": "message",
+}
+`;
+
+exports[`render: snapshots teams / auth.signin.failed 1`] = `
+{
+  "attachments": [
+    {
+      "content": {
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "actions": [
+          {
+            "title": "Open in corev",
+            "type": "Action.OpenUrl",
+            "url": "https://corev.acme.dev/#/audit",
+          },
+        ],
+        "body": [
+          {
+            "color": "Warning",
+            "size": "Small",
+            "text": "WARNING · Failed sign-in",
+            "type": "TextBlock",
+            "weight": "Bolder",
+            "wrap": true,
+          },
+          {
+            "size": "Large",
+            "text": "Failed sign-in for dana@example.com",
+            "type": "TextBlock",
+            "weight": "Bolder",
+            "wrap": true,
+          },
+          {
+            "text": "3 sign-in attempts failed for dana@example.com from 203.0.113.7: the code expired.",
+            "type": "TextBlock",
+            "wrap": true,
+          },
+          {
+            "facts": [
+              {
+                "title": "User",
+                "value": "dana@example.com",
+              },
+              {
+                "title": "IP",
+                "value": "203.0.113.7",
+              },
+              {
+                "title": "Method",
+                "value": "email",
+              },
+              {
+                "title": "Reason",
+                "value": "the code expired",
+              },
+              {
+                "title": "Attempts",
+                "value": "3",
+              },
+            ],
+            "type": "FactSet",
+          },
+          {
+            "isSubtle": true,
+            "size": "Small",
+            "text": "Acme · 2026-12-10 09:30 UTC",
+            "type": "TextBlock",
+            "wrap": true,
+          },
+        ],
+        "msteams": {
+          "width": "Full",
+        },
+        "type": "AdaptiveCard",
+        "version": "1.4",
+      },
+      "contentType": "application/vnd.microsoft.card.adaptive",
+      "contentUrl": null,
+    },
+  ],
+  "type": "message",
+}
+`;
+
+exports[`render: snapshots teams / limits.budget.100 1`] = `
+{
+  "attachments": [
+    {
+      "content": {
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "actions": [
+          {
+            "title": "Open in corev",
+            "type": "Action.OpenUrl",
+            "url": "https://corev.acme.dev/#/usage",
+          },
+        ],
+        "body": [
+          {
+            "color": "Attention",
+            "size": "Small",
+            "text": "CRITICAL · Budget reached",
+            "type": "TextBlock",
+            "weight": "Bolder",
+            "wrap": true,
+          },
+          {
+            "size": "Large",
+            "text": "Acme reached its daily budget",
+            "type": "TextBlock",
+            "weight": "Bolder",
+            "wrap": true,
+          },
+          {
+            "text": "Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.",
+            "type": "TextBlock",
+            "wrap": true,
+          },
+          {
+            "facts": [
+              {
+                "title": "Scope",
+                "value": "Acme",
+              },
+              {
+                "title": "Used",
+                "value": "2,000,000 tokens (100%)",
+              },
+              {
+                "title": "Limit",
+                "value": "2,000,000 tokens",
+              },
+              {
+                "title": "Period",
+                "value": "daily",
+              },
+            ],
+            "type": "FactSet",
+          },
+          {
+            "isSubtle": true,
+            "size": "Small",
+            "text": "Acme · 2026-12-10 09:30 UTC",
+            "type": "TextBlock",
+            "wrap": true,
+          },
+        ],
+        "msteams": {
+          "width": "Full",
+        },
+        "type": "AdaptiveCard",
+        "version": "1.4",
+      },
+      "contentType": "application/vnd.microsoft.card.adaptive",
+      "contentUrl": null,
+    },
+  ],
+  "type": "message",
+}
+`;
+
+exports[`render: snapshots discord / review.critical_finding 1`] = `
+{
+  "allowed_mentions": {
+    "parse": [],
+  },
+  "embeds": [
+    {
+      "color": 14427686,
+      "description": "SQL built from user input at src/export.ts:88.",
+      "fields": [
+        {
+          "inline": true,
+          "name": "Repo",
+          "value": "acme/api",
+        },
+        {
+          "inline": true,
+          "name": "Finding",
+          "value": "SQL built from user input",
+        },
+        {
+          "inline": true,
+          "name": "File",
+          "value": "src/export.ts:88",
+        },
+        {
+          "inline": true,
+          "name": "Category",
+          "value": "security",
+        },
+        {
+          "inline": true,
+          "name": "Change",
+          "value": "Add billing export (\\#123)",
+        },
+      ],
+      "footer": {
+        "text": "corev · Critical · Acme",
+      },
+      "timestamp": "2026-12-10T09:30:00.000Z",
+      "title": "Critical finding in acme/api",
+      "url": "https://corev.acme.dev/#/reviews/rv_42",
+    },
+  ],
+}
+`;
+
+exports[`render: snapshots discord / auth.signin.failed 1`] = `
+{
+  "allowed_mentions": {
+    "parse": [],
+  },
+  "embeds": [
+    {
+      "color": 14251782,
+      "description": "3 sign-in attempts failed for dana@​example.com from 203.0.113.7: the code expired.",
+      "fields": [
+        {
+          "inline": true,
+          "name": "User",
+          "value": "dana@​example.com",
+        },
+        {
+          "inline": true,
+          "name": "IP",
+          "value": "203.0.113.7",
+        },
+        {
+          "inline": true,
+          "name": "Method",
+          "value": "email",
+        },
+        {
+          "inline": true,
+          "name": "Reason",
+          "value": "the code expired",
+        },
+        {
+          "inline": true,
+          "name": "Attempts",
+          "value": "3",
+        },
+      ],
+      "footer": {
+        "text": "corev · Warning · Acme",
+      },
+      "timestamp": "2026-12-10T09:30:00.000Z",
+      "title": "Failed sign-in for dana@example.com",
+      "url": "https://corev.acme.dev/#/audit",
+    },
+  ],
+}
+`;
+
+exports[`render: snapshots discord / limits.budget.100 1`] = `
+{
+  "allowed_mentions": {
+    "parse": [],
+  },
+  "embeds": [
+    {
+      "color": 14427686,
+      "description": "Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.",
+      "fields": [
+        {
+          "inline": true,
+          "name": "Scope",
+          "value": "Acme",
+        },
+        {
+          "inline": true,
+          "name": "Used",
+          "value": "2,000,000 tokens (100%)",
+        },
+        {
+          "inline": true,
+          "name": "Limit",
+          "value": "2,000,000 tokens",
+        },
+        {
+          "inline": true,
+          "name": "Period",
+          "value": "daily",
+        },
+      ],
+      "footer": {
+        "text": "corev · Critical · Acme",
+      },
+      "timestamp": "2026-12-10T09:30:00.000Z",
+      "title": "Acme reached its daily budget",
+      "url": "https://corev.acme.dev/#/usage",
+    },
+  ],
+}
+`;
+
+exports[`render: snapshots googlechat / review.critical_finding 1`] = `
+{
+  "cardsV2": [
+    {
+      "card": {
+        "header": {
+          "subtitle": "Critical · Acme · 2026-12-10 09:30 UTC",
+          "title": "Critical finding in acme/api",
+        },
+        "sections": [
+          {
+            "widgets": [
+              {
+                "textParagraph": {
+                  "text": "SQL built from user input at src/export.ts:88.",
+                },
+              },
+            ],
+          },
+          {
+            "widgets": [
+              {
+                "decoratedText": {
+                  "text": "acme/api",
+                  "topLabel": "Repo",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "SQL built from user input",
+                  "topLabel": "Finding",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "src/export.ts:88",
+                  "topLabel": "File",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "security",
+                  "topLabel": "Category",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "Add billing export (#123)",
+                  "topLabel": "Change",
+                  "wrapText": true,
+                },
+              },
+            ],
+          },
+          {
+            "widgets": [
+              {
+                "buttonList": {
+                  "buttons": [
+                    {
+                      "onClick": {
+                        "openLink": {
+                          "url": "https://corev.acme.dev/#/reviews/rv_42",
+                        },
+                      },
+                      "text": "Open in corev",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      "cardId": "corev-alert",
+    },
+  ],
+  "text": "Critical finding in acme/api",
+}
+`;
+
+exports[`render: snapshots googlechat / auth.signin.failed 1`] = `
+{
+  "cardsV2": [
+    {
+      "card": {
+        "header": {
+          "subtitle": "Warning · Acme · 2026-12-10 09:30 UTC",
+          "title": "Failed sign-in for dana@example.com",
+        },
+        "sections": [
+          {
+            "widgets": [
+              {
+                "textParagraph": {
+                  "text": "3 sign-in attempts failed for dana@example.com from 203.0.113.7: the code expired.",
+                },
+              },
+            ],
+          },
+          {
+            "widgets": [
+              {
+                "decoratedText": {
+                  "text": "dana@example.com",
+                  "topLabel": "User",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "203.0.113.7",
+                  "topLabel": "IP",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "email",
+                  "topLabel": "Method",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "the code expired",
+                  "topLabel": "Reason",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "3",
+                  "topLabel": "Attempts",
+                  "wrapText": true,
+                },
+              },
+            ],
+          },
+          {
+            "widgets": [
+              {
+                "buttonList": {
+                  "buttons": [
+                    {
+                      "onClick": {
+                        "openLink": {
+                          "url": "https://corev.acme.dev/#/audit",
+                        },
+                      },
+                      "text": "Open in corev",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      "cardId": "corev-alert",
+    },
+  ],
+  "text": "Failed sign-in for dana@example.com",
+}
+`;
+
+exports[`render: snapshots googlechat / limits.budget.100 1`] = `
+{
+  "cardsV2": [
+    {
+      "card": {
+        "header": {
+          "subtitle": "Critical · Acme · 2026-12-10 09:30 UTC",
+          "title": "Acme reached its daily budget",
+        },
+        "sections": [
+          {
+            "widgets": [
+              {
+                "textParagraph": {
+                  "text": "Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.",
+                },
+              },
+            ],
+          },
+          {
+            "widgets": [
+              {
+                "decoratedText": {
+                  "text": "Acme",
+                  "topLabel": "Scope",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "2,000,000 tokens (100%)",
+                  "topLabel": "Used",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "2,000,000 tokens",
+                  "topLabel": "Limit",
+                  "wrapText": true,
+                },
+              },
+              {
+                "decoratedText": {
+                  "text": "daily",
+                  "topLabel": "Period",
+                  "wrapText": true,
+                },
+              },
+            ],
+          },
+          {
+            "widgets": [
+              {
+                "buttonList": {
+                  "buttons": [
+                    {
+                      "onClick": {
+                        "openLink": {
+                          "url": "https://corev.acme.dev/#/usage",
+                        },
+                      },
+                      "text": "Open in corev",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      "cardId": "corev-alert",
+    },
+  ],
+  "text": "Acme reached its daily budget",
+}
+`;
+
+exports[`render: snapshots mattermost / review.critical_finding 1`] = `
+{
+  "attachments": [
+    {
+      "color": "#DC2626",
+      "fallback": "Critical finding in acme/api: SQL built from user input at src/export.ts:88.",
+      "fields": [
+        {
+          "short": true,
+          "title": "Repo",
+          "value": "acme/api",
+        },
+        {
+          "short": true,
+          "title": "Finding",
+          "value": "SQL built from user input",
+        },
+        {
+          "short": true,
+          "title": "File",
+          "value": "src/export.ts:88",
+        },
+        {
+          "short": true,
+          "title": "Category",
+          "value": "security",
+        },
+        {
+          "short": true,
+          "title": "Change",
+          "value": "Add billing export (\\#123)",
+        },
+      ],
+      "footer": "corev · Critical · Acme · 2026-12-10 09:30 UTC",
+      "text": "SQL built from user input at src/export.ts:88.",
+      "title": "Critical finding in acme/api",
+      "title_link": "https://corev.acme.dev/#/reviews/rv_42",
+    },
+  ],
+  "text": "",
+}
+`;
+
+exports[`render: snapshots mattermost / auth.signin.failed 1`] = `
+{
+  "attachments": [
+    {
+      "color": "#D97706",
+      "fallback": "Failed sign-in for dana@​example.com: 3 sign-in attempts failed for dana@​example.com from 203.0.113.7: the code expired.",
+      "fields": [
+        {
+          "short": true,
+          "title": "User",
+          "value": "dana@​example.com",
+        },
+        {
+          "short": true,
+          "title": "IP",
+          "value": "203.0.113.7",
+        },
+        {
+          "short": true,
+          "title": "Method",
+          "value": "email",
+        },
+        {
+          "short": true,
+          "title": "Reason",
+          "value": "the code expired",
+        },
+        {
+          "short": true,
+          "title": "Attempts",
+          "value": "3",
+        },
+      ],
+      "footer": "corev · Warning · Acme · 2026-12-10 09:30 UTC",
+      "text": "3 sign-in attempts failed for dana@​example.com from 203.0.113.7: the code expired.",
+      "title": "Failed sign-in for dana@​example.com",
+      "title_link": "https://corev.acme.dev/#/audit",
+    },
+  ],
+  "text": "",
+}
+`;
+
+exports[`render: snapshots mattermost / limits.budget.100 1`] = `
+{
+  "attachments": [
+    {
+      "color": "#DC2626",
+      "fallback": "Acme reached its daily budget: Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.",
+      "fields": [
+        {
+          "short": true,
+          "title": "Scope",
+          "value": "Acme",
+        },
+        {
+          "short": true,
+          "title": "Used",
+          "value": "2,000,000 tokens (100%)",
+        },
+        {
+          "short": true,
+          "title": "Limit",
+          "value": "2,000,000 tokens",
+        },
+        {
+          "short": true,
+          "title": "Period",
+          "value": "daily",
+        },
+      ],
+      "footer": "corev · Critical · Acme · 2026-12-10 09:30 UTC",
+      "text": "Acme has used 2,000,000 tokens of its daily token budget of 2,000,000 tokens; new runs are stopped until it resets.",
+      "title": "Acme reached its daily budget",
+      "title_link": "https://corev.acme.dev/#/usage",
+    },
+  ],
+  "text": "",
+}
+`;
+
+exports[`render: snapshots sign-in email 1`] = `
+{
+  "html": 
+"<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign in to Acme corev</title></head>
+<body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#111827">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:8px">
+<tr><td style="padding:32px 24px;text-align:center">
+<h1 style="margin:0 0 16px;font-size:20px">Sign in to Acme corev</h1>
+<a href="https://corev.acme.dev/auth/email?t=abc123" style="display:inline-block;padding:10px 20px;background:#111827;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600">Sign in</a>
+<p style="margin:24px 0 8px;color:#6b7280">Or enter this code</p><div style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:24px;letter-spacing:.2em;font-weight:600">482-913</div>
+<p style="margin:24px 0 0;font-size:12px;color:#6b7280">The link and code expire in 15 minutes and work once. If you didn't try to sign in, ignore this email.</p>
+<p style="margin:12px 0 0;font-size:12px;color:#9ca3af;word-break:break-all">https://corev.acme.dev/auth/email?t=abc123</p>
+</td></tr>
+</table>
+</body></html>
+"
+,
+  "subject": "Sign in to Acme corev",
+  "text": 
+"Sign in to Acme corev
+
+Open this link to sign in:
+https://corev.acme.dev/auth/email?t=abc123
+
+Or enter this code: 482-913
+
+The link and code expire in 15 minutes and work once.
+If you didn't try to sign in, ignore this email; nobody can sign in without it.
+"
+,
+}
+`;
