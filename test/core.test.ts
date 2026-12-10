@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { annotateDiff, findAnchor } from "../src/diff";
 import { parseGitHubRef } from "../src/providers/github";
 import { parseGitLabRef } from "../src/providers/gitlab";
@@ -64,8 +65,8 @@ describe("refs", () => {
     expect(parseGitLabRef("g/p!9", "gitlab.com")).toEqual({ host: "gitlab.com", project: "g/p", iid: 9 });
   });
   test("local", () => {
-    expect(parseLocalRef("local:/tmp/x::uncommitted")).toEqual({ path: "/tmp/x", mode: "uncommitted" });
-    expect(parseLocalRef("/tmp/x::branch:origin/dev")).toEqual({ path: "/tmp/x", mode: "branch", base: "origin/dev" });
+    expect(parseLocalRef("local:/tmp/x::uncommitted")).toEqual({ path: resolve("/tmp/x"), mode: "uncommitted" });
+    expect(parseLocalRef("/tmp/x::branch:origin/dev")).toEqual({ path: resolve("/tmp/x"), mode: "branch", base: "origin/dev" });
     expect(parseLocalRef("relative/path")).toBeNull();
   });
 });
