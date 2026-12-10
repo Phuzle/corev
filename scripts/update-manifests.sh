@@ -27,7 +27,7 @@ class Corev < Formula
   desc "$DESC"
   homepage "https://github.com/$REPO"
   version "$VERSION"
-  license "MIT"
+  license "FSL-1.1-ALv2"
 
   on_macos do
     on_arm do
@@ -81,7 +81,7 @@ cat > bucket/corev.json <<JSON
   "version": "$VERSION",
   "description": "$DESC",
   "homepage": "https://github.com/$REPO",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "architecture": {
     "64bit": {
       "url": "$BASE/corev_windows_amd64.zip",

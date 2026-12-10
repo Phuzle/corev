@@ -15,7 +15,7 @@ import { runWorker } from "./worker/main";
 import { Supervisor } from "./worker/supervisor";
 
 const HELP = `corev${EDITION === "enterprise" ? "-enterprise" : ""} ${VERSION}: AI code review you run yourself, for GitHub, GitLab and plain git.
-${COPYRIGHT} · MIT licence · https://corev.phuzle.com
+${COPYRIGHT} · ${EDITION === "enterprise" ? "PolyForm Noncommercial, commercial licences from Phuzle Labs" : "FSL-1.1-ALv2"} · https://corev.phuzle.com
 
 Usage:
   corev [up]                start in the background and open the UI

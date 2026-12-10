@@ -133,4 +133,9 @@ Releases: run the **Release** workflow (patch, minor or major). It builds binari
 
 ## License
 
-MIT © 2026 [Phuzle Labs](https://github.com/phuzle). Home page: [corev.phuzle.com](https://corev.phuzle.com).
+© 2026 [Phuzle Labs](https://github.com/phuzle). Home page: [corev.phuzle.com](https://corev.phuzle.com).
+
+corev is source-available, not open source:
+
+- **corev** (everything outside `src/enterprise/` and `web/src/enterprise/`) is under the [Functional Source License 1.1](LICENSE) (`FSL-1.1-ALv2`). You may use, change and self-host it for any purpose, at work included, except selling it or offering it as a competing product or service. Each version becomes Apache 2.0 two years after its release.
+- **corev Enterprise** (`src/enterprise/`, `web/src/enterprise/` and the `corev-enterprise` builds) is under the [PolyForm Noncommercial License 1.0.0](LICENSE-ENTERPRISE). Commercial use needs a paid licence from Phuzle Labs.

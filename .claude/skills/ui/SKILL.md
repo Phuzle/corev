@@ -13,11 +13,12 @@ Stack (`web/package.json`): React 19 and Vite, Tailwind v4 through `@tailwindcss
 - Don't edit `components/ui/*` for one screen; pass `className` or a variant. Add a missing primitive with the shadcn CLI from `web/` so it matches `components.json`.
 - `Button` variants: `default`, `outline`, `secondary`, `ghost`, `destructive`, `link`; sizes `xs`, `sm`, `default`, `lg`, `icon-xs`, `icon-sm`, `icon`, `icon-lg`. Lucide icons inside a button size themselves.
 - Merge classes with `cn` from `@/lib/utils`.
+- Icons: use them generously, lucide for corev's own things and `BrandIcon` for every third-party product. Follow the `icons` skill.
 - Links to app routes are anchors: `<a href={href({ name: "settings", tab: "model" })}>`, or `<Button asChild><a href=...>` for button styling. Don't navigate from an `onClick` on a `div`.
 
 ## Tokens, not literals
 
-- Colours come only from the semantic classes defined in `web/src/index.css`: `bg-background`, `text-foreground`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-primary text-primary-foreground`, `bg-secondary`, `bg-accent`, `text-destructive`, `bg-destructive/10`, `border` (it defaults to `border-border`), `ring-ring`, `bg-popover`, `bg-sidebar-*`, `chart-1` to `chart-5`. They switch with `.dark` on their own.
+- Colours come only from the semantic classes defined in `web/src/index.css`: `bg-background`, `text-foreground`, `bg-card`, `bg-muted`, `text-muted-foreground`, `bg-primary text-primary-foreground`, `bg-secondary`, `bg-accent`, `text-destructive`, `bg-destructive/10`, `border` (it defaults to `border-border`), `ring-ring`, `bg-popover`, `bg-sidebar-*`, `chart-1` to `chart-5`. They switch with `.dark` and with the user's accent (`data-accent`: Plum by default, Ember, Indigo, Lagoon, Moss, Mono) on their own, so never name an accent colour in a component.
 - No hex, `rgb()` or `oklch()` literals and no `[#...]` arbitrary values in components. A new colour role goes into `:root`, `.dark` and `@theme inline` in `web/src/index.css` together, then gets used as `bg-<name>`.
 - A few raw palette classes already exist (the `SEV` severity chips in `review-view.tsx`, `text-emerald-600` in `home-view.tsx`). Don't spread them; if one is unavoidable, pair it with a `dark:` value and check contrast in both themes.
 - Radii are `rounded-sm` to `rounded-4xl` (all derived from `--radius`). Spacing and type come from the Tailwind scale (`gap-3`, `px-4 py-3`, `text-sm`, `text-xs`); no `p-[13px]` or `text-[13px]`.
