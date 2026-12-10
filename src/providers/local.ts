@@ -1,8 +1,8 @@
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
 import { HttpError, must, run } from "../exec";
+import { userHome } from "../self";
 import type { Change, ListItem, Provider } from "./types";
 
 /**
@@ -14,7 +14,7 @@ import type { Change, ListItem, Provider } from "./types";
  */
 
 export function expandPath(p: string) {
-  const s = p.trim().replace(/^~(?=$|\/|\\)/, homedir());
+  const s = p.trim().replace(/^~(?=$|\/|\\)/, userHome());
   return isAbsolute(s) ? resolve(s) : null;
 }
 

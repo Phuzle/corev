@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { anthropicCredential, openaiCredential, type Workspace } from "./config";
 import { HttpError } from "./exec";
+import { gates } from "./gates";
 
 // Models that take the server-side refusal fallback (`fallbacks: "default"`).
 const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"]);
@@ -13,7 +14,8 @@ export interface LlmResult {
 }
 
 export async function callModel(w: Workspace, system: string, prompt: string, schema: object, onText: (chars: number) => void): Promise<LlmResult> {
-  return w.llm.provider === "openai" ? callOpenAI(w, system, prompt, schema, onText) : callAnthropic(w, system, prompt, schema, onText);
+  // In a tenant worker this waits for a model slot (instance-wide and per tenant).
+  return gates.model(() => (w.llm.provider === "openai" ? callOpenAI(w, system, prompt, schema, onText) : callAnthropic(w, system, prompt, schema, onText)));
 }
 
 async function callAnthropic(w: Workspace, system: string, prompt: string, schema: object, onText: (n: number) => void): Promise<LlmResult> {

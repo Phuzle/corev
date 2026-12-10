@@ -1,0 +1,84 @@
+import { Semaphore } from "../capacity";
+import { HttpError } from "../exec";
+import { gates } from "../gates";
+import { type Layer, resolve } from "../policy/resolve";
+import type { TenantStore } from "../store/tenant";
+import type { Endpoint } from "./rpc";
+
+// The one tenant this worker process serves. Code that needs tenant data asks
+// for it here; in the main process (or any other) there is none, so tenant
+// code can't run there by mistake.
+
+export interface TenantContext {
+  id: string;
+  store: TenantStore;
+  hostCredentials: boolean;
+  main: Endpoint;
+  emit(name: string, data: unknown): void;
+  setBusy(jobs: number): void;
+}
+
+let ctx: TenantContext | null = null;
+
+export function tenant(): TenantContext {
+  if (!ctx) throw new HttpError(500, "tenant data is only available inside a tenant worker");
+  return ctx;
+}
+
+export const inWorker = () => !!ctx;
+
+/** Throws unless `id` is this worker's tenant. A second check behind main's routing. */
+export function assertTenant(id: string) {
+  if (tenant().id !== id) {
+    ctx!.store.audit({ actor: "system", action: "isolation.rejected", target: id });
+    throw new HttpError(404, `no workspace "${id}"`);
+  }
+}
+
+/** Policy layers from the instance (asked of main) and this tenant (and repo). */
+export async function policyLayers(repo?: string, run: Layer["entries"] = {}): Promise<Layer[]> {
+  const c = tenant();
+  const upper = await c.main.call<Layer[]>("policy.upper", {});
+  const layers: Layer[] = [...upper, { name: "tenant", entries: c.store.policyLayer("tenant") }];
+  if (repo) layers.push({ name: "repo", scope: repo, entries: c.store.policyLayer("repo", repo) });
+  layers.push({ name: "run", entries: run });
+  return layers;
+}
+
+export async function policy<T>(key: string, repo?: string): Promise<T> {
+  return resolve<T>(await policyLayers(repo), key).value;
+}
+
+/**
+ * Installs this worker's tenant and its capacity gates: each subprocess and model
+ * call takes a per-tenant slot here, then an instance-wide slot from main.
+ */
+export function setTenant(c: TenantContext) {
+  ctx = c;
+  const local = { model: new Semaphore(8), sandbox: new Semaphore(4) };
+  const refreshLimits = async () => {
+    try {
+      const layers = await policyLayers();
+      local.model.resize(resolve<number>(layers, "limits.concurrent_model_calls").value);
+      local.sandbox.resize(resolve<number>(layers, "limits.concurrent_sandboxes").value);
+    } catch {}
+  };
+  void refreshLimits();
+  setInterval(refreshLimits, 60_000).unref();
+
+  const gate = (kind: "model" | "sandbox") => async <T>(fn: () => Promise<T>): Promise<T> => {
+    await local[kind].acquire();
+    try {
+      await c.main.call("slot.acquire", { kind }, 30 * 60_000);
+      try {
+        return await fn();
+      } finally {
+        c.main.call("slot.release", { kind }).catch(() => {});
+      }
+    } finally {
+      local[kind].release();
+    }
+  };
+  gates.model = gate("model");
+  gates.sandbox = gate("sandbox");
+}

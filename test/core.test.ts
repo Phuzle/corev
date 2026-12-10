@@ -5,7 +5,9 @@ import { parseGitHubRef } from "../src/providers/github";
 import { parseGitLabRef } from "../src/providers/gitlab";
 import { parseLocalRef } from "../src/providers/local";
 import { agentLine, buildPost, type Job } from "../src/review";
-import { allowedHosts, createApp } from "../src/server";
+import { allowedHosts } from "../src/server";
+import { afterAll, beforeAll } from "bun:test";
+import { tempHome, testInstance } from "./helpers";
 
 const DIFF = `diff --git a/src/app.ts b/src/app.ts
 index 1111111..2222222 100644
@@ -102,7 +104,18 @@ describe("buildPost", () => {
 
 describe("server guards", () => {
   const o = { port: 4985, publicPort: 4985, extraHosts: [] };
-  const app = createApp(o);
+  let home: ReturnType<typeof tempHome>;
+  let inst: ReturnType<typeof testInstance>;
+  let app: ReturnType<typeof testInstance>["app"];
+  beforeAll(() => {
+    home = tempHome();
+    inst = testInstance();
+    app = inst.app;
+  });
+  afterAll(async () => {
+    await inst.close();
+    home.done();
+  });
   test("host allowlist", async () => {
     expect(allowedHosts(o).has("corev.localhost:4985")).toBe(true);
     expect((await app.request("/api/meta", { headers: { host: "evil.example:4985" } })).status).toBe(403);

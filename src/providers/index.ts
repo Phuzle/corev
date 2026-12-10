@@ -2,7 +2,8 @@ import { checkScope, type Workspace } from "../config";
 import { HttpError } from "../exec";
 import { github, parseGitHubRef } from "./github";
 import { gitlab, parseGitLabRef } from "./gitlab";
-import { local, parseLocalRef } from "./local";
+import { local, parseLocalRef, repoRoot } from "./local";
+import { realpathSync } from "node:fs";
 import type { Provider, ProviderId } from "./types";
 
 export const providers: Record<ProviderId, Provider> = { github, gitlab, local };
@@ -26,5 +27,23 @@ export function resolveRef(w: Workspace, input: string): { provider: Provider; o
 export async function fetchChange(w: Workspace, input: string) {
   const { provider, owner } = resolveRef(w, input);
   if (owner) checkScope(w, owner);
+  if (provider === local) await checkLocalRepo(w, parseLocalRef(input.trim())!.path);
   return provider.fetch(w, input);
+}
+
+/**
+ * A local repo must be one this workspace added. Both sides are resolved with
+ * realpath, so `..` and symlinks can't reach a repo outside the list.
+ */
+export async function checkLocalRepo(w: Workspace, path: string) {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return null;
+    }
+  };
+  const root = real(await repoRoot(path));
+  const allowed = w.local_repos.map(real).filter(Boolean);
+  if (!root || !allowed.includes(root)) throw new HttpError(403, `${path} isn't one of this workspace's local repos: add it in Settings → Local first`);
 }

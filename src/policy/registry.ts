@@ -1,0 +1,85 @@
+import type { LayerName } from "./resolve";
+
+// Every setting a policy can hold. The engine reads them through `resolve`, the
+// run dialog shows them (disabled when locked), and the Policies page lists them.
+
+export interface SettingDef {
+  key: string;
+  label: string;
+  help: string;
+  type: "boolean" | "number" | "string" | "enum" | "string[]";
+  default: unknown;
+  /**
+   * How a lower layer's value combines with a higher one's:
+   * override: lower wins · union: lists add up · append: text adds up ·
+   * min: the smallest wins (a team can't raise an org's cap) ·
+   * max: the largest wins (a repo can't lower an org's floor).
+   */
+  merge: "override" | "union" | "append" | "min" | "max";
+  layers: LayerName[];
+  options?: string[];
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  nullable?: boolean;
+  enterprise?: boolean;
+  group: "review" | "models" | "posting" | "limits" | "guardrails" | "data" | "capacity";
+}
+
+const ALL: LayerName[] = ["instance", "tenant", "team", "repo", "run"];
+const ADMIN: LayerName[] = ["instance", "tenant", "team", "repo"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+const defs: SettingDef[] = [
+  // ---- review
+  { key: "review.group", group: "review", label: "Agent group", help: "Which agent group runs.", type: "string", default: "standard", merge: "override", layers: ALL },
+  { key: "review.agents.required", group: "review", label: "Agents that always run", help: "Added to every run, whatever group is picked.", type: "string[]", default: [], merge: "union", layers: ADMIN },
+  { key: "review.agents.blocked", group: "review", label: "Agents that never run", help: "Removed from every run.", type: "string[]", default: [], merge: "union", layers: ADMIN },
+  { key: "review.effort", group: "review", label: "Effort", help: "How hard agents think by default.", type: "enum", options: EFFORTS, default: "high", merge: "override", layers: ALL },
+  { key: "review.effort.min", group: "review", label: "Lowest effort allowed", help: "A run can't go below this.", type: "enum", options: EFFORTS, default: "low", merge: "max", layers: ADMIN },
+  { key: "review.effort.max", group: "review", label: "Highest effort allowed", help: "A run can't go above this.", type: "enum", options: EFFORTS, default: "max", merge: "min", layers: ADMIN },
+  { key: "review.mode", group: "review", label: "Mode", help: "Review only, post after approval, or post automatically.", type: "enum", options: ["review", "approve", "autopost"], default: "review", merge: "override", layers: ALL },
+  { key: "review.exclude_paths", group: "review", label: "Files to skip", help: "Globs left out of every review.", type: "string[]", default: [], merge: "union", layers: ALL },
+  { key: "review.instructions", group: "review", label: "Extra instructions", help: "Added to every agent's instructions; each layer's text adds to the one above.", type: "string", default: "", merge: "append", layers: ADMIN },
+
+  // ---- models
+  { key: "models.local_only", group: "models", label: "Local models only", help: "Code never leaves the machine: only connectors marked local may run.", type: "boolean", default: false, merge: "override", layers: ADMIN },
+  { key: "models.allowed_connectors", group: "models", label: "Allowed connectors", help: "Empty: any connector.", type: "string[]", default: [], merge: "override", layers: ADMIN },
+  { key: "models.default", group: "models", label: "Default model", help: "connector/model used when an agent doesn't name one.", type: "string", default: "", merge: "override", layers: ["instance", "tenant", "team", "repo"] },
+
+  // ---- posting
+  { key: "posting.enabled", group: "posting", label: "Posting allowed", help: "Whether reviews may be posted to the PR at all.", type: "boolean", default: true, merge: "override", layers: ADMIN },
+  { key: "posting.autopost_allowed", group: "posting", label: "Auto-post allowed", help: "Whether a run may post without a human approving it.", type: "boolean", default: false, merge: "override", layers: ADMIN },
+  { key: "posting.min_severity", group: "posting", label: "Lowest severity to post", help: "Findings below this stay in corev.", type: "enum", options: ["nit", "minor", "major", "critical"], default: "nit", merge: "max", layers: ALL },
+  { key: "posting.max_comments", group: "posting", label: "Most comments per PR", help: "Extra findings go into the summary.", type: "number", min: 1, max: 500, integer: true, default: 50, merge: "min", layers: ALL },
+
+  // ---- limits (null: no limit)
+  { key: "limits.daily_tokens", group: "limits", label: "Tokens per day", help: "Runs stop when reached; a warning at 80%.", type: "number", min: 0, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant", "team"] },
+  { key: "limits.monthly_cost_usd", group: "limits", label: "Cost per month (USD)", help: "Estimated from model prices.", type: "number", min: 0, nullable: true, default: null, merge: "min", layers: ["instance", "tenant", "team"] },
+  { key: "limits.reviews_per_day", group: "limits", label: "Reviews per day", help: "", type: "number", min: 0, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant", "team"] },
+  { key: "limits.run_budget_tokens", group: "limits", label: "Token budget per run", help: "A run stops at this many tokens.", type: "number", min: 1000, integer: true, nullable: true, default: null, merge: "min", layers: ALL },
+  { key: "limits.max_files", group: "limits", label: "Largest PR (files)", help: "", type: "number", min: 1, integer: true, default: 2000, merge: "min", layers: ADMIN },
+  { key: "limits.max_bundle", group: "limits", label: "Changes per bundle", help: "", type: "number", min: 1, max: 20, integer: true, default: 6, merge: "min", layers: ADMIN },
+  { key: "limits.max_agents", group: "limits", label: "Agents per run", help: "Including fan-out copies.", type: "number", min: 1, max: 200, integer: true, default: 24, merge: "min", layers: ADMIN },
+  { key: "limits.concurrent_reviews", group: "limits", label: "Reviews at once", help: "Per tenant; more wait in the queue.", type: "number", min: 1, max: 100, integer: true, default: 2, merge: "min", layers: ["instance", "tenant"] },
+  { key: "limits.concurrent_model_calls", group: "limits", label: "Model calls at once", help: "Per tenant, within the instance's concurrency.", type: "number", min: 1, max: 1000, integer: true, default: 8, merge: "min", layers: ["instance", "tenant"] },
+  { key: "limits.concurrent_sandboxes", group: "limits", label: "Sandboxes at once", help: "Per tenant: git, gh and other subprocesses.", type: "number", min: 1, max: 1000, integer: true, default: 4, merge: "min", layers: ["instance", "tenant"] },
+
+  // ---- guardrails
+  { key: "guardrails.redact_secrets", group: "guardrails", label: "Redact secrets", help: "Mask keys, tokens and private keys before anything reaches a model.", type: "boolean", default: true, merge: "override", layers: ADMIN },
+  { key: "guardrails.redact_emails", group: "guardrails", label: "Redact email addresses", help: "", type: "boolean", default: false, merge: "override", layers: ADMIN },
+  { key: "guardrails.never_send_paths", group: "guardrails", label: "Never send these files", help: "Globs never read or sent to a model.", type: "string[]", default: [".env", ".env.*", "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/id_rsa*", "**/secrets/**"], merge: "union", layers: ADMIN },
+  { key: "guardrails.forbidden_suggestions", group: "guardrails", label: "Forbidden suggestions", help: "Regexes; findings whose suggestion matches are dropped.", type: "string[]", default: [], merge: "union", layers: ADMIN },
+  { key: "guardrails.repo_scope", group: "guardrails", label: "Repositories allowed", help: "Owners or owner/repo patterns; empty: any.", type: "string[]", default: [], merge: "override", layers: ["instance", "tenant", "team"] },
+
+  // ---- data
+  { key: "data.retention_days", group: "data", label: "Keep reviews for (days)", help: "Empty: forever.", type: "number", min: 1, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant"] },
+  { key: "data.store_code", group: "data", label: "Store code with reviews", help: "Off: keep findings only, without diffs or file contents.", type: "boolean", default: true, merge: "override", layers: ["instance", "tenant"] },
+
+  // ---- capacity (instance only; also settable by flags and env)
+  { key: "capacity.workers", group: "capacity", label: "Workers", help: "Tenant worker processes alive at once.", type: "number", min: 1, max: 1000, integer: true, default: 8, merge: "override", layers: ["instance"] },
+  { key: "capacity.concurrency", group: "capacity", label: "Model calls at once", help: "Across the whole instance.", type: "number", min: 1, max: 10_000, integer: true, default: 16, merge: "override", layers: ["instance"] },
+  { key: "capacity.sandboxes", group: "capacity", label: "Sandboxes at once", help: "Subprocesses (git, gh, glab, clones) across the instance.", type: "number", min: 1, max: 10_000, integer: true, default: 8, merge: "override", layers: ["instance"] },
+];
+
+export const SETTINGS: Record<string, SettingDef> = Object.fromEntries(defs.map((d) => [d.key, d as SettingDef]));

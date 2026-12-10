@@ -1,11 +1,20 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { COPYRIGHT, DEFAULT_PORT, VERSION, loadConfig, paths, updateWorkspace } from "./config";
-import { recoverJobs } from "./review";
+import { Capacity, type CapacityKind } from "./capacity";
+import { DEFAULT_PORT, readWorkspace, writeWorkspace } from "./config";
+import { COPYRIGHT, EDITION, IS_DEV, VERSION } from "./edition";
+import { paths } from "./paths";
+import { selfCommand } from "./self";
 import { createApp } from "./server";
+import { ControlStore } from "./store/control";
+import { TenantStore } from "./store/tenant";
+import { ensureDefaultTenant, importLegacy } from "./store/tenants";
+import { Vault } from "./vault";
+import { runWorker } from "./worker/main";
+import { Supervisor } from "./worker/supervisor";
 
-const HELP = `corev ${VERSION}: AI code review you run yourself, for GitHub, GitLab and plain git.
+const HELP = `corev${EDITION === "enterprise" ? "-enterprise" : ""} ${VERSION}: AI code review you run yourself, for GitHub, GitLab and plain git.
 ${COPYRIGHT} · MIT licence · https://corev.phuzle.com
 
 Usage:
@@ -14,6 +23,7 @@ Usage:
   corev down                stop the background server
   corev status | logs | open
   corev key [anthropic|openai] [--workspace=ID]   save an API key (typed hidden)
+  corev dev seed            add a Demo workspace with finished reviews (source checkouts)
   corev version
 
 Options:
@@ -22,6 +32,10 @@ Options:
   --public-port=N           port the browser uses, if a proxy or Docker maps it
   --allow-host=NAME         another host name the UI may be opened at (repeatable)
   --no-open                 don't open the browser on \`up\`
+  --workers=N               tenant worker processes alive at once ($COREV_WORKERS)
+  --concurrency=N           model calls in flight across corev ($COREV_CONCURRENCY)
+  --sandboxes=N             git/gh/glab subprocesses at once ($COREV_SANDBOXES)
+                            (without these, set them in Settings → Instance → Capacity)
 
 Settings, keys and reviews live in ${paths.dir}.`;
 
@@ -32,11 +46,13 @@ interface Opts {
   extraHosts: string[];
   open: boolean;
   workspace: string;
+  tenant: string;
+  capacity: Partial<Record<CapacityKind, number>>;
   rest: string[];
 }
 
 function parse(argv: string[]): Opts {
-  const o: Opts = { port: Number(process.env.COREV_PORT) || DEFAULT_PORT, host: process.env.COREV_BIND ?? "127.0.0.1", publicPort: 0, extraHosts: (process.env.COREV_ALLOWED_HOSTS ?? "").split(",").filter(Boolean), open: true, workspace: "", rest: [] };
+  const o: Opts = { port: Number(process.env.COREV_PORT) || DEFAULT_PORT, host: process.env.COREV_BIND ?? "127.0.0.1", publicPort: 0, extraHosts: (process.env.COREV_ALLOWED_HOSTS ?? "").split(",").filter(Boolean), open: true, workspace: "", tenant: "", capacity: {}, rest: [] };
   for (const a of argv) {
     const [k, v] = a.includes("=") ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a, ""];
     if (k === "--port") o.port = Number(v);
@@ -45,6 +61,12 @@ function parse(argv: string[]): Opts {
     else if (k === "--allow-host") o.extraHosts.push(v);
     else if (k === "--no-open") o.open = false;
     else if (k === "--workspace") o.workspace = v;
+    else if (k === "--tenant") o.tenant = v;
+    else if (k === "--workers" || k === "--concurrency" || k === "--sandboxes") {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1) die(`${k} takes a whole number above 0`);
+      o.capacity[k.slice(2) as CapacityKind] = n;
+    }
     else if (k === "--dev") {}
     else if (a === "--version" || a === "-v" || a === "--help" || a === "-h") o.rest.unshift(a);
     else if (a.startsWith("-")) die(`unknown option ${a} (corev --help)`);
@@ -78,19 +100,14 @@ function openBrowser(target: string) {
   } catch {}
 }
 
-/** How to start this same program again: the compiled binary, or bun + this file. */
-function selfCommand(): string[] {
-  const compiled = Bun.main.startsWith("/$bunfs/") || /^[A-Z]:[\\/]~BUN[\\/]/i.test(Bun.main);
-  return compiled ? [process.execPath] : [process.execPath, Bun.main];
-}
-
 async function up(o: Opts) {
   const running = await healthy(o);
   if (!running) {
     mkdirSync(paths.dir, { recursive: true });
     const log = openSync(paths.log, "a");
     const [bin, ...pre] = selfCommand();
-    const child = spawn(bin, [...pre, "serve", `--port=${o.port}`, `--host=${o.host}`, `--public-port=${o.publicPort}`, ...o.extraHosts.map((h) => `--allow-host=${h}`)], {
+    const caps = Object.entries(o.capacity).map(([k, v]) => `--${k}=${v}`);
+    const child = spawn(bin, [...pre, "serve", `--port=${o.port}`, `--host=${o.host}`, `--public-port=${o.publicPort}`, ...o.extraHosts.map((h) => `--allow-host=${h}`), ...caps], {
       detached: true,
       stdio: ["ignore", log, log],
       env: process.env,
@@ -147,19 +164,69 @@ async function readHidden(label: string): Promise<string> {
 async function key(o: Opts) {
   const which = o.rest[1] ?? "anthropic";
   if (which !== "anthropic" && which !== "openai") die("key takes anthropic or openai");
-  const cfg = loadConfig();
-  const ws = o.workspace || cfg.workspaces[0].id;
-  if (!cfg.workspaces.some((w) => w.id === ws)) die(`no workspace "${ws}" (have: ${cfg.workspaces.map((w) => w.id).join(", ")})`);
+  const { control, vault } = openStores();
+  if (vault.locked && !vault.unlock(await readHidden("corev passphrase: "))) die("wrong passphrase");
+  importLegacy(control, vault);
+  ensureDefaultTenant(control, vault);
+  const tenants = control.tenants();
+  const ws = o.workspace || tenants[0]?.id;
+  if (!ws || !control.tenant(ws)) die(`no workspace "${ws}" (have: ${tenants.map((t) => t.id).join(", ")})`);
   const k = await readHidden(`${which} API key for workspace "${ws}": `);
   if (!k) die("no key entered");
-  updateWorkspace(ws, (w) => {
-    if (which === "anthropic") w.llm.anthropic_key = k;
-    else {
-      w.llm.openai_key = k;
-      w.llm.provider = "openai";
-    }
-  });
-  console.log(`saved to ${paths.config} (readable only by you)`);
+  const store = new TenantStore(ws, vault.tenantKey(ws));
+  const w = readWorkspace(store);
+  if (which === "anthropic") w.llm.anthropic_key = k;
+  else {
+    w.llm.openai_key = k;
+    w.llm.provider = "openai";
+  }
+  writeWorkspace(store, w);
+  store.audit({ actor: "cli", action: "secret.set", target: `llm.${which}_key` });
+  store.close();
+  console.log(`saved, encrypted, in workspace "${ws}"`);
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
+const inContainer = () => process.env.COREV_IN_CONTAINER === "1" || existsSync("/.dockerenv");
+
+/** Opens control.db and the vault, turning setup problems into one clear line. */
+function openStores() {
+  try {
+    const control = new ControlStore();
+    return { control, vault: new Vault(control) };
+  } catch (e) {
+    die((e as Error).message);
+  }
+}
+
+function serve(o: Opts) {
+  const { control, vault } = openStores();
+  if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && !inContainer()) {
+    die(`binding ${o.host} would let anyone on your network use your keys: set a passphrase first (Settings → Security), or keep --host=127.0.0.1`);
+  }
+  if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && inContainer()) {
+    console.warn("corev: running in a container without a passphrase; publish the port to 127.0.0.1 only (-p 127.0.0.1:4985:4985)");
+  }
+  if (!vault.locked) {
+    const legacy = importLegacy(control, vault);
+    if (legacy) console.log(`corev: moved ${legacy.imported.length} workspace(s) from config.json into encrypted storage (backup: ${legacy.backup})`);
+    ensureDefaultTenant(control, vault);
+  } else console.log("corev: locked; unlock it with your passphrase in the browser");
+  const capacity = new Capacity(control, o.capacity);
+  const sup = new Supervisor({ control, vault, capacity });
+  const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity });
+  const server = Bun.serve({ port: o.port, hostname: o.host, fetch: app.fetch, idleTimeout: 120 });
+  const caps = capacity.all();
+  console.log(`corev ${VERSION} (${EDITION}) listening on ${server.hostname}:${server.port}; open ${url(o)}`);
+  console.log(`capacity: ${caps.workers.value} workers, ${caps.concurrency.value} model calls, ${caps.sandboxes.value} sandboxes at once`);
+  const shutdown = async () => {
+    server.stop();
+    await sup.close();
+    control.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
 async function main() {
@@ -169,11 +236,17 @@ async function main() {
     case "up":
     case "start":
       return up(o);
-    case "serve": {
-      recoverJobs();
-      const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts });
-      const server = Bun.serve({ port: o.port, hostname: o.host, fetch: app.fetch, idleTimeout: 120 });
-      console.log(`corev ${VERSION} listening on ${server.hostname}:${server.port}; open ${url(o)}`);
+    case "serve":
+      return serve(o);
+    case "worker":
+      return runWorker(o.tenant);
+    case "dev": {
+      if (!IS_DEV) die("`corev dev` is for source checkouts (or COREV_DEV=1)");
+      if (o.rest[1] !== "seed") die("usage: corev dev seed");
+      const { control, vault } = openStores();
+      if (vault.locked && !vault.unlock(await readHidden("corev passphrase: "))) die("wrong passphrase");
+      const { seed } = await import("./dev/seed");
+      console.log(`seeded workspace "${seed(control, vault)}" with demo reviews`);
       return;
     }
     case "down":
@@ -197,7 +270,7 @@ async function main() {
       return console.log(VERSION);
     case "--version":
     case "-v":
-      return console.log(`corev ${VERSION} · ${COPYRIGHT}`);
+      return console.log(`corev${EDITION === "enterprise" ? "-enterprise" : ""} ${VERSION} · ${COPYRIGHT}`);
     case "help":
     case "--help":
     case "-h":

@@ -5,3 +5,4 @@ src/assets.gen.ts
 .DS_Store
 *.log
 *.bun-build
+.dev-data

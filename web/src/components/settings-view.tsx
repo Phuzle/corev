@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, ExternalLink, FolderGit2, Loader2, Plus, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -10,9 +10,10 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { api, type Workspace, ws } from "@/lib/api";
+import { api, type Capacity, type Workspace, ws } from "@/lib/api";
 import { useApp } from "@/lib/state";
 
 const TABS = [
@@ -21,6 +22,8 @@ const TABS = [
   ["gitlab", "GitLab"],
   ["local", "Local repos"],
   ["workspace", "Workspace"],
+  ["security", "Security"],
+  ["instance", "Instance"],
 ] as const;
 
 function useSave() {
@@ -64,6 +67,8 @@ export function SettingsView({ tab }: { tab: string }) {
         {tab === "gitlab" && <GitLabTab w={workspace} />}
         {tab === "local" && <LocalTab w={workspace} />}
         {tab === "workspace" && <WorkspaceTab w={workspace} />}
+        {tab === "security" && <SecurityTab />}
+        {tab === "instance" && <InstanceTab />}
       </div>
     </div>
   );
@@ -470,6 +475,21 @@ function WorkspaceTab({ w }: { w: Workspace }) {
           </Field>
         </FieldGroup>
       </Section>
+      {meta?.edition === "personal" && (
+        <Section
+          title="This computer's logins"
+          description={
+            <>
+              Off: this workspace is sandboxed. Its git, gh and glab run with their own home folder, so they can't see your other logins, and API key environment variables don't reach it. On: it uses this computer's <code>gh</code>, <code>glab</code> and <code>ant</code> logins and its <code>ANTHROPIC_API_KEY</code>/<code>OPENAI_API_KEY</code>.
+            </>
+          }
+        >
+          <Field orientation="horizontal">
+            <Switch id="host-creds" checked={w.host_credentials} disabled={save.isPending} onCheckedChange={(on) => save.mutate({ host_credentials: on })} />
+            <FieldLabel htmlFor="host-creds">Use this computer's logins in {w.name}</FieldLabel>
+          </Field>
+        </Section>
+      )}
       {(meta?.workspaces.length ?? 0) > 1 && (
         <Alert variant="destructive">
           <AlertTitle>Delete this workspace</AlertTitle>
@@ -482,5 +502,129 @@ function WorkspaceTab({ w }: { w: Workspace }) {
         </Alert>
       )}
     </div>
+  );
+}
+
+function SecurityTab() {
+  const { meta } = useApp();
+  const qc = useQueryClient();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const has = !!meta?.vault.passphrase;
+  const done = (msg: string) => {
+    setCurrent("");
+    setNext("");
+    qc.invalidateQueries({ queryKey: ["meta"] });
+    toast.success(msg);
+  };
+  const set = useMutation({
+    mutationFn: () => api("/api/vault/passphrase", { body: { next, current: has ? current : undefined } }),
+    onSuccess: () => done(has ? "Passphrase changed" : "Passphrase set: corev now starts locked"),
+    onError: (e) => toast.error(e.message),
+  });
+  const remove = useMutation({
+    mutationFn: () => api("/api/vault/passphrase", { method: "DELETE", body: { current } }),
+    onSuccess: () => done("Passphrase removed"),
+    onError: (e) => toast.error(e.message),
+  });
+  const lock = useMutation({ mutationFn: () => api("/api/vault/lock", { body: {} }), onSuccess: () => qc.invalidateQueries() });
+  if (meta?.vault.mode === "env") {
+    return (
+      <Section title="Encryption" description="Keys and tokens are encrypted with the master key from COREV_MASTER_KEY.">
+        <p className="text-sm text-muted-foreground">Change it where the server is configured.</p>
+      </Section>
+    );
+  }
+  return (
+    <Section
+      title="Passphrase"
+      description={
+        has
+          ? "corev starts locked, and each browser unlocks it with your passphrase. It locks again when nobody is signed in and nothing is running."
+          : "Your keys and tokens are encrypted with a key file next to corev's data. Set a passphrase to encrypt them with it instead: corev then starts locked, and you need it before you can open corev to other computers (--host)."
+      }
+      footer={
+        <>
+          {has && (
+            <>
+              <Button variant="outline" onClick={() => lock.mutate()}>Lock now</Button>
+              <Button variant="outline" disabled={!current || remove.isPending} onClick={() => confirm("Remove the passphrase? Keys stay encrypted with a key file instead.") && remove.mutate()}>
+                Remove
+              </Button>
+            </>
+          )}
+          <Button disabled={next.length < 10 || (has && !current) || set.isPending} onClick={() => set.mutate()}>
+            {has ? "Change passphrase" : "Set passphrase"}
+          </Button>
+        </>
+      }
+    >
+      <FieldGroup>
+        {has && (
+          <Field>
+            <FieldLabel htmlFor="pass-current">Current passphrase</FieldLabel>
+            <Input id="pass-current" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+          </Field>
+        )}
+        <Field>
+          <FieldLabel htmlFor="pass-next">{has ? "New passphrase" : "Passphrase"}</FieldLabel>
+          <Input id="pass-next" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+          <FieldDescription>At least 10 characters. There is no reset: if you forget it, the saved keys can't be recovered.</FieldDescription>
+        </Field>
+      </FieldGroup>
+    </Section>
+  );
+}
+
+const CAPACITY = [
+  ["workers", "Workers", "Workspace processes alive at once. Idle ones stop to make room; more wait their turn."],
+  ["concurrency", "Model calls at once", "Across all workspaces. Agents mostly wait on the model, so this is the main throughput limit."],
+  ["sandboxes", "Sandboxes at once", "git, gh and glab subprocesses across all workspaces."],
+] as const;
+
+function InstanceTab() {
+  const qc = useQueryClient();
+  const cap = useQuery({ queryKey: ["capacity"], queryFn: () => api<Capacity>("/api/instance/capacity"), refetchInterval: 5000 });
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const save = useMutation({
+    mutationFn: () => api("/api/instance/capacity", { method: "PATCH", body: Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, Number(v)])) }),
+    onSuccess: () => {
+      setDraft({});
+      qc.invalidateQueries({ queryKey: ["capacity"] });
+      toast.success("Capacity saved; it applies now");
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  if (!cap.data) return <Loader2 className="mx-auto animate-spin" />;
+  const c = cap.data;
+  return (
+    <Section
+      title="Capacity"
+      description="How much corev runs at once. Flags (--workers, --concurrency, --sandboxes) and environment variables win over these."
+      footer={
+        <Button disabled={!Object.keys(draft).length || save.isPending} onClick={() => save.mutate()}>
+          Save
+        </Button>
+      }
+    >
+      <FieldGroup>
+        {CAPACITY.map(([k, label, help]) => {
+          const v = c[k];
+          return (
+            <Field key={k}>
+              <FieldLabel htmlFor={`cap-${k}`}>
+                {label}
+                {v.locked_by ? <Badge variant="secondary">set by {v.locked_by}</Badge> : v.source === "default" ? <Badge variant="outline">default</Badge> : null}
+              </FieldLabel>
+              <Input id={`cap-${k}`} type="number" min={1} disabled={!!v.locked_by} value={draft[k] ?? String(v.value)} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} className="max-w-40" />
+              <FieldDescription>{help}</FieldDescription>
+            </Field>
+          );
+        })}
+        <p className="text-sm text-muted-foreground">
+          Now: {c.workers_alive.length} worker{c.workers_alive.length === 1 ? "" : "s"} alive · {c.usage.model.used} model call{c.usage.model.used === 1 ? "" : "s"} running ({c.usage.model.waiting} waiting) · {c.usage.sandbox.used} sandbox{c.usage.sandbox.used === 1 ? "" : "es"} running
+        </p>
+      </FieldGroup>
+    </Section>
   );
 }

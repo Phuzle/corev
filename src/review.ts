@@ -1,11 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { anthropicCredential, getWorkspace, openaiCredential, paths, type Workspace } from "./config";
+import { anthropicCredential, getWorkspace, openaiCredential, type Workspace } from "./config";
 import { type Anchor, type Anchors, annotateDiff, findAnchor, type Side } from "./diff";
 import { HttpError } from "./exec";
 import { callModel } from "./llm";
 import { fetchChange, providers, resolveRef } from "./providers";
 import type { Change, PostComment } from "./providers/types";
+import { assertTenant, policy, tenant } from "./worker/context";
 
 export const SEVERITIES = ["critical", "major", "minor", "nit"] as const;
 export const CATEGORIES = ["bug", "security", "performance", "reliability", "maintainability", "tests", "docs", "style"] as const;
@@ -125,31 +124,23 @@ export interface Job {
   anchors?: Anchors[];
 }
 
+// Reviews running in this worker; finished ones live in the tenant's database.
 const running = new Map<string, Job>();
 let active = 0;
 const queue: (() => void)[] = [];
-const MAX_PARALLEL = 2;
-
-const jobFile = (ws: string, id: string) => {
-  if (!/^[\w.-]+$/.test(id) || !/^[\w.-]+$/.test(ws)) throw new HttpError(400, "bad id");
-  return join(paths.reviews(ws), `${id}.json`);
-};
 
 function save(job: Job) {
-  mkdirSync(paths.reviews(job.ws), { recursive: true });
-  const f = jobFile(job.ws, job.id);
-  writeFileSync(f + ".tmp", JSON.stringify(job));
-  renameSync(f + ".tmp", f);
+  tenant().store.saveReview(job);
+  tenant().emit("review", summaryOf(job));
 }
 
 export function getJob(ws: string, id: string): Job {
+  assertTenant(ws);
   const live = running.get(id);
-  if (live && live.ws === ws) return live;
-  try {
-    return JSON.parse(readFileSync(jobFile(ws, id), "utf8"));
-  } catch {
-    throw new HttpError(404, "no such review");
-  }
+  if (live) return live;
+  const j = tenant().store.review<Job>(id);
+  if (!j) throw new HttpError(404, "no such review");
+  return j;
 }
 
 export function publicJob(job: Job) {
@@ -158,19 +149,17 @@ export function publicJob(job: Job) {
 }
 
 export function listJobs(ws: string) {
-  const dir = paths.reviews(ws);
-  const out: ReturnType<typeof summaryOf>[] = [];
-  const seen = new Set<string>();
-  for (const j of running.values()) if (j.ws === ws) { out.push(summaryOf(j)); seen.add(j.id); }
-  if (existsSync(dir)) {
-    for (const name of readdirSync(dir).filter((n) => n.endsWith(".json")).sort().reverse().slice(0, 200)) {
-      try {
-        const j: Job = JSON.parse(readFileSync(join(dir, name), "utf8"));
-        if (!seen.has(j.id)) out.push(summaryOf(j));
-      } catch {}
-    }
-  }
+  assertTenant(ws);
+  const out = [...running.values()].map(summaryOf);
+  const seen = new Set(out.map((j) => j.id));
+  for (const j of tenant().store.reviews<Job>(200)) if (!seen.has(j.id)) out.push(summaryOf(j));
   return out.sort((a, b) => b.created - a.created);
+}
+
+export function deleteJob(ws: string, id: string) {
+  assertTenant(ws);
+  if (running.has(id)) throw new HttpError(409, "this review is still running");
+  if (!tenant().store.deleteReview(id)) throw new HttpError(404, "no such review");
 }
 
 function summaryOf(j: Job) {
@@ -186,26 +175,13 @@ function summaryOf(j: Job) {
   };
 }
 
-/** Marks reviews a restart interrupted as failed. */
-export function recoverJobs() {
-  const root = join(paths.dir, "reviews");
-  if (!existsSync(root)) return;
-  for (const ws of readdirSync(root)) {
-    const dir = join(root, ws);
-    for (const name of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
-      try {
-        const j: Job = JSON.parse(readFileSync(join(dir, name), "utf8"));
-        if (j.state !== "done" && j.state !== "error") save({ ...j, state: "error", error: "interrupted by a restart" });
-      } catch {}
-    }
-  }
-}
-
-export function startReview(ws: string, refs: string[]): Job {
+export async function startReview(ws: string, refs: string[]): Promise<Job> {
   const w = getWorkspace(ws);
   const uniq = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
   if (!uniq.length) throw new HttpError(400, "nothing to review");
-  if (uniq.length > 6) throw new HttpError(400, "a bundle can hold at most 6 changes");
+  const maxBundle = await policy<number>("limits.max_bundle");
+  if (uniq.length > maxBundle) throw new HttpError(400, `a bundle can hold at most ${maxBundle} changes`);
+  const maxParallel = await policy<number>("limits.concurrent_reviews");
   for (const r of uniq) resolveRef(w, r); // fail fast on bad refs
   if (w.llm.provider === "openai" ? !openaiCredential(w) : !anthropicCredential(w)) {
     throw new HttpError(400, w.llm.provider === "openai" ? "add an API key in Settings → Model first" : "add an Anthropic API key in Settings → Model (or run `ant auth login`) first");
@@ -229,14 +205,17 @@ export function startReview(ws: string, refs: string[]): Job {
     findings: [],
   };
   running.set(job.id, job);
+  tenant().setBusy(running.size);
+  save(job);
   const go = () => {
     active++;
     runJob(w, job, uniq).finally(() => {
       active--;
+      tenant().setBusy(running.size);
       queue.shift()?.();
     });
   };
-  if (active < MAX_PARALLEL) go();
+  if (active < maxParallel) go();
   else queue.push(go);
   return job;
 }
@@ -244,6 +223,7 @@ export function startReview(ws: string, refs: string[]): Job {
 async function runJob(w: Workspace, job: Job, refs: string[]) {
   try {
     job.state = "fetching";
+    tenant().emit("review", summaryOf(job));
     const fetched = await Promise.all(refs.map((r) => fetchChange(w, r)));
     const annotated = fetched.map((c) => annotateDiff(c.diff));
     fetched.forEach((c, i) => {
@@ -264,6 +244,7 @@ async function runJob(w: Workspace, job: Job, refs: string[]) {
     job.prompt_chars = prompt.length;
 
     job.state = "reviewing";
+    tenant().emit("review", summaryOf(job));
     job.model = w.llm.provider === "openai" ? w.llm.openai_model : w.llm.anthropic_model;
     const res = await callModel(w, SYSTEM_PROMPT, prompt, REVIEW_SCHEMA, (n) => (job.progress = n));
     let raw: any;

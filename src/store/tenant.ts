@@ -1,0 +1,145 @@
+import type { Database } from "bun:sqlite";
+import { join } from "node:path";
+import { open, seal } from "../crypto";
+import { paths } from "../paths";
+import type { PolicyEntry } from "../policy/resolve";
+import { openDb } from "./sqlite";
+
+// tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
+// sealed with the tenant's data key, bound to the tenant id and secret name.
+
+const MIGRATIONS = [
+  `CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE secrets (name TEXT PRIMARY KEY, sealed TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE reviews (
+     id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, state TEXT NOT NULL,
+     title TEXT NOT NULL, data TEXT NOT NULL
+   );
+   CREATE INDEX reviews_created ON reviews(created_at DESC);
+   CREATE TABLE policies (
+     layer TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL,
+     value TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0,
+     updated_at INTEGER NOT NULL, updated_by TEXT,
+     PRIMARY KEY (layer, scope, key)
+   );
+   CREATE TABLE audit (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+     actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT, detail TEXT, ip TEXT
+   );
+   CREATE INDEX audit_at ON audit(at DESC);`,
+];
+
+export const tenantDbFile = (id: string) => join(paths.tenant(id), "tenant.db");
+
+export interface StoredReview {
+  id: string;
+  created: number;
+  state: string;
+  title: string;
+}
+
+export class TenantStore {
+  readonly db: Database;
+  constructor(readonly id: string, private key: Buffer, file = tenantDbFile(id)) {
+    this.db = openDb(file, MIGRATIONS);
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  // ---- key/value settings (never secrets)
+
+  get<T>(key: string): T | undefined {
+    const r = this.db.query("SELECT value FROM kv WHERE key = ?").get(key) as { value: string } | null;
+    return r ? (JSON.parse(r.value) as T) : undefined;
+  }
+
+  set(key: string, value: unknown) {
+    this.db.query("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, JSON.stringify(value), Date.now());
+  }
+
+  // ---- secrets
+
+  private aad = (name: string) => `secret:${this.id}:${name}`;
+
+  secret(name: string): string | undefined {
+    const r = this.db.query("SELECT sealed FROM secrets WHERE name = ?").get(name) as { sealed: string } | null;
+    return r ? open(this.key, r.sealed, this.aad(name)).toString("utf8") : undefined;
+  }
+
+  hasSecret(name: string): boolean {
+    return !!this.db.query("SELECT 1 FROM secrets WHERE name = ?").get(name);
+  }
+
+  setSecret(name: string, value: string | null | undefined) {
+    if (!value) this.db.query("DELETE FROM secrets WHERE name = ?").run(name);
+    else this.db.query("INSERT INTO secrets (name, sealed, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at").run(name, seal(this.key, value, this.aad(name)), Date.now());
+  }
+
+  secretNames(): string[] {
+    return (this.db.query("SELECT name FROM secrets ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+  }
+
+  // ---- reviews (the whole job as JSON for now; split into tables with the M3 engine)
+
+  saveReview(job: { id: string; created: number; state: string; title: string }) {
+    this.db
+      .query("INSERT INTO reviews (id, created_at, state, title, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state, title = excluded.title, data = excluded.data")
+      .run(job.id, job.created, job.state, job.title, JSON.stringify(job));
+  }
+
+  review<T>(id: string): T | undefined {
+    const r = this.db.query("SELECT data FROM reviews WHERE id = ?").get(id) as { data: string } | null;
+    return r ? (JSON.parse(r.data) as T) : undefined;
+  }
+
+  reviews<T>(limit = 200): T[] {
+    return (this.db.query("SELECT data FROM reviews ORDER BY created_at DESC LIMIT ?").all(limit) as { data: string }[]).map((r) => JSON.parse(r.data));
+  }
+
+  deleteReview(id: string): boolean {
+    return this.db.query("DELETE FROM reviews WHERE id = ?").run(id).changes > 0;
+  }
+
+  /** Reviews a crash or restart cut off; returns how many it marked. */
+  failUnfinished(reason: string): number {
+    const rows = this.db.query("SELECT data FROM reviews WHERE state NOT IN ('done', 'error')").all() as { data: string }[];
+    for (const r of rows) this.saveReview({ ...JSON.parse(r.data), state: "error", error: reason });
+    return rows.length;
+  }
+
+  // ---- policies (tenant layer: scope ""; repo layer: scope = repo key)
+
+  policyLayer(layer: "tenant" | "repo", scope = ""): Record<string, PolicyEntry> {
+    const out: Record<string, PolicyEntry> = {};
+    for (const r of this.db.query("SELECT key, value, locked, updated_by FROM policies WHERE layer = ? AND scope = ?").all(layer, scope) as any[]) {
+      out[r.key] = { value: JSON.parse(r.value), locked: !!r.locked, by: r.updated_by ?? undefined };
+    }
+    return out;
+  }
+
+  policyScopes(layer: "repo"): string[] {
+    return (this.db.query("SELECT DISTINCT scope FROM policies WHERE layer = ? ORDER BY scope").all(layer) as { scope: string }[]).map((r) => r.scope);
+  }
+
+  setPolicy(layer: "tenant" | "repo", scope: string, key: string, entry: PolicyEntry | null, by?: string) {
+    if (!entry) this.db.query("DELETE FROM policies WHERE layer = ? AND scope = ? AND key = ?").run(layer, scope, key);
+    else
+      this.db
+        .query("INSERT INTO policies (layer, scope, key, value, locked, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(layer, scope, key) DO UPDATE SET value = excluded.value, locked = excluded.locked, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
+        .run(layer, scope, key, JSON.stringify(entry.value), entry.locked ? 1 : 0, Date.now(), by ?? null);
+  }
+
+  // ---- audit
+
+  audit(e: { actor: string; action: string; target?: string | null; detail?: unknown; ip?: string | null }) {
+    this.db
+      .query("INSERT INTO audit (at, actor, action, target, detail, ip) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(Date.now(), e.actor, e.action, e.target ?? null, e.detail === undefined ? null : JSON.stringify(e.detail), e.ip ?? null);
+  }
+
+  auditLog(limit = 200) {
+    return (this.db.query("SELECT * FROM audit ORDER BY id DESC LIMIT ?").all(limit) as any[]).map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null }));
+  }
+}

@@ -17,7 +17,7 @@ RUN apt-get update \
  && mkdir /data && chown corev /data
 COPY --from=build /out/corev /usr/local/bin/corev
 USER corev
-ENV COREV_HOME=/data
+ENV COREV_HOME=/data COREV_IN_CONTAINER=1
 VOLUME /data
 EXPOSE 4985
 HEALTHCHECK --interval=30s --timeout=5s CMD ["corev", "status"]

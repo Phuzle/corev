@@ -3,15 +3,35 @@ export type Severity = "critical" | "major" | "minor" | "nit";
 
 export interface Meta {
   version: string;
-  config_dir: string;
+  edition: "personal" | "enterprise";
+  copyright: string;
+  tenant_word: string;
+  config_dir: string | null;
+  vault: { mode: "env" | "passphrase" | "file"; locked: boolean; passphrase: boolean; signed_in: boolean };
   anthropic_models: string[];
   efforts: string[];
-  workspaces: { id: string; name: string; orgs: string[] }[];
+  workspaces: { id: string; name: string; host_credentials: boolean }[];
+}
+
+export interface CapacityValue {
+  value: number;
+  source: "flag" | "env" | "dashboard" | "default";
+  locked_by?: string;
+}
+
+export interface Capacity {
+  workers: CapacityValue;
+  concurrency: CapacityValue;
+  sandboxes: CapacityValue;
+  usage: { model: { size: number; used: number; waiting: number }; sandbox: { size: number; used: number; waiting: number } };
+  workers_alive: { tenant: string; pid: number; jobs: number; inflight: number }[];
 }
 
 export interface Workspace {
   id: string;
   name: string;
+  /** Personal edition: this workspace may use this computer's gh/glab/ant logins and API key variables. */
+  host_credentials: boolean;
   orgs: string[];
   local_repos: string[];
   llm: {
@@ -166,6 +186,8 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
     try {
       msg = ((await res.json()) as { error?: string }).error ?? msg;
     } catch {}
+    // Locked, or the session ran out: the app shows the unlock screen.
+    if (res.status === 401 || res.status === 423) dispatchEvent(new Event("corev:locked"));
     throw new ApiError(res.status, msg);
   }
   return (init?.text ? res.text() : res.json()) as Promise<T>;

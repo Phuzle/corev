@@ -59,7 +59,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/meta") });
   // Fall back to the first workspace if the remembered one is gone.
   useEffect(() => {
-    if (meta.data && !meta.data.workspaces.some((w) => w.id === wsId)) setWsId(meta.data.workspaces[0].id);
+    const first = meta.data?.workspaces[0];
+    if (first && !meta.data!.workspaces.some((w) => w.id === wsId)) setWsId(first.id);
   }, [meta.data, wsId]);
   useEffect(() => localStorage.setItem("corev.ws", wsId), [wsId]);
 

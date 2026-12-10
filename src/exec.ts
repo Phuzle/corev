@@ -1,3 +1,5 @@
+import { gates } from "./gates";
+
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -13,8 +15,16 @@ export interface RunResult {
 
 const QUIET_ENV = { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", GH_PAGER: "cat", NO_COLOR: "1", GLAB_NO_PROMPT: "1", GIT_TERMINAL_PROMPT: "0", PAGER: "cat" };
 
-/** Runs a command without a shell. Never throws for a non-zero exit. */
-export async function run(cmd: string[], opts: { cwd?: string; stdin?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+/**
+ * Runs a command without a shell. Never throws for a non-zero exit.
+ * In a tenant worker it waits for a sandbox slot, and inherits the worker's
+ * sandboxed environment.
+ */
+export function run(cmd: string[], opts: { cwd?: string; stdin?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+  return gates.sandbox(() => runNow(cmd, opts));
+}
+
+async function runNow(cmd: string[], opts: { cwd?: string; stdin?: string; timeoutMs?: number }): Promise<RunResult> {
   let proc;
   try {
     proc = Bun.spawn(cmd, {

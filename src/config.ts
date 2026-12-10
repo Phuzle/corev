@@ -1,27 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { HttpError } from "./exec";
+import type { TenantStore } from "./store/tenant";
+import { assertTenant, tenant } from "./worker/context";
 
-export const VERSION = process.env.COREV_BUILD_VERSION ?? "0.0.0-dev";
-export const COPYRIGHT = `© ${process.env.COREV_BUILD_YEAR ?? "2026"} Phuzle Labs`;
+// A workspace's settings as the review code sees them. They live in the tenant's
+// own tenant.db: plain settings under kv "workspace", secrets sealed in `secrets`.
+// Only a tenant worker can read them (see worker/context.ts).
+
+export { COPYRIGHT, VERSION } from "./edition";
 export const DEFAULT_PORT = 4985;
-
-/** ~/.config/corev, or $COREV_HOME, $XDG_CONFIG_HOME/corev, %APPDATA%\corev. */
-export function configDir(): string {
-  if (process.env.COREV_HOME) return process.env.COREV_HOME;
-  if (process.platform === "win32" && process.env.APPDATA) return join(process.env.APPDATA, "corev");
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "corev");
-}
-
-export const paths = {
-  get dir() { return configDir(); },
-  get config() { return join(configDir(), "config.json"); },
-  reviews(ws: string) { return join(configDir(), "reviews", ws); },
-  get pid() { return join(configDir(), "corev.pid"); },
-  get log() { return join(configDir(), "corev.log"); },
-};
-
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const ANTHROPIC_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
@@ -56,7 +44,7 @@ export interface Workspace {
     max_context_chars: number;
   };
   github: {
-    /** gh: your `gh` login. token: a pasted token. app: your own GitHub App. off: no GitHub. */
+    /** gh: a `gh` login. token: a pasted token. app: your own GitHub App. off: no GitHub. */
     actor: "gh" | "token" | "app" | "off";
     host: string;
     gh_user: string;
@@ -64,7 +52,7 @@ export interface Workspace {
     app?: GitHubApp;
   };
   gitlab: {
-    /** glab: your `glab` login. token: a pasted token. off: no GitLab. */
+    /** glab: a `glab` login. token: a pasted token. off: no GitLab. */
     actor: "glab" | "token" | "off";
     host: string;
     token?: string;
@@ -72,13 +60,9 @@ export interface Workspace {
   local_repos: string[];
 }
 
-export interface Config {
-  workspaces: Workspace[];
-}
-
-export function newWorkspace(name: string, id?: string): Workspace {
+export function newWorkspace(name: string, id: string): Workspace {
   return {
-    id: id ?? (slug(name) || "ws") + "-" + Math.random().toString(36).slice(2, 6),
+    id,
     name,
     orgs: [],
     llm: {
@@ -97,53 +81,57 @@ export function newWorkspace(name: string, id?: string): Workspace {
   };
 }
 
-function slug(s: string) {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24);
-}
+// Where each secret field lives in the `secrets` table.
+const SECRETS = {
+  "llm.anthropic_key": [(w: Workspace) => w.llm.anthropic_key, (w: Workspace, v?: string) => (w.llm.anthropic_key = v)],
+  "llm.openai_key": [(w: Workspace) => w.llm.openai_key, (w: Workspace, v?: string) => (w.llm.openai_key = v)],
+  "github.token": [(w: Workspace) => w.github.token, (w: Workspace, v?: string) => (w.github.token = v)],
+  "github.app.pem": [(w: Workspace) => w.github.app?.pem, (w: Workspace, v?: string) => w.github.app && (w.github.app.pem = v ?? "")],
+  "github.app.webhook_secret": [(w: Workspace) => w.github.app?.webhook_secret, (w: Workspace, v?: string) => w.github.app && (w.github.app.webhook_secret = v ?? "")],
+  "gitlab.token": [(w: Workspace) => w.gitlab.token, (w: Workspace, v?: string) => (w.gitlab.token = v)],
+} as const satisfies Record<string, readonly [(w: Workspace) => string | undefined, (w: Workspace, v?: string) => unknown]>;
 
-let cache: Config | null = null;
-
-export function loadConfig(): Config {
-  if (cache) return cache;
-  let c: Config;
-  try {
-    c = JSON.parse(readFileSync(paths.config, "utf8"));
-  } catch {
-    c = { workspaces: [] };
+/** Reads a workspace from a tenant store (used by the worker and by the one-time import). */
+export function readWorkspace(store: TenantStore, fallbackName = store.id): Workspace {
+  const saved = store.get<Workspace>("workspace");
+  const d = newWorkspace(saved?.name ?? fallbackName, store.id);
+  const w: Workspace = saved
+    ? { ...d, ...saved, id: store.id, llm: { ...d.llm, ...saved.llm }, github: { ...d.github, ...saved.github }, gitlab: { ...d.gitlab, ...saved.gitlab } }
+    : d;
+  for (const [name, [, set]] of Object.entries(SECRETS)) {
+    const v = store.secret(name);
+    if (v !== undefined) set(w, v);
   }
-  if (!c.workspaces?.length) c.workspaces = [newWorkspace("Personal", "personal")];
-  // Fill fields added in later versions.
-  c.workspaces = c.workspaces.map((w) => {
-    const d = newWorkspace(w.name, w.id);
-    return { ...d, ...w, llm: { ...d.llm, ...w.llm }, github: { ...d.github, ...w.github }, gitlab: { ...d.gitlab, ...w.gitlab } };
-  });
-  cache = c;
-  return c;
-}
-
-/** Written 0600: the file holds API keys and GitHub App private keys. */
-export function saveConfig(c: Config) {
-  mkdirSync(paths.dir, { recursive: true });
-  if (process.platform !== "win32") chmodSync(paths.dir, 0o700);
-  const tmp = paths.config + ".tmp";
-  writeFileSync(tmp, JSON.stringify(c, null, 2), { mode: 0o600 });
-  renameSync(tmp, paths.config);
-  if (process.platform !== "win32") chmodSync(paths.config, 0o600);
-  cache = c;
-}
-
-export function getWorkspace(id: string): Workspace {
-  const w = loadConfig().workspaces.find((x) => x.id === id);
-  if (!w) throw new HttpError(404, `no workspace "${id}"`);
   return w;
 }
 
+export function writeWorkspace(store: TenantStore, w: Workspace) {
+  const plain: Workspace = structuredClone(w);
+  for (const [name, [get, set]] of Object.entries(SECRETS)) {
+    store.setSecret(name, get(w) || null);
+    set(plain, undefined);
+  }
+  if (plain.github.app) {
+    delete (plain.github.app as Partial<GitHubApp>).pem;
+    delete (plain.github.app as Partial<GitHubApp>).webhook_secret;
+  }
+  store.set("workspace", { ...plain, id: store.id });
+}
+
+export function getWorkspace(id: string): Workspace {
+  assertTenant(id);
+  return readWorkspace(tenant().store);
+}
+
 export function updateWorkspace(id: string, fn: (w: Workspace) => void): Workspace {
-  const c = loadConfig();
-  const w = c.workspaces.find((x) => x.id === id);
-  if (!w) throw new HttpError(404, `no workspace "${id}"`);
-  fn(w);
-  saveConfig(c);
+  assertTenant(id);
+  const store = tenant().store;
+  let w!: Workspace;
+  store.db.transaction(() => {
+    w = readWorkspace(store);
+    fn(w);
+    writeWorkspace(store, w);
+  })();
   return w;
 }
 
@@ -156,12 +144,21 @@ export function checkScope(w: Workspace, owner: string) {
   }
 }
 
+/** `ant auth login` keeps profiles under <config dir>/configs; an empty folder doesn't count. */
+function hasAnthropicProfile(): boolean {
+  const dir = process.env.ANTHROPIC_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(process.env.HOME ?? "", ".config"), "anthropic");
+  try {
+    return existsSync(join(dir, "active_config")) || readdirSync(join(dir, "configs")).some((f) => f.endsWith(".json"));
+  } catch {
+    return false;
+  }
+}
+
 export function anthropicCredential(w: Workspace): "workspace" | "env" | "profile" | null {
   if (w.llm.anthropic_key) return "workspace";
   if (!w.llm.use_env) return null;
   if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return "env";
-  // `ant auth login` keeps a profile that the SDK finds on its own.
-  if (existsSync(join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "anthropic"))) return "profile";
+  if (hasAnthropicProfile()) return "profile";
   return null;
 }
 
@@ -184,6 +181,40 @@ export function publicWorkspace(w: Workspace) {
   };
 }
 
-export function meta() {
-  return { version: VERSION, config_dir: paths.dir, anthropic_models: ANTHROPIC_MODELS, efforts: EFFORTS };
+/** Applies a settings change from the UI. Secrets can be replaced or cleared, never read. */
+export function applyPatch(w: Workspace, b: any) {
+  if (typeof b.name === "string" && b.name.trim()) w.name = b.name.trim().slice(0, 40);
+  if (Array.isArray(b.orgs)) w.orgs = b.orgs.map((s: unknown) => String(s).trim()).filter(Boolean);
+  if (Array.isArray(b.local_repos)) w.local_repos = b.local_repos.map(String);
+  const l = b.llm ?? {};
+  if (l.provider === "anthropic" || l.provider === "openai") w.llm.provider = l.provider;
+  if (typeof l.anthropic_model === "string" && l.anthropic_model.trim()) w.llm.anthropic_model = l.anthropic_model.trim();
+  if (EFFORTS.includes(l.effort)) w.llm.effort = l.effort;
+  if (typeof l.openai_model === "string") w.llm.openai_model = l.openai_model.trim();
+  if (typeof l.openai_base_url === "string") w.llm.openai_base_url = l.openai_base_url.trim();
+  if (typeof l.instructions === "string") w.llm.instructions = l.instructions;
+  if (typeof l.use_env === "boolean") w.llm.use_env = l.use_env;
+  if (l.max_context_chars !== undefined) {
+    const n = Number(l.max_context_chars);
+    if (!Number.isFinite(n) || n < 20_000) throw new HttpError(400, "the context budget must be at least 20,000 characters");
+    w.llm.max_context_chars = Math.round(n);
+  }
+  if (typeof l.anthropic_key === "string" && l.anthropic_key.trim()) w.llm.anthropic_key = l.anthropic_key.trim();
+  if (typeof l.openai_key === "string" && l.openai_key.trim()) w.llm.openai_key = l.openai_key.trim();
+  if (l.clear_anthropic_key) delete w.llm.anthropic_key;
+  if (l.clear_openai_key) delete w.llm.openai_key;
+  const g = b.github ?? {};
+  if (["gh", "token", "app", "off"].includes(g.actor)) {
+    if (g.actor === "app" && !w.github.app) throw new HttpError(400, "create the GitHub App first");
+    w.github.actor = g.actor;
+  }
+  if (typeof g.host === "string" && /^[a-z0-9.-]+$/i.test(g.host.trim())) w.github.host = g.host.trim().toLowerCase();
+  if (typeof g.gh_user === "string") w.github.gh_user = g.gh_user.trim();
+  if (typeof g.token === "string" && g.token.trim()) w.github.token = g.token.trim();
+  if (g.clear_token) delete w.github.token;
+  const gl = b.gitlab ?? {};
+  if (["glab", "token", "off"].includes(gl.actor)) w.gitlab.actor = gl.actor;
+  if (typeof gl.host === "string" && /^[a-z0-9.-]+$/i.test(gl.host.trim())) w.gitlab.host = gl.host.trim().toLowerCase();
+  if (typeof gl.token === "string" && gl.token.trim()) w.gitlab.token = gl.token.trim();
+  if (gl.clear_token) delete w.gitlab.token;
 }

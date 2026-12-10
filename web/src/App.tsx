@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { UnlockScreen } from "@/components/unlock-screen";
 import { AppStateProvider, useApp } from "@/lib/state";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
@@ -48,16 +49,31 @@ function Main() {
   );
 }
 
+/** With a passphrase set, nothing shows until this browser unlocks corev. */
+function Gate() {
+  const { meta } = useApp();
+  const qc = useQueryClient();
+  useEffect(() => {
+    const on = () => qc.invalidateQueries({ queryKey: ["meta"] });
+    addEventListener("corev:locked", on);
+    return () => removeEventListener("corev:locked", on);
+  }, [qc]);
+  if (meta?.vault.passphrase && (!meta.vault.signed_in || meta.vault.locked)) return <UnlockScreen />;
+  return (
+    <SidebarProvider>
+      <AppSidebar />
+      <Main />
+    </SidebarProvider>
+  );
+}
+
 export default function App() {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <AppStateProvider>
-            <SidebarProvider>
-              <AppSidebar />
-              <Main />
-            </SidebarProvider>
+            <Gate />
             <Toaster richColors position="bottom-right" />
           </AppStateProvider>
         </TooltipProvider>

@@ -7,7 +7,12 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
   server: {
-    // `bun run dev` proxies the API to a running `corev serve`.
-    proxy: { '/api': { target: 'http://127.0.0.1:4985', headers: { host: 'corev.localhost:4985' } } },
+    // `bun run dev` proxies the API to the `corev serve` it starts (port 4995 by default).
+    proxy: {
+      '/api': {
+        target: `http://127.0.0.1:${process.env.COREV_API_PORT ?? 4995}`,
+        headers: { host: `corev.localhost:${process.env.COREV_API_PORT ?? 4995}` },
+      },
+    },
   },
 })

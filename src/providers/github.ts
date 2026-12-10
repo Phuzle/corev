@@ -273,7 +273,8 @@ const pendingApps = new Map<string, { ws: string; host: string; at: number }>();
  * sends the browser back to `redirect_url` with a one-time code.
  */
 export function appManifest(w: Workspace, origin: string, org: string) {
-  const state = randomBytes(16).toString("hex");
+  // The tenant id leads the state so main can route GitHub's callback to this worker.
+  const state = `${w.id}.${randomBytes(16).toString("hex")}`;
   pendingApps.set(state, { ws: w.id, host: w.github.host, at: Date.now() });
   const suffix = randomBytes(2).toString("hex");
   const manifest = {
