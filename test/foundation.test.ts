@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { checkVerifier, deriveKey, makeVerifier, newKey, open, seal, unwrapKey, wrapKey } from "../src/crypto";
 import { resolve, checkWrite, type Layer } from "../src/policy/resolve";
@@ -7,7 +7,7 @@ import { paths } from "../src/paths";
 import { openDb } from "../src/store/sqlite";
 import { ControlStore } from "../src/store/control";
 import { TenantStore, tenantDbFile } from "../src/store/tenant";
-import { createTenant, importLegacy } from "../src/store/tenants";
+import { createTenant } from "../src/store/tenants";
 import { readWorkspace } from "../src/config";
 import { Vault } from "../src/vault";
 import { sandboxEnv } from "../src/worker/sandbox";
@@ -116,37 +116,25 @@ describe("vault", () => {
   });
 });
 
-describe("importing corev 0.x", () => {
+describe("tenant storage", () => {
   let home: ReturnType<typeof tempHome>;
   beforeAll(() => (home = tempHome()));
   afterAll(() => home.done());
-  test("workspaces, keys and reviews move into encrypted storage", () => {
-    writeFileSync(paths.legacyConfig, JSON.stringify({
-      workspaces: [
-        { id: "personal", name: "Personal", orgs: [], llm: { anthropic_key: "sk-ant-legacy-123", provider: "anthropic" }, github: { actor: "gh", host: "github.com", gh_user: "me" }, gitlab: { actor: "glab", host: "gitlab.com" }, local_repos: [] },
-        { id: "lyzr-ab12", name: "Lyzr", orgs: ["LyzrCore"], llm: {}, github: { actor: "token", host: "github.com", gh_user: "", token: "ghp_legacytoken" }, gitlab: { actor: "off", host: "gitlab.com" }, local_repos: [] },
-      ],
-    }));
-    mkdirSync(join(paths.legacyReviews, "lyzr-ab12"), { recursive: true });
-    writeFileSync(join(paths.legacyReviews, "lyzr-ab12", "r1.json"), JSON.stringify({ id: "r1", ws: "lyzr-ab12", title: "PR", state: "reviewing", created: 1, changes: [], findings: [], notes: [] }));
+  test("secrets are sealed on disk and open only with their tenant's key", () => {
     const control = new ControlStore();
     const vault = new Vault(control);
-    const res = importLegacy(control, vault)!;
-    expect(res.imported).toEqual(["personal", "lyzr-ab12"]);
-    expect(control.tenant("lyzr-ab12")!.host_credentials).toBe(true);
-    expect(existsSync(paths.legacyConfig)).toBe(false);
-    expect(readdirSync(res.backup)).toContain("config.json");
-    // Secrets are sealed on disk...
-    const raw = readFileSync(tenantDbFile("lyzr-ab12"));
-    expect(raw.includes("ghp_legacytoken")).toBe(false);
-    // ...and come back with the tenant's key.
+    createTenant(control, vault, "Lyzr", { id: "lyzr-ab12", seed: (w) => { w.orgs = ["LyzrCore"]; w.github.token = "ghp_sealedtoken"; } });
+    createTenant(control, vault, "Personal", { id: "personal" });
+    // New workspaces start sandboxed.
+    expect(control.tenant("lyzr-ab12")!.host_credentials).toBe(false);
+    for (const f of [tenantDbFile("lyzr-ab12"), `${tenantDbFile("lyzr-ab12")}-wal`]) {
+      if (existsSync(f)) expect(readFileSync(f).includes("ghp_sealedtoken")).toBe(false);
+    }
     const store = new TenantStore("lyzr-ab12", vault.tenantKey("lyzr-ab12"));
     const w = readWorkspace(store);
-    expect(w.github.token).toBe("ghp_legacytoken");
+    expect(w.github.token).toBe("ghp_sealedtoken");
     expect(w.orgs).toEqual(["LyzrCore"]);
-    expect(store.review<any>("r1").state).toBe("error");
     store.close();
-    // Another tenant's key can't open it.
     expect(() => new TenantStore("lyzr-ab12", vault.tenantKey("personal")).secret("github.token")).toThrow();
     control.close();
   });

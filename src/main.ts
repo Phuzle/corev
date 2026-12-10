@@ -9,7 +9,7 @@ import { selfCommand } from "./self";
 import { createApp } from "./server";
 import { ControlStore } from "./store/control";
 import { TenantStore } from "./store/tenant";
-import { ensureDefaultTenant, importLegacy } from "./store/tenants";
+import { ensureDefaultTenant } from "./store/tenants";
 import { Vault } from "./vault";
 import { runWorker } from "./worker/main";
 import { Supervisor } from "./worker/supervisor";
@@ -166,7 +166,6 @@ async function key(o: Opts) {
   if (which !== "anthropic" && which !== "openai") die("key takes anthropic or openai");
   const { control, vault } = openStores();
   if (vault.locked && !vault.unlock(await readHidden("corev passphrase: "))) die("wrong passphrase");
-  importLegacy(control, vault);
   ensureDefaultTenant(control, vault);
   const tenants = control.tenants();
   const ws = o.workspace || tenants[0]?.id;
@@ -207,11 +206,8 @@ function serve(o: Opts) {
   if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && inContainer()) {
     console.warn("corev: running in a container without a passphrase; publish the port to 127.0.0.1 only (-p 127.0.0.1:4985:4985)");
   }
-  if (!vault.locked) {
-    const legacy = importLegacy(control, vault);
-    if (legacy) console.log(`corev: moved ${legacy.imported.length} workspace(s) from config.json into encrypted storage (backup: ${legacy.backup})`);
-    ensureDefaultTenant(control, vault);
-  } else console.log("corev: locked; unlock it with your passphrase in the browser");
+  if (!vault.locked) ensureDefaultTenant(control, vault);
+  else console.log("corev: locked; unlock it with your passphrase in the browser");
   const capacity = new Capacity(control, o.capacity);
   const sup = new Supervisor({ control, vault, capacity });
   const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity });

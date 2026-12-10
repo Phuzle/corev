@@ -22,8 +22,4 @@ export const paths = {
   tenant(id: string) { return join(dataDir(), "tenants", safeId(id)); },
   get pid() { return join(dataDir(), "corev.pid"); },
   get log() { return join(dataDir(), "corev.log"); },
-  get backups() { return join(dataDir(), "backups"); },
-  /** corev 0.x kept everything in one JSON file and review JSON files. */
-  get legacyConfig() { return join(dataDir(), "config.json"); },
-  get legacyReviews() { return join(dataDir(), "reviews"); },
 };
