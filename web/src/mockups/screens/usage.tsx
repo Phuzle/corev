@@ -1,17 +1,18 @@
-import { ArrowRight, Download, TrendingDown, TrendingUp } from "lucide-react";
+import { ArrowRight, Bot, Briefcase, Building2, ChartArea, CircleDollarSign, Coins, Cpu, Download, FolderGit2, GitPullRequest, HardDrive, type LucideIcon, Receipt, ShieldCheck, Table2, TrendingDown, TrendingUp, TriangleAlert, User, Users, UsersRound, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { type ChartConfig, ChartContainer, ChartLegend, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { budgets, history, members, orgs, personalScale, r2, repos, usageByAgent, usageByModel, usageByRepo, workspaces } from "../data";
-import { HostTile, Meter, PageHeader, PersonAvatar } from "../kit";
+import { HostIcon, Meter, PageHeader, PersonAvatar } from "../kit";
 import { useNav } from "../lib/nav";
 
 type Range = "7d" | "30d" | "90d";
@@ -32,6 +33,35 @@ const connectorConfig = {
 } satisfies ChartConfig;
 type ConnectorKey = keyof typeof connectorConfig;
 const connectorKeys = Object.keys(connectorConfig) as ConnectorKey[];
+const connectorBrand: Record<ConnectorKey, BrandId> = { anthropic: "anthropic", bedrock: "bedrock", openrouter: "openrouter" };
+
+/** Legend with the colour key and each provider's mark. */
+function ConnectorLegend() {
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-3 text-xs">
+      {connectorKeys.map((k) => (
+        <span key={k} className="inline-flex items-center gap-1.5">
+          <span className="size-2 shrink-0 rounded-[2px]" style={{ background: `var(--color-${k})` }} />
+          <BrandIcon brand={connectorBrand[k]} tone="mono" className="size-3.5" />
+          {connectorConfig[k].label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function BudgetScopeIcon({ scope }: { scope: string }) {
+  const Icon = scope.startsWith("Org") ? Building2 : scope.startsWith("Team") ? UsersRound : scope.startsWith("Member") ? User : Briefcase;
+  return <Icon className="size-4 shrink-0 text-muted-foreground" />;
+}
+
+function CardIconTitle({ icon: Icon, children }: { icon: LucideIcon; children: string }) {
+  return (
+    <CardTitle className="flex items-center gap-2">
+      <Icon className="size-4 text-muted-foreground" /> {children}
+    </CardTitle>
+  );
+}
 
 const reviewsConfig = { reviews: { label: "Reviews", theme: { light: "#257de0", dark: "#338ced" } } } satisfies ChartConfig;
 const agentConfig = { cost: { label: "Cost", theme: { light: "#257de0", dark: "#338ced" } } } satisfies ChartConfig;
@@ -147,22 +177,26 @@ export default function Screen() {
 
       <div className="flex flex-col gap-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <StatTile label="Cost" value={usd(m.curCost)} delta={m.deltas.cost} compare={compare} note={monthBudget ? `${usd(monthBudget.used)} this month` : undefined} />
-          <StatTile label="Tokens" value={tok(m.curTokens)} delta={m.deltas.tokens} compare={compare} />
-          <StatTile label="Reviews" value={m.curReviews.toLocaleString()} delta={m.deltas.reviews} compare={compare} />
-          <StatTile label="Avg cost per review" value={usd(m.avg)} delta={pct(m.avg, m.prevAvg)} compare={compare} />
-          <StatTile label="Run on local models" value={`${m.localShare}%`} note="of tokens, at $0" />
+          <StatTile icon={CircleDollarSign} label="Cost" value={usd(m.curCost)} delta={m.deltas.cost} compare={compare} note={monthBudget ? `${usd(monthBudget.used)} this month` : undefined} />
+          <StatTile icon={Coins} label="Tokens" value={tok(m.curTokens)} delta={m.deltas.tokens} compare={compare} />
+          <StatTile icon={GitPullRequest} label="Reviews" value={m.curReviews.toLocaleString()} delta={m.deltas.reviews} compare={compare} />
+          <StatTile icon={Receipt} label="Avg cost per review" value={usd(m.avg)} delta={pct(m.avg, m.prevAvg)} compare={compare} />
+          <StatTile icon={HardDrive} label="Run on local models" value={`${m.localShare}%`} note="of tokens, at $0" />
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
           <Card className="min-w-0 lg:col-span-2">
             <CardHeader>
-              <CardTitle>Daily cost by connector</CardTitle>
+              <CardIconTitle icon={CircleDollarSign}>Daily cost by connector</CardIconTitle>
               <CardDescription>Stacked, in US dollars · {rangeLabel[range]}</CardDescription>
               <CardAction>
                 <ToggleGroup type="single" size="sm" variant="outline" spacing={0} value={costView} onValueChange={(v) => v && setCostView(v as "chart" | "table")} aria-label="View">
-                  <ToggleGroupItem value="chart">Chart</ToggleGroupItem>
-                  <ToggleGroupItem value="table">Table</ToggleGroupItem>
+                  <ToggleGroupItem value="chart">
+                    <ChartArea data-icon="inline-start" /> Chart
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="table">
+                    <Table2 data-icon="inline-start" /> Table
+                  </ToggleGroupItem>
                 </ToggleGroup>
               </CardAction>
             </CardHeader>
@@ -181,7 +215,10 @@ export default function Screen() {
                           formatter={(value, name, item) => (
                             <>
                               <span className="h-0.5 w-3 shrink-0 rounded-full" style={{ background: item.color }} />
-                              <span className="flex-1 text-muted-foreground">{connectorConfig[name as ConnectorKey]?.label ?? name}</span>
+                              <span className="flex flex-1 items-center gap-1.5 text-muted-foreground">
+                                {typeof name === "string" && name in connectorBrand && <BrandIcon brand={connectorBrand[name as ConnectorKey]} tone="mono" className="size-3.5" />}
+                                {connectorConfig[name as ConnectorKey]?.label ?? name}
+                              </span>
                               <span className="font-mono font-medium text-foreground tabular-nums">{usd(Number(value))}</span>
                             </>
                           )}
@@ -191,7 +228,7 @@ export default function Screen() {
                     {connectorKeys.map((k) => (
                       <Area key={k} dataKey={k} type="monotone" stackId="cost" stroke={`var(--color-${k})`} strokeWidth={2} fill={`var(--color-${k})`} fillOpacity={0.14} />
                     ))}
-                    <ChartLegend content={<ChartLegendContent />} />
+                    <ChartLegend content={<ConnectorLegend />} />
                   </AreaChart>
                 </ChartContainer>
               ) : (
@@ -201,7 +238,12 @@ export default function Screen() {
                       <TableRow>
                         <TableHead className="pl-3">Day</TableHead>
                         {connectorKeys.map((k) => (
-                          <TableHead key={k} className="text-right">{connectorConfig[k].label}</TableHead>
+                          <TableHead key={k} className="text-right">
+                            <span className="inline-flex items-center gap-1.5">
+                              <BrandIcon brand={connectorBrand[k]} tone="mono" className="size-3.5" />
+                              {connectorConfig[k].label}
+                            </span>
+                          </TableHead>
                         ))}
                         <TableHead className="pr-3 text-right">Total</TableHead>
                       </TableRow>
@@ -225,7 +267,7 @@ export default function Screen() {
 
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle>Budgets</CardTitle>
+              <CardIconTitle icon={Wallet}>Budgets</CardIconTitle>
               <CardDescription>Warns at 80%, stops runs at 100%.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -234,7 +276,10 @@ export default function Screen() {
                 return (
                   <div key={`${b.scope}-${b.period}`} className="flex flex-col gap-1.5">
                     <div className="flex items-baseline justify-between gap-3 text-sm">
-                      <span className="min-w-0 truncate font-medium">{b.scope}</span>
+                      <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                        <BudgetScopeIcon scope={b.scope} />
+                        <span className="truncate">{b.scope}</span>
+                      </span>
                       <span className="shrink-0 text-xs text-muted-foreground">{b.period}</span>
                     </div>
                     <Meter value={b.used} max={b.limit} />
@@ -242,7 +287,10 @@ export default function Screen() {
                       <span className="tabular-nums">
                         {b.unit === "$" ? `${usd(b.used)} of ${usd(b.limit)}` : `${b.used}M of ${b.limit}M tokens`}
                       </span>
-                      <span className={share >= 80 ? "font-medium text-amber-700 dark:text-amber-400" : undefined}>{share}%</span>
+                      <span className={share >= 80 ? "inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400" : undefined}>
+                        {share >= 80 && <TriangleAlert className="size-3.5" />}
+                        {share}%
+                      </span>
                     </div>
                   </div>
                 );
@@ -251,7 +299,7 @@ export default function Screen() {
             <CardFooter className="mt-auto">
               <Button variant="link" className="h-auto px-0" asChild>
                 <a href={href("limits")}>
-                  Limits & guardrails <ArrowRight />
+                  <ShieldCheck data-icon="inline-start" /> Limits & guardrails <ArrowRight data-icon="inline-end" />
                 </a>
               </Button>
             </CardFooter>
@@ -261,7 +309,7 @@ export default function Screen() {
         <div className="grid gap-4 lg:grid-cols-2">
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle>Reviews per day</CardTitle>
+              <CardIconTitle icon={GitPullRequest}>Reviews per day</CardIconTitle>
               <CardDescription>
                 {m.curReviews.toLocaleString()} reviews · {rangeLabel[range]}
               </CardDescription>
@@ -281,7 +329,7 @@ export default function Screen() {
 
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle>Cost by agent</CardTitle>
+              <CardIconTitle icon={Bot}>Cost by agent</CardIconTitle>
               <CardDescription>{rangeLabel[range][0].toUpperCase() + rangeLabel[range].slice(1)} · language agents combined</CardDescription>
             </CardHeader>
             <CardContent>
@@ -315,7 +363,7 @@ export default function Screen() {
         <div className="grid gap-4 xl:grid-cols-2">
           <Card className="min-w-0 gap-0 pb-0">
             <CardHeader className="border-b">
-              <CardTitle>By model</CardTitle>
+              <CardIconTitle icon={Cpu}>By model</CardIconTitle>
               <CardDescription>Local models run on your hardware and cost $0.</CardDescription>
             </CardHeader>
             <Table>
@@ -334,10 +382,11 @@ export default function Screen() {
                     <TableRow key={x.model}>
                       <TableCell className="max-w-56 pl-4">
                         <div className="flex min-w-0 items-center gap-2">
+                          <BrandIcon brand={guessBrand(x.model)} tone="mono" fallback={Cpu} />
                           <span className="truncate font-mono text-xs">{x.model.replace(" (local)", "")}</span>
                           {local && (
                             <Badge variant="secondary" className="shrink-0">
-                              local
+                              <HardDrive /> local
                             </Badge>
                           )}
                         </div>
@@ -367,7 +416,7 @@ export default function Screen() {
 
           <Card className="min-w-0 gap-0 pb-0">
             <CardHeader className="border-b">
-              <CardTitle>By repository</CardTitle>
+              <CardIconTitle icon={FolderGit2}>By repository</CardIconTitle>
               <CardDescription>Reviews and cost per repo · {rangeLabel[range]}</CardDescription>
             </CardHeader>
             <Table>
@@ -384,7 +433,7 @@ export default function Screen() {
                   <TableRow key={x.repo}>
                     <TableCell className="max-w-52 pl-4">
                       <div className="flex min-w-0 items-center gap-2">
-                        <HostTile host={x.host} size="sm" />
+                        <HostIcon host={x.host} className="text-muted-foreground" />
                         <span className="truncate">{x.repo}</span>
                       </div>
                     </TableCell>
@@ -401,7 +450,7 @@ export default function Screen() {
         {!personal && (
           <Card className="min-w-0 gap-0 pb-0">
             <CardHeader className="border-b">
-              <CardTitle>By member</CardTitle>
+              <CardIconTitle icon={Users}>By member</CardIconTitle>
               <CardDescription>Reviews each person started. Automatic runs from triggers aren't counted against anyone.</CardDescription>
             </CardHeader>
             <Table>
@@ -446,11 +495,14 @@ export default function Screen() {
   );
 }
 
-function StatTile({ label, value, delta, compare, note }: { label: string; value: string; delta?: number; compare?: string; note?: string }) {
+function StatTile({ icon: Icon, label, value, delta, compare, note }: { icon: LucideIcon; label: string; value: string; delta?: number; compare?: string; note?: string }) {
   return (
     <Card size="sm" className="min-w-0">
       <CardHeader>
-        <CardDescription className="truncate">{label}</CardDescription>
+        <CardDescription className="flex min-w-0 items-center gap-1.5">
+          <Icon className="size-3.5 shrink-0" />
+          <span className="truncate">{label}</span>
+        </CardDescription>
         <CardTitle className="truncate text-xl font-semibold sm:text-2xl">{value}</CardTitle>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">

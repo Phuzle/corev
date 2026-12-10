@@ -1,6 +1,7 @@
-import { Ban, CircleDollarSign, Download, EyeOff, FileX, Plus, ShieldX, Trash2, X, Zap } from "lucide-react";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { Ban, Bell, Braces, Briefcase, Building2, CalendarClock, ChartColumn, CircleAlert, CircleDollarSign, Cloud, Database, Download, EyeOff, FileClock, FileLock, FileX, FolderGit2, Gauge, Globe, HardDrive, Info, KeyRound, LockKeyhole, LogIn, type LucideIcon, Mail, MessageSquareText, OctagonAlert, OctagonX, Package, Pencil, Plus, Send, ShieldCheck, ShieldX, Timer, Trash2, TriangleAlert, User, UsersRound, Webhook, X, Zap } from "lucide-react";
+import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -17,8 +18,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { allowedConnectors, blockedRepos, budgets, type Edition, forbiddenPatterns, guardrailEvents, limits, modelConnectors, neverSendPaths, orgInstruction, rateLimits, redactionRules, repos, repoScope, severities } from "../data";
-import { Code, Locked, LockBadge, Meter, PageHeader } from "../kit";
+import { Code, HostIcon, Locked, LockBadge, Meter, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
 // ───────────────────────── helpers ─────────────────────────
@@ -43,6 +45,43 @@ function BusyButton({ children, icon, onDone, ms = 900, ...props }: Omit<Compone
   );
 }
 
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function SeverityIcon({ severity }: { severity: string }) {
+  if (severity === "critical") return <OctagonAlert className="text-destructive" />;
+  if (severity === "major") return <TriangleAlert className="text-amber-600 dark:text-amber-400" />;
+  if (severity === "minor") return <CircleAlert className="text-sky-600 dark:text-sky-400" />;
+  return <Info className="text-muted-foreground" />;
+}
+
+/** Redaction pattern → icon. Patterns named after a product get its mark. */
+const redactionBrand: Partial<Record<string, BrandId>> = { "AWS access keys": "aws", "GitHub tokens": "github" };
+function RedactionIcon({ name }: { name: string }) {
+  const brand = redactionBrand[name];
+  if (brand) return <BrandIcon brand={brand} tone="mono" className="text-muted-foreground" />;
+  const Icon = /email/i.test(name) ? Mail : /\.env/.test(name) ? FileLock : /hostname/i.test(name) ? Globe : KeyRound;
+  return <Icon className="size-4 shrink-0 text-muted-foreground" />;
+}
+
+/** Rate-limit row → icon. Slack commands get the Slack mark. */
+function RateIcon({ label }: { label: string }) {
+  if (/slack/i.test(label)) return <BrandIcon brand="slack" tone="mono" className="text-muted-foreground" />;
+  const Icon = /trigger/i.test(label) ? Webhook : /sign-in|unlock/i.test(label) ? LogIn : Braces;
+  return <Icon className="size-4 shrink-0 text-muted-foreground" />;
+}
+
+function BudgetScopeIcon({ scope }: { scope: string }) {
+  const Icon = scope.startsWith("Org") ? Building2 : scope.startsWith("Team") ? UsersRound : scope.startsWith("Member") ? User : Briefcase;
+  return <Icon className="size-3.5 shrink-0" />;
+}
+
 function SettingRow({ id, label, description, children }: { id?: string; label: string; description?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
@@ -55,15 +94,18 @@ function SettingRow({ id, label, description, children }: { id?: string; label: 
   );
 }
 
-function ChipList({ items, onRemove, mono = true }: { items: string[]; onRemove: (x: string) => void; mono?: boolean }) {
+function ChipList({ items, onRemove, mono = true, icon }: { items: string[]; onRemove: (x: string) => void; mono?: boolean; icon?: (x: string) => ReactNode }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {items.map((x) => (
         <Badge key={x} variant="outline" className={mono ? "max-w-full gap-1 pr-1 font-mono" : "max-w-full gap-1 pr-1"}>
+          {icon?.(x)}
           <span className="truncate">{x}</span>
-          <Button variant="ghost" size="icon-xs" className="size-4" aria-label={`Remove ${x}`} onClick={() => onRemove(x)}>
-            <X />
-          </Button>
+          <Tip label="Remove">
+            <Button variant="ghost" size="icon-xs" className="size-4" aria-label={`Remove ${x}`} onClick={() => onRemove(x)}>
+              <X />
+            </Button>
+          </Tip>
         </Badge>
       ))}
     </div>
@@ -83,16 +125,18 @@ function AddInline({ placeholder, onAdd, mono = true }: { placeholder: string; o
           setV("");
         }}
       >
-        Add
+        <Plus data-icon="inline-start" /> Add
       </Button>
     </div>
   );
 }
 
-function Summary({ title, summary }: { title: string; summary: string }) {
+function Summary({ title, icon: Icon, summary }: { title: string; icon: LucideIcon; summary: string }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5 pr-2 sm:flex-row sm:items-center sm:justify-between">
-      <span>{title}</span>
+      <span className="flex items-center gap-2">
+        <Icon className="size-4 shrink-0 text-muted-foreground" /> {title}
+      </span>
       <span className="text-xs font-normal text-muted-foreground">{summary}</span>
     </span>
   );
@@ -177,7 +221,7 @@ function AddPatternDialog({ open, onOpenChange, onAdd }: { open: boolean; onOpen
               setResult(null);
             }}
           >
-            Add pattern
+            <Plus data-icon="inline-start" /> Add pattern
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -218,13 +262,15 @@ function LimitsPage() {
         description={`Spending caps, run limits, and the checks that run before anything reaches a model or a pull request. They apply to ${tenantName}${enterprise ? " and can be locked for teams and repos in Policies" : ""}.`}
         actions={
           <Button variant="outline" onClick={() => go("usage")}>
-            View usage
+            <ChartColumn data-icon="inline-start" /> View usage
           </Button>
         }
       />
 
       <section className="mb-8 space-y-3">
-        <h2 className="text-sm font-medium text-muted-foreground">Budgets</h2>
+        <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+          <CircleDollarSign className="size-4" /> Budgets
+        </h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {myBudgets.map((b) => {
             const pct = Math.round((b.used / b.limit) * 100);
@@ -232,17 +278,23 @@ function LimitsPage() {
             return (
               <Card key={`${b.scope}-${b.period}`} size="sm">
                 <CardHeader>
-                  <CardDescription className="truncate">{b.scope}</CardDescription>
+                  <CardDescription className="flex min-w-0 items-center gap-1.5">
+                    <BudgetScopeIcon scope={b.scope} />
+                    <span className="truncate">{b.scope}</span>
+                  </CardDescription>
                   <CardTitle className="text-lg tabular-nums">
                     {fmt(b.used)} <span className="text-sm font-normal text-muted-foreground">of {b.unit === "$" ? `$${b.limit}` : `${b.limit}M tokens`}</span>
                   </CardTitle>
                   <CardAction>
-                    <Badge variant="outline" className="text-muted-foreground">{b.period}</Badge>
+                    <Badge variant="outline" className="text-muted-foreground">
+                      <CalendarClock /> {b.period}
+                    </Badge>
                   </CardAction>
                 </CardHeader>
                 <CardContent className="space-y-2">
                   <Meter value={b.used} max={b.limit} />
-                  <p className={pct >= 100 ? "text-xs text-destructive" : pct >= 80 ? "text-xs text-amber-700 dark:text-amber-400" : "text-xs text-muted-foreground"}>
+                  <p className={pct >= 100 ? "flex items-center gap-1.5 text-xs text-destructive" : pct >= 80 ? "flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400" : "text-xs text-muted-foreground"}>
+                    {pct >= 100 ? <OctagonX className="size-3.5 shrink-0" /> : pct >= 80 ? <TriangleAlert className="size-3.5 shrink-0" /> : null}
                     {pct >= 100 ? "Hard stop: new runs are refused" : pct >= 80 ? `${pct}% used · warning sent` : `${pct}% used`}
                   </p>
                 </CardContent>
@@ -253,7 +305,7 @@ function LimitsPage() {
         <p className="text-xs text-muted-foreground">
           At 80% a warning goes to the channels subscribed to budget alerts. At 100% new runs are refused, and running ones stop before their next model call.{" "}
           <Button variant="link" size="xs" className="h-auto px-0" onClick={() => go("alerts")}>
-            Alert settings
+            <Bell data-icon="inline-start" /> Alert settings
           </Button>
         </p>
       </section>
@@ -261,7 +313,9 @@ function LimitsPage() {
       <section className="mb-8 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Card className="gap-0 py-0">
           <CardHeader className="border-b py-3">
-            <CardTitle>Limits</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Gauge className="size-4 text-muted-foreground" /> Limits
+            </CardTitle>
             <CardDescription>Checked before a run starts and while it runs.</CardDescription>
           </CardHeader>
           <Table>
@@ -302,7 +356,9 @@ function LimitsPage() {
 
         <Card className="gap-0 py-0">
           <CardHeader className="border-b py-3">
-            <CardTitle>Rate limits</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Timer className="size-4 text-muted-foreground" /> Rate limits
+            </CardTitle>
             <CardDescription>Requests over the limit get a 429 and are logged.</CardDescription>
           </CardHeader>
           <Table>
@@ -319,7 +375,12 @@ function LimitsPage() {
                 const value = enterprise ? r.value : r.value.replace("per member", "per allowed user");
                 return (
                   <TableRow key={r.label}>
-                    <TableCell className="max-w-[8rem] truncate pl-4 font-medium sm:max-w-none">{label}</TableCell>
+                    <TableCell className="max-w-[8rem] pl-4 font-medium sm:max-w-none">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <RateIcon label={label} />
+                        <span className="truncate">{label}</span>
+                      </span>
+                    </TableCell>
                     <TableCell className="text-xs whitespace-normal text-muted-foreground">{value}</TableCell>
                     <TableCell className="pr-4 text-right">
                       {r.hits24h > 0 ? <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">{r.hits24h}</Badge> : <span className="text-muted-foreground">0</span>}
@@ -333,13 +394,15 @@ function LimitsPage() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-sm font-medium text-muted-foreground">Guardrails</h2>
+        <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+          <ShieldCheck className="size-4" /> Guardrails
+        </h2>
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
           <Card className="py-0">
             <Accordion type="multiple" defaultValue={["redaction", "posting"]} className="px-4">
               <AccordionItem value="redaction">
                 <AccordionTrigger className="py-4">
-                  <Summary title="Secret & PII redaction" summary={`${rules.filter((r) => r.on).length} of ${rules.length} patterns on · ${totalHits} hits in 30 days`} />
+                  <Summary title="Secret & PII redaction" icon={EyeOff} summary={`${rules.filter((r) => r.on).length} of ${rules.length} patterns on · ${totalHits} hits in 30 days`} />
                 </AccordionTrigger>
                 <AccordionContent className="space-y-3 pb-4 [&_p:not(:last-child)]:mb-0">
                   <p className="text-xs text-muted-foreground">Values that match are masked in diffs and files before anything goes to a model. Masked values never appear in stored prompts.</p>
@@ -357,11 +420,19 @@ function LimitsPage() {
                       <TableBody>
                         {rules.map((r) => (
                           <TableRow key={r.name}>
-                            <TableCell className="max-w-[10rem] truncate font-medium sm:max-w-none">{r.name}</TableCell>
+                            <TableCell className="max-w-[10rem] font-medium sm:max-w-none">
+                              <span className="flex min-w-0 items-center gap-2">
+                                <RedactionIcon name={r.name} />
+                                <span className="truncate">{r.name}</span>
+                              </span>
+                            </TableCell>
                             <TableCell className="hidden max-w-[14rem] truncate font-mono text-xs text-muted-foreground md:table-cell">{r.example}</TableCell>
                             <TableCell className="text-right tabular-nums">{r.hits30d}</TableCell>
                             <TableCell className="hidden sm:table-cell">
-                              <Badge variant="outline" className="text-muted-foreground">{r.builtin ? "Built-in" : "Custom"}</Badge>
+                              <Badge variant="outline" className="text-muted-foreground">
+                                {r.builtin ? <Package /> : <Pencil />}
+                                {r.builtin ? "Built-in" : "Custom"}
+                              </Badge>
                             </TableCell>
                             <TableCell className="text-right">
                               <Switch checked={r.on} aria-label={`Redact ${r.name}`} onCheckedChange={(v) => setRules(rules.map((x) => (x.name === r.name ? { ...x, on: v } : x)))} />
@@ -379,7 +450,7 @@ function LimitsPage() {
 
               <AccordionItem value="never-send">
                 <AccordionTrigger className="py-4">
-                  <Summary title="Never-send paths" summary={`${ns.length} globs · ${lockedNs} locked`} />
+                  <Summary title="Never-send paths" icon={FileX} summary={`${ns.length} globs · ${lockedNs} locked`} />
                 </AccordionTrigger>
                 <AccordionContent className="space-y-3 pb-4 [&_p:not(:last-child)]:mb-0">
                   <p className="text-xs text-muted-foreground">Files matching these are never read by agents, even with read_file. They apply before repo exclusions.</p>
@@ -394,9 +465,11 @@ function LimitsPage() {
                           ) : (
                             <>
                               <Badge variant="outline" className="text-muted-foreground">{enterprise ? p.layer : "workspace"}</Badge>
-                              <Button variant="ghost" size="icon-xs" aria-label={`Remove ${p.glob}`} onClick={() => setNs(ns.filter((x) => x.glob !== p.glob))}>
-                                <X />
-                              </Button>
+                              <Tip label="Remove path">
+                                <Button variant="ghost" size="icon-xs" aria-label={`Remove ${p.glob}`} onClick={() => setNs(ns.filter((x) => x.glob !== p.glob))}>
+                                  <X />
+                                </Button>
+                              </Tip>
                             </>
                           )}
                         </div>
@@ -409,7 +482,7 @@ function LimitsPage() {
 
               <AccordionItem value="models">
                 <AccordionTrigger className="py-4">
-                  <Summary title="Model guardrails" summary={localOnly ? "Local models only" : `${allowed.size} connectors allowed`} />
+                  <Summary title="Model guardrails" icon={ShieldX} summary={localOnly ? "Local models only" : `${allowed.size} connectors allowed`} />
                 </AccordionTrigger>
                 <AccordionContent className="space-y-1 pb-4 [&_p:not(:last-child)]:mb-0">
                   <SettingRow id="local-only" label="Local models only" description="Only connectors marked local. Code never leaves your machines.">
@@ -433,8 +506,12 @@ function LimitsPage() {
                                 setAllowed(next);
                               }}
                             />
+                            <BrandIcon brand={guessBrand(c.preset)} />
                             <span className={off ? "min-w-0 flex-1 truncate text-muted-foreground" : "min-w-0 flex-1 truncate"}>{c.name}</span>
-                            <Badge variant="outline" className="text-muted-foreground">{c.kind === "local" ? "Local" : "Hosted"}</Badge>
+                            <Badge variant="outline" className="text-muted-foreground">
+                              {c.kind === "local" ? <HardDrive /> : <Cloud />}
+                              {c.kind === "local" ? "Local" : "Hosted"}
+                            </Badge>
                           </Label>
                         );
                       })}
@@ -450,7 +527,7 @@ function LimitsPage() {
 
               <AccordionItem value="posting">
                 <AccordionTrigger className="py-4">
-                  <Summary title="Posting rules" summary={`Approval required · cap 25 · ${blocked.length} blocked`} />
+                  <Summary title="Posting rules" icon={Send} summary={`Approval required · cap 25 · ${blocked.length} blocked`} />
                 </AccordionTrigger>
                 <AccordionContent className="pb-4 [&_p:not(:last-child)]:mb-0">
                   <SettingRow id="require-approval" label="Require approval before posting" description="Turns auto-post off everywhere, whatever repos and runs pick.">
@@ -460,7 +537,14 @@ function LimitsPage() {
                   <div className="space-y-2 py-3">
                     <Label className="text-sm">Repos where posting is blocked</Label>
                     <p className="text-xs text-muted-foreground">Reviews still run; results stay in corev.</p>
-                    <ChipList items={blocked} onRemove={(x) => setBlocked(blocked.filter((b) => b !== x))} />
+                    <ChipList
+                      items={blocked}
+                      onRemove={(x) => setBlocked(blocked.filter((b) => b !== x))}
+                      icon={(x) => {
+                        const host = repos.find((r) => r.name === x)?.host;
+                        return host ? <HostIcon host={host} /> : <FolderGit2 />;
+                      }}
+                    />
                     <Select value="" onValueChange={(v) => v && !blocked.includes(v) && setBlocked([...blocked, v])}>
                       <SelectTrigger size="sm" className="w-full sm:w-60" aria-label="Block a repo">
                         <SelectValue placeholder="Block a repo…" />
@@ -469,7 +553,9 @@ function LimitsPage() {
                         {repos
                           .filter((r) => (enterprise ? r.host !== "local" : true) && !blocked.includes(r.name))
                           .map((r) => (
-                            <SelectItem key={r.id} value={r.name}>{r.name}</SelectItem>
+                            <SelectItem key={r.id} value={r.name}>
+                              <HostIcon host={r.host} /> {r.name}
+                            </SelectItem>
                           ))}
                       </SelectContent>
                     </Select>
@@ -486,7 +572,9 @@ function LimitsPage() {
                       </SelectTrigger>
                       <SelectContent>
                         {severities.map((s) => (
-                          <SelectItem key={s} value={s} className="capitalize">{s}</SelectItem>
+                          <SelectItem key={s} value={s} className="capitalize">
+                            <SeverityIcon severity={s} /> {s}
+                          </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -502,7 +590,7 @@ function LimitsPage() {
 
               <AccordionItem value="scope">
                 <AccordionTrigger className="py-4">
-                  <Summary title="Repo scope" summary={`${scope.length} patterns`} />
+                  <Summary title="Repo scope" icon={FolderGit2} summary={`${scope.length} patterns`} />
                 </AccordionTrigger>
                 <AccordionContent className="space-y-3 pb-4 [&_p:not(:last-child)]:mb-0">
                   <p className="text-xs text-muted-foreground">Runs on repos outside these are refused, whatever started them.{enterprise ? " Teams can narrow this further." : ""}</p>
@@ -513,7 +601,7 @@ function LimitsPage() {
 
               <AccordionItem value="data">
                 <AccordionTrigger className="py-4">
-                  <Summary title="Data" summary={enterprise ? "Retention 30 days" : "Retention 90 days"} />
+                  <Summary title="Data" icon={Database} summary={enterprise ? "Retention 30 days" : "Retention 90 days"} />
                 </AccordionTrigger>
                 <AccordionContent className="pb-4 [&_p:not(:last-child)]:mb-0">
                   <SettingRow id="retention" label="Retention" description="Stored diffs and prompts are deleted after this.">
@@ -559,8 +647,8 @@ function LimitsPage() {
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>Cancel</AlertDialogCancel>
-                          <AlertDialogAction variant="destructive" onClick={() => toast("All review data deleted", { description: "Mock: nothing was deleted." })}>
-                            Delete all data
+                          <AlertDialogAction variant="destructive" onClick={() => toast.info("All review data deleted", { description: "Mock: nothing was deleted." })}>
+                            <Trash2 data-icon="inline-start" /> Delete all data
                           </AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
@@ -572,7 +660,7 @@ function LimitsPage() {
               {enterprise && (
                 <AccordionItem value="access">
                   <AccordionTrigger className="py-4">
-                    <Summary title="Access" summary="2 IP ranges · sessions 7 days" />
+                    <Summary title="Access" icon={LockKeyhole} summary="2 IP ranges · sessions 7 days" />
                   </AccordionTrigger>
                   <AccordionContent className="pb-4 [&_p:not(:last-child)]:mb-0">
                     <div className="space-y-2 py-3">
@@ -613,10 +701,18 @@ function LimitsPage() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="any">Any enabled method</SelectItem>
-                          <SelectItem value="okta">Okta (OIDC)</SelectItem>
-                          <SelectItem value="github">GitHub</SelectItem>
-                          <SelectItem value="slack">Slack</SelectItem>
+                          <SelectItem value="any">
+                            <KeyRound /> Any enabled method
+                          </SelectItem>
+                          <SelectItem value="okta">
+                            <BrandIcon brand="okta" /> Okta (OIDC)
+                          </SelectItem>
+                          <SelectItem value="github">
+                            <BrandIcon brand="github" /> GitHub
+                          </SelectItem>
+                          <SelectItem value="slack">
+                            <BrandIcon brand="slack" /> Slack
+                          </SelectItem>
                         </SelectContent>
                       </Select>
                     </SettingRow>
@@ -626,7 +722,7 @@ function LimitsPage() {
 
               <AccordionItem value="content">
                 <AccordionTrigger className="py-4">
-                  <Summary title="Content" summary={`Instruction set · ${forbidden.length} forbidden patterns`} />
+                  <Summary title="Content" icon={MessageSquareText} summary={`Instruction set · ${forbidden.length} forbidden patterns`} />
                 </AccordionTrigger>
                 <AccordionContent className="space-y-4 pb-4 [&_p:not(:last-child)]:mb-0">
                   <div className="space-y-2">
@@ -647,7 +743,9 @@ function LimitsPage() {
 
           <Card size="sm" className="h-fit xl:sticky xl:top-20">
             <CardHeader>
-              <CardTitle>Recent guardrail events</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldCheck className="size-4 text-muted-foreground" /> Recent guardrail events
+              </CardTitle>
               <CardDescription>Each one is also written to the audit log.</CardDescription>
             </CardHeader>
             <CardContent>
@@ -674,7 +772,7 @@ function LimitsPage() {
             {enterprise && (
               <CardFooter>
                 <Button variant="link" size="sm" className="h-auto px-0" onClick={() => go("audit")}>
-                  Open the audit log
+                  <FileClock data-icon="inline-start" /> Open the audit log
                 </Button>
               </CardFooter>
             )}

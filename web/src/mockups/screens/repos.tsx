@@ -1,12 +1,13 @@
-import { ChevronRight, Copy, FileText, KeyRound, Plus, Search, X } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { BookOpen, Check, ChevronRight, Copy, Database, Eye, FileCode2, FilterX, FolderGit2, GitCommitHorizontal, KeyRound, Layers, MessageSquare, MousePointerClick, Plus, RefreshCw, Search, SearchX, Send, Settings2, ShieldCheck, SlidersHorizontal, Tag, UserCheck, UsersRound, Webhook, Workflow, X, Zap, type LucideIcon } from "lucide-react";
+import { type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -19,22 +20,68 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { addableRepos, agentGroups, commentAllowlist, type Edition, type Effort, efforts, gitConnectors, type HostId, hostMeta, modeFromRepo, neverSendPaths, policies, type Repo, type RepoMode, repos, runLocks, skills, triggerHelp, type TriggerId, triggerLabels, triggerOrder } from "../data";
-import { Code, HostTile, Locked, LockBadge, PageHeader } from "../kit";
+import { Code, HostIcon, HostTile, Locked, LockBadge, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
+import { RepoProfileCard } from "../repo/profile";
 
 // ───────────────────────── helpers ─────────────────────────
 
-function ModeBadge({ mode }: { mode: Repo["mode"] }) {
-  if (mode === "Auto-post") return <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">{mode}</Badge>;
-  if (mode === "Post after approval") return <Badge variant="secondary">{mode}</Badge>;
-  return <Badge variant="outline">{mode}</Badge>;
+const modeIcon: Record<RepoMode, LucideIcon> = { review: Eye, approve: UserCheck, auto: Send };
+
+function ModeIcon({ mode, className }: { mode: RepoMode; className?: string }) {
+  const Icon = modeIcon[mode];
+  return <Icon className={className} />;
 }
 
-function Section({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+function ModeBadge({ mode }: { mode: Repo["mode"] }) {
+  const Icon = modeIcon[modeFromRepo[mode]];
+  if (mode === "Auto-post")
+    return (
+      <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">
+        <Icon /> {mode}
+      </Badge>
+    );
+  if (mode === "Post after approval")
+    return (
+      <Badge variant="secondary">
+        <Icon /> {mode}
+      </Badge>
+    );
+  return (
+    <Badge variant="outline">
+      <Icon /> {mode}
+    </Badge>
+  );
+}
+
+/** How a review can start. Slack is a product, so it gets its mark. */
+function TriggerIcon({ t, className }: { t: TriggerId; className?: string }) {
+  if (t === "slack") return <BrandIcon brand="slack" tone="mono" fallback={MessageSquare} className={className} />;
+  const Icon = { manual: MousePointerClick, comment: MessageSquare, label: Tag, auto: GitCommitHorizontal }[t];
+  return <Icon className={className} />;
+}
+
+/** A language's mark; SQL and unknown languages get a lucide icon. */
+function LangIcon({ name, className }: { name: string; className?: string }) {
+  return <BrandIcon brand={guessBrand(name)} tone="mono" fallback={/sql/i.test(name) ? Database : FileCode2} className={className} />;
+}
+
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function Section({ title, icon: Icon, description, children }: { title: string; icon: LucideIcon; description?: ReactNode; children: ReactNode }) {
   return (
     <section className="space-y-3">
       <div className="space-y-0.5">
-        <h3 className="text-sm font-medium">{title}</h3>
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <Icon className="size-4 text-muted-foreground" /> {title}
+        </h3>
         {description && <p className="text-xs text-muted-foreground">{description}</p>}
       </div>
       {children}
@@ -105,15 +152,28 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
           <HostTile host={repo.host} size="lg" />
           <div className="min-w-0">
             <SheetTitle className="truncate">{repo.name}</SheetTitle>
-            <SheetDescription className="truncate">
-              {[edition === "enterprise" && repo.team ? `Team ${repo.team}` : null, hostMeta[repo.host].name, repo.languages.join(", ")].filter(Boolean).join(" · ")}
+            <SheetDescription className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+              {edition === "enterprise" && repo.team && (
+                <span className="inline-flex items-center gap-1">
+                  <UsersRound className="size-3.5" /> Team {repo.team}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1">
+                <HostIcon host={repo.host} className="size-3.5" /> {hostMeta[repo.host].name}
+              </span>
+              {repo.languages.map((l) => (
+                <span key={l} className="inline-flex items-center gap-1">
+                  <LangIcon name={l} className="size-3.5" /> {l}
+                </span>
+              ))}
             </SheetDescription>
           </div>
         </div>
       </SheetHeader>
 
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pb-4">
-        <Section title="Defaults" description={`Used when a review starts without picking. Inside what the ${edition === "enterprise" ? "org and team" : "workspace"} policies allow.`}>
+        <RepoProfileCard repo={repo.name} className="mt-4" />
+        <Section title="Defaults" icon={Settings2} description={`Used when a review starts without picking. Inside what the ${edition === "enterprise" ? "org and team" : "workspace"} policies allow.`}>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field>
               <FieldLabel>Agent group</FieldLabel>
@@ -123,7 +183,9 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                 </SelectTrigger>
                 <SelectContent>
                   {agentGroups.map((g) => (
-                    <SelectItem key={g.id} value={g.name}>{g.name}</SelectItem>
+                    <SelectItem key={g.id} value={g.name}>
+                      <Workflow /> {g.name}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -155,7 +217,9 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                     <Field orientation="horizontal" data-disabled={locked ? "true" : undefined}>
                       <RadioGroupItem value={m.value} id={`mode-${m.value}`} disabled={locked} />
                       <FieldContent>
-                        <FieldTitle>{m.title}</FieldTitle>
+                        <FieldTitle>
+                          <ModeIcon mode={m.value} className="size-4 text-muted-foreground" /> {m.title}
+                        </FieldTitle>
                         <FieldDescription>{m.description}</FieldDescription>
                       </FieldContent>
                     </Field>
@@ -174,7 +238,7 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
               <FieldDescription>
                 Auto-post is locked off for this repo.{" "}
                 <Button variant="link" size="xs" className="h-auto px-0" onClick={() => go("policies")}>
-                  See Policies
+                  <SlidersHorizontal data-icon="inline-start" /> See Policies
                 </Button>
               </FieldDescription>
             )}
@@ -183,7 +247,7 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
 
         <Separator />
 
-        <Section title="Triggers" description="All off by default except manual.">
+        <Section title="Triggers" icon={Zap} description="All off by default except manual.">
           <div className="divide-y rounded-lg border">
             {triggerOrder.map((t) => {
               const on = t === "manual" || triggers.has(t);
@@ -192,7 +256,9 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                 <div key={t} className="space-y-2 p-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-0.5">
-                      <Label htmlFor={`trig-${t}`} className="text-sm">{triggerLabels[t]}</Label>
+                      <Label htmlFor={`trig-${t}`} className="text-sm">
+                        <TriggerIcon t={t} className="size-4 text-muted-foreground" /> {triggerLabels[t]}
+                      </Label>
                       <p className="text-xs text-muted-foreground">{isLocal && t !== "manual" ? "Local repos are reviewed on demand only." : triggerHelp[t]}</p>
                     </div>
                     <Switch id={`trig-${t}`} checked={on} disabled={disabled} onCheckedChange={(v) => toggle(t, v)} />
@@ -210,9 +276,11 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                             {allow.map((u) => (
                               <Badge key={u} variant="outline" className="gap-1 pr-1 font-mono">
                                 {u}
-                                <Button variant="ghost" size="icon-xs" className="size-4" aria-label={`Remove ${u}`} onClick={() => setAllow(allow.filter((x) => x !== u))}>
-                                  <X />
-                                </Button>
+                                <Tip label="Remove user">
+                                  <Button variant="ghost" size="icon-xs" className="size-4" aria-label={`Remove ${u}`} onClick={() => setAllow(allow.filter((x) => x !== u))}>
+                                    <X />
+                                  </Button>
+                                </Tip>
                               </Badge>
                             ))}
                           </div>
@@ -227,7 +295,7 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                                 setUser("");
                               }}
                             >
-                              Add
+                              <Plus data-icon="inline-start" /> Add
                             </Button>
                           </div>
                         </div>
@@ -248,7 +316,9 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                     <Field orientation="horizontal">
                       <RadioGroupItem value="webhook" id="del-webhook" />
                       <FieldContent>
-                        <FieldTitle>Webhook</FieldTitle>
+                        <FieldTitle>
+                          <Webhook className="size-4 text-muted-foreground" /> Webhook
+                        </FieldTitle>
                       </FieldContent>
                     </Field>
                   </FieldLabel>
@@ -256,7 +326,9 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                     <Field orientation="horizontal">
                       <RadioGroupItem value="polling" id="del-polling" />
                       <FieldContent>
-                        <FieldTitle>Polling</FieldTitle>
+                        <FieldTitle>
+                          <RefreshCw className="size-4 text-muted-foreground" /> Polling
+                        </FieldTitle>
                       </FieldContent>
                     </Field>
                   </FieldLabel>
@@ -269,9 +341,11 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                     <InputGroup>
                       <InputGroupInput id="hook-url" readOnly value={hookUrl} className="font-mono text-xs" />
                       <InputGroupAddon align="inline-end">
-                        <Button variant="ghost" size="icon-xs" aria-label="Copy webhook URL" onClick={() => copy(hookUrl)}>
-                          <Copy />
-                        </Button>
+                        <Tip label="Copy webhook URL">
+                          <Button variant="ghost" size="icon-xs" aria-label="Copy webhook URL" onClick={() => copy(hookUrl)}>
+                            <Copy />
+                          </Button>
+                        </Tip>
                       </InputGroupAddon>
                     </InputGroup>
                     {edition === "personal" && <FieldDescription>The host has to reach this URL. On a laptop, polling is easier.</FieldDescription>}
@@ -318,7 +392,7 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
 
         <Separator />
 
-        <Section title="Exclusions" description="Files matching these globs are left out of reviews for this repo.">
+        <Section title="Exclusions" icon={FilterX} description="Files matching these globs are left out of reviews for this repo.">
           {inheritedExclude && (
             <p className="text-xs text-muted-foreground">
               Inherited from org Acme Inc.: <span className="font-mono">{inheritedExclude.value}</span>
@@ -328,9 +402,11 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
             {exclude.map((g) => (
               <div key={g} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5">
                 <span className="min-w-0 flex-1 break-all font-mono text-xs">{g}</span>
-                <Button variant="ghost" size="icon-xs" aria-label={`Remove ${g}`} onClick={() => setExclude(exclude.filter((x) => x !== g))}>
-                  <X />
-                </Button>
+                <Tip label="Remove exclusion">
+                  <Button variant="ghost" size="icon-xs" aria-label={`Remove ${g}`} onClick={() => setExclude(exclude.filter((x) => x !== g))}>
+                    <X />
+                  </Button>
+                </Tip>
               </div>
             ))}
             {exclude.length === 0 && <p className="text-xs text-muted-foreground">No repo exclusions.</p>}
@@ -345,14 +421,14 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                 setGlob("");
               }}
             >
-              Add
+              <Plus data-icon="inline-start" /> Add
             </Button>
           </div>
         </Section>
 
         <Separator />
 
-        <Section title="Never-send paths" description="Never read by agents, even with read_file. Set in Limits & guardrails; repos can't remove them.">
+        <Section title="Never-send paths" icon={ShieldCheck} description="Never read by agents, even with read_file. Set in Limits & guardrails; repos can't remove them.">
           <div className="space-y-1.5">
             {nsPaths.map((p) => {
               const lock = neverSendLock(p.layer, edition);
@@ -362,7 +438,9 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
                   {p.locked ? (
                     <LockBadge layer={lock.layer} by={lock.by} />
                   ) : (
-                    <Badge variant="outline" className="text-muted-foreground">from {lock.layer}</Badge>
+                    <Badge variant="outline" className="text-muted-foreground">
+                      <Layers /> from {lock.layer}
+                    </Badge>
                   )}
                 </div>
               );
@@ -372,12 +450,12 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
 
         <Separator />
 
-        <Section title="Repo skills" description="Read from the base branch only. Skills added in a pull request are ignored until merged.">
+        <Section title="Repo skills" icon={BookOpen} description="Read from the base branch only. Skills added in a pull request are ignored until merged.">
           {repoSkills.length > 0 ? (
             <div className="space-y-2">
               {repoSkills.map((s) => (
                 <div key={s.id} className="flex items-start gap-3 rounded-lg border p-3">
-                  <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <BookOpen className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs font-medium">{s.id}</span>
@@ -405,7 +483,7 @@ function RepoSheet({ repo, onClose }: { repo: Repo; onClose: () => void }) {
             toast.success(`Saved ${repo.name}`, { description: `${group} · ${effort} effort · ${modes.find((m) => m.value === mode)?.title}` });
           }}
         >
-          Save
+          <Check data-icon="inline-start" /> Save
         </Button>
       </SheetFooter>
     </>
@@ -477,10 +555,15 @@ function AddRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
                     setPicked(next);
                   }}
                 />
+                <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{r}</span>
               </Label>
             ))}
-            {options.length === 0 && <p className="px-3 py-6 text-center text-sm text-muted-foreground">No repositories match.</p>}
+            {options.length === 0 && (
+              <p className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
+                <SearchX className="size-4" /> No repositories match.
+              </p>
+            )}
           </div>
         </div>
         <DialogFooter>
@@ -492,7 +575,7 @@ function AddRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
               close(false);
             }}
           >
-            Add {picked.size > 0 ? picked.size : ""} {picked.size === 1 ? "repository" : "repositories"}
+            <Plus data-icon="inline-start" /> Add {picked.size > 0 ? picked.size : ""} {picked.size === 1 ? "repository" : "repositories"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -503,11 +586,12 @@ function AddRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
 // ───────────────────────── page ─────────────────────────
 
 export default function Screen() {
-  const { edition } = useNav();
+  const { edition, params } = useNav();
   const [query, setQuery] = useState("");
   const [host, setHost] = useState<"all" | HostId>("all");
-  const [selected, setSelected] = useState<Repo | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // ?repo=acme/web opens that repo's sheet (the setup screen's "Repo settings" links here).
+  const [selected, setSelected] = useState<Repo | null>(() => repos.find((r) => r.name === params.repo) ?? null);
+  const [sheetOpen, setSheetOpen] = useState(() => repos.some((r) => r.name === params.repo));
   const [adding, setAdding] = useState(false);
   const enterprise = edition === "enterprise";
 
@@ -539,9 +623,13 @@ export default function Screen() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All hosts</SelectItem>
+            <SelectItem value="all">
+              <Layers /> All hosts
+            </SelectItem>
             {hostsPresent.map((h) => (
-              <SelectItem key={h} value={h}>{hostMeta[h].name}</SelectItem>
+              <SelectItem key={h} value={h}>
+                <HostIcon host={h} /> {hostMeta[h].name}
+              </SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -554,6 +642,9 @@ export default function Screen() {
         {shown.length === 0 ? (
           <Empty>
             <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <SearchX />
+              </EmptyMedia>
               <EmptyTitle>No repositories match</EmptyTitle>
               <EmptyDescription>Try another name or host.</EmptyDescription>
             </EmptyHeader>
@@ -566,7 +657,7 @@ export default function Screen() {
                   setHost("all");
                 }}
               >
-                Clear filters
+                <FilterX data-icon="inline-start" /> Clear filters
               </Button>
             </EmptyContent>
           </Empty>
@@ -622,12 +713,17 @@ export default function Screen() {
                     <div className="flex max-w-64 flex-wrap gap-1">
                       {r.triggers.map((t) => (
                         <Badge key={t} variant={t === "manual" ? "outline" : "secondary"} className={t === "manual" ? "text-muted-foreground" : undefined}>
-                          {triggerLabels[t]}
+                          <TriggerIcon t={t} className="size-3" /> {triggerLabels[t]}
                         </Badge>
                       ))}
                     </div>
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground xl:table-cell">{r.delivery}</TableCell>
+                  <TableCell className="hidden text-muted-foreground xl:table-cell">
+                    <span className="inline-flex items-center gap-1.5">
+                      {r.delivery === "webhook" ? <Webhook className="size-4" /> : r.delivery === "manual only" ? <MousePointerClick className="size-4" /> : <RefreshCw className="size-4" />}
+                      {r.delivery}
+                    </span>
+                  </TableCell>
                   <TableCell className="hidden text-muted-foreground sm:table-cell">{r.lastReview}</TableCell>
                   <TableCell className="text-right">
                     {r.overrides > 0 ? (

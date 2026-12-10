@@ -1,6 +1,7 @@
-import { Check, ChevronDown, Copy, ExternalLink, KeyRound, Plus, RefreshCw, Trash2, X, Zap } from "lucide-react";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { Blocks, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, CircleDot, CircleX, Copy, ExternalLink, FileCode2, Hash, KeyRound, Lock, LockOpen, type LucideIcon, Mail, MessageSquare, OctagonAlert, Plug, Plus, RefreshCw, ScrollText, Send, Settings2, ShieldCheck, SquareTerminal, Trash2, TriangleAlert, Webhook, Workflow, Wrench, X, Zap } from "lucide-react";
+import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,8 +18,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentGroups, categories, ciSnippets, currentUser, deliveries, type Integration, integrations, jiraRules, mcpTools, serverUrl, slackAllowlist, slackChannels, slackManifest, testResults, webhookEndpoints } from "../data";
-import { Code, Monogram, PageHeader, StatusDot } from "../kit";
+import { Code, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
 // ───────────────────────── helpers ─────────────────────────
@@ -26,9 +28,70 @@ import { useNav } from "../lib/nav";
 type Status = Integration["status"];
 
 function StatusBadge({ status }: { status: Status }) {
-  if (status === "connected") return <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">Connected</Badge>;
-  if (status === "error") return <Badge variant="destructive">Error</Badge>;
-  return <Badge variant="outline" className="text-muted-foreground">Not set up</Badge>;
+  if (status === "connected")
+    return (
+      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 /> Connected
+      </Badge>
+    );
+  if (status === "error")
+    return (
+      <Badge variant="destructive">
+        <CircleX /> Error
+      </Badge>
+    );
+  return (
+    <Badge variant="outline" className="text-muted-foreground">
+      <CircleDashed /> Not set up
+    </Badge>
+  );
+}
+
+/** Integration → brand. SMTP, webhooks and CI aren't one product, so they get a lucide icon. */
+const integrationBrand: Partial<Record<string, BrandId>> = {
+  slack: "slack",
+  teams: "microsoftteams",
+  discord: "discord",
+  gchat: "googlechat",
+  mattermost: "mattermost",
+  jira: "jira",
+  linear: "linear",
+  "gh-issues": "github",
+  "gl-issues": "gitlab",
+  mcp: "mcp",
+};
+const integrationFallback: Partial<Record<string, LucideIcon>> = { smtp: Mail, webhooks: Webhook, ci: SquareTerminal };
+
+function IntegrationTile({ id }: { id: string }) {
+  return (
+    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border bg-background">
+      <BrandIcon brand={integrationBrand[id]} fallback={integrationFallback[id] ?? (integrationBrand[id] ? undefined : Blocks)} className="size-5" />
+    </span>
+  );
+}
+
+const categoryIcon: Record<Integration["category"], ReactNode> = {
+  Chat: <MessageSquare className="size-4" />,
+  "Issue trackers": <CircleDot className="size-4" />,
+  Email: <Mail className="size-4" />,
+  Webhooks: <Webhook className="size-4" />,
+  CI: <SquareTerminal className="size-4" />,
+  MCP: <BrandIcon brand="mcp" tone="mono" />,
+};
+
+function SeverityIcon({ severity }: { severity: "critical" | "major" | "minor" }) {
+  if (severity === "critical") return <OctagonAlert className="text-destructive" />;
+  if (severity === "major") return <TriangleAlert className="text-amber-600 dark:text-amber-400" />;
+  return <CircleAlert className="text-sky-600 dark:text-sky-400" />;
+}
+
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 function BusyButton({ children, icon, onDone, ms = 900, ...props }: Omit<ComponentProps<typeof Button>, "onClick"> & { icon?: ReactNode; onDone: () => void; ms?: number }) {
@@ -70,9 +133,11 @@ function CodeBlock({ code, label }: { code: string; label?: string }) {
       <pre className="overflow-x-auto rounded-lg border bg-muted/50 p-3 pr-10 font-mono text-xs leading-relaxed">
         <code>{code}</code>
       </pre>
-      <Button variant="ghost" size="icon-xs" className="absolute top-2 right-2" aria-label={`Copy ${label ?? "code"}`} onClick={() => copy(code)}>
-        <Copy />
-      </Button>
+      <Tip label="Copy">
+        <Button variant="ghost" size="icon-xs" className="absolute top-2 right-2" aria-label={`Copy ${label ?? "code"}`} onClick={() => copy(code)}>
+          <Copy />
+        </Button>
+      </Tip>
     </div>
   );
 }
@@ -109,7 +174,7 @@ function SecretRow({ label, masked, hint }: { label: string; masked: string; hin
                 toast.success(`${label} replaced`);
               }}
             >
-              Save
+              <Check data-icon="inline-start" /> Save
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -118,12 +183,15 @@ function SecretRow({ label, masked, hint }: { label: string; masked: string; hin
   );
 }
 
-function Section({ title, description, children, action }: { title: string; description?: ReactNode; children: ReactNode; action?: ReactNode }) {
+function Section({ title, icon, description, children, action }: { title: string; icon?: ReactNode; description?: ReactNode; children: ReactNode; action?: ReactNode }) {
   return (
     <section className="space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
-          <h3 className="text-sm font-medium">{title}</h3>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            {icon}
+            {title}
+          </h3>
           {description && <p className="text-xs text-muted-foreground">{description}</p>}
         </div>
         {action}
@@ -170,14 +238,14 @@ function SlackConfig() {
           <Step n={1} title="Create the app from the manifest" done>
             <p className="text-xs text-muted-foreground">Opens Slack with corev's manifest filled in: bot scopes, Socket Mode, the app_mention event. One app per {tenant}.</p>
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={() => toast("Opens api.slack.com/apps with the manifest prefilled")}>
-                <ExternalLink data-icon="inline-start" /> Create app in Slack
+              <Button variant="outline" size="sm" onClick={() => toast.info("Opens api.slack.com/apps with the manifest prefilled")}>
+                <BrandIcon brand="slack" fallback={MessageSquare} /> Create app in Slack <ExternalLink data-icon="inline-end" />
               </Button>
             </div>
             <Collapsible>
               <CollapsibleTrigger asChild>
                 <Button variant="link" size="xs" className="group h-auto px-0">
-                  View manifest <ChevronDown data-icon="inline-end" className="transition-transform group-data-[state=open]:rotate-180" />
+                  <FileCode2 data-icon="inline-start" /> View manifest <ChevronDown data-icon="inline-end" className="transition-transform group-data-[state=open]:rotate-180" />
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent className="pt-2">
@@ -192,7 +260,7 @@ function SlackConfig() {
           </Step>
           <Step n={3} title="Connect" done>
             <div className="flex items-start gap-2 rounded-lg border p-3 text-sm">
-              <StatusDot status="ok" className="mt-1.5" />
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <div className="min-w-0">
                 <p className="font-medium">Socket Mode connected</p>
                 <p className="text-xs text-muted-foreground">acme.slack.com · connected 3 h ago. No public URL needed: the socket runs in this {tenant}'s worker.</p>
@@ -230,7 +298,12 @@ function SlackConfig() {
             <TableBody>
               {channels.map((c) => (
                 <TableRow key={c.channel}>
-                  <TableCell className="font-medium">{c.channel}</TableCell>
+                  <TableCell className="font-medium">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Hash className="size-4 text-muted-foreground" />
+                      {c.channel.replace(/^#/, "")}
+                    </span>
+                  </TableCell>
                   <TableCell className="max-w-[9rem] truncate font-mono text-xs sm:max-w-[14rem]">{c.repos}</TableCell>
                   <TableCell className="hidden sm:table-cell">
                     {c.group === "—" ? (
@@ -242,16 +315,20 @@ function SlackConfig() {
                         </SelectTrigger>
                         <SelectContent>
                           {agentGroups.map((g) => (
-                            <SelectItem key={g.id} value={g.name}>{g.name}</SelectItem>
+                            <SelectItem key={g.id} value={g.name}>
+                              <Workflow /> {g.name}
+                            </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     )}
                   </TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="icon-xs" aria-label={`Remove ${c.channel}`} onClick={() => setChannels(channels.filter((x) => x.channel !== c.channel))}>
-                      <X />
-                    </Button>
+                    <Tip label="Remove channel">
+                      <Button variant="ghost" size="icon-xs" aria-label={`Remove ${c.channel}`} onClick={() => setChannels(channels.filter((x) => x.channel !== c.channel))}>
+                        <X />
+                      </Button>
+                    </Tip>
                   </TableCell>
                 </TableRow>
               ))}
@@ -279,9 +356,11 @@ function SlackConfig() {
                 <Badge key={u.id} variant="outline" className="gap-1 pr-1">
                   <span className="font-mono">{u.id}</span>
                   <span className="text-muted-foreground">{u.who}</span>
-                  <Button variant="ghost" size="icon-xs" className="size-4" aria-label={`Remove ${u.id}`} onClick={() => setAllow(allow.filter((x) => x.id !== u.id))}>
-                    <X />
-                  </Button>
+                  <Tip label="Remove user">
+                    <Button variant="ghost" size="icon-xs" className="size-4" aria-label={`Remove ${u.id}`} onClick={() => setAllow(allow.filter((x) => x.id !== u.id))}>
+                      <X />
+                    </Button>
+                  </Tip>
                 </Badge>
               ))}
             </div>
@@ -295,7 +374,7 @@ function SlackConfig() {
                   setUserId("");
                 }}
               >
-                Add
+                <Plus data-icon="inline-start" /> Add
               </Button>
             </div>
           </div>
@@ -344,14 +423,17 @@ function JiraConfig() {
         <div className="divide-y rounded-lg border">
           {rules.map((r) => (
             <div key={r.id} className="flex items-start gap-3 p-3">
+              <BrandIcon brand="jira" tone="mono" className="mt-0.5 text-muted-foreground" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm">{r.when}</p>
                 <p className="text-xs text-muted-foreground">→ {r.then}</p>
               </div>
               <Switch checked={r.on} aria-label={r.when} onCheckedChange={(v) => setRules(rules.map((x) => (x.id === r.id ? { ...x, on: v } : x)))} />
-              <Button variant="ghost" size="icon-xs" aria-label="Delete rule" onClick={() => setRules(rules.filter((x) => x.id !== r.id))}>
-                <Trash2 />
-              </Button>
+              <Tip label="Delete rule">
+                <Button variant="ghost" size="icon-xs" aria-label="Delete rule" onClick={() => setRules(rules.filter((x) => x.id !== r.id))}>
+                  <Trash2 />
+                </Button>
+              </Tip>
             </div>
           ))}
         </div>
@@ -363,9 +445,15 @@ function JiraConfig() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="critical">Critical</SelectItem>
-                <SelectItem value="major">Major or above</SelectItem>
-                <SelectItem value="minor">Minor or above</SelectItem>
+                <SelectItem value="critical">
+                  <SeverityIcon severity="critical" /> Critical
+                </SelectItem>
+                <SelectItem value="major">
+                  <SeverityIcon severity="major" /> Major or above
+                </SelectItem>
+                <SelectItem value="minor">
+                  <SeverityIcon severity="minor" /> Minor or above
+                </SelectItem>
               </SelectContent>
             </Select>
             <Select value={category} onValueChange={setCategory}>
@@ -438,12 +526,22 @@ function SmtpConfig() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="starttls">STARTTLS</SelectItem>
-              <SelectItem value="tls">TLS (implicit)</SelectItem>
-              <SelectItem value="none">None</SelectItem>
+              <SelectItem value="starttls">
+                <Lock /> STARTTLS
+              </SelectItem>
+              <SelectItem value="tls">
+                <ShieldCheck /> TLS (implicit)
+              </SelectItem>
+              <SelectItem value="none">
+                <LockOpen /> None
+              </SelectItem>
             </SelectContent>
           </Select>
-          {tls === "none" && <FieldDescription className="text-amber-700 dark:text-amber-400">Mail and passwords are sent in plain text.</FieldDescription>}
+          {tls === "none" && (
+            <FieldDescription className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+              <TriangleAlert className="size-4 shrink-0" /> Mail and passwords are sent in plain text.
+            </FieldDescription>
+          )}
         </Field>
         <Field>
           <FieldLabel htmlFor="smtp-user">Username</FieldLabel>
@@ -461,7 +559,7 @@ function SmtpConfig() {
           <Input aria-label="Test recipient" defaultValue={edition === "enterprise" ? currentUser.email : "you@example.com"} />
           <BusyButton
             variant="outline"
-            icon={<Zap data-icon="inline-start" />}
+            icon={<Send data-icon="inline-start" />}
             ms={1200}
             onDone={() => toast.success("Test email sent", { description: "Accepted by smtp.acme.dev in 640 ms" })}
           >
@@ -485,11 +583,17 @@ function WebhooksConfig() {
         <div className="divide-y rounded-lg border">
           {endpoints.map((e) => (
             <div key={e.url} className="flex items-start gap-3 p-3">
-              <StatusDot status={e.status} className="mt-1.5" />
+              {e.status === "ok" ? (
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <CircleX className="mt-0.5 size-4 shrink-0 text-destructive" />
+              )}
               <div className="min-w-0 flex-1">
                 <p className="break-all font-mono text-xs">{e.url}</p>
                 <p className="text-xs text-muted-foreground">{e.events}</p>
-                <p className="text-xs text-muted-foreground">Last: {e.last}</p>
+                <p className="text-xs text-muted-foreground">
+                  <span className={e.status === "ok" ? "font-medium text-emerald-700 dark:text-emerald-400" : "font-medium text-destructive"}>{e.status === "ok" ? "Working" : "Failing"}</span> · Last: {e.last}
+                </p>
               </div>
               <Switch checked={e.on} aria-label={`Enable ${e.url}`} onCheckedChange={(v) => setEndpoints(endpoints.map((x) => (x.url === e.url ? { ...x, on: v } : x)))} />
             </div>
@@ -505,7 +609,7 @@ function WebhooksConfig() {
               setUrl("");
             }}
           >
-            Add
+            <Plus data-icon="inline-start" /> Add
           </Button>
         </div>
       </Section>
@@ -521,7 +625,7 @@ function WebhooksConfig() {
         title="Recent deliveries"
         action={
           <Button variant="link" size="xs" className="h-auto px-0" onClick={() => go("alerts")}>
-            Full log
+            <ScrollText data-icon="inline-start" /> Full log
           </Button>
         }
       >
@@ -531,6 +635,7 @@ function WebhooksConfig() {
               <span className="shrink-0 font-mono text-muted-foreground">{d.at}</span>
               <span className="min-w-0 flex-1 truncate">{d.event}</span>
               <Badge variant={d.status === "failed" ? "destructive" : "outline"} className={d.status === "retrying" ? "border-transparent bg-amber-500/15 text-amber-700 dark:text-amber-400" : undefined}>
+                {d.status === "failed" ? <CircleX /> : d.status === "retrying" ? <RefreshCw /> : <CheckCircle2 />}
                 {d.status} · {d.attempts}×
               </Badge>
             </div>
@@ -549,9 +654,15 @@ function CiConfig() {
       <p className="text-sm text-muted-foreground">Each runs a review on the corev server with an API token. The CI runner has to reach the server.</p>
       <Tabs defaultValue="github" className="gap-3">
         <TabsList>
-          <TabsTrigger value="github">GitHub Action</TabsTrigger>
-          <TabsTrigger value="gitlab">GitLab CI</TabsTrigger>
-          <TabsTrigger value="cli">CLI</TabsTrigger>
+          <TabsTrigger value="github">
+            <BrandIcon brand="githubactions" tone="mono" /> GitHub Action
+          </TabsTrigger>
+          <TabsTrigger value="gitlab">
+            <BrandIcon brand="gitlab" tone="mono" /> GitLab CI
+          </TabsTrigger>
+          <TabsTrigger value="cli">
+            <SquareTerminal /> CLI
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="github">
           <CodeBlock code={snippets.github} label="workflow" />
@@ -577,7 +688,7 @@ function CiConfig() {
         <AlertDescription>
           <p>Use a token with review.run and review.view. Store it as a CI secret, not in the file.</p>
           <Button variant="link" size="xs" className="h-auto px-0" onClick={() => go(edition === "enterprise" ? "tokens" : "settings")}>
-            {edition === "enterprise" ? "Create one in API tokens" : "Create one in Settings"}
+            <Plus data-icon="inline-start" /> {edition === "enterprise" ? "Create one in API tokens" : "Create one in Settings"}
           </Button>
         </AlertDescription>
       </Alert>
@@ -590,20 +701,23 @@ function McpConfig() {
   const cmd = `claude mcp add --transport http corev ${serverUrl(edition)}/mcp \\\n  --header "Authorization: Bearer $COREV_TOKEN"`;
   return (
     <div className="space-y-6">
-      <Section title="Add to Claude Code">
+      <Section title="Add to Claude Code" icon={<BrandIcon brand="claude" />}>
         <CodeBlock code={cmd} label="command" />
         <p className="text-xs text-muted-foreground">Any MCP client that speaks streamable HTTP works. {edition === "enterprise" ? "API tokens and roles apply." : "Uses a workspace token."}</p>
       </Section>
       <Separator />
-      <Section title="Tools">
+      <Section title="Tools" icon={<BrandIcon brand="mcp" tone="mono" />}>
         <div className="divide-y rounded-lg border">
           {mcpTools.map((t) => (
-            <div key={t.name} className="space-y-1 p-3">
-              <p className="break-all font-mono text-xs">
-                <span className="font-medium">{t.name}</span>
-                <span className="text-muted-foreground">({t.args})</span>
-              </p>
-              <p className="text-xs text-muted-foreground">{t.description}</p>
+            <div key={t.name} className="flex items-start gap-3 p-3">
+              <Wrench className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 space-y-1">
+                <p className="break-all font-mono text-xs">
+                  <span className="font-medium">{t.name}</span>
+                  <span className="text-muted-foreground">({t.args})</span>
+                </p>
+                <p className="text-xs text-muted-foreground">{t.description}</p>
+              </div>
             </div>
           ))}
         </div>
@@ -666,7 +780,7 @@ function GenericConfig({ i }: { i: Integration }) {
       return (
         <div className="space-y-4">
           <div className="flex items-start gap-2 rounded-lg border p-3 text-sm">
-            <StatusDot status="ok" className="mt-1.5" />
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <span>Gateway connected. No public URL needed.</span>
           </div>
           <SecretRow label="Bot token" masked="MTE••••••••••••x9Qw" />
@@ -769,7 +883,10 @@ export default function Screen() {
           const items = integrations.filter((i) => i.category === cat);
           return (
             <section key={cat} className="space-y-3">
-              <h2 className="text-sm font-medium text-muted-foreground">{cat}</h2>
+              <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                {categoryIcon[cat]}
+                {cat}
+              </h2>
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {items.map((i) => {
                   const status = statuses[i.id];
@@ -777,7 +894,7 @@ export default function Screen() {
                     <Card key={i.id} size="sm">
                       <CardHeader>
                         <div className="flex min-w-0 items-start gap-3">
-                          <Monogram text={i.short} size="lg" />
+                          <IntegrationTile id={i.id} />
                           <div className="min-w-0 space-y-0.5">
                             <CardTitle className="truncate">{i.name}</CardTitle>
                             <CardDescription className={status === "error" ? "truncate text-xs text-destructive" : "truncate text-xs"}>{i.detail}</CardDescription>
@@ -795,13 +912,13 @@ export default function Screen() {
                               Reconnect
                             </BusyButton>
                             <Button variant="ghost" size="sm" onClick={() => openConfig(i)}>
-                              Configure
+                              <Settings2 data-icon="inline-start" /> Configure
                             </Button>
                           </>
                         ) : status === "connected" ? (
                           <>
                             <Button variant="outline" size="sm" onClick={() => openConfig(i)}>
-                              Configure
+                              <Settings2 data-icon="inline-start" /> Configure
                             </Button>
                             <BusyButton variant="ghost" size="sm" icon={<Zap data-icon="inline-start" />} onDone={() => runTest(i.id, i.name)}>
                               Test
@@ -828,7 +945,7 @@ export default function Screen() {
             <>
               <SheetHeader className="border-b">
                 <div className="flex min-w-0 items-center gap-3 pr-8">
-                  <Monogram text={current.short} size="lg" />
+                  <IntegrationTile id={current.id} />
                   <div className="min-w-0">
                     <SheetTitle className="flex flex-wrap items-center gap-2">
                       {current.name} <StatusBadge status={currentStatus} />
@@ -857,6 +974,7 @@ export default function Screen() {
                 {currentStatus === "not set up" ? (
                   <BusyButton
                     ms={1100}
+                    icon={<Plug data-icon="inline-start" />}
                     onDone={() => {
                       setStatuses((s) => ({ ...s, [current.id]: "connected" }));
                       setOpen(false);
@@ -872,7 +990,7 @@ export default function Screen() {
                       toast.success(`Saved ${current.name}`);
                     }}
                   >
-                    Save
+                    <Check data-icon="inline-start" /> Save
                   </Button>
                 )}
               </SheetFooter>

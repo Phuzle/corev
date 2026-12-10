@@ -1,11 +1,36 @@
 // One marketplace skill: SKILL.md, versions, changelog, evals, files; install, pin, update.
 // The "skill-update" screen is this page with the Update dialog open.
 import { cn } from "cn";
-import { ArrowRight, Check, Download, FileCode, FileText, Fingerprint, FlaskConical, GitBranch, Pin, Scale, Search, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bot,
+  Check,
+  CircleAlert,
+  CircleArrowUp,
+  CircleCheck,
+  Clock,
+  Download,
+  FileCode,
+  Files,
+  FileText,
+  Fingerprint,
+  FlaskConical,
+  FolderSearch,
+  Pin,
+  PinOff,
+  Scale,
+  ScrollText,
+  Search,
+  ShieldCheck,
+  Tag,
+  Trash2,
+} from "lucide-react";
 import { useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
+import { BrandIcon } from "@/components/brand-icon";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,7 +55,7 @@ import { type EvalFixture, marketSkillDetail, registryCategoryAgents, registryLa
 import { Code, Monogram, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 import { InstallReviewDialog } from "./skill-install-review";
-import { EvalsLine, LanguageChips, PrivateRegistryBadge, VerifiedBadge } from "./skill-market";
+import { EvalsLine, GitHostIcon, LanguageChips, LanguageIcon, PrivateRegistryBadge, VerifiedBadge } from "./skill-market";
 
 type Installed = NonNullable<RegistrySkill["installed"]>;
 type DiffKind = "ctx" | "add" | "del";
@@ -179,7 +204,7 @@ export default function MarketSkillScreen() {
         </EmptyHeader>
         <EmptyContent>
           <Button variant="outline" onClick={() => go("skill-market")}>
-            Back to the Marketplace
+            <ArrowLeft /> Back to the Marketplace
           </Button>
         </EmptyContent>
       </Empty>
@@ -198,7 +223,8 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
   const [uninstallOpen, setUninstallOpen] = useState(false);
   const [raw, setRaw] = useState(false);
 
-  const isPrivate = skillRegistries.find((r) => r.name === s.registry)?.kind === "private";
+  const registry = skillRegistries.find((r) => r.name === s.registry);
+  const isPrivate = registry?.kind === "private";
   const hasUpdate = installed !== null && installed.version !== latest;
   const { pairs, body } = splitSkillMd(d.skillMd);
   const langs = s.languages.filter((l) => l !== "any");
@@ -206,22 +232,22 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
   const pin = (version: string) => {
     if (version === "unpinned") {
       setInstalled((i) => i && { ...i, pinned: false });
-      toast(`Unpinned ${s.name}`, { description: "New versions show up as updates. Nothing changes until you review one." });
+      toast.success(`Unpinned ${s.name}`, { description: "New versions show up as updates. Nothing changes until you review one." });
       return;
     }
     setInstalled({ version, pinned: true });
-    toast(`Pinned ${s.name} to ${version}`, { description: version === installed?.version ? "It stays on this version." : `Switched from ${installed?.version} and stays there.` });
+    toast.success(`Pinned ${s.name} to ${version}`, { description: version === installed?.version ? "It stays on this version." : `Switched from ${installed?.version} and stays there.` });
   };
 
   const update = (andPin: boolean) => {
     setInstalled({ version: latest, pinned: andPin });
     setUpdateOpen(false);
-    toast(`Updated ${s.name} to ${latest}`, { description: andPin ? "Pinned to this version." : "Agents load the new version from the next run." });
+    toast.success(`Updated ${s.name} to ${latest}`, { description: andPin ? "Pinned to this version." : "Agents load the new version from the next run." });
   };
 
   const uninstall = () => {
     setInstalled(null);
-    toast(`Uninstalled ${s.name}`, { description: "Agents stop loading it from the next run." });
+    toast.info(`Uninstalled ${s.name}`, { description: "Agents stop loading it from the next run." });
   };
 
   return (
@@ -254,7 +280,7 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
             <PrivateRegistryBadge registry={s.registry} />
           ) : (
             <span className="flex items-center gap-1">
-              <GitBranch className="size-3.5" /> {s.registry}
+              <GitHostIcon url={registry?.url ?? ""} tone="mono" className="size-3.5" /> {s.registry}
             </span>
           )}
           <span className="flex min-w-0 items-center gap-1">
@@ -279,18 +305,24 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="unpinned">Not pinned</SelectItem>
+                  <SelectItem value="unpinned">
+                    <PinOff /> Not pinned
+                  </SelectItem>
                   <SelectSeparator />
                   {d.versions.map((v) => (
                     <SelectItem key={v.version} value={v.version}>
-                      Pin {v.version}
+                      <Pin /> Pin {v.version}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              {hasUpdate && <Button onClick={() => setUpdateOpen(true)}>Update to {latest}</Button>}
+              {hasUpdate && (
+                <Button onClick={() => setUpdateOpen(true)}>
+                  <CircleArrowUp /> Update to {latest}
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setUninstallOpen(true)}>
-                Uninstall
+                <Trash2 /> Uninstall
               </Button>
             </>
           ) : (
@@ -306,20 +338,20 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
           <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
             <TabsList>
               <TabsTrigger value="skill" className="px-2.5">
-                SKILL.md
+                <FileText /> SKILL.md
               </TabsTrigger>
               <TabsTrigger value="versions" className="px-2.5">
-                Versions
+                <Tag /> Versions
                 <span className="text-xs text-muted-foreground tabular-nums">{d.versions.length}</span>
               </TabsTrigger>
               <TabsTrigger value="changelog" className="px-2.5">
-                Changelog
+                <ScrollText /> Changelog
               </TabsTrigger>
               <TabsTrigger value="evals" className="px-2.5">
-                Evals
+                <FlaskConical /> Evals
               </TabsTrigger>
               <TabsTrigger value="files" className="px-2.5">
-                Files
+                <Files /> Files
                 <span className="text-xs text-muted-foreground tabular-nums">{d.files.length}</span>
               </TabsTrigger>
             </TabsList>
@@ -380,7 +412,11 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono font-medium">{v.version}</span>
                             {v.version === latest && <Badge variant="outline">Latest</Badge>}
-                            {isInstalled && <Badge className={installedClass}>Installed</Badge>}
+                            {isInstalled && (
+                              <Badge className={cn("gap-1", installedClass)}>
+                                <Check /> Installed
+                              </Badge>
+                            )}
                           </div>
                         </TableCell>
                         <TableCell className="text-muted-foreground">{v.date}</TableCell>
@@ -454,17 +490,21 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-muted-foreground">Agents</p>
+                <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <Bot className="size-3.5" /> Agents
+                </p>
                 <div className="flex flex-wrap gap-1">
                   {d.agents.map((a) => (
                     <Badge key={a} variant="outline" className="font-normal">
-                      {a}
+                      <Bot /> {a}
                     </Badge>
                   ))}
                 </div>
               </div>
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-muted-foreground">Paths</p>
+                <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <FolderSearch className="size-3.5" /> Paths
+                </p>
                 <ul className="space-y-1">
                   {d.paths.map((p) => (
                     <li key={p}>
@@ -488,9 +528,12 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
               <CardTitle>Source</CardTitle>
             </CardHeader>
             <CardContent className="space-y-1.5 text-xs">
-              <p className="font-mono break-all text-muted-foreground">{d.repo}</p>
-              <p className="text-muted-foreground">
-                Updated {s.updated} · {d.size}
+              <p className="flex items-start gap-1.5 font-mono break-all text-muted-foreground">
+                <GitHostIcon url={d.repo} tone="mono" className="mt-px size-3.5" />
+                <span className="min-w-0">{d.repo}</span>
+              </p>
+              <p className="flex items-center gap-1.5 text-muted-foreground">
+                <Clock className="size-3.5 shrink-0" /> Updated {s.updated} · {d.size}
               </p>
             </CardContent>
           </Card>
@@ -512,7 +555,7 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={uninstall}>
-              Uninstall
+              <Trash2 /> Uninstall
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -579,7 +622,7 @@ function EvalsPanel({ s, fixtures }: { s: RegistrySkill; fixtures?: EvalFixture[
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="pl-4">EvalFixture</TableHead>
+                <TableHead className="pl-4">Fixture</TableHead>
                 <TableHead>Language</TableHead>
                 <TableHead className="pr-4 text-right">Result</TableHead>
               </TableRow>
@@ -588,14 +631,20 @@ function EvalsPanel({ s, fixtures }: { s: RegistrySkill; fixtures?: EvalFixture[
               {fixtures.map((f) => (
                 <TableRow key={f.name}>
                   <TableCell className="pl-4 font-mono text-xs">{f.name}</TableCell>
-                  <TableCell className="text-muted-foreground">{langName(f.lang)}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    <span className="flex items-center gap-1.5">
+                      <LanguageIcon lang={f.lang} tone="mono" className="size-3.5" /> {langName(f.lang)}
+                    </span>
+                  </TableCell>
                   <TableCell className="pr-4 text-right">
                     {f.seeded > 0 ? (
                       <Badge variant="outline" className={cn("tabular-nums", f.found === f.seeded ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400")}>
+                        {f.found === f.seeded ? <CircleCheck /> : <CircleAlert />}
                         {f.found}/{f.seeded} found
                       </Badge>
                     ) : (
                       <Badge variant="outline" className={cn(f.fp > 0 ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400")}>
+                        {f.fp > 0 ? <CircleAlert /> : <CircleCheck />}
                         clean · {f.fp} FP
                       </Badge>
                     )}
@@ -607,7 +656,10 @@ function EvalsPanel({ s, fixtures }: { s: RegistrySkill; fixtures?: EvalFixture[
         </Card>
       )}
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <EvalsLine evals={e} /> · claude-sonnet-5-5
+        <EvalsLine evals={e} /> ·
+        <span className="flex items-center gap-1">
+          <BrandIcon brand="claude" tone="mono" className="size-3.5" /> <span className="font-mono">claude-sonnet-5-5</span>
+        </span>
       </p>
     </>
   );
@@ -737,7 +789,9 @@ function UpdateDialog({
           <Button variant="outline" onClick={() => onUpdate(true)}>
             <Pin /> Update and pin
           </Button>
-          <Button onClick={() => onUpdate(false)}>Update</Button>
+          <Button onClick={() => onUpdate(false)}>
+            <CircleArrowUp /> Update
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

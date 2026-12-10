@@ -60,13 +60,13 @@ export function NavProvider({ children }: { children: ReactNode }) {
   const go = useCallback((screen: string, params: Params = {}) => {
     // Keep the mockup-only params (theme, frame, edition) while moving around.
     const keep: Params = {};
-    for (const k of ["theme", "frame", "edition"]) if (loc.params[k] && !(k in params)) keep[k] = loc.params[k];
+    for (const k of ["theme", "frame", "edition", "accent"]) if (loc.params[k] && !(k in params)) keep[k] = loc.params[k];
     location.hash = build(screen, { ...keep, ...params });
   }, [loc.params]);
 
   const href = useCallback((screen: string, params: Params = {}) => {
     const keep: Params = {};
-    for (const k of ["theme", "frame", "edition"]) if (loc.params[k] && !(k in params)) keep[k] = loc.params[k];
+    for (const k of ["theme", "frame", "edition", "accent"]) if (loc.params[k] && !(k in params)) keep[k] = loc.params[k];
     return build(screen, { ...keep, ...params });
   }, [loc.params]);
 

@@ -1,6 +1,7 @@
-import { ArrowRight, Info, Lock, RotateCcw } from "lucide-react";
+import { ArrowDownToLine, ArrowRight, Bot, Briefcase, Building2, Check, CircleAlert, CircleDot, Cpu, Database, Eye, FolderGit2, Info, Lock, type LucideIcon, OctagonAlert, Play, RotateCcw, Send, Server, ShieldCheck, TriangleAlert, UserCheck, UsersRound, Workflow } from "lucide-react";
 import { Fragment, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { additive, bounded, builtin, controls, currentUser, type Edition, groupOrder, type LayerId, layerOrder, layerWord, members, policies, policyLayers, type PolicySetting, repos, roleMatrix, scopeOptions } from "../data";
-import { Locked, PageHeader } from "../kit";
+import { HostIcon, Locked, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
 // ───────────────────────── resolution ─────────────────────────
@@ -34,6 +35,7 @@ interface TrailItem {
 }
 
 interface Resolved {
+  id: string;
   value: string;
   from: LayerId | "corev";
   lock?: { layer: LayerId; scope: string; by: string; value: string };
@@ -69,11 +71,55 @@ function resolve(edits: Edits, s: PolicySetting, layers: LayerId[], ctx: Ctx): R
     if (e.mode === "lock" && !lock) lock = { layer, scope, by: e.by, value: e.value };
   }
   if (additive.has(s.id) && parts.length > 1) value = parts.join(", ");
-  return { value, from, lock, trail };
+  return { id: s.id, value, from, lock, trail };
 }
 
 function lockLabel(layer: LayerId, scope: string) {
   return layer === "instance" ? "instance" : `${layerWord[layer]} ${scope}`;
+}
+
+// ───────────────────────── icons ─────────────────────────
+
+const layerIcon: Record<LayerId, LucideIcon> = { instance: Server, org: Building2, team: UsersRound, workspace: Briefcase, repo: FolderGit2, run: Play };
+
+function LayerIcon({ layer, className }: { layer: LayerId; className?: string }) {
+  const Icon = layerIcon[layer];
+  return <Icon className={className} />;
+}
+
+const groupIcon: Record<PolicySetting["group"], LucideIcon> = { Run: Play, Agents: Bot, Models: Cpu, Posting: Send, Data: Database, Guardrails: ShieldCheck };
+
+function GroupIcon({ group, className }: { group: PolicySetting["group"]; className?: string }) {
+  const Icon = groupIcon[group];
+  return <Icon className={className} />;
+}
+
+/** Icon for a select option, where the option is a known thing (severity, mode, agent group). */
+function OptionIcon({ id, option }: { id: string; option: string }) {
+  if (id === "min-severity") {
+    if (option === "critical") return <OctagonAlert className="text-destructive" />;
+    if (option === "major") return <TriangleAlert className="text-amber-600 dark:text-amber-400" />;
+    if (option === "minor") return <CircleAlert className="text-sky-600 dark:text-sky-400" />;
+    return <Info className="text-muted-foreground" />;
+  }
+  if (id === "mode") return option === "Auto-post" ? <Send /> : option === "Post after approval" ? <UserCheck /> : <Eye />;
+  if (id === "group") return <Workflow />;
+  return null;
+}
+
+/** A setting's value. Connector allowlists get each provider's mark. */
+function ValueText({ id, value }: { id: string; value: string }) {
+  if (id !== "models" || !value || value === "Any") return <>{value}</>;
+  return (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+      {value.split(/,\s*/).map((v) => (
+        <span key={v} className="inline-flex min-w-0 items-center gap-1">
+          <BrandIcon brand={guessBrand(v)} tone="mono" fallback={Server} className="size-3" />
+          <span className="truncate">{v}</span>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 // ───────────────────────── row ─────────────────────────
@@ -98,7 +144,9 @@ function ValueControl({ s, value, disabled, onChange, edition }: { s: PolicySett
         </SelectTrigger>
         <SelectContent>
           {all.map((o) => (
-            <SelectItem key={o} value={o}>{o}</SelectItem>
+            <SelectItem key={o} value={o}>
+              <OptionIcon id={s.id} option={o} /> {o}
+            </SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -111,20 +159,24 @@ function Trail({ r, layerLabel }: { r: Resolved; layerLabel: (l: LayerId) => str
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs">
       {r.trail.length === 0 && (
-        <Badge variant="outline" className="text-muted-foreground">corev default</Badge>
+        <Badge variant="outline" className="text-muted-foreground">
+          <CircleDot /> corev default
+        </Badge>
       )}
       {r.trail.map((t, i) => (
         <Fragment key={`${t.layer}-${i}`}>
           {i > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
           <Badge variant="outline" className={t.ignored ? "max-w-56 text-muted-foreground line-through" : "max-w-56"} title={`${layerLabel(t.layer)} ${t.scope} · ${t.locked ? "locked" : "default"} · set by ${t.by}`}>
-            {t.locked && <Lock />}
+            {t.locked ? <Lock /> : <LayerIcon layer={t.layer} />}
             <span className="text-muted-foreground">{layerLabel(t.layer)}</span>
-            <span className="truncate">{t.value}</span>
+            <span className="truncate">
+              <ValueText id={r.id} value={t.value} />
+            </span>
           </Badge>
         </Fragment>
       ))}
       <span className="ml-1 text-muted-foreground">=</span>
-      <span className="min-w-0 truncate font-medium">{r.value || "nothing"}</span>
+      <span className="min-w-0 truncate font-medium">{r.value ? <ValueText id={r.id} value={r.value} /> : "nothing"}</span>
     </div>
   );
 }
@@ -163,8 +215,12 @@ function PolicyRow({ s, layer, scope, layers, ctx, edits, onEdit, edition, layer
   const controlsEl = (
     <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={fixed ? "lock" : mode} onValueChange={setMode} disabled={disabled} aria-label={`${s.label}: inherit, default or lock`}>
-        <ToggleGroupItem value="inherit">{idx === 0 ? "corev" : "Inherit"}</ToggleGroupItem>
-        <ToggleGroupItem value="default">Default</ToggleGroupItem>
+        <ToggleGroupItem value="inherit">
+          {idx === 0 ? <CircleDot data-icon="inline-start" /> : <ArrowDownToLine data-icon="inline-start" />} {idx === 0 ? "corev" : "Inherit"}
+        </ToggleGroupItem>
+        <ToggleGroupItem value="default">
+          <Check data-icon="inline-start" /> Default
+        </ToggleGroupItem>
         <ToggleGroupItem value="lock">
           <Lock data-icon="inline-start" /> Lock
         </ToggleGroupItem>
@@ -259,7 +315,7 @@ export default function Screen() {
                 toast.success(`Saved ${dirty} ${dirty === 1 ? "change" : "changes"}`, { description: edition === "enterprise" ? "Written to the audit log. Applies from the next run." : "Applies from the next run." });
               }}
             >
-              Save{dirty > 0 ? ` ${dirty} ${dirty === 1 ? "change" : "changes"}` : ""}
+              <Check data-icon="inline-start" /> Save{dirty > 0 ? ` ${dirty} ${dirty === 1 ? "change" : "changes"}` : ""}
             </Button>
           </>
         }
@@ -269,7 +325,9 @@ export default function Screen() {
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <ToggleGroup type="single" variant="outline" size="sm" value={activeLayer} onValueChange={(v) => v && setLayer(v as LayerId)} className="flex-wrap" aria-label="Policy layer">
             {editionLayers.map((l) => (
-              <ToggleGroupItem key={l.id} value={l.id}>{l.label}</ToggleGroupItem>
+              <ToggleGroupItem key={l.id} value={l.id}>
+                <LayerIcon layer={l.id} /> {l.label}
+              </ToggleGroupItem>
             ))}
           </ToggleGroup>
           {activeLayer === "instance" ? (
@@ -280,9 +338,14 @@ export default function Screen() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {scopeOptions(activeLayer, edition).map((o) => (
-                  <SelectItem key={o} value={o}>{o}</SelectItem>
-                ))}
+                {scopeOptions(activeLayer, edition).map((o) => {
+                  const host = activeLayer === "repo" ? repos.find((r) => r.name === o)?.host : undefined;
+                  return (
+                    <SelectItem key={o} value={o}>
+                      {host ? <HostIcon host={host} /> : <LayerIcon layer={activeLayer} />} {o}
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
           )}
@@ -296,7 +359,9 @@ export default function Screen() {
               {[...layers, "run" as LayerId].map((l, i) => (
                 <Fragment key={l}>
                   {i > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
-                  <Badge variant={l === activeLayer ? "default" : "outline"}>{l === "run" ? "This run" : layerLabel(l)}</Badge>
+                  <Badge variant={l === activeLayer ? "default" : "outline"}>
+                    <LayerIcon layer={l} /> {l === "run" ? "This run" : layerLabel(l)}
+                  </Badge>
                 </Fragment>
               ))}
             </div>
@@ -316,7 +381,9 @@ export default function Screen() {
             return (
               <Card key={g} className="gap-0 py-0">
                 <CardHeader className="border-b py-3">
-                  <CardTitle>{g}</CardTitle>
+                  <CardTitle className="flex items-center gap-2">
+                    <GroupIcon group={g} className="size-4 text-muted-foreground" /> {g}
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="divide-y px-0">
                   {items.map((s) => (
@@ -342,7 +409,9 @@ export default function Screen() {
         <div className="min-w-0">
           <Card className="xl:sticky xl:top-20">
             <CardHeader>
-              <CardTitle>Preview for…</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <Eye className="size-4 text-muted-foreground" /> Preview for…
+              </CardTitle>
               <CardDescription>What a run gets{edition === "enterprise" ? " for this repo and member" : " in this repo"}, after every layer.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -354,9 +423,14 @@ export default function Screen() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {scopeOptions("repo", edition).map((o) => (
-                        <SelectItem key={o} value={o}>{o}</SelectItem>
-                      ))}
+                      {scopeOptions("repo", edition).map((o) => {
+                        const host = repos.find((r) => r.name === o)?.host;
+                        return (
+                          <SelectItem key={o} value={o}>
+                            {host ? <HostIcon host={host} /> : <FolderGit2 />} {o}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                 </Field>
@@ -397,7 +471,9 @@ export default function Screen() {
                       <span className="shrink-0 text-muted-foreground">{s.label}</span>
                       <span className="flex min-w-0 items-center gap-1 text-right">
                         {locked && <Lock className="size-3 shrink-0 text-muted-foreground" />}
-                        <span className="truncate font-medium">{value}</span>
+                        <span className="truncate font-medium">
+                          <ValueText id={s.id} value={value} />
+                        </span>
                         <span className="shrink-0 text-muted-foreground">· {s.id === "ai-header" ? "corev" : r.from === "corev" ? "default" : layerWord[r.from]}</span>
                       </span>
                     </div>

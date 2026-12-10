@@ -1,6 +1,7 @@
-import { ChevronRight, Lock, Plus, UserPlus, Wallet, X } from "lucide-react";
+import { Check, ChevronRight, Crown, Eye, FolderGit2, GitPullRequest, Lock, type LucideIcon, Plug, Plus, Server, SlidersHorizontal, Star, UserCog, UserPlus, Users, UsersRound, Wallet, Workflow, Wrench, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,8 +14,16 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { agentGroups, allowedGroupsByTeam, members, repos, type Team, teamOverrides, teams as allTeams } from "../../data";
-import { HostTile, PageHeader, PersonAvatar } from "../../kit";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { agentGroups, allowedGroupsByTeam, members, repos, type Role, type Team, teamOverrides, teams as allTeams } from "../../data";
+import { HostIcon, PageHeader, PersonAvatar } from "../../kit";
+
+const roleIcon: Record<Role, LucideIcon> = { Owner: Crown, Admin: UserCog, Maintainer: Wrench, Reviewer: GitPullRequest, Viewer: Eye };
+
+function RoleIcon({ role }: { role: Role }) {
+  const Icon = roleIcon[role];
+  return <Icon />;
+}
 
 /** Tiny glob for the mockup: a trailing * matches any suffix. */
 const matches = (pattern: string, name: string) => (pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern);
@@ -51,7 +60,9 @@ export default function Screen() {
             aria-label={`Open team ${t.name}`}
           >
             <CardHeader>
-              <CardTitle>{t.name}</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <UsersRound className="size-4 text-muted-foreground" /> {t.name}
+              </CardTitle>
               <CardDescription className="flex min-w-0 items-center gap-1.5">
                 <PersonAvatar initials={initialsOf(t.lead)} className="size-5" />
                 <span className="truncate">Lead: {t.lead}</span>
@@ -63,32 +74,29 @@ export default function Screen() {
               </CardAction>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <Row label="Repo scopes">
+              <Row label="Repo scopes" icon={FolderGit2}>
                 {t.repoScopes.map((s) => (
                   <Badge key={s} variant="outline" className="max-w-full font-mono">
                     <span className="truncate">{s}</span>
                   </Badge>
                 ))}
               </Row>
-              <Row label="Allowed groups">
+              <Row label="Allowed groups" icon={Workflow}>
                 {t.groups.map((g) => (
                   <Badge key={g} variant="secondary">
-                    {g}
+                    <Workflow /> {g}
                   </Badge>
                 ))}
               </Row>
-              <Row label="Connectors">
+              <Row label="Connectors" icon={Plug}>
                 {t.connectors.map((c) => (
                   <Badge key={c} variant="outline">
-                    {c}
+                    <BrandIcon brand={guessBrand(c)} tone="mono" fallback={Server} className="size-3" /> {c}
                   </Badge>
                 ))}
               </Row>
-              <Row label="Budget">
-                <span className="inline-flex items-center gap-1.5 text-sm">
-                  <Wallet className="size-3.5 text-muted-foreground" />
-                  {t.budget}
-                </span>
+              <Row label="Budget" icon={Wallet}>
+                <span className="text-sm">{t.budget}</span>
               </Row>
             </CardContent>
           </Card>
@@ -111,10 +119,12 @@ function initialsOf(name: string) {
     .toUpperCase();
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, icon: Icon, children }: { label: string; icon: LucideIcon; children: ReactNode }) {
   return (
     <div className="grid min-w-0 gap-1.5 sm:grid-cols-[7.5rem_1fr] sm:items-baseline">
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Icon className="size-3.5 shrink-0" /> {label}
+      </span>
       <div className="flex min-w-0 flex-wrap gap-1">{children}</div>
     </div>
   );
@@ -138,17 +148,25 @@ function TeamSheet({ team }: { team: Team }) {
   return (
     <>
       <SheetHeader className="border-b">
-        <SheetTitle>{team.name}</SheetTitle>
+        <SheetTitle className="flex items-center gap-2">
+          <UsersRound className="size-4 text-muted-foreground" /> {team.name}
+        </SheetTitle>
         <SheetDescription>
           Lead: {team.lead} · {team.members} members · {team.budget}
         </SheetDescription>
       </SheetHeader>
       <Tabs defaultValue="members" className="min-h-0 flex-1 gap-0">
         <div className="px-4 pt-3">
-          <TabsList className="w-full">
-            <TabsTrigger value="members">Members</TabsTrigger>
-            <TabsTrigger value="scopes">Repo scopes</TabsTrigger>
-            <TabsTrigger value="policy">Policy overrides</TabsTrigger>
+          <TabsList className="no-scrollbar w-full justify-start overflow-x-auto overflow-y-hidden">
+            <TabsTrigger value="members" className="flex-none sm:flex-1">
+              <Users /> Members
+            </TabsTrigger>
+            <TabsTrigger value="scopes" className="flex-none sm:flex-1">
+              <FolderGit2 /> Repo scopes
+            </TabsTrigger>
+            <TabsTrigger value="policy" className="flex-none sm:flex-1">
+              <SlidersHorizontal /> Policy overrides
+            </TabsTrigger>
           </TabsList>
         </div>
 
@@ -158,7 +176,7 @@ function TeamSheet({ team }: { team: Team }) {
               <p className="text-sm text-muted-foreground">
                 Showing {people.length} of {team.members}.
               </p>
-              <Button size="sm" variant="outline" onClick={() => toast("Mockup: pick people from the org")}>
+              <Button size="sm" variant="outline" onClick={() => toast.info("Mockup: pick people from the org")}>
                 <UserPlus /> Add
               </Button>
             </div>
@@ -171,14 +189,14 @@ function TeamSheet({ team }: { team: Team }) {
                       <span className="truncate text-sm font-medium">{m.name}</span>
                       {m.name === team.lead && (
                         <Badge variant="secondary" className="shrink-0">
-                          Lead
+                          <Star /> Lead
                         </Badge>
                       )}
                     </div>
                     <div className="truncate text-xs text-muted-foreground">{m.email}</div>
                   </div>
                   <Badge variant="outline" className="shrink-0">
-                    {m.role}
+                    <RoleIcon role={m.role} /> {m.role}
                   </Badge>
                 </li>
               ))}
@@ -188,7 +206,7 @@ function TeamSheet({ team }: { team: Team }) {
               <div className="flex flex-wrap gap-1">
                 {groups.map((g) => (
                   <Badge key={g} variant="outline" className="font-mono">
-                    {g}
+                    {g.startsWith("okta:") ? <BrandIcon brand="okta" tone="mono" className="size-3" /> : <UsersRound />} {g}
                   </Badge>
                 ))}
               </div>
@@ -210,15 +228,20 @@ function TeamSheet({ team }: { team: Team }) {
                       <span className="shrink-0 text-xs text-muted-foreground">
                         {hit.length} {hit.length === 1 ? "repo" : "repos"}
                       </span>
-                      <Button variant="ghost" size="icon-xs" aria-label={`Remove ${s}`} onClick={() => setScopes((x) => x.filter((y) => y !== s))}>
-                        <X />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="ghost" size="icon-xs" aria-label={`Remove ${s}`} onClick={() => setScopes((x) => x.filter((y) => y !== s))}>
+                            <X />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Remove scope</TooltipContent>
+                      </Tooltip>
                     </div>
                     {hit.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {hit.map((r) => (
                           <span key={r.id} className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                            <HostTile host={r.host} size="sm" /> {r.name}
+                            <HostIcon host={r.host} className="size-3.5" /> {r.name}
                           </span>
                         ))}
                       </div>
@@ -230,7 +253,7 @@ function TeamSheet({ team }: { team: Team }) {
             <div className="flex gap-2">
               <Input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addScope()} placeholder="acme/billing-*" className="font-mono" aria-label="Repo pattern" />
               <Button variant="outline" onClick={addScope}>
-                Add
+                <Plus /> Add
               </Button>
             </div>
           </div>
@@ -250,7 +273,9 @@ function TeamSheet({ team }: { team: Team }) {
                         <Lock /> Locked
                       </Badge>
                     ) : (
-                      <Badge variant="secondary">Default</Badge>
+                      <Badge variant="secondary">
+                        <Check /> Default
+                      </Badge>
                     )}
                   </div>
                   <span className="text-sm">{o.value}</span>
@@ -345,7 +370,7 @@ function NewTeam({ onCreate }: { onCreate: (t: Team) => void }) {
                     onCheckedChange={(v) => setGroups((gs) => (v ? [...gs, g.name] : gs.filter((x) => x !== g.name)))}
                   />
                   <FieldLabel htmlFor={`grp-${g.id}`} className="font-normal">
-                    {g.name}
+                    <Workflow className="size-4 text-muted-foreground" /> {g.name}
                   </FieldLabel>
                 </Field>
               ))}
@@ -357,7 +382,7 @@ function NewTeam({ onCreate }: { onCreate: (t: Team) => void }) {
             <Button variant="outline">Cancel</Button>
           </DialogClose>
           <Button onClick={create} disabled={saving}>
-            {saving && <Spinner />} Create team
+            {saving ? <Spinner /> : <Plus />} Create team
           </Button>
         </DialogFooter>
       </DialogContent>

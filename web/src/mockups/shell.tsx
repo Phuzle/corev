@@ -26,6 +26,13 @@ import {
   ChartColumn,
   LogIn,
   Check,
+  Ban,
+  Brain,
+  CircleCheck,
+  CircleX,
+  Eye,
+  Loader,
+  Send,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Fragment, type ReactNode, useState } from "react";
@@ -54,8 +61,10 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { currentLogo, LogoMark } from "./brand/logos";
 import { CommandPalette } from "./command-palette";
+import { CoriPanel, CoriTrigger } from "./cori";
+import { DropAnywhere } from "./drop/anywhere";
 import { currentUser, orgs, recent, running, workspaces } from "./data";
-import { Monogram, PersonAvatar } from "./kit";
+import { HostIcon, Monogram, PersonAvatar } from "./kit";
 import { useNav } from "./lib/nav";
 import type { ScreenDef } from "./screens";
 
@@ -70,6 +79,7 @@ const engine: NavItem[] = [
   { id: "agents", label: "Agents", icon: Bot },
   { id: "groups", label: "Agent groups", icon: Workflow },
   { id: "skills", label: "Skills", icon: BookOpen },
+  { id: "memory", label: "Memory", icon: Brain },
 ];
 const connect: NavItem[] = [
   { id: "connectors", label: "Connectors", icon: Plug },
@@ -217,7 +227,7 @@ function AppSidebar({ active }: { active?: string }) {
     <Sidebar collapsible="icon">
       <SidebarHeader>
         <a href={href("index")} className="flex h-8 items-center gap-2 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" title="corev">
-          <LogoMark id={currentLogo} size={20} tone="brand" />
+          <LogoMark id={currentLogo} size={20} />
           <span className="text-[15px] font-semibold tracking-tight group-data-[collapsible=icon]:hidden" style={{ letterSpacing: "-0.03em" }}>corev</span>
           <span className="ml-auto rounded border px-1.5 py-px text-[10px] font-medium text-muted-foreground group-data-[collapsible=icon]:hidden">{edition === "enterprise" ? "Enterprise" : "Personal"}</span>
         </a>
@@ -255,8 +265,9 @@ function AppSidebar({ active }: { active?: string }) {
               <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={active === "review"} size="sm">
                   <a href={href("review")}>
-                    <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
-                    <span>acme/payments#482</span>
+                    <HostIcon host="github" />
+                    <span className="flex-1 truncate">acme/payments#482</span>
+                    <Loader className="size-3.5 animate-spin text-amber-600 [animation-duration:2.5s] dark:text-amber-400" aria-label="Running" />
                   </a>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -264,8 +275,19 @@ function AppSidebar({ active }: { active?: string }) {
                 <SidebarMenuItem key={r.id}>
                   <SidebarMenuButton asChild size="sm">
                     <a href={href("review")}>
-                      <span className={`size-1.5 shrink-0 rounded-full ${r.status === "posted" ? "bg-emerald-500" : r.status === "post blocked" ? "bg-destructive" : "bg-muted-foreground/50"}`} />
-                      <span>{r.repo}{r.ref}</span>
+                      <HostIcon host={r.host} />
+                      <span className="flex-1 truncate">{r.repo}{r.ref}</span>
+                      {r.status === "posted" ? (
+                        <CircleCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-label="Posted" />
+                      ) : r.status === "post blocked" ? (
+                        <Ban className="size-3.5 text-destructive" aria-label="Post blocked" />
+                      ) : r.status === "failed" ? (
+                        <CircleX className="size-3.5 text-destructive" aria-label="Failed" />
+                      ) : r.status === "ready to post" ? (
+                        <Send className="size-3.5 text-muted-foreground" aria-label="Ready to post" />
+                      ) : (
+                        <Eye className="size-3.5 text-muted-foreground" aria-label="Review only" />
+                      )}
                     </a>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -336,7 +358,7 @@ export function AppShell({ screen, children }: { screen: ScreenDef; children: Re
                     {i === crumbs.length - 1 ? (
                       <BreadcrumbPage className="truncate">{c.label}</BreadcrumbPage>
                     ) : c.to ? (
-                      <BreadcrumbLink href={href(c.to)}>{c.label}</BreadcrumbLink>
+                      <BreadcrumbLink href={href(c.to, c.params)}>{c.label}</BreadcrumbLink>
                     ) : (
                       <span>{c.label}</span>
                     )}
@@ -353,6 +375,7 @@ export function AppShell({ screen, children }: { screen: ScreenDef; children: Re
           <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Search" onClick={() => setPaletteOpen(true)}>
             <Search />
           </Button>
+          <CoriTrigger />
           <ThemeButton />
           <Button className="hidden sm:inline-flex" onClick={() => go("new-review")}>
             <Plus /> New review
@@ -361,6 +384,8 @@ export function AppShell({ screen, children }: { screen: ScreenDef; children: Re
         <div className="mx-auto w-full max-w-7xl flex-1 p-4 pb-24 md:p-6 md:pb-24">{children}</div>
       </SidebarInset>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <CoriPanel />
+      <DropAnywhere />
     </SidebarProvider>
   );
 }

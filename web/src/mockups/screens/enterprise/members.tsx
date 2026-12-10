@@ -1,7 +1,8 @@
 import { cn } from "cn";
-import { Ban, MoreHorizontal, Search, Trash2, UserCog, UserPlus, UsersRound } from "lucide-react";
+import { ArrowRight, Ban, Crown, Eye, FilterX, GitPullRequest, Layers, type LucideIcon, Mail, MoreHorizontal, Search, SearchX, Trash2, User, UserCog, UserPlus, Users, UsersRound, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,22 +31,30 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { currentUser, invites, type Member, members as allMembers, type Role, roles, teams } from "../../data";
-import { Monogram, PageHeader, PersonAvatar } from "../../kit";
+import { PageHeader, PersonAvatar } from "../../kit";
 import { useNav } from "../../lib/nav";
 
-const identityMeta: Record<Member["identities"][number], { short: string; name: string }> = {
-  github: { short: "GH", name: "GitHub" },
-  gitlab: { short: "GL", name: "GitLab" },
-  slack: { short: "SL", name: "Slack" },
-  oidc: { short: "OIDC", name: "Okta (OIDC)" },
-  email: { short: "@", name: "Email link" },
+/** Sign-in identity → brand. Email links aren't a product, so they get a lucide icon. */
+const identityMeta: Record<Member["identities"][number], { brand?: BrandId; name: string }> = {
+  github: { brand: "github", name: "GitHub" },
+  gitlab: { brand: "gitlab", name: "GitLab" },
+  slack: { brand: "slack", name: "Slack" },
+  oidc: { brand: "okta", name: "Okta (OIDC)" },
+  email: { name: "Email link" },
 };
+
+const roleIcon: Record<Role, LucideIcon> = { Owner: Crown, Admin: UserCog, Maintainer: Wrench, Reviewer: GitPullRequest, Viewer: Eye };
+
+function RoleIcon({ role, className }: { role: Role; className?: string }) {
+  const Icon = roleIcon[role];
+  return <Icon className={className} />;
+}
 
 export default function Screen() {
   const { go, href } = useNav();
@@ -104,7 +113,9 @@ export default function Screen() {
         <div className="grid gap-3 sm:grid-cols-3">
           <Card size="sm" className="min-w-0">
             <CardHeader>
-              <CardDescription>Members</CardDescription>
+              <CardDescription className="flex items-center gap-1.5">
+                <Users className="size-3.5" /> Members
+              </CardDescription>
               <CardTitle className="text-2xl font-semibold">{people.length}</CardTitle>
             </CardHeader>
             <CardContent className="text-xs text-muted-foreground">
@@ -113,11 +124,15 @@ export default function Screen() {
           </Card>
           <Card size="sm" className="min-w-0">
             <CardHeader>
-              <CardDescription>Pending invites</CardDescription>
+              <CardDescription className="flex items-center gap-1.5">
+                <Mail className="size-3.5" /> Pending invites
+              </CardDescription>
               <CardTitle className="text-2xl font-semibold">{pending.length}</CardTitle>
               <CardAction>
                 <Button variant="link" size="sm" className="h-auto px-0" asChild>
-                  <a href={href("invites")}>Manage</a>
+                  <a href={href("invites")}>
+                    Manage <ArrowRight data-icon="inline-end" />
+                  </a>
                 </Button>
               </CardAction>
             </CardHeader>
@@ -125,12 +140,14 @@ export default function Screen() {
           </Card>
           <Card size="sm" className="min-w-0">
             <CardHeader>
-              <CardDescription>Seats by role</CardDescription>
+              <CardDescription className="flex items-center gap-1.5">
+                <UserCog className="size-3.5" /> Seats by role
+              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-1.5">
               {roles.map((r) => (
                 <Badge key={r} variant="outline" className="gap-1.5">
-                  {r} <span className="text-muted-foreground tabular-nums">{people.filter((m) => m.role === r).length}</span>
+                  <RoleIcon role={r} /> {r} <span className="text-muted-foreground tabular-nums">{people.filter((m) => m.role === r).length}</span>
                 </Badge>
               ))}
             </CardContent>
@@ -150,10 +167,12 @@ export default function Screen() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
-                <SelectItem value="all">All roles</SelectItem>
+                <SelectItem value="all">
+                  <Layers /> All roles
+                </SelectItem>
                 {roles.map((r) => (
                   <SelectItem key={r} value={r}>
-                    {r}
+                    <RoleIcon role={r} /> {r}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -163,10 +182,12 @@ export default function Screen() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
-                <SelectItem value="all">All teams</SelectItem>
+                <SelectItem value="all">
+                  <Layers /> All teams
+                </SelectItem>
                 {teams.map((t) => (
                   <SelectItem key={t.id} value={t.name}>
-                    {t.name}
+                    <UsersRound /> {t.name}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -206,12 +227,12 @@ export default function Screen() {
                             <span className="truncate font-medium">{m.name}</span>
                             {isMe && (
                               <Badge variant="secondary" className="shrink-0">
-                                you
+                                <User /> you
                               </Badge>
                             )}
                             {m.status === "suspended" && (
                               <Badge variant="destructive" className="shrink-0">
-                                suspended
+                                <Ban /> suspended
                               </Badge>
                             )}
                           </div>
@@ -237,19 +258,19 @@ export default function Screen() {
                       <div className="flex flex-wrap gap-1">
                         {m.teams.map((t) => (
                           <Badge key={t} variant="outline">
-                            {t}
+                            <UsersRound /> {t}
                           </Badge>
                         ))}
                         {m.teams.length === 0 && <span className="text-xs text-muted-foreground">No team</span>}
                       </div>
                     </TableCell>
                     <TableCell className="hidden md:table-cell">
-                      <div className="flex gap-1">
+                      <div className="flex gap-2">
                         {m.identities.map((id) => (
                           <Tooltip key={id}>
                             <TooltipTrigger asChild>
-                              <span tabIndex={0} className="inline-flex">
-                                <Monogram text={identityMeta[id].short} size="sm" className={cn(identityMeta[id].short.length > 2 && "w-auto px-1")} />
+                              <span tabIndex={0} className="inline-flex text-muted-foreground" aria-label={identityMeta[id].name}>
+                                <BrandIcon brand={identityMeta[id].brand} tone="mono" fallback={Mail} />
                               </span>
                             </TooltipTrigger>
                             <TooltipContent>{identityMeta[id].name}</TooltipContent>
@@ -260,11 +281,16 @@ export default function Screen() {
                     <TableCell className="hidden text-muted-foreground md:table-cell">{m.lastActive}</TableCell>
                     <TableCell className="pr-4 text-right">
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${m.name}`}>
-                            <MoreHorizontal />
-                          </Button>
-                        </DropdownMenuTrigger>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${m.name}`}>
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                          </TooltipTrigger>
+                          <TooltipContent>More actions</TooltipContent>
+                        </Tooltip>
                         <DropdownMenuContent align="end" className="w-48">
                           <DropdownMenuLabel className="truncate text-xs text-muted-foreground">{m.name}</DropdownMenuLabel>
                           <DropdownMenuSub>
@@ -278,7 +304,7 @@ export default function Screen() {
                                     .filter((r) => r !== "Owner")
                                     .map((r) => (
                                       <DropdownMenuRadioItem key={r} value={r}>
-                                        {r}
+                                        <RoleIcon role={r} /> {r}
                                       </DropdownMenuRadioItem>
                                     ))}
                                 </DropdownMenuRadioGroup>
@@ -317,6 +343,9 @@ export default function Screen() {
                   <TableCell colSpan={6}>
                     <Empty className="py-10">
                       <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <SearchX />
+                        </EmptyMedia>
                         <EmptyTitle>No members match</EmptyTitle>
                         <EmptyDescription>Try another name, role or team.</EmptyDescription>
                       </EmptyHeader>
@@ -329,7 +358,7 @@ export default function Screen() {
                           setTeam("all");
                         }}
                       >
-                        Clear filters
+                        <FilterX /> Clear filters
                       </Button>
                     </Empty>
                   </TableCell>
@@ -358,7 +387,7 @@ export default function Screen() {
                 toast.success(`Removed ${removing.name}`, { description: "Recorded in the audit log." });
               }}
             >
-              Remove
+              <Trash2 /> Remove
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -370,13 +399,13 @@ export default function Screen() {
 function RoleSelect({ value, onChange, disabled }: { value: Role; onChange: (r: Role) => void; disabled?: boolean }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as Role)} disabled={disabled}>
-      <SelectTrigger size="sm" className="w-32" aria-label="Role">
+      <SelectTrigger size="sm" className="w-36" aria-label="Role">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper">
         {roles.map((r) => (
           <SelectItem key={r} value={r} disabled={r === "Owner"}>
-            {r}
+            <RoleIcon role={r} /> {r}
           </SelectItem>
         ))}
       </SelectContent>

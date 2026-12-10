@@ -1,7 +1,30 @@
 // corev.phuzle.com/skills: the public skill marketplace, read from phuzle/corev-skills.
-import { ArrowRight, BadgeCheck, Braces, Copy, Download, FileText, FlaskConical, GitPullRequest, Search, SearchX, ShieldCheck, X } from "lucide-react";
+import {
+  ArrowDownAZ,
+  ArrowRight,
+  BadgeCheck,
+  Braces,
+  Clock,
+  Copy,
+  Download,
+  FileJson,
+  FileText,
+  FilterX,
+  FlaskConical,
+  GitPullRequest,
+  Languages,
+  type LucideIcon,
+  Scale,
+  Search,
+  SearchX,
+  ShieldCheck,
+  Tag,
+  Tags,
+  X,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,9 +33,11 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { marketSkillDetail, type RegistrySkill, registrySkills, skillCategories } from "../data";
 import { useNav } from "../lib/nav";
 import { SiteFooter, SiteHeader } from "./site-chrome";
+import { CategoryIcon, LanguageIcon } from "./skill-market";
 
 /** acme/corev-skills is a private registry; it never shows on the public site. */
 const publicSkills = registrySkills.filter((s) => s.registry !== "acme/corev-skills");
@@ -42,6 +67,7 @@ const sortLabels: Record<SortKey, string> = {
   evals: "Best eval results",
   name: "Name",
 };
+const sortIcons: Record<SortKey, LucideIcon> = { installs: Download, updated: Clock, evals: FlaskConical, name: ArrowDownAZ };
 
 const unitDays: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
 /** "3 days ago" → 3, so "Recently updated" can sort. */
@@ -130,8 +156,8 @@ export default function SiteSkills() {
               <Button size="lg" onClick={() => go("site-publish")}>
                 <GitPullRequest /> Publish a skill
               </Button>
-              <Button size="lg" variant="outline" onClick={() => toast("Opens github.com/phuzle/corev-skills")}>
-                Registry on GitHub
+              <Button size="lg" variant="outline" onClick={() => toast.info("Opens github.com/phuzle/corev-skills")}>
+                <BrandIcon brand="github" tone="mono" /> Registry on GitHub
               </Button>
             </div>
           </div>
@@ -166,9 +192,14 @@ export default function SiteSkills() {
               </InputGroupAddon>
               {query && (
                 <InputGroupAddon align="inline-end">
-                  <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => setQuery("")}>
-                    <X />
-                  </InputGroupButton>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => setQuery("")}>
+                        <X />
+                      </InputGroupButton>
+                    </TooltipTrigger>
+                    <TooltipContent>Clear search</TooltipContent>
+                  </Tooltip>
                 </InputGroupAddon>
               )}
             </InputGroup>
@@ -178,10 +209,12 @@ export default function SiteSkills() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All languages</SelectItem>
+                  <SelectItem value="all">
+                    <Languages /> All languages
+                  </SelectItem>
                   {languages.map((l) => (
                     <SelectItem key={l} value={l}>
-                      {languageLabel(l)}
+                      <LanguageIcon lang={l} /> {languageLabel(l)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -191,10 +224,12 @@ export default function SiteSkills() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All categories</SelectItem>
+                  <SelectItem value="all">
+                    <Tags /> All categories
+                  </SelectItem>
                   {skillCategories.map((c) => (
                     <SelectItem key={c} value={c}>
-                      {c}
+                      <CategoryIcon category={c} /> {c}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -204,16 +239,21 @@ export default function SiteSkills() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {(Object.keys(sortLabels) as SortKey[]).map((k) => (
-                    <SelectItem key={k} value={k}>
-                      {sortLabels[k]}
-                    </SelectItem>
-                  ))}
+                  {(Object.keys(sortLabels) as SortKey[]).map((k) => {
+                    const Icon = sortIcons[k];
+                    return (
+                      <SelectItem key={k} value={k}>
+                        <Icon /> {sortLabels[k]}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
               <div className="flex h-8 items-center gap-2 px-1">
                 <Switch id="verified-only" checked={verifiedOnly} onCheckedChange={setVerifiedOnly} />
-                <Label htmlFor="verified-only">Verified only</Label>
+                <Label htmlFor="verified-only">
+                  <BadgeCheck className="size-4 text-muted-foreground" /> Verified only
+                </Label>
               </div>
             </div>
             <div className="flex items-center gap-2 text-sm text-muted-foreground xl:ml-auto">
@@ -222,7 +262,7 @@ export default function SiteSkills() {
               </span>
               {filtered && (
                 <Button variant="ghost" size="sm" onClick={clearFilters}>
-                  Clear filters
+                  <FilterX /> Clear filters
                 </Button>
               )}
             </div>
@@ -245,10 +285,10 @@ export default function SiteSkills() {
               </EmptyHeader>
               <EmptyContent className="flex-row justify-center">
                 <Button variant="outline" onClick={clearFilters}>
-                  Clear filters
+                  <FilterX /> Clear filters
                 </Button>
                 <Button variant="ghost" onClick={() => go("site-publish")}>
-                  Publish a skill
+                  <GitPullRequest /> Publish a skill
                 </Button>
               </EmptyContent>
             </Empty>
@@ -268,22 +308,30 @@ export default function SiteSkills() {
               </p>
               <div className="flex min-w-0 items-center gap-1 rounded-lg border bg-background py-1 pr-1 pl-3">
                 <code className="min-w-0 flex-1 truncate font-mono text-xs">{indexUrl}</code>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Copy index URL"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(`https://${indexUrl}`).catch(() => {});
-                    toast("Copied the index URL");
-                  }}
-                >
-                  <Copy />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Copy index URL"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(`https://${indexUrl}`).catch(() => {});
+                        toast.success("Copied the index URL");
+                      }}
+                    >
+                      <Copy />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Copy index URL</TooltipContent>
+                </Tooltip>
               </div>
             </div>
             <Card className="min-w-0 gap-0 py-0">
               <div className="flex items-center justify-between gap-2 border-b px-4 py-2 text-xs text-muted-foreground">
-                <span className="truncate font-mono">skills/index.json</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <FileJson className="size-3.5 shrink-0" />
+                  <span className="truncate font-mono">skills/index.json</span>
+                </span>
                 <span className="shrink-0">sample</span>
               </div>
               <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-muted-foreground">{indexSample}</pre>
@@ -337,7 +385,9 @@ function SkillCard({ skill }: { skill: RegistrySkill }) {
         <CardHeader>
           <CardTitle className="min-w-0 truncate font-mono text-sm">{skill.name}</CardTitle>
           <CardAction>
-            <Badge variant="outline">{skill.category}</Badge>
+            <Badge variant="outline">
+              <CategoryIcon category={skill.category} /> {skill.category}
+            </Badge>
           </CardAction>
           <CardDescription className="line-clamp-3 leading-relaxed">{skill.description}</CardDescription>
         </CardHeader>
@@ -349,13 +399,17 @@ function SkillCard({ skill }: { skill: RegistrySkill }) {
           <div className="flex flex-wrap gap-1">
             {skill.languages.map((l) => (
               <Badge key={l} variant="secondary" className="font-normal">
-                {languageLabel(l)}
+                <LanguageIcon lang={l} className="size-3" /> {languageLabel(l)}
               </Badge>
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <span className="font-mono">v{skill.version}</span>
-            <span>{skill.licence}</span>
+            <span className="inline-flex items-center gap-1 font-mono">
+              <Tag className="size-3.5" /> v{skill.version}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Scale className="size-3.5" /> {skill.licence}
+            </span>
             <span className="inline-flex items-center gap-1">
               <Download className="size-3.5" /> {skill.installs.toLocaleString("en")} installs
             </span>
@@ -369,7 +423,9 @@ function SkillCard({ skill }: { skill: RegistrySkill }) {
             </span>{" "}
             seeded issues found
           </span>
-          <span className="ml-auto shrink-0">{skill.updated}</span>
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1">
+            <Clock className="size-3.5" /> {skill.updated}
+          </span>
         </CardFooter>
       </Card>
     </a>

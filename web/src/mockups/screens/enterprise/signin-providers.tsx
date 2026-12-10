@@ -1,6 +1,7 @@
-import { ArrowRight, Copy, KeyRound, Plus, Settings2, ShieldCheck, Terminal, X } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, Blocks, Building2, Check, CheckCircle2, CircleOff, Copy, Crown, Eye, GitPullRequest, KeyRound, Link2, type LucideIcon, Mail, Plus, RectangleEllipsis, Replace, Settings2, Terminal, UserCog, Users, UsersRound, Wrench, X } from "lucide-react";
+import { type ReactElement, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,17 +15,49 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { groupMappings, oidcPresets, roles, signinProviders, teams } from "../../data";
-import { Kv, Monogram, PageHeader } from "../../kit";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { groupMappings, oidcPresets, type Role, roles, signinProviders, teams } from "../../data";
+import { Kv, PageHeader } from "../../kit";
 import { useNav } from "../../lib/nav";
 
 type Provider = (typeof signinProviders)[number];
 
 const callback = (id: string) => `https://corev.acme.dev/auth/${id}/callback`;
 
+/** Provider id → brand. "oidc" here is the Okta setup; the email link isn't a product, so it gets Mail. */
+const providerBrand: Partial<Record<string, BrandId>> = { github: "github", oidc: "okta", slack: "slack", gitlab: "gitlab" };
+
+function ProviderIcon({ id, className }: { id: string; className?: string }) {
+  return <BrandIcon brand={providerBrand[id]} fallback={Mail} className={className} />;
+}
+
+function ProviderTile({ id }: { id: string }) {
+  return (
+    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border bg-background">
+      <ProviderIcon id={id} className="size-5" />
+    </span>
+  );
+}
+
+const roleIcon: Record<Role, LucideIcon> = { Owner: Crown, Admin: UserCog, Maintainer: Wrench, Reviewer: GitPullRequest, Viewer: Eye };
+
+function RoleIcon({ role }: { role: Role }) {
+  const Icon = roleIcon[role];
+  return <Icon />;
+}
+
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function copy(text: string, what: string) {
   void navigator.clipboard?.writeText(text).catch(() => undefined);
-  toast(`${what} copied`);
+  toast.info(`${what} copied`);
 }
 
 export default function Screen() {
@@ -34,7 +67,7 @@ export default function Screen() {
   const toggle = (p: Provider, on: boolean) => {
     setEnabled((e) => ({ ...e, [p.id]: on }));
     if (on) toast.success(`${p.name} sign-in turned on`);
-    else toast(`${p.name} sign-in turned off`, { description: p.users ? `${p.users} people use it. They'll need another method next time.` : undefined });
+    else toast.info(`${p.name} sign-in turned off`, { description: p.users ? `${p.users} people use it. They'll need another method next time.` : undefined });
   };
 
   return (
@@ -52,8 +85,8 @@ export default function Screen() {
             <DropdownMenuContent align="end" className="w-52">
               <DropdownMenuLabel className="text-xs text-muted-foreground">OpenID Connect with PKCE</DropdownMenuLabel>
               {oidcPresets.map((p) => (
-                <DropdownMenuItem key={p} onSelect={() => toast(`Mockup: set up ${p}`, { description: "Same form as Okta, with the issuer filled in." })}>
-                  {p}
+                <DropdownMenuItem key={p} onSelect={() => toast.info(`Mockup: set up ${p}`, { description: "Same form as Okta, with the issuer filled in." })}>
+                  <BrandIcon brand={guessBrand(p)} fallback={KeyRound} /> {p}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -86,7 +119,7 @@ export default function Screen() {
               <Card key={p.id} className="min-w-0">
                 <CardHeader>
                   <div className="flex min-w-0 items-center gap-3">
-                    <Monogram text={p.short} size="lg" />
+                    <ProviderTile id={p.id} />
                     <div className="min-w-0">
                       <CardTitle className="truncate">{p.name}</CardTitle>
                       <CardDescription className="truncate">{p.kind}</CardDescription>
@@ -100,9 +133,11 @@ export default function Screen() {
                   <p className="truncate text-muted-foreground">{p.detail}</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={on ? "secondary" : "outline"} className={on ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>
+                      {on ? <CheckCircle2 /> : <CircleOff />}
                       {on ? "Enabled" : "Off"}
                     </Badge>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                      <Users className="size-3.5" />
                       {p.users} {p.users === 1 ? "person signs" : "people sign"} in with it
                     </span>
                   </div>
@@ -132,7 +167,9 @@ function Secret({ id, last4 }: { id: string; last4: string }) {
     <InputGroup>
       <InputGroupInput id={id} readOnly value={`••••••••••••••••${last4}`} className="font-mono" />
       <InputGroupAddon align="inline-end">
-        <InputGroupButton onClick={() => toast("Paste the new secret, then save", { description: "Saved secrets can be replaced or removed, never shown." })}>Replace</InputGroupButton>
+        <InputGroupButton onClick={() => toast.info("Paste the new secret, then save", { description: "Saved secrets can be replaced or removed, never shown." })}>
+          <Replace /> Replace
+        </InputGroupButton>
       </InputGroupAddon>
     </InputGroup>
   );
@@ -146,9 +183,11 @@ function CallbackUrl({ id }: { id: string }) {
       <InputGroup>
         <InputGroupInput id={`cb-${id}`} readOnly value={url} className="font-mono text-xs" />
         <InputGroupAddon align="inline-end">
-          <InputGroupButton size="icon-xs" aria-label="Copy callback URL" onClick={() => copy(url, "Callback URL")}>
-            <Copy />
-          </InputGroupButton>
+          <Tip label="Copy callback URL">
+            <InputGroupButton size="icon-xs" aria-label="Copy callback URL" onClick={() => copy(url, "Callback URL")}>
+              <Copy />
+            </InputGroupButton>
+          </Tip>
         </InputGroupAddon>
       </InputGroup>
       <FieldDescription>Register this with the provider.</FieldDescription>
@@ -175,7 +214,7 @@ function Configure({ provider: p, onDone }: { provider: Provider; onDone: () => 
     <>
       <DialogHeader>
         <div className="flex items-center gap-3">
-          <Monogram text={p.short} />
+          <ProviderTile id={p.id} />
           <div className="min-w-0">
             <DialogTitle>{p.name}</DialogTitle>
             <DialogDescription>{p.kind}</DialogDescription>
@@ -223,23 +262,28 @@ function Configure({ provider: p, onDone }: { provider: Provider; onDone: () => 
             <ul className="flex flex-col divide-y rounded-lg border">
               {mappings.map((m, i) => (
                 <li key={`${m.claim}-${i}`} className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{m.claim}</span>
+                  <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+                    <BrandIcon brand="okta" tone="mono" className="size-3.5 text-muted-foreground" />
+                    <span className="truncate font-mono text-xs">{m.claim}</span>
+                  </span>
                   <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />
                   <Select value={m.team} onValueChange={(v) => setMappings((ms) => ms.map((x, j) => (j === i ? { ...x, team: v } : x)))}>
-                    <SelectTrigger size="sm" className="w-28" aria-label={`Team for ${m.claim}`}>
+                    <SelectTrigger size="sm" className="w-32" aria-label={`Team for ${m.claim}`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent position="popper">
                       {teams.map((t) => (
                         <SelectItem key={t.id} value={t.name}>
-                          {t.name}
+                          <UsersRound /> {t.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <Button variant="ghost" size="icon-xs" aria-label={`Remove ${m.claim}`} onClick={() => setMappings((ms) => ms.filter((_, j) => j !== i))}>
-                    <X />
-                  </Button>
+                  <Tip label="Remove mapping">
+                    <Button variant="ghost" size="icon-xs" aria-label={`Remove ${m.claim}`} onClick={() => setMappings((ms) => ms.filter((_, j) => j !== i))}>
+                      <X />
+                    </Button>
+                  </Tip>
                 </li>
               ))}
             </ul>
@@ -254,7 +298,11 @@ function Configure({ provider: p, onDone }: { provider: Provider; onDone: () => 
         <FieldGroup>
           <p className="text-sm text-muted-foreground">Sign-in uses the OAuth client of the GitHub App you already installed for reviews. Nothing else to set up.</p>
           <div className="divide-y">
-            <Kv k="GitHub App">corev-acme</Kv>
+            <Kv k="GitHub App">
+              <span className="inline-flex items-center gap-1.5">
+                <BrandIcon brand="github" tone="mono" /> corev-acme
+              </span>
+            </Kv>
             <Kv k="Installation">acme · 51882011</Kv>
             <Kv k="Client ID">
               <span className="font-mono text-xs">Iv23liQ8aZ1kP0fW</span>
@@ -318,13 +366,13 @@ function Configure({ provider: p, onDone }: { provider: Provider; onDone: () => 
       {p.id === "email" && (
         <FieldGroup>
           <Alert>
-            <ShieldCheck />
+            <Mail />
             <AlertTitle>Sent with SMTP from Integrations</AlertTitle>
             <AlertDescription>
               <p>
                 smtp.acme.dev:587 · STARTTLS.{" "}
-                <a href={href("integrations")} className="underline underline-offset-4">
-                  Change in Integrations
+                <a href={href("integrations")} className="inline-flex items-center gap-1 underline underline-offset-4">
+                  <Blocks className="size-3.5" /> Change in Integrations
                 </a>
               </p>
             </AlertDescription>
@@ -333,13 +381,15 @@ function Configure({ provider: p, onDone }: { provider: Provider; onDone: () => 
             <FieldLabel>What people get</FieldLabel>
             <RadioGroup value={method} onValueChange={setMethod} className="grid gap-2 sm:grid-cols-2">
               {[
-                { v: "link", t: "Magic link", d: "One click from the email" },
-                { v: "code", t: "6-digit code", d: "Works when the email opens on another device" },
+                { v: "link", t: "Magic link", d: "One click from the email", icon: Link2 },
+                { v: "code", t: "6-digit code", d: "Works when the email opens on another device", icon: RectangleEllipsis },
               ].map((o) => (
                 <FieldLabel key={o.v} htmlFor={`em-${o.v}`}>
                   <Field orientation="horizontal">
                     <FieldContent>
-                      <FieldTitle>{o.t}</FieldTitle>
+                      <FieldTitle>
+                        <o.icon className="size-4 text-muted-foreground" /> {o.t}
+                      </FieldTitle>
                       <FieldDescription>{o.d}</FieldDescription>
                     </FieldContent>
                     <RadioGroupItem value={o.v} id={`em-${o.v}`} />
@@ -370,7 +420,7 @@ function Configure({ provider: p, onDone }: { provider: Provider; onDone: () => 
           <Button variant="outline">Cancel</Button>
         </DialogClose>
         <Button onClick={save} disabled={saving}>
-          {saving && <Spinner />} Save
+          {saving ? <Spinner /> : <Check />} Save
         </Button>
       </DialogFooter>
     </>
@@ -383,7 +433,9 @@ function OrgPolicy() {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>Org policy · Acme Inc.</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <Building2 className="size-4 text-muted-foreground" /> Org policy · Acme Inc.
+        </CardTitle>
         <CardDescription>
           Narrows the instance's providers for this org. Members who signed in another way are asked to sign in again with the required one.
         </CardDescription>
@@ -398,10 +450,12 @@ function OrgPolicy() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  <SelectItem value="any">None, any enabled provider</SelectItem>
+                  <SelectItem value="any">
+                    <KeyRound /> None, any enabled provider
+                  </SelectItem>
                   {signinProviders.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.name}
+                      <ProviderIcon id={p.id} /> {p.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -435,7 +489,7 @@ function OrgPolicy() {
                     .filter((r) => r !== "Owner")
                     .map((r) => (
                       <SelectItem key={r} value={r}>
-                        {r}
+                        <RoleIcon role={r} /> {r}
                       </SelectItem>
                     ))}
                 </SelectContent>
@@ -455,7 +509,7 @@ function OrgPolicy() {
             }, 700);
           }}
         >
-          {saving && <Spinner />} Save policy
+          {saving ? <Spinner /> : <Check />} Save policy
         </Button>
       </CardFooter>
     </Card>

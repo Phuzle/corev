@@ -1,6 +1,7 @@
 // Small building blocks shared by the mockup screens. All built from shadcn parts.
 import { cn } from "cn";
-import { Lock } from "lucide-react";
+import { GitBranch, Lock } from "lucide-react";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import type { ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +38,7 @@ export function severityDot(severity: Severity) {
   return { critical: "bg-destructive", major: "bg-amber-500", minor: "bg-sky-500", nit: "bg-muted-foreground/50" }[severity];
 }
 
-/** A small monogram tile. Brand logos aren't in lucide, so hosts and apps get initials. */
+/** A small monogram tile, for people, workspaces and skills only. Products get their BrandIcon, never initials. */
 export function Monogram({ text, className, size = "default" }: { text: string; className?: string; size?: "sm" | "default" | "lg" }) {
   return (
     <span
@@ -55,8 +56,37 @@ export function Monogram({ text, className, size = "default" }: { text: string; 
   );
 }
 
-export function HostTile({ host, size }: { host: HostId; size?: "sm" | "default" | "lg" }) {
-  return <Monogram text={hostMeta[host].short} size={size} />;
+/** Git host → brand mark. Local git has no brand: lucide GitBranch. */
+export const hostBrand: Record<HostId, BrandId | undefined> = {
+  github: "github",
+  gitlab: "gitlab",
+  gitea: "gitea",
+  bitbucket: "bitbucket",
+  azure: "azuredevops",
+  local: undefined,
+};
+
+/** The host's official mark, inline (same size as a lucide icon). */
+export function HostIcon({ host, tone = "mono", className }: { host: HostId; tone?: "color" | "mono"; className?: string }) {
+  return <BrandIcon brand={hostBrand[host]} tone={tone} fallback={GitBranch} className={className} />;
+}
+
+/** The host's mark in a small tile, for row leads and cards. */
+export function HostTile({ host, size = "default", className }: { host: HostId; size?: "sm" | "default" | "lg"; className?: string }) {
+  return (
+    <span
+      title={hostMeta[host].name}
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center rounded-md border bg-background",
+        size === "sm" && "size-5 [&_svg,&_img,&_span]:size-3",
+        size === "default" && "size-7 [&_svg,&_img,&_span]:size-4",
+        size === "lg" && "size-10 [&_svg,&_img,&_span]:size-5",
+        className,
+      )}
+    >
+      <BrandIcon brand={hostBrand[host]} fallback={GitBranch} title={hostMeta[host].name} />
+    </span>
+  );
 }
 
 export function StatusDot({ status, className }: { status: "ok" | "error" | "untested" | "warn"; className?: string }) {

@@ -1,13 +1,28 @@
 import { cn } from "cn";
-import { Paperclip, ShieldCheck, Upload, X } from "lucide-react";
+import { FileText, Paperclip, ShieldCheck, Upload, X } from "lucide-react";
 import { type DragEvent as ReactDragEvent, useEffect, useState } from "react";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isSkillFile, recogniseTransfer } from "../drop/classify";
+import { showRecognised, useClaimFileDrops } from "../drop/store";
 import { type ImportTab, SkillImportDialog } from "./skill-import-dialog";
 
 const hasFiles = (dt: DataTransfer | null) => !!dt && Array.from(dt.types).includes("Files");
+
+/** Tools whose rules files the drop zone converts, for the hint. */
+const rulesTools: { label: string; file: string; brand?: BrandId }[] = [
+  { label: "Cursor", file: ".mdc", brand: "cursor" },
+  { label: "Claude Code", file: "CLAUDE.md", brand: "claude" },
+  { label: "Other agents", file: "AGENTS.md" },
+  { label: "Copilot", file: "copilot-instructions.md", brand: "githubcopilot" },
+  { label: "Windsurf", file: ".windsurfrules", brand: "windsurf" },
+  { label: "Cline", file: ".clinerules", brand: "cline" },
+];
 
 /** Rules files from other tools go to the Convert tab. */
 const isRulesFile = (name: string) => /\.mdc$|(^|\/)(agents|claude)\.md$|copilot-instructions\.md$|\.windsurfrules$|\.clinerules$/i.test(name);
@@ -49,8 +64,13 @@ export function useFileDragActive(): boolean {
   return active;
 }
 
-/** Full-page drop zone for the Skills page. Opens the import dialog on drop. */
+/**
+ * Full-page drop zone for the Skills page. Opens the import dialog on drop.
+ * It claims file drags, so the app-wide drop overlay leaves them to it; anything
+ * that isn't a skill (a .patch, a corev export) is handed back to that overlay.
+ */
 export function SkillDropZone({ forceShow = false }: { forceShow?: boolean }) {
+  useClaimFileDrops();
   const dragging = useFileDragActive();
   const [forced, setForced] = useState(forceShow);
   const [prevForce, setPrevForce] = useState(forceShow);
@@ -84,8 +104,15 @@ export function SkillDropZone({ forceShow = false }: { forceShow?: boolean }) {
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
-            const name = e.dataTransfer.items[0]?.webkitGetAsEntry()?.name ?? e.dataTransfer.files[0]?.name;
-            if (name) open(name);
+            const entry = e.dataTransfer.items[0]?.webkitGetAsEntry();
+            const name = entry?.name ?? e.dataTransfer.files[0]?.name;
+            if (!name) return;
+            if (isSkillFile(name, !!entry?.isDirectory)) {
+              open(name);
+            } else {
+              setForced(false);
+              void recogniseTransfer(e.dataTransfer, "drop").then(showRecognised);
+            }
           }}
         >
           <Empty
@@ -100,13 +127,28 @@ export function SkillDropZone({ forceShow = false }: { forceShow?: boolean }) {
                 <Upload className="size-6" />
               </EmptyMedia>
               <EmptyTitle className="text-base">Drop to import skills</EmptyTitle>
-              <EmptyDescription>Folders, .zip or .md files. Rules files (.mdc, AGENTS.md, CLAUDE.md) are converted.</EmptyDescription>
+              <EmptyDescription>Folders, .zip or .md files. Rules files from these tools are converted to skills:</EmptyDescription>
             </EmptyHeader>
-            {forced && <p className="text-xs text-muted-foreground">Click to simulate dropping team-skills.zip</p>}
+            <EmptyContent>
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {rulesTools.map((t) => (
+                  <Badge key={t.label} variant="outline" className="gap-1 font-normal">
+                    {t.brand ? <BrandIcon brand={t.brand} tone="mono" /> : <FileText />} {t.label}
+                    <span className="font-mono text-muted-foreground">{t.file}</span>
+                  </Badge>
+                ))}
+              </div>
+              {forced && <p className="text-xs text-muted-foreground">Click to simulate dropping team-skills.zip</p>}
+            </EmptyContent>
           </Empty>
-          <Button variant="outline" size="icon" className="absolute top-4 right-4" aria-label="Close" onClick={() => setForced(false)}>
-            <X />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="outline" size="icon" className="absolute top-4 right-4" aria-label="Close" onClick={() => setForced(false)}>
+                <X />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Close · Esc</TooltipContent>
+          </Tooltip>
         </div>
       )}
       <SkillImportDialog open={dialog.open} onOpenChange={(v) => setDialog((d) => ({ ...d, open: v }))} initialTab={dialog.tab} initialStep="preview" droppedName={dialog.name} />
@@ -193,9 +235,14 @@ export function AttachedSkill({ fileName, onRemove, checked = false }: { fileNam
           )}
         </ItemContent>
         <ItemActions>
-          <Button variant="ghost" size="icon-sm" aria-label={`Remove ${name}`} onClick={onRemove}>
-            <X />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={`Remove ${name}`} onClick={onRemove}>
+                <X />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Remove from this run</TooltipContent>
+          </Tooltip>
         </ItemActions>
       </Item>
     </div>

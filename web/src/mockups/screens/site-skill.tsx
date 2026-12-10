@@ -1,10 +1,36 @@
 // corev.phuzle.com/skills/<name>: one skill, with Install in corev and the CLI command.
 import { cn } from "cn";
-import { BadgeCheck, Check, ChevronRight, Clock, Copy, Download, ExternalLink, FileText, FlaskConical, Hash, Languages, Pencil, Scale, SearchX, Tag } from "lucide-react";
+import {
+  BadgeCheck,
+  Bot,
+  Check,
+  ChevronRight,
+  Clock,
+  Copy,
+  Download,
+  Files,
+  FileText,
+  FlaskConical,
+  FolderSearch,
+  Hash,
+  HardDrive,
+  LayoutGrid,
+  Link,
+  Pencil,
+  Plug,
+  RotateCcw,
+  Save,
+  Scale,
+  ScrollText,
+  SearchX,
+  SquareTerminal,
+  Tag,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
+import { BrandIcon } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
@@ -17,10 +43,12 @@ import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/componen
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { defaultCorevUrl, marketSkillDetail, type RegistrySkill, registrySkills, type SkillCategory } from "../data";
 import { Kv } from "../kit";
 import { useNav } from "../lib/nav";
 import { SiteFooter, SiteHeader } from "./site-chrome";
+import { CategoryIcon, LanguageIcon } from "./skill-market";
 
 const REGISTRY = "phuzle/corev-skills";
 const COREV_URL_KEY = "corev-site-corev-url";
@@ -274,7 +302,7 @@ export default function SiteSkill() {
             </EmptyHeader>
             <EmptyContent>
               <Button variant="outline" onClick={() => go("site-skills")}>
-                Browse skills
+                <LayoutGrid /> Browse skills
               </Button>
             </EmptyContent>
           </Empty>
@@ -282,6 +310,28 @@ export default function SiteSkill() {
       </main>
       <SiteFooter />
     </div>
+  );
+}
+
+/** "TypeScript, Python, Go", each with its mark. */
+function LanguageList({ languages }: { languages: string[] }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      {languages.map((l) => (
+        <span key={l} className="inline-flex items-center gap-1">
+          <LanguageIcon lang={l} tone="mono" className="size-3.5" />
+          {languageLabel(l)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function CategoryBadge({ category }: { category: SkillCategory }) {
+  return (
+    <Badge variant="outline">
+      <CategoryIcon category={category} /> {category}
+    </Badge>
   );
 }
 
@@ -293,7 +343,7 @@ function SkillDetail({ page }: { page: SkillPage }) {
       <div className="mb-8 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="min-w-0 font-mono text-2xl font-semibold tracking-tight break-all sm:text-3xl">{skill.name}</h1>
-          <Badge variant="outline">{skill.category}</Badge>
+          <CategoryBadge category={skill.category} />
         </div>
         <p className="max-w-3xl text-muted-foreground">{skill.description}</p>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
@@ -305,7 +355,7 @@ function SkillDetail({ page }: { page: SkillPage }) {
             <span className="font-mono">v{skill.version}</span>
           </Meta>
           <Meta icon={<Scale />}>{skill.licence}</Meta>
-          <Meta icon={<Languages />}>{skill.languages.map(languageLabel).join(", ")}</Meta>
+          <LanguageList languages={skill.languages} />
           <Meta icon={<Download />}>{skill.installs.toLocaleString("en")} installs</Meta>
           <Meta icon={<Clock />}>Updated {skill.updated}</Meta>
           <Meta icon={<Hash />}>
@@ -402,7 +452,9 @@ function VersionsCard({ page }: { page: SkillPage }) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Versions</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Tag className="size-4 text-muted-foreground" /> Versions
+          </CardTitle>
           <CardDescription>corev follows the latest version unless you pin one.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -416,8 +468,12 @@ function VersionsCard({ page }: { page: SkillPage }) {
       <Tabs defaultValue="versions">
         <div className="overflow-x-auto border-b px-4 pt-3">
           <TabsList variant="line">
-            <TabsTrigger value="versions">Versions</TabsTrigger>
-            <TabsTrigger value="changelog">Changelog</TabsTrigger>
+            <TabsTrigger value="versions">
+              <Tag /> Versions
+            </TabsTrigger>
+            <TabsTrigger value="changelog">
+              <ScrollText /> Changelog
+            </TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="versions" className="px-4 pt-4">
@@ -460,7 +516,8 @@ function EvalsCard({ page }: { page: SkillPage }) {
           ))}
         </div>
       </CardContent>
-      <CardFooter className="text-xs text-muted-foreground">
+      <CardFooter className="gap-1.5 text-xs text-muted-foreground">
+        <Plug className="size-3.5 shrink-0" />
         Last run {page.lastEvalRun} on v{page.skill.version} · mock connector
       </CardFooter>
     </Card>
@@ -472,7 +529,9 @@ function FilesCard({ page }: { page: SkillPage }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Files</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <Files className="size-4 text-muted-foreground" /> Files
+        </CardTitle>
         <CardDescription>
           {page.files.length} files · {page.size} · text only
         </CardDescription>
@@ -481,7 +540,7 @@ function FilesCard({ page }: { page: SkillPage }) {
         <div className="divide-y overflow-hidden rounded-lg border">
           {page.files.map((f) => (
             <Item key={f.path} size="xs" asChild className="flex-nowrap rounded-none text-left hover:bg-muted">
-              <button type="button" onClick={() => toast(`Opens ${base}/${f.path}`)}>
+              <button type="button" onClick={() => toast.info(`Opens ${base}/${f.path}`)}>
                 <ItemMedia>
                   <FileText className="size-4 text-muted-foreground" />
                 </ItemMedia>
@@ -506,14 +565,14 @@ function InstallCard({ name }: { name: string }) {
   const [copied, setCopied] = useState(false);
 
   const install = () => {
-    toast(`Opening ${installUrl}`);
+    toast.info(`Opening ${installUrl}`);
     go("skill-install", { skill: name });
   };
 
   const copy = () => {
     void navigator.clipboard?.writeText(command).catch(() => {});
     setCopied(true);
-    toast("Copied the install command");
+    toast.success("Copied the install command");
     setTimeout(() => setCopied(false), 1500);
   };
 
@@ -534,15 +593,22 @@ function InstallCard({ name }: { name: string }) {
         <CorevUrlSetting value={corevUrl} onSave={setCorevUrl} />
         <Separator />
         <div className="space-y-2">
-          <div className="text-sm font-medium">Or from a terminal</div>
+          <div className="flex items-center gap-1.5 text-sm font-medium">
+            <SquareTerminal className="size-4 text-muted-foreground" /> Or from a terminal
+          </div>
           <div className="flex min-w-0 items-center gap-1 rounded-lg border bg-muted/50 py-1 pr-1 pl-3">
             <code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs whitespace-nowrap">
               <span className="text-muted-foreground select-none">$ </span>
               {command}
             </code>
-            <Button size="icon-sm" variant="ghost" aria-label="Copy command" onClick={copy}>
-              {copied ? <Check /> : <Copy />}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="icon-sm" variant="ghost" aria-label="Copy command" onClick={copy}>
+                  {copied ? <Check /> : <Copy />}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{copied ? "Copied" : "Copy command"}</TooltipContent>
+            </Tooltip>
           </div>
         </div>
       </CardContent>
@@ -560,14 +626,14 @@ function CorevUrlSetting({ value, onSave }: { value: string; onSave: (v: string)
     if (!validUrl(next)) return;
     onSave(next);
     setOpen(false);
-    toast("Saved your corev URL", { description: next });
+    toast.success("Saved your corev URL", { description: next });
   };
 
   const reset = () => {
     setDraft(defaultCorevUrl);
     onSave(defaultCorevUrl);
     setOpen(false);
-    toast("Reset to the default corev URL");
+    toast.success("Reset to the default corev URL");
   };
 
   return (
@@ -580,7 +646,9 @@ function CorevUrlSetting({ value, onSave }: { value: string; onSave: (v: string)
     >
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-sm font-medium">Your corev URL</div>
+          <div className="flex items-center gap-1.5 text-sm font-medium">
+            <Link className="size-4 text-muted-foreground" /> Your corev URL
+          </div>
           <div className="truncate font-mono text-xs text-muted-foreground">{value}</div>
         </div>
         <CollapsibleTrigger asChild>
@@ -610,10 +678,10 @@ function CorevUrlSetting({ value, onSave }: { value: string; onSave: (v: string)
         </Field>
         <div className="mt-3 flex gap-2">
           <Button size="sm" onClick={save} disabled={!validUrl(next)}>
-            Save
+            <Save /> Save
           </Button>
           <Button size="sm" variant="ghost" onClick={reset} disabled={value === defaultCorevUrl && next === defaultCorevUrl}>
-            Use default
+            <RotateCcw /> Use default
           </Button>
         </div>
       </CollapsibleContent>
@@ -630,23 +698,44 @@ function DetailsCard({ page }: { page: SkillPage }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="divide-y">
-          <Kv k="Registry">{skill.registry}</Kv>
-          <Kv k="Category">{skill.category}</Kv>
-          <Kv k="Licence">{skill.licence}</Kv>
-          <Kv k="Size">{page.size}</Kv>
+          <Kv k="Registry">
+            <span className="inline-flex items-center gap-1.5">
+              <BrandIcon brand="github" tone="mono" className="size-3.5" title="GitHub" />
+              {skill.registry}
+            </span>
+          </Kv>
+          <Kv k="Category">
+            <CategoryBadge category={skill.category} />
+          </Kv>
+          <Kv k="Licence">
+            <span className="inline-flex items-center gap-1.5">
+              <Scale className="size-3.5 shrink-0 text-muted-foreground" />
+              {skill.licence}
+            </span>
+          </Kv>
+          <Kv k="Size">
+            <span className="inline-flex items-center gap-1.5">
+              <HardDrive className="size-3.5 shrink-0 text-muted-foreground" />
+              {page.size}
+            </span>
+          </Kv>
         </div>
         <div className="space-y-2">
-          <div className="text-xs text-muted-foreground">Agents that load it</div>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Bot className="size-3.5" /> Agents that load it
+          </div>
           <div className="flex flex-wrap gap-1">
             {page.agents.map((a) => (
               <Badge key={a} variant="secondary">
-                {a}
+                <Bot /> {a}
               </Badge>
             ))}
           </div>
         </div>
         <div className="space-y-2">
-          <div className="text-xs text-muted-foreground">Attaches on</div>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <FolderSearch className="size-3.5" /> Attaches on
+          </div>
           {page.paths.length > 0 ? (
             <div className="flex flex-wrap gap-1">
               {page.paths.map((p) => (
@@ -656,11 +745,19 @@ function DetailsCard({ page }: { page: SkillPage }) {
               ))}
             </div>
           ) : (
-            <p className="text-sm">{skill.languages.includes("any") ? "Any change" : `Changes in ${skill.languages.map(languageLabel).join(", ")}`}</p>
+            <p className="text-sm">
+              {skill.languages.includes("any") ? (
+                "Any change"
+              ) : (
+                <>
+                  Changes in <LanguageList languages={skill.languages} />
+                </>
+              )}
+            </p>
           )}
         </div>
-        <Button variant="outline" className="w-full" onClick={() => toast(`Opens github.com/${REGISTRY}/tree/main/skills/${skill.name}`)}>
-          <ExternalLink /> View source on GitHub
+        <Button variant="outline" className="w-full" onClick={() => toast.info(`Opens github.com/${REGISTRY}/tree/main/skills/${skill.name}`)}>
+          <BrandIcon brand="github" tone="mono" /> View source on GitHub
         </Button>
       </CardContent>
     </Card>

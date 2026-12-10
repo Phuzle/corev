@@ -5,7 +5,7 @@ import "../index.css";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MockApp } from "./app";
-import { PaletteStyle } from "./brand/palettes";
+import { AccentSync } from "./lib/appearance";
 import { NavProvider, urlTheme } from "./lib/nav";
 
 function Root() {
@@ -19,7 +19,7 @@ function Root() {
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem forcedTheme={forced} storageKey="corev-mockups-theme" disableTransitionOnChange>
       <TooltipProvider delayDuration={200}>
         <NavProvider>
-          <PaletteStyle />
+          <AccentSync />
           <MockApp />
           <Toaster position="top-center" />
         </NavProvider>

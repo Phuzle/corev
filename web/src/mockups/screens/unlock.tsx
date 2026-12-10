@@ -1,4 +1,4 @@
-import { ChevronDown, Eye, EyeOff, Lock, RotateCw } from "lucide-react";
+import { ChevronDown, CircleHelp, Eye, EyeOff, Lock, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { currentLogo, LogoMark } from "../brand/logos";
 import { about, workspaces } from "../data";
 import { useNav } from "../lib/nav";
@@ -60,7 +61,7 @@ export default function Screen() {
         <Card className="w-full max-w-sm">
           <CardHeader className="justify-items-center text-center">
             <span className="relative mb-2 flex size-14 items-center justify-center rounded-2xl border bg-background">
-              <LogoMark id={currentLogo} size={28} tone="brand" />
+              <LogoMark id={currentLogo} size={28} />
               <span className="absolute -right-1.5 -bottom-1.5 flex size-6 items-center justify-center rounded-full border bg-background">
                 <Lock className="size-3.5" />
               </span>
@@ -92,9 +93,14 @@ export default function Screen() {
                       aria-describedby={wrong ? "passphrase-error" : undefined}
                     />
                     <InputGroupAddon align="inline-end">
-                      <InputGroupButton size="icon-xs" aria-label={show ? "Hide passphrase" : "Show passphrase"} onClick={() => setShow((s) => !s)}>
-                        {show ? <EyeOff /> : <Eye />}
-                      </InputGroupButton>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <InputGroupButton size="icon-xs" aria-label={show ? "Hide passphrase" : "Show passphrase"} onClick={() => setShow((s) => !s)}>
+                            {show ? <EyeOff /> : <Eye />}
+                          </InputGroupButton>
+                        </TooltipTrigger>
+                        <TooltipContent>{show ? "Hide passphrase" : "Show passphrase"}</TooltipContent>
+                      </Tooltip>
                     </InputGroupAddon>
                   </InputGroup>
                   {wrong && (
@@ -117,7 +123,7 @@ export default function Screen() {
             <Collapsible open={forgotOpen} onOpenChange={setForgotOpen} className="w-full">
               <CollapsibleTrigger asChild>
                 <Button variant="link" size="sm" className="mx-auto flex h-auto text-muted-foreground">
-                  Forgot it? <ChevronDown className={forgotOpen ? "rotate-180 transition-transform" : "transition-transform"} />
+                  <CircleHelp data-icon="inline-start" /> Forgot it? <ChevronDown className={forgotOpen ? "rotate-180 transition-transform" : "transition-transform"} />
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent className="pt-2">

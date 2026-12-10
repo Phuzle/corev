@@ -1,7 +1,8 @@
 import { cn } from "cn";
-import { Copy, Link2, Plus, RotateCw, Send, X } from "lucide-react";
-import { useState } from "react";
+import { CalendarX, Check, CheckCircle2, CircleOff, Clock, Copy, Crown, DoorOpen, Eye, GitPullRequest, Globe, KeyRound, Link2, type LucideIcon, Mail, MailPlus, Plus, RotateCw, Send, UserCog, UsersRound, Wrench, X } from "lucide-react";
+import { type ReactElement, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +15,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { currentUser, inviteLinks as seedLinks, invites as seedInvites, linkUrls, type Role, roles, signinProviders, teams } from "../../data";
 import { PageHeader } from "../../kit";
 
@@ -26,11 +28,45 @@ const statusClass: Record<Invite["status"], string> = {
   accepted: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
 };
 
+const statusIcon: Record<Invite["status"], LucideIcon> = { pending: Clock, expired: CalendarX, accepted: CheckCircle2 };
+
+function StatusIcon({ status }: { status: Invite["status"] }) {
+  const Icon = statusIcon[status];
+  return <Icon />;
+}
+
 const assignable = roles.filter((r) => r !== "Owner");
+
+const roleIcon: Record<Role, LucideIcon> = { Owner: Crown, Admin: UserCog, Maintainer: Wrench, Reviewer: GitPullRequest, Viewer: Eye };
+
+function RoleIcon({ role, className }: { role: Role; className?: string }) {
+  const Icon = roleIcon[role];
+  return <Icon className={className} />;
+}
+
+function RoleText({ role }: { role: Role }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <RoleIcon role={role} className="size-4 text-muted-foreground" /> {role}
+    </span>
+  );
+}
+
+/** Sign-in provider → brand. The email link isn't a product, so it gets Mail. */
+const providerBrand: Partial<Record<string, BrandId>> = { github: "github", oidc: "okta", slack: "slack", gitlab: "gitlab" };
+
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 function copy(text: string, what: string) {
   void navigator.clipboard?.writeText(text).catch(() => undefined);
-  toast(`${what} copied`);
+  toast.info(`${what} copied`);
 }
 
 export default function Screen() {
@@ -58,7 +94,9 @@ export default function Screen() {
 
         <Card className="min-w-0 gap-0 pb-0">
           <CardHeader className="border-b">
-            <CardTitle>Email invites</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Mail className="size-4 text-muted-foreground" /> Email invites
+            </CardTitle>
             <CardDescription>
               {list.filter((i) => i.status === "pending").length} pending · links in the email expire after 7 days
             </CardDescription>
@@ -84,43 +122,54 @@ export default function Screen() {
                     <div className="truncate font-medium">{i.email}</div>
                     <div className="truncate text-xs text-muted-foreground">sent {i.sent}</div>
                   </TableCell>
-                  <TableCell>{i.role}</TableCell>
+                  <TableCell>
+                    <RoleText role={i.role} />
+                  </TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">{i.team}</TableCell>
                   <TableCell className="hidden text-muted-foreground lg:table-cell">{i.by}</TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">{i.expires}</TableCell>
                   <TableCell>
-                    <Badge className={cn("capitalize", statusClass[i.status])}>{i.status}</Badge>
+                    <Badge className={cn("capitalize", statusClass[i.status])}>
+                      <StatusIcon status={i.status} />
+                      {i.status}
+                    </Badge>
                   </TableCell>
                   <TableCell className="pr-4 text-right">
                     {i.status !== "accepted" && (
                       <div className="flex justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy === `resend-${i.email}`}
-                          onClick={() =>
-                            later(`resend-${i.email}`, () => {
-                              setList((l) => l.map((x) => (x.email === i.email ? { ...x, status: "pending", sent: "just now", expires: "in 7 days" } : x)));
-                              toast.success(`Sent a new invite to ${i.email}`);
-                            })
-                          }
-                        >
-                          {busy === `resend-${i.email}` ? <Spinner /> : <RotateCw />}
-                          <span className="hidden sm:inline">Resend</span>
-                        </Button>
-                        {i.status === "pending" && (
+                        <Tip label="Resend">
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => {
-                              setList((l) => l.filter((x) => x.email !== i.email));
-                              toast.success(`Revoked the invite for ${i.email}`, { description: "The link in their email no longer works." });
-                            }}
+                            aria-label={`Resend the invite to ${i.email}`}
+                            disabled={busy === `resend-${i.email}`}
+                            onClick={() =>
+                              later(`resend-${i.email}`, () => {
+                                setList((l) => l.map((x) => (x.email === i.email ? { ...x, status: "pending", sent: "just now", expires: "in 7 days" } : x)));
+                                toast.success(`Sent a new invite to ${i.email}`);
+                              })
+                            }
                           >
-                            <X />
-                            <span className="hidden sm:inline">Revoke</span>
+                            {busy === `resend-${i.email}` ? <Spinner /> : <RotateCw />}
+                            <span className="hidden sm:inline">Resend</span>
                           </Button>
+                        </Tip>
+                        {i.status === "pending" && (
+                          <Tip label="Revoke">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Revoke the invite for ${i.email}`}
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => {
+                                setList((l) => l.filter((x) => x.email !== i.email));
+                                toast.success(`Revoked the invite for ${i.email}`, { description: "The link in their email no longer works." });
+                              }}
+                            >
+                              <X />
+                              <span className="hidden sm:inline">Revoke</span>
+                            </Button>
+                          </Tip>
                         )}
                       </div>
                     )}
@@ -133,7 +182,9 @@ export default function Screen() {
 
         <Card className="min-w-0 gap-0 pb-0">
           <CardHeader className="border-b">
-            <CardTitle>Invite links</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <Link2 className="size-4 text-muted-foreground" /> Invite links
+            </CardTitle>
             <CardDescription>Anyone with a link can join with its role until it runs out of uses or expires. Allowed domains still apply.</CardDescription>
             <CardAction>
               <NewLink onCreate={(l) => setLinks((ls) => [l, ...ls])} />
@@ -159,26 +210,32 @@ export default function Screen() {
                     <div className="truncate font-medium">{l.label}</div>
                     <div className="truncate font-mono text-xs text-muted-foreground">{l.url.replace("https://", "")}</div>
                   </TableCell>
-                  <TableCell>{l.role}</TableCell>
+                  <TableCell>
+                    <RoleText role={l.role} />
+                  </TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">{l.team}</TableCell>
                   <TableCell className="hidden tabular-nums sm:table-cell">{l.uses}</TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">{l.expires}</TableCell>
                   <TableCell className="pr-4 text-right">
                     <div className="flex justify-end gap-1">
-                      <Button variant="outline" size="sm" onClick={() => copy(l.url, "Link")}>
-                        <Copy /> <span className="hidden sm:inline">Copy</span>
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Disable ${l.label}`}
-                        onClick={() => {
-                          setLinks((ls) => ls.filter((x) => x.url !== l.url));
-                          toast.success(`Disabled "${l.label}"`);
-                        }}
-                      >
-                        <X />
-                      </Button>
+                      <Tip label="Copy link">
+                        <Button variant="outline" size="sm" aria-label={`Copy ${l.label}`} onClick={() => copy(l.url, "Link")}>
+                          <Copy /> <span className="hidden sm:inline">Copy</span>
+                        </Button>
+                      </Tip>
+                      <Tip label="Disable link">
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Disable ${l.label}`}
+                          onClick={() => {
+                            setLinks((ls) => ls.filter((x) => x.url !== l.url));
+                            toast.success(`Disabled "${l.label}"`);
+                          }}
+                        >
+                          <X />
+                        </Button>
+                      </Tip>
                     </div>
                   </TableCell>
                 </TableRow>
@@ -218,7 +275,9 @@ function InviteForm({ className, onSent }: { className?: string; onSent: (rows: 
   return (
     <Card className={cn("min-w-0", className)}>
       <CardHeader>
-        <CardTitle>Invite by email</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <MailPlus className="size-4 text-muted-foreground" /> Invite by email
+        </CardTitle>
         <CardDescription>They get a sign-in link. No password to set.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -238,7 +297,7 @@ function InviteForm({ className, onSent }: { className?: string; onSent: (rows: 
                 <SelectContent position="popper">
                   {assignable.map((r) => (
                     <SelectItem key={r} value={r}>
-                      {r}
+                      <RoleIcon role={r} /> {r}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -251,10 +310,12 @@ function InviteForm({ className, onSent }: { className?: string; onSent: (rows: 
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  <SelectItem value="none">No team</SelectItem>
+                  <SelectItem value="none">
+                    <CircleOff /> No team
+                  </SelectItem>
                   {teams.map((t) => (
                     <SelectItem key={t.id} value={t.name}>
-                      {t.name}
+                      <UsersRound /> {t.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -288,7 +349,9 @@ function JoinPolicy({ className }: { className?: string }) {
   return (
     <Card className={cn("min-w-0", className)}>
       <CardHeader>
-        <CardTitle>Who can join</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <DoorOpen className="size-4 text-muted-foreground" /> Who can join
+        </CardTitle>
         <CardDescription>Applies to invites, links and first sign-ins.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -298,10 +361,12 @@ function JoinPolicy({ className }: { className?: string }) {
             <div className="flex flex-wrap gap-1.5">
               {domains.map((d) => (
                 <Badge key={d} variant="outline" className="gap-1 pr-1 font-mono">
-                  {d}
-                  <button type="button" className="rounded-sm text-muted-foreground hover:text-foreground" aria-label={`Remove ${d}`} onClick={() => setDomains((x) => x.filter((y) => y !== d))}>
-                    <X />
-                  </button>
+                  <Globe /> {d}
+                  <Tip label="Remove domain">
+                    <button type="button" className="rounded-sm text-muted-foreground hover:text-foreground" aria-label={`Remove ${d}`} onClick={() => setDomains((x) => x.filter((y) => y !== d))}>
+                      <X />
+                    </button>
+                  </Tip>
                 </Badge>
               ))}
             </div>
@@ -332,7 +397,7 @@ function JoinPolicy({ className }: { className?: string }) {
                 <SelectContent position="popper">
                   {assignable.map((r) => (
                     <SelectItem key={r} value={r}>
-                      {r}
+                      <RoleIcon role={r} /> {r}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -346,12 +411,14 @@ function JoinPolicy({ className }: { className?: string }) {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
-                <SelectItem value="any">Any enabled method</SelectItem>
+                <SelectItem value="any">
+                  <KeyRound /> Any enabled method
+                </SelectItem>
                 {signinProviders
                   .filter((p) => p.status === "enabled")
                   .map((p) => (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.name}
+                      <BrandIcon brand={providerBrand[p.id]} fallback={Mail} /> {p.name}
                     </SelectItem>
                   ))}
               </SelectContent>
@@ -371,7 +438,7 @@ function JoinPolicy({ className }: { className?: string }) {
             }, 700);
           }}
         >
-          {saving && <Spinner />} Save policy
+          {saving ? <Spinner /> : <Check />} Save policy
         </Button>
       </CardFooter>
     </Card>
@@ -451,7 +518,7 @@ function NewLink({ onCreate }: { onCreate: (l: InviteLink) => void }) {
                   <SelectContent position="popper">
                     {assignable.map((r) => (
                       <SelectItem key={r} value={r}>
-                        {r}
+                        <RoleIcon role={r} /> {r}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -464,10 +531,12 @@ function NewLink({ onCreate }: { onCreate: (l: InviteLink) => void }) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent position="popper">
-                    <SelectItem value="none">No team</SelectItem>
+                    <SelectItem value="none">
+                      <CircleOff /> No team
+                    </SelectItem>
                     {teams.map((t) => (
                       <SelectItem key={t.id} value={t.name}>
-                        {t.name}
+                        <UsersRound /> {t.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -508,7 +577,9 @@ function NewLink({ onCreate }: { onCreate: (l: InviteLink) => void }) {
         <DialogFooter>
           {created ? (
             <DialogClose asChild>
-              <Button>Done</Button>
+              <Button>
+                <Check /> Done
+              </Button>
             </DialogClose>
           ) : (
             <>

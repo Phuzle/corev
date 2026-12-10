@@ -1,7 +1,8 @@
 import { cn } from "cn";
-import { CircleArrowUp, Languages, Plus, Search, Upload } from "lucide-react";
+import { BookOpen, Bot, CircleArrowUp, Code, Copy, Database, FilePlus, History, Languages, LayoutGrid, type LucideIcon, Plus, PowerOff, Search, Server, ShieldCheck, Upload, Wrench } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,9 +15,10 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSepa
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { type Agent, agents, type Filter, filters, kindLabel, modelOptions, runLocks, TENANT_DEFAULT_MODEL } from "../data";
+import { type Agent, agents, type Edition, type Filter, filters, kindLabel, modelOptions, personalScale, runLocks, TENANT_DEFAULT, TENANT_DEFAULT_MODEL } from "../data";
 import { Locked, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
+import { agentKeptShare, securityHistory } from "../data";
 
 function inFilter(a: Agent, f: Filter, on: boolean) {
   switch (f) {
@@ -41,16 +43,32 @@ function modelOf(value: string) {
   return { label: o?.label ?? value, isDefault: false, local: o?.local ?? false };
 }
 
+const filterIcon: Record<Filter, LucideIcon> = { all: LayoutGrid, core: Bot, language: Languages, verify: ShieldCheck, custom: Wrench, off: PowerOff };
+
+/** Runs in the last 30 days. Personal is one person's workspace, scaled down as on the usage screen. */
+function runsOf(a: Agent, edition: Edition) {
+  if (a.id === "security") return securityHistory[edition].runs;
+  return edition === "personal" ? Math.round(a.runs30d * personalScale.count) : a.runs30d;
+}
+
+function keptOf(a: Agent, edition: Edition) {
+  return a.id === "security" ? securityHistory[edition].kept : agentKeptShare[a.id];
+}
+
 function ModelText({ value }: { value: string }) {
   const m = modelOf(value);
   if (m.isDefault)
     return (
-      <span className="truncate">
-        Default <span className="text-muted-foreground">· {m.label}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <BrandIcon brand={guessBrand(TENANT_DEFAULT)} tone="mono" />
+        <span className="truncate">
+          Default <span className="text-muted-foreground">· {m.label}</span>
+        </span>
       </span>
     );
   return (
     <span className="flex min-w-0 items-center gap-1.5">
+      <BrandIcon brand={guessBrand(value)} fallback={Server} tone="mono" />
       <span className="truncate">{m.label}</span>
       {m.local && (
         <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
@@ -84,7 +102,7 @@ export default function AgentsScreen() {
 
   const toggle = (a: Agent, on: boolean) => {
     setEnabled((e) => ({ ...e, [a.id]: on }));
-    toast(`${a.name} ${on ? "turned on" : "turned off"}`, { description: on ? "Groups that include it will run it again." : "Groups skip it until you turn it back on." });
+    toast.info(`${a.name} ${on ? "turned on" : "turned off"}`, { description: on ? "Groups that include it will run it again." : "Groups skip it until you turn it back on." });
   };
 
   const enabledSwitch = (a: Agent) =>
@@ -103,7 +121,7 @@ export default function AgentsScreen() {
         description="Each agent reviews one aspect of a change. Built-in agents are editable copies; when a new version ships, corev offers the update and keeps your edits."
         actions={
           <>
-            <Button variant="outline" onClick={() => toast("Import an agent", { description: "Pick an exported agent (.json). corev shows a preview before saving it." })}>
+            <Button variant="outline" onClick={() => toast.info("Import an agent", { description: "Pick an exported agent (.json). corev shows a preview before saving it." })}>
               <Upload /> Import
             </Button>
             <NewAgentDialog onCreate={() => go("agent-editor")} />
@@ -113,12 +131,16 @@ export default function AgentsScreen() {
 
       <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={(v) => v && setFilter(v as Filter)} className="flex-wrap" aria-label="Filter by kind">
-          {filters.map((f) => (
-            <ToggleGroupItem key={f.id} value={f.id} className="gap-1.5">
-              {f.label}
-              <span className="text-xs text-muted-foreground tabular-nums">{counts[f.id]}</span>
-            </ToggleGroupItem>
-          ))}
+          {filters.map((f) => {
+            const Icon = filterIcon[f.id];
+            return (
+              <ToggleGroupItem key={f.id} value={f.id} className="gap-1.5">
+                <Icon />
+                {f.label}
+                <span className="text-xs text-muted-foreground tabular-nums">{counts[f.id]}</span>
+              </ToggleGroupItem>
+            );
+          })}
         </ToggleGroup>
         <InputGroup className="w-full lg:w-64">
           <InputGroupAddon>
@@ -143,7 +165,7 @@ export default function AgentsScreen() {
       {cards.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {cards.map((a) => (
-            <AgentCard key={a.id} agent={a} on={enabled[a.id]} control={enabledSwitch(a)} />
+            <AgentCard key={a.id} agent={a} on={enabled[a.id]} control={enabledSwitch(a)} runs={runsOf(a, edition)} kept={keptOf(a, edition)} />
           ))}
         </div>
       )}
@@ -168,6 +190,7 @@ export default function AgentsScreen() {
                 <TableHead className="hidden md:table-cell">Model</TableHead>
                 <TableHead className="hidden sm:table-cell">Skill</TableHead>
                 <TableHead className="text-right">Runs · 30 d</TableHead>
+                <TableHead className="hidden text-right sm:table-cell">Kept</TableHead>
                 <TableHead className="w-14 pr-4 text-right">
                   <span className="sr-only">Enabled</span>
                 </TableHead>
@@ -177,13 +200,21 @@ export default function AgentsScreen() {
               {langs.map((a) => (
                 <TableRow key={a.id} className={cn("cursor-pointer", !enabled[a.id] && "text-muted-foreground")} onClick={() => go("agent-editor")}>
                   <TableCell className="max-w-48 pl-4 font-medium">
-                    <span className="block truncate">{a.name.replace(/ edge cases$/, "")}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <BrandIcon brand={guessBrand(a.name)} fallback={a.languages[0] === "SQL" ? Database : Code} tone="mono" />
+                      <span className="truncate">{a.name.replace(/ edge cases$/, "")}</span>
+                    </span>
                   </TableCell>
                   <TableCell className="hidden max-w-56 md:table-cell">
                     <ModelText value={a.model} />
                   </TableCell>
-                  <TableCell className="hidden font-mono text-xs text-muted-foreground sm:table-cell">{a.skills[0]}</TableCell>
-                  <TableCell className="text-right tabular-nums">{a.runs30d}</TableCell>
+                  <TableCell className="hidden font-mono text-xs text-muted-foreground sm:table-cell">
+                    <span className="flex items-center gap-1.5">
+                      <BookOpen className="size-3.5" /> {a.skills[0]}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{runsOf(a, edition)}</TableCell>
+                  <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">{keptOf(a, edition) !== undefined && runsOf(a, edition) > 0 ? `${keptOf(a, edition)}%` : "—"}</TableCell>
                   <TableCell className="pr-4 text-right" onClick={(e) => e.stopPropagation()}>
                     {enabledSwitch(a)}
                   </TableCell>
@@ -197,13 +228,14 @@ export default function AgentsScreen() {
   );
 }
 
-function AgentCard({ agent, on, control }: { agent: Agent; on: boolean; control: ReactNode }) {
+function AgentCard({ agent, on, control, runs, kept }: { agent: Agent; on: boolean; control: ReactNode; runs: number; kept?: number }) {
   const { href } = useNav();
   const extra = agent.skills.length - 3;
   return (
     <Card className={cn("relative transition-colors hover:bg-muted/40", !on && "opacity-70")}>
       <CardHeader>
         <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
+          <Bot className="size-4 shrink-0 text-muted-foreground" />
           <a href={href("agent-editor")} className="truncate outline-none after:absolute after:inset-0 after:content-[''] focus-visible:underline">
             {agent.name}
           </a>
@@ -229,7 +261,7 @@ function AgentCard({ agent, on, control }: { agent: Agent; on: boolean; control:
         <div className="mt-auto flex flex-wrap gap-1">
           {agent.skills.slice(0, 3).map((s) => (
             <Badge key={s} variant="outline" className="font-mono text-[11px] font-normal">
-              {s}
+              <BookOpen /> {s}
             </Badge>
           ))}
           {extra > 0 && (
@@ -240,8 +272,22 @@ function AgentCard({ agent, on, control }: { agent: Agent; on: boolean; control:
         </div>
       </CardContent>
       <CardFooter className="flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span>
-          <span className="font-medium text-foreground tabular-nums">{agent.runs30d}</span> runs in 30 days · {agent.avgCost} avg
+        <span className="flex min-w-0 items-center gap-1.5">
+          <History className="size-3.5 shrink-0" />
+          {runs === 0 ? (
+            "No runs in 30 days"
+          ) : (
+            <span className="truncate">
+              <span className="font-medium text-foreground tabular-nums">{runs}</span> runs in 30 days
+              {kept !== undefined && (
+                <>
+                  {" "}
+                  · <span className="font-medium text-foreground tabular-nums">{kept}%</span> kept
+                </>
+              )}{" "}
+              · {agent.avgCost} avg
+            </span>
+          )}
         </span>
         <span className="truncate">{agent.builtin ? `v${agent.version}` : "Custom"}</span>
       </CardFooter>
@@ -277,13 +323,15 @@ function NewAgentDialog({ onCreate }: { onCreate: () => void }) {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="blank">Blank agent</SelectItem>
+                <SelectItem value="blank">
+                  <FilePlus className="text-muted-foreground" /> Blank agent
+                </SelectItem>
                 <SelectSeparator />
                 <SelectGroup>
                   <SelectLabel>Copy of a built-in</SelectLabel>
                   {builtins.map((a) => (
                     <SelectItem key={a.id} value={a.id}>
-                      {a.name}
+                      <Copy className="text-muted-foreground" /> {a.name}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -298,11 +346,11 @@ function NewAgentDialog({ onCreate }: { onCreate: () => void }) {
           </DialogClose>
           <Button
             onClick={() => {
-              toast(`Created ${name.trim() || "Untitled agent"}`);
+              toast.success(`Created ${name.trim() || "Untitled agent"}`);
               onCreate();
             }}
           >
-            Create
+            <Plus /> Create
           </Button>
         </DialogFooter>
       </DialogContent>

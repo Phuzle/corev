@@ -1,8 +1,8 @@
 import { cn } from "cn";
-import { Copy, Cpu, Lock, Database, ExternalLink, FolderLock, FolderPlus, Info, KeyRound, Palette, RefreshCw, RotateCw, Settings2, Shield, Trash2, Upload, X } from "lucide-react";
-import { useTheme } from "next-themes";
+import { Archive, Ban, Briefcase, Building2, Check, CircleCheck, CirclePause, CircleStop, Clock, Copy, Cpu, Database, Download, ExternalLink, Eye, FolderLock, FolderPlus, FolderX, Gauge, HardDrive, Info, KeyRound, Lock, LockOpen, LogIn, Monitor, MonitorSmartphone, Moon, Network, Palette, Play, RefreshCw, RotateCw, Rows2, Rows4, Server, Settings2, Shield, ShieldCheck, Sparkles, Sun, SunMoon, Trash2, Upload, Wrench, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -21,6 +21,7 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -29,11 +30,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { about, allowedRoots, capacity, modelConnectors, orgs, rateLimits, refusedPaths, workers, workspaces } from "../data";
 import { Code, Kv, Locked, Monogram, PageHeader } from "../kit";
+import { type AccentId, AccentPicker, accents, setAccent, type ThemeChoice, ThemePicker, useAccent, useThemeChoice } from "../lib/appearance";
+import { CoriSettings } from "../cori";
 import { useNav } from "../lib/nav";
 
-type SectionId = "general" | "security" | "repos" | "data" | "workers" | "appearance" | "about";
+type SectionId = "general" | "security" | "repos" | "data" | "workers" | "appearance" | "cori" | "about";
 
 function useMediaQuery(query: string) {
   const [match, setMatch] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
@@ -60,10 +64,10 @@ function useBusy() {
 }
 
 export default function Screen() {
-  const { edition } = useNav();
+  const { edition, params } = useNav();
   const personal = edition === "personal";
   const wide = useMediaQuery("(min-width: 1024px)");
-  const [tab, setTab] = useState<SectionId>("general");
+  const [tab, setTab] = useState<SectionId>((params.section as SectionId) || "general");
 
   const sections: { id: SectionId; label: string; icon: typeof Info }[] = [
     { id: "general", label: "General", icon: Settings2 },
@@ -72,6 +76,7 @@ export default function Screen() {
     { id: "data", label: "Data", icon: Database },
     { id: "workers", label: "Workers", icon: Cpu },
     { id: "appearance", label: "Appearance", icon: Palette },
+    { id: "cori", label: "Cori", icon: Sparkles },
     { id: "about", label: "About", icon: Info },
   ];
   const current = sections.some((s) => s.id === tab) ? tab : "general";
@@ -110,6 +115,9 @@ export default function Screen() {
           <TabsContent value="appearance">
             <Appearance />
           </TabsContent>
+          <TabsContent value="cori">
+            <CoriSettings />
+          </TabsContent>
           <TabsContent value="about">
             <About />
           </TabsContent>
@@ -119,11 +127,14 @@ export default function Screen() {
   );
 }
 
-function Section({ title, description, action, children, footer }: { title: string; description?: ReactNode; action?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+function Section({ title, icon, description, action, children, footer }: { title: string; icon?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle className="flex min-w-0 items-center gap-2">
+          {icon && <span className="flex shrink-0 text-muted-foreground [&_svg:not([class*='size-'])]:size-4">{icon}</span>}
+          {title}
+        </CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>
@@ -137,7 +148,7 @@ function SaveButton({ what }: { what: string }) {
   const { busy, run } = useBusy();
   return (
     <Button onClick={() => run("save", `${what} saved`)} disabled={busy === "save"}>
-      {busy === "save" && <Spinner />} Save
+      {busy === "save" ? <Spinner /> : <Check />} Save
     </Button>
   );
 }
@@ -147,7 +158,7 @@ function SaveButton({ what }: { what: string }) {
 function GeneralPersonal() {
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Workspace" description="Settings for the workspace you're in. Each workspace keeps its own data, keys and worker." footer={<SaveButton what="Workspace settings" />}>
+      <Section title="Workspace" icon={<Briefcase />} description="Settings for the workspace you're in. Each workspace keeps its own data, keys and worker." footer={<SaveButton what="Workspace settings" />}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="ws-name">Workspace name</FieldLabel>
@@ -175,12 +186,14 @@ function ModelSelect({ id }: { id: string }) {
           .filter((c) => c.status !== "error")
           .map((c) => (
             <SelectGroup key={c.id}>
-              <SelectLabel>
+              <SelectLabel className="flex items-center gap-1.5">
+                <BrandIcon brand={guessBrand(c.preset)} className="size-3.5" />
                 {c.name}
                 {c.kind === "local" ? " · local" : ""}
               </SelectLabel>
               {c.models.map((mo) => (
                 <SelectItem key={mo.id} value={`${c.id}/${mo.id}`}>
+                  <BrandIcon brand={guessBrand(mo.id)} tone="mono" fallback={Cpu} />
                   <span className="font-mono text-xs">{mo.id}</span>
                 </SelectItem>
               ))}
@@ -194,7 +207,7 @@ function ModelSelect({ id }: { id: string }) {
 function GeneralEnterprise() {
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Instance" description="Shown on the sign-in page and in emails." footer={<SaveButton what="Instance settings" />}>
+      <Section title="Instance" icon={<Server />} description="Shown on the sign-in page and in emails." footer={<SaveButton what="Instance settings" />}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="inst-name">Instance name</FieldLabel>
@@ -211,7 +224,7 @@ function GeneralEnterprise() {
           </Field>
         </FieldGroup>
       </Section>
-      <Section title="Setup">
+      <Section title="Setup" icon={<Wrench />}>
         <div className="divide-y">
           <Kv k="Set up by">Maya Chen · maya@acme.dev</Kv>
           <Kv k="Set up on">3 Oct 2026, through the one-time setup URL</Kv>
@@ -227,15 +240,26 @@ function GeneralEnterprise() {
 
 function SecurityPersonal() {
   const [passphrase, setPassphrase] = useState(true);
-  const [ghLogin, setGhLogin] = useState<Record<string, boolean>>({ personal: true, northwind: false, oss: false });
+  const [ghLogin, setGhLogin] = useState<Record<string, boolean>>({ personal: true, northwind: false, side: false });
   const { go } = useNav();
 
   return (
     <div className="flex flex-col gap-4">
       <Section
         title="Passphrase"
+        icon={<KeyRound />}
         description="Encrypts the vault with a key derived from your passphrase. After a restart, reviews and secrets stay locked until you enter it."
-        action={passphrase ? <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">On</Badge> : <Badge variant="outline">Off</Badge>}
+        action={
+          passphrase ? (
+            <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+              <Lock /> On
+            </Badge>
+          ) : (
+            <Badge variant="outline">
+              <LockOpen /> Off
+            </Badge>
+          )
+        }
       >
         {passphrase ? (
           <div className="flex flex-col gap-4">
@@ -247,7 +271,9 @@ function SecurityPersonal() {
               <ChangePassphrase />
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button variant="outline">Remove passphrase</Button>
+                  <Button variant="outline">
+                    <LockOpen /> Remove passphrase
+                  </Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
@@ -265,7 +291,7 @@ function SecurityPersonal() {
                         toast.success("Passphrase removed", { description: "The vault now uses master.key (0600)." });
                       }}
                     >
-                      Remove
+                      <LockOpen /> Remove
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -287,7 +313,7 @@ function SecurityPersonal() {
         )}
       </Section>
 
-      <Section title="Locking and network" footer={<SaveButton what="Security settings" />}>
+      <Section title="Locking and network" icon={<Network />} footer={<SaveButton what="Security settings" />}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="autolock">Auto-lock after</FieldLabel>
@@ -317,6 +343,7 @@ function SecurityPersonal() {
 
       <Section
         title="Use this machine's gh login"
+        icon={<BrandIcon brand="github" tone="mono" />}
         description="When on, gh and git in that workspace use your own ~/.config/gh. When off, they run with a sandboxed HOME inside the workspace and see only the tokens you saved there. Off for new workspaces."
       >
         <div className="flex flex-col divide-y">
@@ -332,7 +359,7 @@ function SecurityPersonal() {
                 aria-label={`Use this machine's gh login in ${w.name}`}
                 onCheckedChange={(v) => {
                   setGhLogin((s) => ({ ...s, [w.id]: v }));
-                  toast(v ? `${w.name} now uses this machine's gh login` : `${w.name} now uses a sandboxed HOME`, { description: "The workspace's worker restarts to pick it up." });
+                  toast.info(v ? `${w.name} now uses this machine's gh login` : `${w.name} now uses a sandboxed HOME`, { description: "The workspace's worker restarts to pick it up." });
                 }}
               />
             </Field>
@@ -340,7 +367,7 @@ function SecurityPersonal() {
         </div>
       </Section>
 
-      <Section title="Sessions">
+      <Section title="Sessions" icon={<MonitorSmartphone />}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-muted-foreground">1 browser session open: this one. Locking ends it.</p>
           <Button variant="outline" disabled={!passphrase} onClick={() => go("unlock")}>
@@ -358,7 +385,9 @@ function ChangePassphrase() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline">Change passphrase</Button>
+        <Button variant="outline">
+          <KeyRound /> Change passphrase
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
@@ -395,7 +424,7 @@ function ChangePassphrase() {
               }, 900);
             }}
           >
-            {saving && <Spinner />} Change
+            {saving ? <Spinner /> : <Check />} Change
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -407,7 +436,16 @@ function SecurityEnterprise() {
   const signin = rateLimits.find((r) => r.label === "Sign-in attempts");
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Master key" description="Wraps each org's data key. Read from the environment at start-up; it can't be changed here." action={<Badge variant="outline">Read-only</Badge>}>
+      <Section
+        title="Master key"
+        icon={<KeyRound />}
+        description="Wraps each org's data key. Read from the environment at start-up; it can't be changed here."
+        action={
+          <Badge variant="outline">
+            <Eye /> Read-only
+          </Badge>
+        }
+      >
         <div className="divide-y">
           <Kv k="Source">
             <Code>COREV_MASTER_KEY_FILE</Code>
@@ -420,7 +458,7 @@ function SecurityEnterprise() {
         <p className="mt-3 text-sm text-muted-foreground">corev won't start without a master key. It never leaves the main process; workers only get their own org's unwrapped data key.</p>
       </Section>
 
-      <Section title="Sessions and sign-in" footer={<SaveButton what="Session settings" />}>
+      <Section title="Sessions and sign-in" icon={<LogIn />} footer={<SaveButton what="Session settings" />}>
         <FieldGroup>
           <div className="grid gap-5 sm:grid-cols-2">
             <Field>
@@ -492,6 +530,7 @@ function LocalRepos() {
     <div className="flex flex-col gap-4">
       <Section
         title="Allowed root folders"
+        icon={<FolderLock />}
         description="Local git repos must live inside one of these folders. Each path is resolved with realpath first, so symlinks and .. that lead outside a root are refused."
       >
         <div className="flex flex-col gap-4">
@@ -501,12 +540,21 @@ function LocalRepos() {
                 <FolderLock className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-sm">{r}</span>
                 <span className="hidden text-xs text-muted-foreground sm:inline">{r === "~/code" ? "7 repos" : "2 repos"}</span>
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${r}`} onClick={() => setRoots((x) => x.filter((y) => y !== r))}>
-                  <X />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${r}`} onClick={() => setRoots((x) => x.filter((y) => y !== r))}>
+                      <X />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Remove folder</TooltipContent>
+                </Tooltip>
               </li>
             ))}
-            {roots.length === 0 && <li className="px-3 py-4 text-center text-sm text-muted-foreground">No folders yet. Local git is off until you add one.</li>}
+            {roots.length === 0 && (
+              <li className="flex items-center justify-center gap-2 px-3 py-4 text-sm text-muted-foreground">
+                <FolderX className="size-4 shrink-0" /> No folders yet. Local git is off until you add one.
+              </li>
+            )}
           </ul>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input placeholder="~/projects" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} className="font-mono" aria-label="Folder to allow" />
@@ -516,11 +564,14 @@ function LocalRepos() {
           </div>
         </div>
       </Section>
-      <Section title="Recently refused" description="Paths a review or the repo picker asked for that fell outside the allowlist.">
+      <Section title="Recently refused" icon={<Ban />} description="Paths a review or the repo picker asked for that fell outside the allowlist.">
         <ul className="flex flex-col gap-2">
           {refusedPaths.map((p) => (
             <li key={p.path} className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
-              <span className="truncate font-mono text-xs">{p.path}</span>
+              <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
+                <Ban className="size-3.5 shrink-0 text-destructive" />
+                <span className="truncate">{p.path}</span>
+              </span>
               <span className="text-xs text-muted-foreground">{p.why}</span>
             </li>
           ))}
@@ -541,23 +592,28 @@ function DataSection() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Storage">
+      <Section title="Storage" icon={<HardDrive />}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="datadir">Data directory</FieldLabel>
             <InputGroup className="sm:w-96">
               <InputGroupInput id="datadir" readOnly value={dir} className="font-mono" />
               <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label="Copy path"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(dir).catch(() => undefined);
-                    toast("Path copied");
-                  }}
-                >
-                  <Copy />
-                </InputGroupButton>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <InputGroupButton
+                      size="icon-xs"
+                      aria-label="Copy path"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(dir).catch(() => undefined);
+                        toast.info("Path copied");
+                      }}
+                    >
+                      <Copy />
+                    </InputGroupButton>
+                  </TooltipTrigger>
+                  <TooltipContent>Copy path</TooltipContent>
+                </Tooltip>
               </InputGroupAddon>
             </InputGroup>
             <FieldDescription>
@@ -567,7 +623,7 @@ function DataSection() {
         </FieldGroup>
       </Section>
 
-      <Section title="Retention" description={`Applies to ${scope}.`} footer={<SaveButton what="Retention" />}>
+      <Section title="Retention" icon={<Clock />} description={`Applies to ${scope}.`} footer={<SaveButton what="Retention" />}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="retention">Delete stored diffs and prompts after</FieldLabel>
@@ -603,7 +659,7 @@ function DataSection() {
         </AlertDescription>
       </Alert>
 
-      <Section title={personal ? "Export or delete this workspace" : "Export or delete this org"} description="Exports include reviews, findings, agents, groups, skills and policies. Secrets are never exported.">
+      <Section title={personal ? "Export or delete this workspace" : "Export or delete this org"} icon={<Archive />} description="Exports include reviews, findings, agents, groups, skills and policies. Secrets are never exported.">
         <div className="flex flex-wrap gap-2">
           <ExportDialog scope={scope} />
           <AlertDialog>
@@ -622,7 +678,7 @@ function DataSection() {
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
                 <AlertDialogAction variant="destructive" onClick={() => toast.error("Mockup: nothing was deleted")}>
-                  Delete
+                  <Trash2 /> Delete
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
@@ -657,7 +713,7 @@ function ExportDialog({ scope }: { scope: string }) {
     <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogTrigger asChild>
         <Button variant="outline">
-          <Database /> Export
+          <Download /> Export
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -679,7 +735,7 @@ function ExportDialog({ scope }: { scope: string }) {
               }, 900);
             }}
           >
-            {busy && <Spinner />} Export
+            {busy ? <Spinner /> : <Download />} Export
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -703,7 +759,9 @@ function Workers() {
     <div className="flex flex-col gap-4">
       <Card className="min-w-0 gap-0 pb-0">
         <CardHeader className="border-b">
-          <CardTitle>Tenant workers</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Cpu className="size-4 text-muted-foreground" /> Tenant workers
+          </CardTitle>
           <CardDescription>One isolated process per {edition === "personal" ? "workspace" : "org"}, stopped after 15 minutes idle, restarted on crash. Each one holds only its own data key.</CardDescription>
         </CardHeader>
         <Table>
@@ -733,7 +791,10 @@ function Workers() {
                 </TableCell>
                 <TableCell className="hidden font-mono text-xs sm:table-cell">{w.pid ?? "—"}</TableCell>
                 <TableCell>
-                  <Badge className={cn("capitalize", stateClass[w.state])}>{w.state}</Badge>
+                  <Badge className={cn("capitalize", stateClass[w.state])}>
+                    {w.state === "running" ? <CircleCheck /> : w.state === "idle" ? <CirclePause /> : <CircleStop />}
+                    {w.state}
+                  </Badge>
                 </TableCell>
                 <TableCell className="hidden tabular-nums md:table-cell">{w.memory}</TableCell>
                 <TableCell className="hidden text-muted-foreground md:table-cell">{w.uptime}</TableCell>
@@ -744,7 +805,7 @@ function Workers() {
                     disabled={busy === w.tenant}
                     onClick={() => run(w.tenant, w.state === "stopped" ? `Started worker for ${w.tenant}` : `Restarted worker for ${w.tenant}`, `pid ${48000 + Math.floor(Math.random() * 900)}`)}
                   >
-                    {busy === w.tenant ? <Spinner /> : <RotateCw />} {w.state === "stopped" ? "Start" : "Restart"}
+                    {busy === w.tenant ? <Spinner /> : w.state === "stopped" ? <Play /> : <RotateCw />} {w.state === "stopped" ? "Start" : "Restart"}
                   </Button>
                 </TableCell>
               </TableRow>
@@ -753,7 +814,7 @@ function Workers() {
         </Table>
       </Card>
 
-      <Section title="Capacity" description="Applies live. A value set by a flag or environment variable wins and shows as locked here." footer={<SaveButton what="Capacity" />}>
+      <Section title="Capacity" icon={<Gauge />} description="Applies live. A value set by a flag or environment variable wins and shows as locked here." footer={<SaveButton what="Capacity" />}>
         <FieldGroup>
           {capacity.map((c) => (
             <Field key={c.label} orientation="responsive">
@@ -779,31 +840,27 @@ function Workers() {
 // ───────────────────────── Appearance ─────────────────────────
 
 function Appearance() {
-  const { theme, resolvedTheme, forcedTheme, setTheme } = useTheme();
-  const { toggleTheme } = useNav();
+  const { edition } = useNav();
+  const enterprise = edition === "enterprise";
+  const [theme, setTheme] = useThemeChoice();
+  const accent = useAccent();
   const [density, setDensity] = useState("comfortable");
-  const value = forcedTheme ?? theme ?? "system";
-
-  const onTheme = (v: string) => {
-    // A theme forced by the mockup URL (?theme=) can only be flipped through the nav helper.
-    if (forcedTheme) {
-      if (v !== "system" && v !== resolvedTheme) toggleTheme();
-      return;
-    }
-    setTheme(v);
-  };
+  const [orgAccent, setOrgAccent] = useState<AccentId>("plum");
+  const [orgTheme, setOrgTheme] = useState<ThemeChoice>("system");
+  const where = enterprise ? "Saved to your account, on every device you sign in from." : "Saved in this browser.";
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Theme" description="Saved in this browser.">
-        <RadioGroup value={value} onValueChange={onTheme} className="grid gap-3 sm:grid-cols-3">
+      <Section title="Theme" icon={<SunMoon />} description={where}>
+        <RadioGroup value={theme} onValueChange={(v) => setTheme(v as ThemeChoice)} className="grid gap-3 sm:grid-cols-3">
           {[
-            { v: "light", label: "Light", hint: "Always light" },
-            { v: "dark", label: "Dark", hint: "Always dark" },
-            { v: "system", label: "System", hint: "Follow the OS" },
+            { v: "light", label: "Light", hint: "Always light", icon: Sun },
+            { v: "dark", label: "Dark", hint: "Always dark", icon: Moon },
+            { v: "system", label: "System", hint: "Follow the OS", icon: Monitor },
           ].map((o) => (
             <FieldLabel key={o.v} htmlFor={`theme-${o.v}`}>
               <Field orientation="horizontal">
+                <o.icon className="size-4 shrink-0 text-muted-foreground" />
                 <FieldContent>
                   <FieldTitle>{o.label}</FieldTitle>
                   <FieldDescription>{o.hint}</FieldDescription>
@@ -814,14 +871,74 @@ function Appearance() {
           ))}
         </RadioGroup>
       </Section>
-      <Section title="Density" description="Row height in tables, the queue and findings.">
+
+      <Section
+        title="Accent"
+        icon={<Palette />}
+        description={
+          <>
+            Buttons, links, focus rings, progress and charts. {where} The corev logo stays Ember{enterprise ? `; your org's default is ${accents.find((a) => a.id === orgAccent)!.name}` : ""}.
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <AccentPicker value={accent} onChange={(a) => (setAccent(a), toast.success(`Accent: ${accents.find((x) => x.id === a)!.name}`))} />
+          <div className="rounded-lg border bg-muted/30 p-3">
+            <div className="mb-2 text-xs text-muted-foreground">Preview</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm">
+                <Play /> Start review
+              </Button>
+              <Button size="sm" variant="outline">
+                <RotateCw /> Rerun
+              </Button>
+              <Badge>
+                <Check /> Posted
+              </Badge>
+              <Switch defaultChecked aria-label="Example switch" />
+              <a href="#" onClick={(e) => e.preventDefault()} className="text-sm font-medium text-primary underline-offset-4 hover:underline">
+                Open the review
+              </a>
+              <Progress value={62} className="w-28" aria-label="Example progress" />
+            </div>
+          </div>
+        </div>
+      </Section>
+
+      {enterprise && (
+        <Section
+          title="Organization default"
+          icon={<Building2 />}
+          description="For members who haven't picked their own theme or accent. Members can still change theirs."
+          action={
+            <Badge variant="outline" className="gap-1">
+              <ShieldCheck /> Owners and admins
+            </Badge>
+          }
+          footer={<SaveButton what="Org appearance default" />}
+        >
+          <FieldGroup>
+            <Field>
+              <FieldLabel>Default theme</FieldLabel>
+              <ThemePicker value={orgTheme} onChange={setOrgTheme} className="w-full sm:w-auto [&>*]:flex-1" />
+            </Field>
+            <Field>
+              <FieldLabel>Default accent</FieldLabel>
+              <AccentPicker value={orgAccent} onChange={setOrgAccent} />
+            </Field>
+          </FieldGroup>
+        </Section>
+      )}
+
+      <Section title="Density" icon={<Rows2 />} description="Row height in tables, the queue and findings.">
         <RadioGroup value={density} onValueChange={(v) => setDensity(v)} className="grid gap-3 sm:grid-cols-2">
           {[
-            { v: "comfortable", label: "Comfortable", hint: "More room around rows" },
-            { v: "compact", label: "Compact", hint: "More rows on screen" },
+            { v: "comfortable", label: "Comfortable", hint: "More room around rows", icon: Rows2 },
+            { v: "compact", label: "Compact", hint: "More rows on screen", icon: Rows4 },
           ].map((o) => (
             <FieldLabel key={o.v} htmlFor={`density-${o.v}`}>
               <Field orientation="horizontal">
+                <o.icon className="size-4 shrink-0 text-muted-foreground" />
                 <FieldContent>
                   <FieldTitle>{o.label}</FieldTitle>
                   <FieldDescription>{o.hint}</FieldDescription>
@@ -842,17 +959,17 @@ function About() {
   const { edition } = useNav();
   const { busy, run } = useBusy();
   return (
-    <Section title="About corev">
+    <Section title="About corev" icon={<Info />}>
       <div className="flex flex-col gap-4">
         <div className="divide-y">
           <Kv k="Version">
             <span className="font-mono text-xs">{about.version}</span>
           </Kv>
           <Kv k="Edition">{about.edition[edition]}</Kv>
-          <Kv k="Licence">MIT</Kv>
+          <Kv k="Licence">{edition === "enterprise" ? "PolyForm Noncommercial · commercial licence from Phuzle Labs" : "FSL-1.1-ALv2 (source-available)"}</Kv>
           <Kv k="Source">
             <a href={`https://${about.repo}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
-              {about.repo} <ExternalLink className="size-3.5" />
+              <BrandIcon brand="github" tone="mono" className="size-3.5" /> {about.repo} <ExternalLink className="size-3.5" />
             </a>
           </Kv>
           <Kv k="Home page">corev.phuzle.com</Kv>

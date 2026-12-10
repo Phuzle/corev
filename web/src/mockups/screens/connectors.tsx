@@ -1,6 +1,7 @@
-import { CheckCircle2, ChevronLeft, Copy, ExternalLink, FolderGit2, Info, KeyRound, List, MoreHorizontal, Pencil, Plus, ShieldCheck, Star, Trash2, X, Zap } from "lucide-react";
-import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
+import { Ban, Check, CheckCircle2, ChevronLeft, CircleDashed, CircleX, Cloud, Copy, Cpu, ExternalLink, FolderGit2, GitBranch, Globe, HardDrive, KeyRound, List, ListChecks, Lock, LogIn, MoreHorizontal, Pencil, Plug, Plus, Replace, Server, ShieldCheck, SlidersHorizontal, Star, Trash2, X, Zap } from "lucide-react";
+import { type ComponentProps, type ReactElement, type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,8 +19,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { allowedByPolicy, appInstallations, type GitConnector, gitConnectors, gitErrors, type HostOption, hostOptions, installationRepos, type MethodKind, type ModelConnector, modelConnectors, modelPresets, policies, presetInitials, presetUrls, probeFor, runLocks } from "../data";
-import { Code, HostTile, Kv, LockBadge, Monogram, PageHeader, StatusDot } from "../kit";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { allowedByPolicy, appInstallations, type GitConnector, gitConnectors, gitErrors, type HostOption, hostOptions, installationRepos, type MethodKind, type ModelConnector, modelConnectors, modelPresets, policies, presetUrls, probeFor, runLocks } from "../data";
+import { Code, HostIcon, HostTile, Kv, LockBadge, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
 // ───────────────────────── small helpers ─────────────────────────
@@ -50,7 +52,74 @@ function Yes({ value }: { value: boolean }) {
 }
 
 function KindBadge({ kind }: { kind: "hosted" | "local" }) {
-  return kind === "local" ? <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">Local</Badge> : <Badge variant="outline">Hosted</Badge>;
+  return kind === "local" ? (
+    <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+      <HardDrive /> Local
+    </Badge>
+  ) : (
+    <Badge variant="outline">
+      <Cloud /> Hosted
+    </Badge>
+  );
+}
+
+/** Model preset → brand. Self-hosted servers without a brand get Server; a custom URL gets Globe. */
+const presetBrand: Record<string, BrandId> = {
+  Anthropic: "anthropic",
+  OpenAI: "openai",
+  "Azure OpenAI": "azure",
+  "Google Gemini": "googlegemini",
+  "AWS Bedrock": "bedrock",
+  "Google Vertex": "vertexai",
+  OpenRouter: "openrouter",
+  Groq: "groq",
+  Together: "togetherai",
+  Fireworks: "fireworks",
+  DeepSeek: "deepseek",
+  Mistral: "mistralai",
+  xAI: "xai",
+  Cerebras: "cerebras",
+  Ollama: "ollama",
+  "LM Studio": "lmstudio",
+  TGI: "huggingface",
+};
+
+function PresetIcon({ preset, tone, className }: { preset: string; tone?: "color" | "mono"; className?: string }) {
+  return <BrandIcon brand={presetBrand[preset]} tone={tone} fallback={preset === "Any OpenAI-compatible URL" ? Globe : Server} className={className} />;
+}
+
+/** The preset's mark in a tile, for card leads. */
+function PresetTile({ preset }: { preset: string }) {
+  return (
+    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border bg-background">
+      <PresetIcon preset={preset} className="size-5" />
+    </span>
+  );
+}
+
+/** A model id with its maker's mark (mono, for table rows). Unknown makers get Cpu. */
+function ModelId({ id }: { id: string }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <BrandIcon brand={guessBrand(id)} tone="mono" fallback={Cpu} />
+      <span className="truncate">{id}</span>
+    </span>
+  );
+}
+
+function StatusIcon({ status }: { status: "ok" | "error" | "untested" }) {
+  if (status === "ok") return <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+  if (status === "error") return <CircleX className="size-4 shrink-0 text-destructive" />;
+  return <CircleDashed className="size-4 shrink-0 text-muted-foreground" />;
+}
+
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 function copy(text: string) {
@@ -79,7 +148,7 @@ function ReplaceSecretDialog({ label, target, open, onOpenChange }: { label: str
               toast.success(`${label} replaced for ${target}`, { description: "Test the connection to check it." });
             }}
           >
-            Save
+            <Check data-icon="inline-start" /> Save
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -102,7 +171,7 @@ function ConnectorCard({ c, live, isDefault, allowed, onTested, onSetDefault, on
     <Card>
       <CardHeader>
         <div className="flex min-w-0 items-start gap-3">
-          <Monogram text={presetInitials[c.preset] ?? c.preset.slice(0, 2).toUpperCase()} size="lg" />
+          <PresetTile preset={c.preset} />
           <div className="min-w-0 space-y-1">
             <CardTitle className="flex flex-wrap items-center gap-2">
               <span className="truncate">{c.name}</span>
@@ -112,23 +181,29 @@ function ConnectorCard({ c, live, isDefault, allowed, onTested, onSetDefault, on
                   <Star /> Default
                 </Badge>
               )}
-              {!allowed && <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">Not allowed by policy</Badge>}
+              {!allowed && (
+                <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                  <Ban /> Not allowed by policy
+                </Badge>
+              )}
             </CardTitle>
             <CardDescription>{c.preset} preset</CardDescription>
           </div>
         </div>
         <CardAction>
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${c.name}`}>
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
+            <Tip label="More actions">
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${c.name}`}>
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+            </Tip>
             <DropdownMenuContent align="end">
               <DropdownMenuItem disabled={isDefault} onSelect={onSetDefault}>
                 <Star /> Set as default
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => toast("Editing opens the connector form", { description: c.name })}>
+              <DropdownMenuItem onSelect={() => toast.info("Editing opens the connector form", { description: c.name })}>
                 <Pencil /> Edit
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -159,7 +234,7 @@ function ConnectorCard({ c, live, isDefault, allowed, onTested, onSetDefault, on
           <div className="min-w-0 py-1.5">
             <div className="text-xs text-muted-foreground">Status</div>
             <div className="flex min-w-0 items-center gap-2 text-xs">
-              <StatusDot status={live.status} />
+              <StatusIcon status={live.status} />
               <span className="font-medium">{live.status === "ok" ? `Connected · ${live.latency}` : live.status === "error" ? "Error" : "Not tested yet"}</span>
               <span className="truncate text-muted-foreground">tested {live.lastTested}</span>
             </div>
@@ -167,7 +242,7 @@ function ConnectorCard({ c, live, isDefault, allowed, onTested, onSetDefault, on
         </div>
         {live.status === "error" && c.error && (
           <Alert variant="destructive">
-            <Info />
+            <CircleX />
             <AlertTitle>{c.error}</AlertTitle>
             <AlertDescription>Runs that use this connector fail. Replace the key, then test again.</AlertDescription>
           </Alert>
@@ -190,7 +265,9 @@ function ConnectorCard({ c, live, isDefault, allowed, onTested, onSetDefault, on
             <TableBody>
               {c.models.map((m) => (
                 <TableRow key={m.id}>
-                  <TableCell className="max-w-[10rem] truncate font-mono text-xs sm:max-w-none">{m.id}</TableCell>
+                  <TableCell className="max-w-[10rem] font-mono text-xs sm:max-w-none">
+                    <ModelId id={m.id} />
+                  </TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">{m.context}</TableCell>
                   <TableCell><Yes value={m.tools} /></TableCell>
                   <TableCell className="hidden md:table-cell"><Yes value={m.json} /></TableCell>
@@ -277,7 +354,10 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="flex max-h-[90svh] flex-col sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{step === 1 ? "Add a model connector" : step === 2 ? `Connect ${preset.name}` : `${name || preset.name}: probe result`}</DialogTitle>
+          <DialogTitle className="flex min-w-0 items-center gap-2">
+            {step > 1 && <PresetIcon preset={preset.name} />}
+            <span className="min-w-0 truncate">{step === 1 ? "Add a model connector" : step === 2 ? `Connect ${preset.name}` : `${name || preset.name}: probe result`}</span>
+          </DialogTitle>
           <DialogDescription>
             {step === 1 ? "Pick a preset. It sets the base URL, auth style, how models are listed and the capability probe." : step === 2 ? preset.note : "Capabilities are probed once. You can edit them later."}
           </DialogDescription>
@@ -288,7 +368,10 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
             <div className="space-y-5 pb-1">
               {(["hosted", "local"] as const).map((kind) => (
                 <section key={kind} className="space-y-2">
-                  <h3 className="text-xs font-medium text-muted-foreground">{kind === "hosted" ? "Hosted" : "Local & self-hosted"}</h3>
+                  <h3 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    {kind === "hosted" ? <Cloud className="size-3.5" /> : <HardDrive className="size-3.5" />}
+                    {kind === "hosted" ? "Hosted" : "Local & self-hosted"}
+                  </h3>
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {modelPresets
                       .filter((p) => p.kind === kind)
@@ -296,7 +379,9 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                         <Item key={p.name} variant="outline" size="sm" asChild className="cursor-pointer flex-nowrap hover:bg-muted/50">
                           <button type="button" onClick={() => pick(p)}>
                             <ItemMedia>
-                              <Monogram text={presetInitials[p.name] ?? "··"} />
+                              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border bg-background">
+                                <PresetIcon preset={p.name} className="size-5" />
+                              </span>
                             </ItemMedia>
                             <ItemContent className="min-w-0">
                               <ItemTitle>{p.name}</ItemTitle>
@@ -322,14 +407,14 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                 <Input id="cn-url" className="font-mono text-xs" value={url} placeholder="https://…" onChange={(e) => setUrl(e.target.value)} />
                 {onLocalhost && (
                   <Alert>
-                    <Info />
+                    <BrandIcon brand="docker" />
                     <AlertTitle>Running corev in Docker?</AlertTitle>
                     <AlertDescription>
                       <p>
                         Inside the container, <Code>localhost</Code> is the container itself. Use <Code>host.docker.internal</Code> to reach {preset.name} on your machine.
                       </p>
                       <Button variant="link" size="xs" className="h-auto px-0" onClick={() => setUrl(url.replace(/localhost|127\.0\.0\.1/, "host.docker.internal"))}>
-                        Use host.docker.internal
+                        <Replace data-icon="inline-start" /> Use host.docker.internal
                       </Button>
                     </AlertDescription>
                   </Alert>
@@ -343,7 +428,9 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                       <Field orientation="horizontal">
                         <RadioGroupItem value="key" id="ant-key" />
                         <FieldContent>
-                          <FieldTitle>API key</FieldTitle>
+                          <FieldTitle>
+                            <KeyRound className="size-4 text-muted-foreground" /> API key
+                          </FieldTitle>
                           <FieldDescription>Paste a key from the Anthropic Console.</FieldDescription>
                         </FieldContent>
                       </Field>
@@ -352,7 +439,9 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                       <Field orientation="horizontal">
                         <RadioGroupItem value="profile" id="ant-profile" />
                         <FieldContent>
-                          <FieldTitle>ant auth login profile</FieldTitle>
+                          <FieldTitle>
+                            <BrandIcon brand="anthropic" tone="mono" /> ant auth login profile
+                          </FieldTitle>
                           <FieldDescription>Uses the profile on this machine.</FieldDescription>
                         </FieldContent>
                       </Field>
@@ -395,7 +484,9 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                   <TableBody>
                     {probed.map((m) => (
                       <TableRow key={m.id}>
-                        <TableCell className="max-w-[11rem] truncate font-mono text-xs sm:max-w-none">{m.id}</TableCell>
+                        <TableCell className="max-w-[11rem] font-mono text-xs sm:max-w-none">
+                          <ModelId id={m.id} />
+                        </TableCell>
                         <TableCell className="text-muted-foreground">{m.context}</TableCell>
                         <TableCell><Yes value={m.tools} /></TableCell>
                         <TableCell className="hidden sm:table-cell"><Yes value={m.json} /></TableCell>
@@ -426,7 +517,7 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                   toast.success(`Added ${name || preset.name}`, { description: `${probed.length} models · set prices per model for cost estimates` });
                 }}
               >
-                Save connector
+                <Check data-icon="inline-start" /> Save connector
               </Button>
             )}
           </DialogFooter>
@@ -452,7 +543,9 @@ function DeviceFlow() {
         <p className="text-sm text-muted-foreground">
           corev runs <Code>gh auth login --web</Code> in this workspace's sandbox. The token stays in this workspace and doesn't touch the machine login.
         </p>
-        <Button size="sm" onClick={() => setState("waiting")}>Start login</Button>
+        <Button size="sm" onClick={() => setState("waiting")}>
+          <LogIn data-icon="inline-start" /> Start login
+        </Button>
       </div>
     );
   }
@@ -462,16 +555,18 @@ function DeviceFlow() {
         <p className="text-sm text-muted-foreground">Enter code</p>
         <div className="flex items-center justify-center gap-2">
           <span className="font-mono text-2xl font-semibold tracking-widest">4F2C-9A1B</span>
-          <Button variant="ghost" size="icon-sm" aria-label="Copy code" onClick={() => copy("4F2C-9A1B")}>
-            <Copy />
-          </Button>
+          <Tip label="Copy code">
+            <Button variant="ghost" size="icon-sm" aria-label="Copy code" onClick={() => copy("4F2C-9A1B")}>
+              <Copy />
+            </Button>
+          </Tip>
         </div>
         <p className="text-sm">
           at <span className="font-mono">github.com/login/device</span>
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => toast("Opens github.com/login/device in a new tab")}>
-            <ExternalLink data-icon="inline-start" /> Open GitHub
+          <Button variant="outline" size="sm" onClick={() => toast.info("Opens github.com/login/device in a new tab")}>
+            <BrandIcon brand="github" tone="mono" /> Open GitHub <ExternalLink data-icon="inline-end" />
           </Button>
         </div>
         <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -522,8 +617,8 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
                 <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" /> App <span className="font-mono text-xs">corev-acme-2</span> created. Install it on the repos you want reviewed.
               </p>
             ) : (
-              <BusyButton size="sm" ms={1400} icon={<ExternalLink data-icon="inline-start" />} onDone={() => setCreated(true)}>
-                Create app on github.com
+              <BusyButton size="sm" ms={1400} icon={<BrandIcon brand="github" tone="mono" />} onDone={() => setCreated(true)}>
+                Create app on github.com <ExternalLink data-icon="inline-end" />
               </BusyButton>
             )}
           </div>
@@ -537,7 +632,9 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
               <Field orientation="horizontal">
                 <RadioGroupItem value="machine" id="gh-machine" />
                 <FieldContent>
-                  <FieldTitle>Use this machine's gh login</FieldTitle>
+                  <FieldTitle>
+                    <BrandIcon brand="github" tone="mono" /> Use this machine's gh login
+                  </FieldTitle>
                   <FieldDescription>Logged in to github.com as @you.</FieldDescription>
                 </FieldContent>
               </Field>
@@ -546,7 +643,9 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
               <Field orientation="horizontal">
                 <RadioGroupItem value="workspace" id="gh-ws" />
                 <FieldContent>
-                  <FieldTitle>Log in for this workspace</FieldTitle>
+                  <FieldTitle>
+                    <LogIn className="size-4 text-muted-foreground" /> Log in for this workspace
+                  </FieldTitle>
                   <FieldDescription>A separate GitHub account, for example a client's.</FieldDescription>
                 </FieldContent>
               </Field>
@@ -559,8 +658,8 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
       return (
         <div className="flex items-start gap-2 rounded-lg border p-3 text-sm">
           <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          <span>
-            Found <Code>glab</Code> 1.48, logged in to gitlab.com as <span className="font-medium">@you</span>.
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1">
+            <BrandIcon brand="gitlab" tone="mono" /> Found <Code>glab</Code> 1.48, logged in to gitlab.com as <span className="font-medium">@you</span>.
           </span>
         </div>
       );
@@ -597,9 +696,11 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
             <InputGroup>
               <InputGroupInput id="gl-cb" readOnly className="font-mono text-xs" value="https://corev.acme.dev/api/auth/gitlab/callback" />
               <InputGroupAddon align="inline-end">
-                <Button variant="ghost" size="icon-xs" aria-label="Copy redirect URI" onClick={() => copy("https://corev.acme.dev/api/auth/gitlab/callback")}>
-                  <Copy />
-                </Button>
+                <Tip label="Copy redirect URI">
+                  <Button variant="ghost" size="icon-xs" aria-label="Copy redirect URI" onClick={() => copy("https://corev.acme.dev/api/auth/gitlab/callback")}>
+                    <Copy />
+                  </Button>
+                </Tip>
               </InputGroupAddon>
             </InputGroup>
           </Field>
@@ -612,9 +713,11 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
             <div key={f} className="flex items-center gap-2 rounded-lg border px-3 py-2">
               <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate font-mono text-xs">{f}</span>
-              <Button variant="ghost" size="icon-xs" aria-label={`Remove ${f}`} onClick={() => setFolders(folders.filter((x) => x !== f))}>
-                <X />
-              </Button>
+              <Tip label="Remove folder">
+                <Button variant="ghost" size="icon-xs" aria-label={`Remove ${f}`} onClick={() => setFolders(folders.filter((x) => x !== f))}>
+                  <X />
+                </Button>
+              </Tip>
             </div>
           ))}
           <div className="flex gap-2">
@@ -627,7 +730,7 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
                 setFolder("");
               }}
             >
-              Add
+              <Plus data-icon="inline-start" /> Add
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">corev opens repos under these folders only, read-only. It finds 9 repos under the two above.</p>
@@ -653,7 +756,10 @@ function AddGitHostDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="flex max-h-[90svh] flex-col sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{host ? `Connect ${host.name}` : "Add a git host"}</DialogTitle>
+          <DialogTitle className="flex min-w-0 items-center gap-2">
+            {host && <HostIcon host={host.host} tone="color" />}
+            <span className="min-w-0 truncate">{host ? `Connect ${host.name}` : "Add a git host"}</span>
+          </DialogTitle>
           <DialogDescription>{host ? "Choose how corev signs in. You can add more than one connector per host." : "Where your pull requests live. corev reads diffs and posts comments there."}</DialogDescription>
         </DialogHeader>
         <div className="-mx-4 min-h-0 flex-1 overflow-y-auto px-4">
@@ -712,6 +818,7 @@ function AddGitHostDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                 close(false);
                 toast.success(`Connected ${host.name}`, { description: `${current?.label ?? ""} · test it, then add repositories` });
               }}
+              icon={<Plug data-icon="inline-start" />}
             >
               Connect
             </BusyButton>
@@ -732,7 +839,9 @@ function ManageReposDialog({ open, onOpenChange }: { open: boolean; onOpenChange
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[90svh] flex-col sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Manage repos · corev-acme</DialogTitle>
+          <DialogTitle className="flex items-center gap-2">
+            <BrandIcon brand="github" /> Manage repos · corev-acme
+          </DialogTitle>
           <DialogDescription>Repos the installation can see. Pick the ones corev lists and reviews.</DialogDescription>
         </DialogHeader>
         <div className="-mx-4 min-h-0 flex-1 space-y-4 overflow-y-auto px-4">
@@ -762,15 +871,19 @@ function ManageReposDialog({ open, onOpenChange }: { open: boolean; onOpenChange
                     setSelected(next);
                   }}
                 />
+                <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{r.name}</span>
-                <Badge variant="outline" className="text-muted-foreground">{r.private ? "Private" : "Public"}</Badge>
+                <Badge variant="outline" className="text-muted-foreground">
+                  {r.private ? <Lock /> : <Globe />}
+                  {r.private ? "Private" : "Public"}
+                </Badge>
               </Label>
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
             To give the app access to more repos, change the installation on GitHub.{" "}
-            <Button variant="link" size="xs" className="h-auto px-0" onClick={() => toast("Opens the installation settings on github.com")}>
-              Open on GitHub <ExternalLink data-icon="inline-end" />
+            <Button variant="link" size="xs" className="h-auto px-0" onClick={() => toast.info("Opens the installation settings on github.com")}>
+              <BrandIcon brand="github" tone="mono" className="size-3" /> Open on GitHub <ExternalLink data-icon="inline-end" />
             </Button>
           </p>
         </div>
@@ -782,7 +895,7 @@ function ManageReposDialog({ open, onOpenChange }: { open: boolean; onOpenChange
               toast.success(`${selected.size} repos selected`, { description: "New repos appear in Repositories with default settings." });
             }}
           >
-            Save
+            <Check data-icon="inline-start" /> Save
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -810,17 +923,19 @@ function GitHostCard({ g }: { g: GitConnector }) {
         </div>
         <CardAction>
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${g.name}`}>
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
+            <Tip label="More actions">
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${g.name}`}>
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+            </Tip>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => toast("Editing opens the connector form", { description: g.name })}>
+              <DropdownMenuItem onSelect={() => toast.info("Editing opens the connector form", { description: g.name })}>
                 <Pencil /> Edit
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => toast(`${g.name} would be removed`, { description: `${g.repos} repos stop being reviewed.` })}>
+              <DropdownMenuItem variant="destructive" onSelect={() => toast.info(`${g.name} would be removed`, { description: `${g.repos} repos stop being reviewed.` })}>
                 <Trash2 /> Remove
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -839,7 +954,7 @@ function GitHostCard({ g }: { g: GitConnector }) {
           ))}
         </div>
         <div className="mt-auto flex min-w-0 items-center gap-2 text-xs">
-          <StatusDot status={status} />
+          <StatusIcon status={status} />
           <span className="font-medium">{status === "ok" ? "Connected" : status === "error" ? "Error" : "Not tested"}</span>
           <span className="truncate text-muted-foreground">tested {tested}</span>
         </div>
@@ -865,16 +980,16 @@ function GitHostCard({ g }: { g: GitConnector }) {
         </BusyButton>
         {g.auth === "GitHub App" && (
           <Button variant="ghost" size="sm" onClick={() => setManage(true)}>
-            Manage repos
+            <ListChecks data-icon="inline-start" /> Manage repos
           </Button>
         )}
         {g.id === "g2" && edition === "personal" && (
           <Button variant="ghost" size="sm" onClick={() => setLogin(true)}>
-            Log in for this workspace
+            <LogIn data-icon="inline-start" /> Log in for this workspace
           </Button>
         )}
         {error && (
-          <Button variant="ghost" size="sm" onClick={() => toast("Opens the replace token dialog", { description: g.name })}>
+          <Button variant="ghost" size="sm" onClick={() => toast.info("Opens the replace token dialog", { description: g.name })}>
             <KeyRound data-icon="inline-start" /> Replace token
           </Button>
         )}
@@ -884,7 +999,9 @@ function GitHostCard({ g }: { g: GitConnector }) {
         <Dialog open={login} onOpenChange={setLogin}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>Log in to GitHub for this workspace</DialogTitle>
+              <DialogTitle className="flex items-center gap-2">
+                <BrandIcon brand="github" /> Log in to GitHub for this workspace
+              </DialogTitle>
               <DialogDescription>Use a different GitHub account here than the one on this machine.</DialogDescription>
             </DialogHeader>
             <DeviceFlow />
@@ -916,7 +1033,7 @@ export default function Screen() {
   const remove = (c: ModelConnector) => {
     const before = list;
     setList(list.filter((x) => x.id !== c.id));
-    toast(`Removed ${c.name}`, { description: "Agents that used it fall back to the default model.", action: { label: "Undo", onClick: () => setList(before) } });
+    toast.success(`Removed ${c.name}`, { description: "Agents that used it fall back to the default model.", action: { label: "Undo", onClick: () => setList(before) } });
   };
 
   return (
@@ -946,11 +1063,12 @@ export default function Screen() {
             {allowedEntry && <LockBadge layer={lock.layer} by={lock.by} />}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <HardDrive className="size-4 shrink-0 text-muted-foreground" />
             <span className="text-muted-foreground">Local models only</span>
             <Badge variant="outline">{localEntry?.value ?? "Off"}</Badge>
           </div>
           <Button variant="link" size="sm" className="h-auto w-fit px-0 lg:ml-auto" onClick={() => go("policies")}>
-            Change in Policies
+            <SlidersHorizontal data-icon="inline-start" /> Change in Policies
           </Button>
         </CardContent>
       </Card>
@@ -958,10 +1076,10 @@ export default function Screen() {
       <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList>
           <TabsTrigger value="models">
-            Models <Badge variant="secondary" className="ml-1">{list.length}</Badge>
+            <Cpu /> Models <Badge variant="secondary" className="ml-1">{list.length}</Badge>
           </TabsTrigger>
           <TabsTrigger value="git">
-            Git hosts <Badge variant="secondary" className="ml-1">{hosts.length}</Badge>
+            <GitBranch /> Git hosts <Badge variant="secondary" className="ml-1">{hosts.length}</Badge>
           </TabsTrigger>
         </TabsList>
 

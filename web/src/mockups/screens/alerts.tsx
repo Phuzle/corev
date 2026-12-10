@@ -1,13 +1,14 @@
-import { MoreHorizontal, Pencil, Plus, RefreshCw, Send, Trash2, Zap } from "lucide-react";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { Bell, BellOff, BellRing, Blocks, Bot, Braces, Briefcase, Building2, CheckCircle2, CircleAlert, CircleDashed, CircleX, Clock, Eye, GitPullRequest, KeyRound, Layers, ListOrdered, Lock, type LucideIcon, Mail, MoreHorizontal, OctagonAlert, Pencil, Plus, Radio, RefreshCw, ScrollText, Send, Server, ShieldCheck, Trash2, TriangleAlert, User, UsersRound, Webhook } from "lucide-react";
+import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,8 +19,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { alertChannels, alertEvents, type ChannelName, channelNames, channelShort, type Delivery, deliveries, type Edition, enterpriseOnlyEvents, lockedBy, notSetUp, payloadFor, personalOnlyEvents, repos, retrySchedule, scheduleSeconds, type Subscription, subscriptions, targetPlaceholder, teams } from "../data";
-import { Code, Locked, Monogram, PageHeader, StatusDot } from "../kit";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { alertChannels, alertEvents, type ChannelName, channelNames, type Delivery, deliveries, type Edition, enterpriseOnlyEvents, lockedBy, notSetUp, payloadFor, personalOnlyEvents, repos, retrySchedule, scheduleSeconds, type Subscription, subscriptions, targetPlaceholder, teams } from "../data";
+import { Code, HostIcon, Locked, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
 interface Sub extends Omit<Subscription, "channel"> {
@@ -57,15 +59,66 @@ function BusyButton({ children, icon, onDone, ms = 900, ...props }: Omit<Compone
 }
 
 function DeliveryBadge({ status }: { status: Delivery["status"] }) {
-  if (status === "delivered") return <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">Delivered</Badge>;
-  if (status === "retrying") return <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">Retrying</Badge>;
-  return <Badge variant="destructive">Failed</Badge>;
+  if (status === "delivered")
+    return (
+      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 /> Delivered
+      </Badge>
+    );
+  if (status === "retrying")
+    return (
+      <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+        <RefreshCw /> Retrying
+      </Badge>
+    );
+  return (
+    <Badge variant="destructive">
+      <CircleX /> Failed
+    </Badge>
+  );
+}
+
+/** Alert channel → brand. Email and webhooks aren't one product, so they get a lucide icon. */
+const channelBrand: Partial<Record<ChannelName, BrandId>> = { Slack: "slack", Teams: "microsoftteams", Discord: "discord", "Google Chat": "googlechat", Mattermost: "mattermost" };
+const channelFallback: Partial<Record<ChannelName, LucideIcon>> = { Email: Mail, Webhook };
+
+function ChannelIcon({ channel, tone, className }: { channel: ChannelName; tone?: "color" | "mono"; className?: string }) {
+  return <BrandIcon brand={channelBrand[channel]} tone={tone} fallback={channelFallback[channel]} className={className} />;
+}
+
+function ChannelTile({ channel }: { channel: ChannelName }) {
+  return (
+    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border bg-background">
+      <ChannelIcon channel={channel} className="size-5" />
+    </span>
+  );
+}
+
+const eventGroupIcon: Record<string, LucideIcon> = { Auth: KeyRound, Agents: Bot, Reviews: GitPullRequest, "Limits & guardrails": ShieldCheck, System: Server };
+
+function EventGroupIcon({ group, className }: { group: string; className?: string }) {
+  const Icon = eventGroupIcon[group] ?? Bell;
+  return <Icon className={className} />;
+}
+
+function ScopeIcon({ scope, className }: { scope: string; className?: string }) {
+  const Icon = scope.startsWith("Team") ? UsersRound : scope === "Me" ? User : scope === "Workspace" ? Briefcase : Building2;
+  return <Icon className={className} />;
+}
+
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 function ChannelCell({ channel, target }: { channel: ChannelName; target: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <Monogram text={channelShort[channel]} size="sm" />
+      <ChannelIcon channel={channel} tone="mono" className="text-muted-foreground" />
       <div className="min-w-0">
         <div className="truncate text-xs text-muted-foreground">{channel}</div>
         <div className="truncate font-mono text-xs">{target}</div>
@@ -140,7 +193,9 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
             <p className="text-sm font-medium">Events {events.size > 0 && <span className="font-normal text-muted-foreground">· {events.size} selected</span>}</p>
             {groups.map((g) => (
               <FieldSet key={g.group} className="gap-2">
-                <FieldLegend variant="label" className="mb-0 text-xs text-muted-foreground">{g.group}</FieldLegend>
+                <FieldLegend variant="label" className="mb-0 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <EventGroupIcon group={g.group} className="size-3.5" /> {g.group}
+                </FieldLegend>
                 <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
                   {g.events.map((ev) => (
                     <Label key={ev} className="font-normal">
@@ -171,6 +226,7 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
                 <SelectContent>
                   {channelNames.map((c) => (
                     <SelectItem key={c} value={c}>
+                      <ChannelIcon channel={c} />
                       {c}
                       {notSetUp.has(c) && <span className="text-muted-foreground"> · not set up</span>}
                     </SelectItem>
@@ -181,7 +237,7 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
                 <FieldDescription>
                   {channel} isn't set up yet.{" "}
                   <Button variant="link" size="xs" className="h-auto px-0" onClick={() => go("integrations")}>
-                    Set it up in Integrations
+                    <Blocks data-icon="inline-start" /> Set it up in Integrations
                   </Button>
                 </FieldDescription>
               )}
@@ -208,7 +264,9 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
                       <Field orientation="horizontal">
                         <RadioGroupItem value={v} id={`scope-${v}`} />
                         <FieldContent>
-                          <FieldTitle>{t}</FieldTitle>
+                          <FieldTitle>
+                            <ScopeIcon scope={t} className="size-4 text-muted-foreground" /> {t}
+                          </FieldTitle>
                           <FieldDescription className="text-xs">{d}</FieldDescription>
                         </FieldContent>
                       </Field>
@@ -222,7 +280,9 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
                     </SelectTrigger>
                     <SelectContent>
                       {teams.map((t) => (
-                        <SelectItem key={t.id} value={t.name}>{t.name}</SelectItem>
+                        <SelectItem key={t.id} value={t.name}>
+                          <UsersRound /> {t.name}
+                        </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
@@ -241,11 +301,15 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="any">Any repository</SelectItem>
+                  <SelectItem value="any">
+                    <Layers /> Any repository
+                  </SelectItem>
                   {repos
                     .filter((r) => (enterprise ? r.host !== "local" : true))
                     .map((r) => (
-                      <SelectItem key={r.id} value={r.name}>{r.name}</SelectItem>
+                      <SelectItem key={r.id} value={r.name}>
+                        <HostIcon host={r.host} /> {r.name}
+                      </SelectItem>
                     ))}
                 </SelectContent>
               </Select>
@@ -257,10 +321,18 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="any">Any severity</SelectItem>
-                  <SelectItem value="critical">Critical</SelectItem>
-                  <SelectItem value="major">Major or above</SelectItem>
-                  <SelectItem value="minor">Minor or above</SelectItem>
+                  <SelectItem value="any">
+                    <Layers /> Any severity
+                  </SelectItem>
+                  <SelectItem value="critical">
+                    <OctagonAlert className="text-destructive" /> Critical
+                  </SelectItem>
+                  <SelectItem value="major">
+                    <TriangleAlert className="text-amber-600 dark:text-amber-400" /> Major or above
+                  </SelectItem>
+                  <SelectItem value="minor">
+                    <CircleAlert className="text-sky-600 dark:text-sky-400" /> Minor or above
+                  </SelectItem>
                 </SelectContent>
               </Select>
               <FieldDescription>Applies to review events.</FieldDescription>
@@ -270,7 +342,9 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
           {enterprise && scope !== "me" && (
             <Field orientation="horizontal" className="rounded-lg border p-3">
               <FieldContent>
-                <FieldLabel htmlFor="sub-lock">Lock on for everyone below</FieldLabel>
+                <FieldLabel htmlFor="sub-lock">
+                  <Lock className="size-4 text-muted-foreground" /> Lock on for everyone below
+                </FieldLabel>
                 <FieldDescription>Teams and members can't turn it off. Admins only.</FieldDescription>
               </FieldContent>
               <Switch id="sub-lock" checked={lock} onCheckedChange={setLock} />
@@ -280,7 +354,7 @@ function NewSubscriptionDialog({ open, onOpenChange, onCreate }: { open: boolean
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button disabled={events.size === 0 || !target.trim()} onClick={create}>
-            Create{events.size > 1 ? ` ${events.size} subscriptions` : " subscription"}
+            <Plus data-icon="inline-start" /> Create{events.size > 1 ? ` ${events.size} subscriptions` : " subscription"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -315,7 +389,7 @@ X-Corev-Signature: ${signature}`;
     <>
       <SheetHeader className="border-b">
         <div className="flex min-w-0 items-start gap-3 pr-8">
-          <Monogram text={channelShort[channel]} size="lg" />
+          <ChannelTile channel={channel} />
           <div className="min-w-0 space-y-1">
             <SheetTitle className="flex flex-wrap items-center gap-2">
               {p.name} <DeliveryBadge status={d.status} />
@@ -330,7 +404,9 @@ X-Corev-Signature: ${signature}`;
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
         {channel === "Webhook" ? (
           <section className="space-y-2">
-            <h3 className="text-sm font-medium">Request</h3>
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              <Send className="size-4 text-muted-foreground" /> Request
+            </h3>
             <pre className="overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">{headers}</pre>
             <p className="text-xs text-muted-foreground">
               Verify with HMAC-SHA256 of <Code>timestamp.body</Code> and the signing secret. Reject timestamps older than 5 minutes.
@@ -338,7 +414,9 @@ X-Corev-Signature: ${signature}`;
           </section>
         ) : (
           <section className="space-y-2">
-            <h3 className="text-sm font-medium">Rendered for {channel}</h3>
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              <Eye className="size-4 text-muted-foreground" /> Rendered for <ChannelIcon channel={channel} tone="mono" /> {channel}
+            </h3>
             <div className="space-y-1.5 rounded-lg border p-3 text-sm">
               {channel === "Email" && <p className="text-xs text-muted-foreground">Subject: [corev] {p.name}{p.subject ? ` · ${p.subject}` : ""}</p>}
               <p className="font-medium">
@@ -362,16 +440,20 @@ X-Corev-Signature: ${signature}`;
         )}
 
         <section className="space-y-2">
-          <h3 className="text-sm font-medium">Payload {channel === "Webhook" ? "(signed JSON)" : "(event JSON)"}</h3>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Braces className="size-4 text-muted-foreground" /> Payload {channel === "Webhook" ? "(signed JSON)" : "(event JSON)"}
+          </h3>
           <pre className="overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">{p.json}</pre>
         </section>
 
         <section className="space-y-2">
-          <h3 className="text-sm font-medium">Attempts</h3>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <ListOrdered className="size-4 text-muted-foreground" /> Attempts
+          </h3>
           <ol className="divide-y rounded-lg border">
             {attempts.map((a) => (
               <li key={a.n} className="flex items-center gap-3 px-3 py-2 text-xs">
-                <StatusDot status={a.ok ? "ok" : "error"} />
+                {a.ok ? <CheckCircle2 aria-label="Succeeded" className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" /> : <CircleX aria-label="Failed" className="size-4 shrink-0 text-destructive" />}
                 <span className="w-4 shrink-0 text-muted-foreground">{a.n}</span>
                 <span className="shrink-0 font-mono text-muted-foreground">{a.at}</span>
                 <span className="min-w-0 truncate">{a.result}</span>
@@ -379,7 +461,7 @@ X-Corev-Signature: ${signature}`;
             ))}
             {next && (
               <li className="flex items-center gap-3 px-3 py-2 text-xs text-muted-foreground">
-                <StatusDot status="untested" />
+                <Clock className="size-4 shrink-0" />
                 <span className="w-4 shrink-0">{d.attempts + 1}</span>
                 <span className="shrink-0 font-mono">{next}</span>
                 <span>scheduled</span>
@@ -448,13 +530,21 @@ function AlertsPage() {
       />
 
       <Tabs defaultValue="subscriptions" className="gap-4">
-        <TabsList>
-          <TabsTrigger value="subscriptions">Subscriptions</TabsTrigger>
-          <TabsTrigger value="log">
-            Delivery log
-            {failing > 0 && <Badge className="ml-1 bg-amber-500/15 text-amber-700 dark:text-amber-400">{failing}</Badge>}
+        <TabsList className="no-scrollbar max-w-full justify-start overflow-x-auto overflow-y-hidden">
+          <TabsTrigger value="subscriptions">
+            <BellRing /> Subscriptions
           </TabsTrigger>
-          <TabsTrigger value="channels">Channels</TabsTrigger>
+          <TabsTrigger value="log">
+            <ScrollText /> Delivery log
+            {failing > 0 && (
+              <Badge className="ml-1 bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                <TriangleAlert /> {failing}
+              </Badge>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="channels">
+            <Radio /> Channels
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="subscriptions" className="space-y-4">
@@ -464,9 +554,13 @@ function AlertsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All event groups</SelectItem>
+                <SelectItem value="all">
+                  <Layers /> All event groups
+                </SelectItem>
                 {alertEvents.map((g) => (
-                  <SelectItem key={g.group} value={g.group}>{g.group}</SelectItem>
+                  <SelectItem key={g.group} value={g.group}>
+                    <EventGroupIcon group={g.group} /> {g.group}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -478,6 +572,9 @@ function AlertsPage() {
             {shownSubs.length === 0 ? (
               <Empty>
                 <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <BellOff />
+                  </EmptyMedia>
                   <EmptyTitle>No subscriptions in {groupFilter}</EmptyTitle>
                   <EmptyDescription>Create one to get these events in a channel.</EmptyDescription>
                 </EmptyHeader>
@@ -502,7 +599,10 @@ function AlertsPage() {
                     return (
                       <TableRow key={s.id}>
                         <TableCell className="max-w-[13rem] pl-4 sm:max-w-none">
-                          <div className="truncate font-medium">{s.event}</div>
+                          <div className="flex min-w-0 items-center gap-2 font-medium">
+                            <EventGroupIcon group={s.group} className="size-4 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{s.event}</span>
+                          </div>
                           <div className="truncate text-xs text-muted-foreground">
                             <span className="sm:hidden">
                               {s.channel} · {s.target}
@@ -514,7 +614,9 @@ function AlertsPage() {
                           <ChannelCell channel={s.channel} target={s.target} />
                         </TableCell>
                         <TableCell className="hidden md:table-cell">
-                          <Badge variant="outline" className="text-muted-foreground">{scopeText(s.scope, edition)}</Badge>
+                          <Badge variant="outline" className="text-muted-foreground">
+                            <ScopeIcon scope={scopeText(s.scope, edition)} /> {scopeText(s.scope, edition)}
+                          </Badge>
                         </TableCell>
                         <TableCell className="hidden text-xs text-muted-foreground lg:table-cell">{s.filter}</TableCell>
                         <TableCell className="text-right">
@@ -528,16 +630,18 @@ function AlertsPage() {
                         </TableCell>
                         <TableCell className="pr-4">
                           <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.event}`}>
-                                <MoreHorizontal />
-                              </Button>
-                            </DropdownMenuTrigger>
+                            <Tip label="More actions">
+                              <DropdownMenuTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.event}`}>
+                                  <MoreHorizontal />
+                                </Button>
+                              </DropdownMenuTrigger>
+                            </Tip>
                             <DropdownMenuContent align="end">
                               <DropdownMenuItem onSelect={() => toast.success("Test alert sent", { description: `${s.event} → ${s.channel} ${s.target}` })}>
                                 <Send /> Send test
                               </DropdownMenuItem>
-                              <DropdownMenuItem disabled={!!s.locked} onSelect={() => toast("Editing opens the subscription form", { description: s.event })}>
+                              <DropdownMenuItem disabled={!!s.locked} onSelect={() => toast.info("Editing opens the subscription form", { description: s.event })}>
                                 <Pencil /> Edit
                               </DropdownMenuItem>
                               <DropdownMenuSeparator />
@@ -547,7 +651,7 @@ function AlertsPage() {
                                 onSelect={() => {
                                   const before = subs;
                                   setSubs(subs.filter((x) => x.id !== s.id));
-                                  toast(`Deleted “${s.event}” to ${s.target}`, { action: { label: "Undo", onClick: () => setSubs(before) } });
+                                  toast.success(`Deleted “${s.event}” to ${s.target}`, { action: { label: "Undo", onClick: () => setSubs(before) } });
                                 }}
                               >
                                 <Trash2 /> Delete
@@ -637,7 +741,7 @@ function AlertsPage() {
                 <Card key={c.id} size="sm">
                   <CardHeader>
                     <div className="flex min-w-0 items-start gap-3">
-                      <Monogram text={channelShort[c.id]} size="lg" />
+                      <ChannelTile channel={c.id} />
                       <div className="min-w-0 space-y-0.5">
                         <CardTitle className="truncate">{c.name}</CardTitle>
                         <CardDescription className="truncate text-xs">{c.detail}</CardDescription>
@@ -645,24 +749,36 @@ function AlertsPage() {
                     </div>
                     <CardAction>
                       {configured ? (
-                        <Badge variant="outline" className="gap-1.5 text-muted-foreground">
-                          <StatusDot status={c.status} /> {c.status === "ok" ? "Working" : "Failing"}
-                        </Badge>
+                        c.status === "ok" ? (
+                          <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                            <CheckCircle2 /> Working
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                            <TriangleAlert /> Failing
+                          </Badge>
+                        )
                       ) : (
-                        <Badge variant="outline" className="text-muted-foreground">Not set up</Badge>
+                        <Badge variant="outline" className="text-muted-foreground">
+                          <CircleDashed /> Not set up
+                        </Badge>
                       )}
                     </CardAction>
                   </CardHeader>
                   <CardContent className="flex-1 space-y-1 text-xs text-muted-foreground">
                     <p>{configured ? `${count} ${count === 1 ? "subscription" : "subscriptions"}` : "Set it up in Integrations to send alerts here."}</p>
-                    {c.note && <p className="text-amber-700 dark:text-amber-400">{c.note}</p>}
+                    {c.note && (
+                      <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+                        <TriangleAlert className="mt-px size-3.5 shrink-0" /> {c.note}
+                      </p>
+                    )}
                   </CardContent>
                   <CardFooter className="flex-wrap gap-2">
                     {configured && c.test ? (
                       <BusyButton
                         variant="outline"
                         size="sm"
-                        icon={<Zap data-icon="inline-start" />}
+                        icon={<Send data-icon="inline-start" />}
                         onDone={() => {
                           const t = c.test;
                           if (!t) return;
@@ -674,7 +790,7 @@ function AlertsPage() {
                       </BusyButton>
                     ) : (
                       <Button variant="outline" size="sm" onClick={() => go("integrations")}>
-                        Set up
+                        <Plus data-icon="inline-start" /> Set up
                       </Button>
                     )}
                   </CardFooter>

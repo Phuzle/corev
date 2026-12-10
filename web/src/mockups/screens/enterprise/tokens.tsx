@@ -1,6 +1,7 @@
-import { Check, Copy, KeyRound, Plus, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { Ban, BookOpen, Bot, Building2, CalendarClock, Check, Copy, Eye, FileClock, GitPullRequest, KeyRound, type LucideIcon, Play, Plug, Plus, Send, Settings2, ShieldCheck, SquareTerminal, TriangleAlert, Users } from "lucide-react";
+import { type ReactElement, useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -25,12 +26,50 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiTokens, currentUser, permissions } from "../../data";
 import { PageHeader } from "../../kit";
 
 type Token = (typeof apiTokens)[number];
 
 const permGroups = [...new Set(permissions.map((p) => p.group))];
+
+const groupIcon: Record<string, LucideIcon> = { Organization: Building2, Configuration: Settings2, Reviews: GitPullRequest };
+
+function GroupIcon({ group }: { group: string }) {
+  const Icon = groupIcon[group] ?? ShieldCheck;
+  return <Icon className="size-3.5" />;
+}
+
+/** What a scope is about. slack.manage names Slack, so it gets the Slack mark. */
+const scopeIcon: Record<string, LucideIcon> = {
+  "org.manage": Building2,
+  "members.manage": Users,
+  "audit.view": FileClock,
+  "connectors.manage": Plug,
+  "agents.manage": Bot,
+  "skills.manage": BookOpen,
+  "review.view": Eye,
+  "review.run": Play,
+  "review.post": Send,
+  "review.autopost": Send,
+};
+
+/** Badges size lucide icons themselves; the brand mark needs its size passed. */
+function ScopeIcon({ id, className }: { id: string; className?: string }) {
+  if (id === "slack.manage") return <BrandIcon brand="slack" tone="mono" className={className ?? "size-3"} />;
+  const Icon = scopeIcon[id] ?? ShieldCheck;
+  return <Icon className={className} />;
+}
+
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 const expiryLabel: Record<string, string> = { "30": "in 30 days", "90": "in 90 days", "365": "in 1 year", never: "never" };
 const expiryDate: Record<string, string> = { "30": "9 Jan 2027", "90": "10 Mar 2027", "365": "10 Dec 2027", never: "never" };
@@ -43,10 +82,11 @@ function makeToken() {
   return `corev_pat_${hex}_${rest}`;
 }
 
-const usage: { id: string; label: string; note: string; code: string }[] = [
+const usage: { id: string; label: string; brand?: BrandId; note: string; code: string }[] = [
   {
     id: "gha",
     label: "GitHub Action",
+    brand: "githubactions",
     note: "Add the token as a repository secret named COREV_TOKEN.",
     code: `# .github/workflows/corev.yml
 on: pull_request
@@ -63,6 +103,7 @@ jobs:
   {
     id: "gitlab",
     label: "GitLab CI",
+    brand: "gitlab",
     note: "Add COREV_TOKEN as a masked CI/CD variable.",
     code: `# .gitlab-ci.yml
 include:
@@ -85,6 +126,7 @@ corev review https://github.com/acme/payments/pull/482 --group "Payments strict"
   {
     id: "mcp",
     label: "MCP server",
+    brand: "mcp",
     note: "Gives Claude Code and other agents review_pr, get_review and list_findings. Scopes still apply.",
     code: `claude mcp add corev --transport http https://corev.acme.dev/mcp \\
   --header "Authorization: Bearer $COREV_TOKEN"`,
@@ -122,7 +164,10 @@ export default function Screen() {
               {tokens.map((t) => (
                 <TableRow key={t.prefix}>
                   <TableCell className="max-w-48 pl-4 sm:max-w-72">
-                    <div className="truncate font-medium">{t.name}</div>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <BrandIcon brand={guessBrand(t.name)} tone="mono" fallback={KeyRound} className="shrink-0 text-muted-foreground" />
+                      <span className="truncate font-medium">{t.name}</span>
+                    </div>
                     <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                       <span className="font-mono">{t.prefix}…</span>
                       <span className="truncate lg:hidden">
@@ -134,7 +179,7 @@ export default function Screen() {
                     <div className="flex flex-wrap gap-1">
                       {t.scopes.map((s) => (
                         <Badge key={s} variant="outline" className="font-mono">
-                          {s}
+                          <ScopeIcon id={s} /> {s}
                         </Badge>
                       ))}
                     </div>
@@ -147,7 +192,7 @@ export default function Screen() {
                   <TableCell className="hidden text-muted-foreground md:table-cell">{t.expires}</TableCell>
                   <TableCell className="pr-4 text-right">
                     <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setRevoking(t)}>
-                      Revoke
+                      <Ban /> Revoke
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -173,7 +218,9 @@ export default function Screen() {
 
         <Card className="min-w-0">
           <CardHeader>
-            <CardTitle>Using a token</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              <KeyRound className="size-4 text-muted-foreground" /> Using a token
+            </CardTitle>
             <CardDescription>Send it as a bearer token. Every call is checked against its scopes and logged in the audit log.</CardDescription>
           </CardHeader>
           <CardContent>
@@ -181,7 +228,7 @@ export default function Screen() {
               <TabsList className="no-scrollbar w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
                 {usage.map((u) => (
                   <TabsTrigger key={u.id} value={u.id} className="flex-none">
-                    {u.label}
+                    {u.brand ? <BrandIcon brand={u.brand} /> : <SquareTerminal />} {u.label}
                   </TabsTrigger>
                 ))}
               </TabsList>
@@ -190,18 +237,20 @@ export default function Screen() {
                   <p className="text-sm text-muted-foreground">{u.note}</p>
                   <div className="relative min-w-0">
                     <pre className="overflow-x-auto rounded-lg border bg-muted/50 p-3 pr-12 font-mono text-xs leading-relaxed">{u.code}</pre>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="absolute top-2 right-2"
-                      aria-label="Copy snippet"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(u.code).catch(() => undefined);
-                        toast("Snippet copied");
-                      }}
-                    >
-                      <Copy />
-                    </Button>
+                    <Tip label="Copy snippet">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="absolute top-2 right-2"
+                        aria-label="Copy snippet"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(u.code).catch(() => undefined);
+                          toast.info("Snippet copied");
+                        }}
+                      >
+                        <Copy />
+                      </Button>
+                    </Tip>
                   </div>
                 </TabsContent>
               ))}
@@ -228,7 +277,7 @@ export default function Screen() {
                 toast.success(`Revoked ${revoking.prefix}…`, { description: "Recorded in the audit log." });
               }}
             >
-              Revoke
+              <Ban /> Revoke
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -300,7 +349,7 @@ function NewToken({ onCreate }: { onCreate: (t: Token) => void }) {
                   onClick={() => {
                     void navigator.clipboard?.writeText(secret).catch(() => undefined);
                     setCopied(true);
-                    toast("Token copied");
+                    toast.info("Token copied");
                   }}
                 >
                   {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
@@ -325,14 +374,18 @@ function NewToken({ onCreate }: { onCreate: (t: Token) => void }) {
               <div className="flex flex-col gap-3">
                 {permGroups.map((g) => (
                   <div key={g} className="flex flex-col gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">{g}</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <GroupIcon group={g} /> {g}
+                    </span>
                     {permissions
                       .filter((p) => p.group === g)
                       .map((p) => (
                         <Field key={p.id} orientation="horizontal">
                           <Checkbox id={`scope-${p.id}`} checked={scopes.includes(p.id)} onCheckedChange={(v) => setScopes((s) => (v ? [...s, p.id] : s.filter((x) => x !== p.id)))} />
                           <FieldLabel htmlFor={`scope-${p.id}`} className="min-w-0 flex-wrap gap-x-2 font-normal">
-                            <span className="font-mono text-xs">{p.id}</span>
+                            <span className="inline-flex items-center gap-1.5 font-mono text-xs">
+                              <ScopeIcon id={p.id} className="size-3.5 text-muted-foreground" /> {p.id}
+                            </span>
                             <span className="text-muted-foreground">{p.label}</span>
                           </FieldLabel>
                         </Field>
@@ -345,6 +398,7 @@ function NewToken({ onCreate }: { onCreate: (t: Token) => void }) {
               <FieldLabel htmlFor="tok-exp">Expires</FieldLabel>
               <Select value={expiry} onValueChange={setExpiry}>
                 <SelectTrigger id="tok-exp" className="w-full sm:w-48">
+                  <CalendarClock className="text-muted-foreground" />
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
@@ -362,7 +416,9 @@ function NewToken({ onCreate }: { onCreate: (t: Token) => void }) {
         <DialogFooter>
           {secret ? (
             <DialogClose asChild>
-              <Button>Done</Button>
+              <Button>
+                <Check /> Done
+              </Button>
             </DialogClose>
           ) : (
             <>
@@ -370,7 +426,7 @@ function NewToken({ onCreate }: { onCreate: (t: Token) => void }) {
                 <Button variant="outline">Cancel</Button>
               </DialogClose>
               <Button onClick={create} disabled={saving}>
-                {saving && <Spinner />} Create token
+                {saving ? <Spinner /> : <KeyRound />} Create token
               </Button>
             </>
           )}

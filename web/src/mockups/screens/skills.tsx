@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { Copy, Download, Ellipsis, FileText, FlaskConical, GitBranch, ListChecks, Plus, Search, ShieldCheck, Store, Upload, X } from "lucide-react";
+import { Bot, CheckCheck, Copy, Download, Ellipsis, FileText, FlaskConical, FolderGit2, GitBranch, GitFork, Library, ListChecks, ListX, Package, Pencil, Plus, Power, PowerOff, Search, ShieldCheck, Store, Upload, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -13,8 +13,9 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia }
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type Skill, skills } from "../data";
-import { Code, PageHeader } from "../kit";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { repos, type Skill, skills } from "../data";
+import { Code, HostIcon, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 import { SkillDropZone } from "./skill-drop";
 import { SkillImportDialog } from "./skill-import-dialog";
@@ -24,10 +25,10 @@ import { CopyToWorkspaceDialog, ExportSkillsDialog } from "./skill-transfer";
 type Source = Skill["source"];
 type Tab = Source | "market";
 
-const tabs: { id: Source; label: string }[] = [
-  { id: "built-in", label: "Built-in" },
-  { id: "library", label: "Library" },
-  { id: "repo", label: "Repo" },
+const tabs: { id: Source; label: string; icon: typeof Package }[] = [
+  { id: "built-in", label: "Built-in", icon: Package },
+  { id: "library", label: "Library", icon: Library },
+  { id: "repo", label: "Repo", icon: FolderGit2 },
 ];
 
 /** Tabs whose skills can be selected for export or copy. */
@@ -55,7 +56,7 @@ export default function SkillsScreen() {
 
   const setOn = (s: Skill, on: boolean) => {
     setEnabled((e) => ({ ...e, [s.id]: on }));
-    toast(`${s.id} ${on ? "enabled" : "disabled"}`, { description: on ? "Agents can load it again." : "No agent loads it until you turn it back on." });
+    toast.info(`${s.id} ${on ? "enabled" : "disabled"}`, { description: on ? "Agents can load it again." : "No agent loads it until you turn it back on." });
   };
 
   const toggleSelected = (id: string, on: boolean) => setSelected((sel) => (on ? [...sel, id] : sel.filter((x) => x !== id)));
@@ -89,7 +90,7 @@ export default function SkillsScreen() {
             <TabsList>
               {tabs.map((t) => (
                 <TabsTrigger key={t.id} value={t.id} className="px-2.5">
-                  {t.label}
+                  <t.icon /> {t.label}
                   <span className="text-xs text-muted-foreground tabular-nums">{skills.filter((s) => s.source === t.id).length}</span>
                 </TabsTrigger>
               ))}
@@ -112,10 +113,12 @@ export default function SkillsScreen() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All agents</SelectItem>
+                    <SelectItem value="all">
+                      <Bot /> All agents
+                    </SelectItem>
                     {agentNames.map((a) => (
                       <SelectItem key={a} value={a}>
-                        {a}
+                        <Bot /> {a}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -164,14 +167,14 @@ export default function SkillsScreen() {
                 </ItemGroup>
               )}
               {showChecks && (
-                <div className="sticky bottom-16 z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-background/90 p-3 shadow-sm backdrop-blur">
+                <div className="sticky bottom-20 z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-background/90 p-3 shadow-sm backdrop-blur">
                   <span className="mr-auto text-sm font-medium tabular-nums">{selected.length} selected</span>
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => setSelected((sel) => (allOn ? sel.filter((id) => !rows.some((r) => r.id === id)) : [...new Set([...sel, ...rows.map((r) => r.id)])]))}
                   >
-                    {allOn ? "Clear all" : "Select all"}
+                    {allOn ? <ListX /> : <CheckCheck />} {allOn ? "Clear all" : "Select all"}
                   </Button>
                   <Button variant="outline" size="sm" disabled={selected.length === 0} onClick={() => setExportIds(selected)}>
                     <Download /> Export zip
@@ -179,9 +182,14 @@ export default function SkillsScreen() {
                   <Button variant="outline" size="sm" disabled={selected.length === 0} onClick={() => setCopyIds(selected)}>
                     <Copy /> Copy to another workspace
                   </Button>
-                  <Button variant="ghost" size="icon-sm" aria-label="Stop selecting" onClick={stopSelecting}>
-                    <X />
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button variant="ghost" size="icon-sm" aria-label="Stop selecting" onClick={stopSelecting}>
+                        <X />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Stop selecting</TooltipContent>
+                  </Tooltip>
                 </div>
               )}
               {t.id !== "repo" && <RepoNote />}
@@ -220,6 +228,11 @@ function SkillRow({
   onExport: () => void;
 }) {
   const { href, go } = useNav();
+  const library = s.source === "library";
+  // Library skills open by id; the editor shows the built-in statechart otherwise.
+  const editParams = library ? { skill: s.id } : undefined;
+  const repoName = s.repo?.split(" ")[0];
+  const repoHost = repos.find((r) => r.name === repoName)?.host ?? "github";
   return (
     <Item variant="outline" role="listitem" className={cn("items-start bg-card", !on && !selecting && "opacity-70", selecting && checked && "border-primary/40 bg-primary/5")}>
       {selecting && (
@@ -229,11 +242,15 @@ function SkillRow({
       )}
       <ItemContent className="min-w-0 gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <a href={href("skill-editor")} className="font-mono text-sm font-medium hover:underline">
+          <a href={href("skill-editor", editParams)} className="font-mono text-sm font-medium hover:underline">
             {s.id}
           </a>
           {s.source === "built-in" && <Badge variant="outline">{s.updated}</Badge>}
-          {s.forked && <Badge variant="secondary">Fork</Badge>}
+          {s.forked && (
+            <Badge variant="secondary" className="gap-1">
+              <GitFork /> Fork
+            </Badge>
+          )}
           {s.source === "repo" && (
             <Badge variant="secondary" className="gap-1">
               <GitBranch /> base branch
@@ -246,8 +263,8 @@ function SkillRow({
         </p>
         <div className="flex flex-wrap items-center gap-1">
           {s.agents.map((a) => (
-            <Badge key={a} variant="outline" className="font-normal">
-              {a}
+            <Badge key={a} variant="outline" className="gap-1 font-normal">
+              <Bot className="text-muted-foreground" /> {a}
             </Badge>
           ))}
         </div>
@@ -255,7 +272,12 @@ function SkillRow({
           <span className="flex items-center gap-1">
             <FileText className="size-3.5" /> {s.files} {s.files === 1 ? "file" : "files"}
           </span>
-          {s.repo && <span className="min-w-0 truncate font-mono">{s.repo}</span>}
+          {s.repo && (
+            <span className="flex min-w-0 items-center gap-1">
+              <HostIcon host={repoHost} className="size-3.5" />
+              <span className="min-w-0 truncate font-mono">{s.repo}</span>
+            </span>
+          )}
           {s.source !== "built-in" && <span>{s.updated}</span>}
           {s.evals && (
             <span className="flex items-center gap-1">
@@ -268,18 +290,34 @@ function SkillRow({
       <ItemActions>
         <Switch checked={on} onCheckedChange={onToggle} aria-label={`${s.id} enabled`} />
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.id}`}>
-              <Ellipsis />
-            </Button>
-          </DropdownMenuTrigger>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.id}`}>
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>Actions</TooltipContent>
+          </Tooltip>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => go("skill-editor")}>Edit</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => toast(`Forked ${s.id} to your library`)}>Fork</DropdownMenuItem>
-            <DropdownMenuItem onSelect={onExport}>Export</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => go("skill-editor", editParams)}>
+              <Pencil /> Edit
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => toast.info(`Forked ${s.id} to your library`)}>
+              <GitFork /> Fork
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onExport}>
+              <Download /> Export
+            </DropdownMenuItem>
+            {library && (
+              <DropdownMenuItem onSelect={() => go("skill-publish", { skill: s.id })}>
+                <Store /> Publish to marketplace
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem variant={on ? "destructive" : "default"} onSelect={() => onToggle(!on)}>
-              {on ? "Disable" : "Enable"}
+              {on ? <PowerOff /> : <Power />} {on ? "Disable" : "Enable"}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

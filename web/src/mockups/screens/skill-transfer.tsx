@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { ArrowRightLeft, Check, Download, ExternalLink, FileText, Info } from "lucide-react";
+import { ArrowRightLeft, BookOpen, Check, Download, ExternalLink, FileArchive, FileText, GitBranch, Info, Library, type LucideIcon, Package } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -17,6 +17,8 @@ import { Monogram, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
 const sourceLabel: Record<Skill["source"], string> = { "built-in": "Built-in", library: "Library", repo: "Repo" };
+/** Built-in ships with corev, library is yours, repo skills live on the base branch (GitBranch, as on the Skills page). */
+const sourceIcon: Record<Skill["source"], LucideIcon> = { "built-in": Package, library: Library, repo: GitBranch };
 
 function downloaded(fileName = exportBundle.fileName) {
   toast.success(`Downloaded ${fileName}`, { description: "Import it in another corev from Skills → Import → Zip or folder." });
@@ -54,14 +56,18 @@ function ExportBody({ selected, onClose }: { selected: string[]; onClose: () => 
           <ul className="max-h-48 divide-y overflow-y-auto rounded-lg border">
             {rows.map((s) => {
               const id = typeof s === "string" ? s : s.id;
+              const SourceIcon = typeof s === "string" ? null : sourceIcon[s.source];
               return (
                 <li key={id} className="flex items-center gap-2 px-3 py-2">
-                  <FileText className="size-4 shrink-0 text-muted-foreground" />
+                  <BookOpen className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{id}</span>
-                  {typeof s !== "string" && (
+                  {typeof s !== "string" && SourceIcon && (
                     <>
-                      <Badge variant="outline">{sourceLabel[s.source]}</Badge>
-                      <span className="shrink-0 text-xs text-muted-foreground">
+                      <Badge variant="outline">
+                        <SourceIcon /> {sourceLabel[s.source]}
+                      </Badge>
+                      <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                        <FileText className="size-3.5" />
                         {s.files} {s.files === 1 ? "file" : "files"}
                       </span>
                     </>
@@ -101,7 +107,12 @@ function ExportBody({ selected, onClose }: { selected: string[]; onClose: () => 
           </Field>
           <Field>
             <FieldLabel htmlFor="exp-name">File name</FieldLabel>
-            <Input id="exp-name" value={fileName} onChange={(e) => setFileName(e.target.value)} className="font-mono text-xs" />
+            <InputGroup>
+              <InputGroupAddon>
+                <FileArchive />
+              </InputGroupAddon>
+              <InputGroupInput id="exp-name" value={fileName} onChange={(e) => setFileName(e.target.value)} className="font-mono text-xs" />
+            </InputGroup>
           </Field>
         </FieldGroup>
       </div>
@@ -189,7 +200,7 @@ function CopyBody({ selected, onClose }: { selected: string[]; onClose: () => vo
               size="sm"
               disabled={!target}
               onClick={() => {
-                toast(`Opened import in ${target?.name}`, { description: `Choose ${exportBundle.fileName} on the Zip or folder tab.` });
+                toast.info(`Opened import in ${target?.name}`, { description: `Choose ${exportBundle.fileName} on the Zip or folder tab.` });
                 onClose();
               }}
               className="max-w-full"
@@ -266,10 +277,11 @@ export default function SkillTransferScreen() {
         </div>
         {groups.map((g) => {
           const rows = selectable.filter((s) => s.source === g.source);
+          const GroupIcon = sourceIcon[g.source];
           return (
             <section key={g.source}>
-              <h2 className="border-b bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground">
-                {g.label} · {rows.length}
+              <h2 className="flex items-center gap-1.5 border-b bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground">
+                <GroupIcon className="size-3.5" /> {g.label} · {rows.length}
               </h2>
               <ul className="divide-y border-b last:border-b-0">
                 {rows.map((s) => {
@@ -286,7 +298,8 @@ export default function SkillTransferScreen() {
                           </FieldLabel>
                           <FieldDescription className="line-clamp-1 text-xs">{s.description}</FieldDescription>
                         </FieldContent>
-                        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                        <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
+                          <FileText className="size-3.5" />
                           {s.files} {s.files === 1 ? "file" : "files"}
                         </span>
                       </Field>

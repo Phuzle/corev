@@ -1,8 +1,51 @@
 // Marketplace tab of the Skills page: Browse (registry skills) and Registries.
 import { cn } from "cn";
-import { BadgeCheck, Check, CircleCheck, Copy, Download, EyeOff, FlaskConical, KeyRound, LayoutGrid, Lock, Pin, Plus, RefreshCw, Search, Server, Trash2 } from "lucide-react";
+import {
+  BadgeCheck,
+  BookOpen,
+  BookText,
+  Braces,
+  Check,
+  CircleArrowUp,
+  CircleCheck,
+  CircleDashed,
+  Clock,
+  Container,
+  Copy,
+  CreditCard,
+  Database,
+  Download,
+  EyeOff,
+  FilterX,
+  Flame,
+  FlaskConical,
+  GitBranch,
+  Globe,
+  KeyRound,
+  KeySquare,
+  Languages,
+  Layers,
+  LayoutGrid,
+  Lock,
+  LockOpen,
+  type LucideIcon,
+  Pin,
+  Plus,
+  RefreshCw,
+  Scale,
+  Search,
+  Server,
+  Shield,
+  ShieldCheck,
+  Tags,
+  TestTubeDiagonal,
+  Trash2,
+  UserPlus,
+  Zap,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon, brandTitle } from "@/components/brand-icon";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,6 +70,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { newRegistryProbe, registryLanguageLabels, registryLock, type RegistrySkill, registrySkills, skillCategories, type SkillCategory, skillRegistries, type SkillRegistry } from "../data";
 import { Code, Locked, LockBadge, Monogram } from "../kit";
 import { useNav } from "../lib/nav";
@@ -70,7 +114,74 @@ function registryName(url: string) {
   return parts.slice(-2).join("/") || "new-registry";
 }
 
-// ───────────────────────── shared bits (also used by the detail screen) ─────────────────────────
+// ───────────────────────── shared bits (also used by the detail screen and the site) ─────────────────────────
+
+/** Registry language ids that have a brand mark. SQL has none (lucide Database); "any" gets Languages. */
+const languageBrands: Record<string, BrandId> = {
+  typescript: "typescript",
+  python: "python",
+  go: "go",
+  rust: "rust",
+  yaml: "yaml",
+  terraform: "terraform",
+  graphql: "graphql",
+  java: "java",
+  kotlin: "kotlin",
+};
+
+/** A registry language's mark, the same size as a lucide icon. */
+export function LanguageIcon({ lang, tone, className }: { lang: string; tone?: "color" | "mono"; className?: string }) {
+  return <BrandIcon brand={languageBrands[lang]} tone={tone} fallback={lang === "sql" ? Database : lang === "any" ? Languages : Braces} className={className} />;
+}
+
+/** One icon per marketplace category. */
+const categoryIcons: Record<SkillCategory, LucideIcon> = {
+  Frameworks: Layers,
+  Languages: Languages,
+  Security: Shield,
+  Infra: Container,
+  Data: Database,
+  Payments: CreditCard,
+  Testing: TestTubeDiagonal,
+  Docs: BookText,
+};
+
+export function CategoryIcon({ category, className }: { category: SkillCategory; className?: string }) {
+  const Icon = categoryIcons[category];
+  return <Icon className={className} />;
+}
+
+/** Git host of a registry URL. Self-hosted or unknown hosts have no brand. */
+function registryHostBrand(url: string): BrandId | undefined {
+  const host = url
+    .trim()
+    .replace(/^[a-z]+:\/\//i, "")
+    .replace(/^[^@/]+@/, "")
+    .split(/[/:]/)[0];
+  if (/github/i.test(host)) return "github";
+  if (/gitlab/i.test(host)) return "gitlab";
+  if (/bitbucket/i.test(host)) return "bitbucket";
+  if (/codeberg/i.test(host)) return "codeberg";
+  if (/gitea/i.test(host)) return "gitea";
+  if (/dev\.azure\.com|visualstudio\.com/i.test(host)) return "azuredevops";
+  return undefined;
+}
+
+/** The git host's mark for a repo or registry URL; `fallback` (default Globe) for self-hosted or unknown hosts. */
+export function GitHostIcon({ url, tone, fallback = Globe, className }: { url: string; tone?: "color" | "mono"; fallback?: LucideIcon; className?: string }) {
+  const brand = registryHostBrand(url);
+  return <BrandIcon brand={brand} tone={tone} fallback={fallback} title={brand && brandTitle(brand)} className={className} />;
+}
+
+/** A registry's git host in a small tile: the host's mark, or Server (private) / Globe (public) when it has none. */
+export function RegistryTile({ registry, className }: { registry: Pick<SkillRegistry, "url" | "kind">; className?: string }) {
+  const brand = registryHostBrand(registry.url);
+  return (
+    <span className={cn("inline-flex size-7 shrink-0 items-center justify-center rounded-md border bg-background", className)}>
+      <BrandIcon brand={brand} fallback={registry.kind === "private" ? Server : Globe} title={brand ? brandTitle(brand) : registry.kind === "private" ? "Private git server" : "Git server"} />
+    </span>
+  );
+}
 
 export function VerifiedBadge({ className }: { className?: string }) {
   return (
@@ -107,6 +218,7 @@ export function LanguageChips({ languages }: { languages: string[] }) {
     <div className="flex flex-wrap items-center gap-1">
       {languages.map((l) => (
         <Badge key={l} variant="outline" className="font-normal">
+          <LanguageIcon lang={l} className="size-3" />
           {l === "any" ? "Any language" : langLabel(l)}
         </Badge>
       ))}
@@ -204,8 +316,12 @@ function Browse({ registries, approvedOnly }: { registries: SkillRegistry[]; app
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="popular">Popular</SelectItem>
-              <SelectItem value="updated">Recently updated</SelectItem>
+              <SelectItem value="popular">
+                <Flame /> Popular
+              </SelectItem>
+              <SelectItem value="updated">
+                <Clock /> Recently updated
+              </SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -215,10 +331,12 @@ function Browse({ registries, approvedOnly }: { registries: SkillRegistry[]; app
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All categories</SelectItem>
+              <SelectItem value="all">
+                <Tags /> All categories
+              </SelectItem>
               {skillCategories.map((c) => (
                 <SelectItem key={c} value={c}>
-                  {c}
+                  <CategoryIcon category={c} /> {c}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -228,10 +346,12 @@ function Browse({ registries, approvedOnly }: { registries: SkillRegistry[]; app
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All languages</SelectItem>
+              <SelectItem value="all">
+                <Languages /> All languages
+              </SelectItem>
               {languages.map((l) => (
                 <SelectItem key={l} value={l}>
-                  {langLabel(l)}
+                  <LanguageIcon lang={l} /> {langLabel(l)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -249,7 +369,7 @@ function Browse({ registries, approvedOnly }: { registries: SkillRegistry[]; app
         <span className="tabular-nums">{filtered ? `${rows.length} of ${available.length} skills` : `${available.length} skills`}</span>
         {filtered && (
           <Button variant="ghost" size="xs" onClick={clear}>
-            Clear filters
+            <FilterX /> Clear filters
           </Button>
         )}
       </div>
@@ -316,7 +436,9 @@ function SkillCard({ s, registry, onInstall }: { s: RegistrySkill; registry?: Sk
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <span className="font-medium">{s.author}</span>
           {s.verified && <VerifiedBadge />}
-          <span className="text-muted-foreground">· {s.licence}</span>
+          <span className="flex items-center gap-1 text-muted-foreground">
+            <Scale className="size-3.5" /> {s.licence}
+          </span>
         </div>
         <LanguageChips languages={s.languages} />
         <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -351,11 +473,13 @@ function SkillCard({ s, registry, onInstall }: { s: RegistrySkill; registry?: Sk
           )}
           {canUpdate && (
             <Button size="sm" onClick={() => go("skill-update", { skill: s.name })}>
-              Update to {s.version}
+              <CircleArrowUp /> Update to {s.version}
             </Button>
           )}
         </div>
-        <span className="text-xs text-muted-foreground">{s.updated}</span>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Clock className="size-3.5" /> {s.updated}
+        </span>
       </CardFooter>
     </Card>
   );
@@ -387,18 +511,18 @@ export function Registries({
     setTimeout(() => {
       setSyncing(null);
       update(r.name, { synced: "just now" });
-      toast(`Synced ${r.name}`, { description: `${r.skills} skills · no changes since the last sync` });
+      toast.info(`Synced ${r.name}`, { description: `${r.skills} skills · no changes since the last sync` });
     }, 1200);
   };
 
   const approve = (r: SkillRegistry) => {
     update(r.name, { approved: true });
-    toast(`Approved ${r.name}`, { description: `Its ${r.skills} skills now show in the Marketplace.` });
+    toast.success(`Approved ${r.name}`, { description: `Its ${r.skills} skills now show in the Marketplace.` });
   };
 
   const remove = (r: SkillRegistry) => {
     setRegistries((rs) => rs.filter((x) => x.name !== r.name));
-    toast(`Removed ${r.name}`, { description: "Skills installed from it stay installed but stop getting updates." });
+    toast.success(`Removed ${r.name}`, { description: "Skills installed from it stay installed but stop getting updates." });
   };
 
   return (
@@ -408,6 +532,7 @@ export function Registries({
           <Field orientation="horizontal">
             <FieldContent>
               <FieldTitle className="flex flex-wrap items-center gap-2">
+                <ShieldCheck className="size-4 text-muted-foreground" />
                 Approved registries only
                 {enterprise && <LockBadge layer={lock.layer} by={lock.by} />}
               </FieldTitle>
@@ -426,7 +551,7 @@ export function Registries({
                 checked={approvedOnly}
                 onCheckedChange={(v) => {
                   setApprovedOnly(v);
-                  toast(v ? "Showing approved registries only" : "Showing every registry");
+                  toast.info(v ? "Showing approved registries only" : "Showing every registry");
                 }}
                 aria-label="Approved registries only"
               />
@@ -457,7 +582,7 @@ export function Registries({
             return (
               <Item key={r.name} variant="outline" role="listitem" className={cn("items-start bg-card", hidden && "bg-muted/30")}>
                 <ItemMedia>
-                  <Monogram text={initials(r.name)} />
+                  <RegistryTile registry={r} />
                 </ItemMedia>
                 <ItemContent className="min-w-0 basis-60 gap-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -472,23 +597,32 @@ export function Registries({
                         <Lock /> Private
                       </Badge>
                     ) : (
-                      <Badge variant="outline">Public</Badge>
+                      <Badge variant="outline" className="gap-1">
+                        <Globe /> Public
+                      </Badge>
                     )}
                   </div>
                   <p className="truncate font-mono text-xs text-muted-foreground" title={r.url}>
                     {r.url}
                   </p>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <span>
+                    <span className="flex items-center gap-1">
+                      <BookOpen className="size-3" />
                       <span className="font-medium text-foreground/80 tabular-nums">{r.skills}</span> skills
                     </span>
-                    <span>{r.synced === "never" ? "Never synced" : `Synced ${r.synced}`}</span>
+                    <span className="flex items-center gap-1">
+                      <Clock className="size-3" /> {r.synced === "never" ? "Never synced" : `Synced ${r.synced}`}
+                    </span>
                     {r.auth && (
                       <span className="flex items-center gap-1">
                         <KeyRound className="size-3" /> {r.auth}
                       </span>
                     )}
-                    {enterprise && r.addedBy && <span>Added by {r.addedBy}</span>}
+                    {enterprise && r.addedBy && (
+                      <span className="flex items-center gap-1">
+                        <UserPlus className="size-3" /> Added by {r.addedBy}
+                      </span>
+                    )}
                   </div>
                   {r.approved ? (
                     <p className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
@@ -499,7 +633,9 @@ export function Registries({
                       <EyeOff className="size-3.5" /> Not approved: its skills are hidden
                     </p>
                   ) : (
-                    <p className="text-xs text-muted-foreground">Not approved</p>
+                    <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <CircleDashed className="size-3.5" /> Not approved
+                    </p>
                   )}
                 </ItemContent>
                 <ItemActions className="flex-wrap">
@@ -512,9 +648,14 @@ export function Registries({
                     {syncing === r.name ? <Spinner /> : <RefreshCw />} Sync
                   </Button>
                   {!r.official && (
-                    <Button size="icon-sm" variant="ghost" aria-label={`Remove ${r.name}`} onClick={() => setRemoving(r)}>
-                      <Trash2 />
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button size="icon-sm" variant="ghost" aria-label={`Remove ${r.name}`} onClick={() => setRemoving(r)}>
+                          <Trash2 />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Remove registry</TooltipContent>
+                    </Tooltip>
                   )}
                 </ItemActions>
               </Item>
@@ -532,7 +673,7 @@ export function Registries({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={() => removing && remove(removing)}>
-              Remove
+              <Trash2 /> Remove
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -578,7 +719,7 @@ function AddRegistryDialog({ onAdd }: { onAdd: (r: SkillRegistry) => void }) {
       addedBy: enterprise ? "Maya Chen" : undefined,
       auth: auth === "deploy-key" ? `deploy key ····${newRegistryProbe.keyTail}` : auth === "token" ? "token ····8f2a" : undefined,
     });
-    toast(`Added ${name}`, { description: enterprise ? `Approve it to show its ${newRegistryProbe.skills} skills.` : `${newRegistryProbe.skills} skills added to the Marketplace.` });
+    toast.success(`Added ${name}`, { description: enterprise ? `Approve it to show its ${newRegistryProbe.skills} skills.` : `${newRegistryProbe.skills} skills added to the Marketplace.` });
     setOpen(false);
     reset();
   };
@@ -605,20 +746,30 @@ function AddRegistryDialog({ onAdd }: { onAdd: (r: SkillRegistry) => void }) {
           <FieldGroup className="gap-4">
             <Field>
               <FieldLabel htmlFor="reg-url">Git URL</FieldLabel>
-              <Input
-                id="reg-url"
-                placeholder="https://github.com/acme/corev-skills"
-                className="font-mono text-xs md:text-xs"
-                value={url}
-                onChange={(e) => {
-                  setUrl(e.target.value);
-                  setTest("idle");
-                }}
-              />
+              <InputGroup>
+                <InputGroupAddon>
+                  <GitHostIcon url={url} />
+                </InputGroupAddon>
+                <InputGroupInput
+                  id="reg-url"
+                  placeholder="https://github.com/acme/corev-skills"
+                  className="font-mono text-xs md:text-xs"
+                  value={url}
+                  onChange={(e) => {
+                    setUrl(e.target.value);
+                    setTest("idle");
+                  }}
+                />
+              </InputGroup>
             </Field>
             <Field>
               <FieldLabel htmlFor="reg-branch">Branch</FieldLabel>
-              <Input id="reg-branch" className="font-mono text-xs sm:w-48 md:text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} />
+              <InputGroup className="sm:w-48">
+                <InputGroupAddon>
+                  <GitBranch />
+                </InputGroupAddon>
+                <InputGroupInput id="reg-branch" className="font-mono text-xs md:text-xs" value={branch} onChange={(e) => setBranch(e.target.value)} />
+              </InputGroup>
             </Field>
             <Field>
               <FieldTitle id="reg-auth-label">Authentication</FieldTitle>
@@ -636,13 +787,13 @@ function AddRegistryDialog({ onAdd }: { onAdd: (r: SkillRegistry) => void }) {
                 className="w-full sm:w-fit"
               >
                 <ToggleGroupItem value="none" className="flex-1 sm:flex-none">
-                  None
+                  <LockOpen /> None
                 </ToggleGroupItem>
                 <ToggleGroupItem value="deploy-key" className="flex-1 sm:flex-none">
-                  Deploy key
+                  <KeyRound /> Deploy key
                 </ToggleGroupItem>
                 <ToggleGroupItem value="token" className="flex-1 sm:flex-none">
-                  Token
+                  <KeySquare /> Token
                 </ToggleGroupItem>
               </ToggleGroup>
               {auth === "none" && <FieldDescription>For public repos.</FieldDescription>}
@@ -652,9 +803,14 @@ function AddRegistryDialog({ onAdd }: { onAdd: (r: SkillRegistry) => void }) {
                 <FieldTitle>Public key</FieldTitle>
                 <div className="flex items-start gap-2">
                   <Code className="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs break-all">{newRegistryProbe.publicKey}</Code>
-                  <Button variant="outline" size="icon" aria-label="Copy public key" onClick={() => toast("Copied the public key")}>
-                    <Copy />
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button variant="outline" size="icon" aria-label="Copy public key" onClick={() => toast.success("Copied the public key")}>
+                        <Copy />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Copy public key</TooltipContent>
+                  </Tooltip>
                 </div>
                 <FieldDescription>Add it to the repo as a read-only deploy key. corev keeps the private half.</FieldDescription>
               </Field>
@@ -668,7 +824,7 @@ function AddRegistryDialog({ onAdd }: { onAdd: (r: SkillRegistry) => void }) {
             )}
             <div className="flex flex-wrap items-center gap-3">
               <Button variant="outline" size="sm" onClick={runTest} disabled={!url.trim() || test === "running"}>
-                {test === "running" && <Spinner />} Test
+                {test === "running" ? <Spinner /> : <Zap />} Test
               </Button>
               {test === "ok" && (
                 <span className="flex items-center gap-1.5 text-sm text-emerald-700 dark:text-emerald-400">
@@ -685,7 +841,7 @@ function AddRegistryDialog({ onAdd }: { onAdd: (r: SkillRegistry) => void }) {
             <Button variant="outline">Cancel</Button>
           </DialogClose>
           <Button onClick={add} disabled={!url.trim()}>
-            Add registry
+            <Plus /> Add registry
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,4 +1,4 @@
-import { Upload } from "lucide-react";
+import { BookOpen, Upload } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,13 +28,15 @@ export default function SkillImportScreen() {
       />
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Your library</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <BookOpen className="size-4 text-muted-foreground" /> Your library
+          </CardTitle>
           <CardDescription>
             {library} skills in your library and {builtin} built-in. Import more from git, a zip, a pasted SKILL.md or another tool's rules.
           </CardDescription>
           <CardAction>
             <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-              Import
+              <Upload /> Import
             </Button>
           </CardAction>
         </CardHeader>

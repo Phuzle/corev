@@ -1,26 +1,40 @@
-import { ArrowRight, Moon, Smartphone, Sun } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, Building2, Globe, GitPullRequest, Layers, LogIn, type LucideIcon, Moon, Palette, Plug, Settings2, ShieldCheck, Smartphone, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { currentLogo, LogoMark } from "./brand/logos";
-import { palettes } from "./brand/palettes";
+import { AccentPicker, setAccent, ThemePicker, useAccent, useThemeChoice } from "./lib/appearance";
 import type { Edition } from "./data";
 import { useNav } from "./lib/nav";
 import { screenGroups, screens } from "./screens";
 import { ThemeButton } from "./shell";
 
+const groupIcon: Record<string, LucideIcon> = {
+  "Brand & site": Globe,
+  "Sign-in": LogIn,
+  Reviews: GitPullRequest,
+  "Review engine": Bot,
+  Skills: BookOpen,
+  Connections: Plug,
+  Governance: ShieldCheck,
+  "Across the app": Layers,
+  "Enterprise admin": Building2,
+};
+
 export function IndexPage() {
   const { edition, setEdition, href } = useNav();
   const { resolvedTheme } = useTheme();
   const other = resolvedTheme === "dark" ? "light" : "dark";
+  const accent = useAccent();
+  const [theme, setTheme] = useThemeChoice();
 
   return (
     <div className="min-h-svh bg-background">
       <header className="border-b">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-4 sm:px-6">
-          <LogoMark id={currentLogo} size={24} tone="brand" />
+          <LogoMark id={currentLogo} size={24} />
           <div className="mr-auto">
             <div className="text-sm font-semibold tracking-tight">corev 2 · M0 mockups</div>
             <div className="text-xs text-muted-foreground">Fake data, shadcn only, nothing wired to the API</div>
@@ -49,26 +63,25 @@ export function IndexPage() {
           </div>
           <Card>
             <CardHeader>
-              <CardTitle>Logo D · now pick a colour</CardTitle>
-              <CardDescription>The comment fork (B + C) is in the app. Five colour options, each recolours every screen.</CardDescription>
+              <CardTitle className="flex items-center gap-2">
+                <Palette className="size-4 text-muted-foreground" /> Appearance
+              </CardTitle>
+              <CardDescription>The real setting from Settings → Appearance: theme and accent apply to every screen. The logo stays Ember.</CardDescription>
             </CardHeader>
-            <div className="flex items-center justify-around px-4 pb-1">
-              {palettes.map((p) => (
-                <a key={p.id} href={href("colors")} className="flex flex-col items-center gap-2 rounded-md p-1 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                  <LogoMark id="fork" size={36} color={p.light.icon} accent={p.light.accent} className="dark:hidden" />
-                  <LogoMark id="fork" size={36} color={p.dark.icon} accent={p.dark.accent} className="hidden dark:block" />
-                  <span className="text-xs text-muted-foreground">{p.name}</span>
-                </a>
-              ))}
+            <div className="space-y-3 px-4">
+              <ThemePicker value={theme} onChange={setTheme} className="w-full [&>*]:flex-1" />
+              <AccentPicker value={accent} onChange={setAccent} />
             </div>
             <CardFooter className="gap-2">
-              <Button asChild className="flex-1">
-                <a href={href("colors")}>
-                  Colour variants <ArrowRight />
+              <Button asChild variant="outline" className="flex-1">
+                <a href={href("brand")}>
+                  <LogoMark size={16} /> Brand <ArrowRight />
                 </a>
               </Button>
-              <Button asChild variant="outline">
-                <a href={href("brand")}>All marks</a>
+              <Button asChild variant="ghost">
+                <a href={href("settings", { section: "appearance" })}>
+                  <Settings2 /> In Settings
+                </a>
               </Button>
             </CardFooter>
           </Card>
@@ -77,7 +90,13 @@ export function IndexPage() {
         <div className="space-y-10">
           {screenGroups.map((g) => (
             <section key={g}>
-              <h2 className="mb-3 text-sm font-medium text-muted-foreground">{g}</h2>
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                {(() => {
+                  const Icon = groupIcon[g] ?? Layers;
+                  return <Icon className="size-4" />;
+                })()}
+                {g}
+              </h2>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {screens
                   .filter((s) => s.group === g)
@@ -102,7 +121,9 @@ export function IndexPage() {
                         </CardHeader>
                         <CardFooter className="gap-1.5">
                           <Button size="sm" asChild>
-                            <a href={href(s.id)}>Open</a>
+                            <a href={href(s.id)}>
+                              Open <ArrowRight />
+                            </a>
                           </Button>
                           <Button size="sm" variant="outline" asChild>
                             <a href={href(s.id, { theme: other })}>
@@ -122,7 +143,7 @@ export function IndexPage() {
             </section>
           ))}
         </div>
-        <p className="mt-12 text-xs text-muted-foreground">© 2026 Phuzle Labs · corev is MIT licensed</p>
+        <p className="mt-12 text-xs text-muted-foreground">© 2026 Phuzle Labs · corev is source-available: FSL-1.1-ALv2 for the core and Personal, PolyForm Noncommercial for Enterprise</p>
       </main>
     </div>
   );

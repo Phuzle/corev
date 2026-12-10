@@ -1,6 +1,7 @@
-import { ArrowLeft, Building2, Mail, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowLeft, Mail, Send, ShieldCheck, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,22 +12,22 @@ import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { currentLogo, Lockup } from "../brand/logos";
 import { about, currentUser } from "../data";
-import { Code, Monogram } from "../kit";
+import { Code } from "../kit";
 import { useNav } from "../lib/nav";
 
 type State = "pick" | "sent" | "sso" | "setup";
 
-const providers = [
-  { id: "github", name: "GitHub", short: "GH" },
-  { id: "gitlab", name: "GitLab", short: "GL" },
-  { id: "slack", name: "Slack", short: "SL" },
-  { id: "okta", name: "Okta", short: "OK" },
+const providers: { id: BrandId; name: string }[] = [
+  { id: "github", name: "GitHub" },
+  { id: "gitlab", name: "GitLab" },
+  { id: "slack", name: "Slack" },
+  { id: "okta", name: "Okta" },
 ];
 
 function ProviderButton({ p, busy, onClick }: { p: (typeof providers)[number]; busy: string | null; onClick: (name: string) => void }) {
   return (
     <Button variant="outline" size="lg" className="w-full justify-center" disabled={busy !== null} onClick={() => onClick(p.name)}>
-      {busy === p.name ? <Spinner /> : <Monogram text={p.short} size="sm" />}
+      {busy === p.name ? <Spinner /> : <BrandIcon brand={p.id} />}
       Continue with {p.name}
     </Button>
   );
@@ -70,7 +71,7 @@ export default function Screen() {
       </div>
 
       <main className="flex flex-1 flex-col items-center justify-center gap-6 py-8">
-        <Lockup id={currentLogo} size={28} tone="brand" />
+        <Lockup id={currentLogo} size={28} />
 
         <Card className="w-full max-w-sm">
           {state === "pick" && (
@@ -153,7 +154,7 @@ export default function Screen() {
                         }, 700);
                       }}
                     >
-                      {busy === "resend" && <Spinner />} Resend
+                      {busy === "resend" ? <Spinner /> : <Send />} Resend
                     </Button>
                     <Button variant="ghost" className="flex-1" onClick={() => setState("pick")}>
                       <ArrowLeft /> Use another method
@@ -168,7 +169,7 @@ export default function Screen() {
             <>
               <CardHeader className="justify-items-center text-center">
                 <span className="mb-1 flex size-10 items-center justify-center rounded-full bg-muted">
-                  <Building2 className="size-5" />
+                  <BrandIcon brand="okta" className="size-5" />
                 </span>
                 <CardTitle className="text-lg">Acme Inc. signs in with Okta</CardTitle>
                 <CardDescription>An admin requires Okta for this organization, so other methods are turned off here.</CardDescription>
@@ -199,7 +200,7 @@ export default function Screen() {
                 <div className="flex flex-col gap-2">
                   <ProviderButton p={providers[0]} busy={busy} onClick={signIn} />
                   <Button variant="outline" size="lg" className="w-full" disabled={busy !== null} onClick={sendLink}>
-                    {busy === "email" ? <Spinner /> : <Monogram text="@" size="sm" />} Continue with email
+                    {busy === "email" ? <Spinner /> : <Mail />} Continue with email
                   </Button>
                 </div>
                 <p className="flex items-start gap-2 text-xs text-muted-foreground">

@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   ArrowRight,
   BookOpen,
   Bot,
@@ -6,18 +7,31 @@ import {
   Check,
   Copy,
   Cpu,
+  Database,
+  Download,
   Eye,
   GitPullRequest,
+  KeyRound,
   Languages,
+  Layers,
   Lock,
+  type LucideIcon,
+  Mail,
   MessageSquare,
+  Package,
   ScanSearch,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
+  SquareTerminal,
   User,
+  Wallet,
+  Webhook,
   Workflow,
 } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,27 +40,141 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { currentLogo, LogoMark } from "../brand/logos";
-import { Monogram } from "../kit";
 import { SiteFooter, SiteHeader } from "./site-chrome";
 
+/** A product named on the page: its brand mark, or a lucide icon when it has none. */
+interface Product {
+  name: string;
+  brand?: BrandId;
+  fallback?: LucideIcon;
+}
 
-const features = [
-  { icon: Bot, title: "Agents, not one prompt", body: "A Lead plans the work, specialists for correctness, security, performance, tests and more review in parallel, and a verifier drops what doesn't hold up." },
-  { icon: Workflow, title: "Agent groups you can draw", body: "Quick, Standard and Deep to start. Or lay out your own stages: plan, review, language router, verify, summarize. Fan out per chunk." },
-  { icon: Languages, title: "Language edge cases", body: "A router spawns one agent per language in the diff, each with an edge-case checklist for TypeScript, Go, Python, SQL, Terraform and 11 more." },
-  { icon: BookOpen, title: "Skills", body: "20 built-in skills, from statecharts to data migrations, in the Agent Skills format. Add your own, or keep them in the repo." },
-  { icon: Cpu, title: "Any model, local too", body: "Anthropic, OpenAI, Gemini, Bedrock, Vertex, OpenRouter, Groq, or Ollama, LM Studio, llama.cpp and vLLM when code must not leave the machine." },
-  { icon: GitPullRequest, title: "Every git host", body: "GitHub (and GitHub Apps), GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps, and plain local git." },
-  { icon: SlidersHorizontal, title: "Policies with locks", body: "Set defaults or lock them per org, team or repo: which agents run, effort, models, budgets, whether anything may post." },
-  { icon: MessageSquare, title: "Slack and the rest", body: "@corev review in Slack, Teams or Discord. Findings to Jira or Linear. Alerts by email, chat or signed webhooks." },
+const hosts: Product[] = [
+  { name: "GitHub", brand: "github" },
+  { name: "GitLab", brand: "gitlab" },
+  { name: "Gitea", brand: "gitea" },
+  { name: "Forgejo", brand: "forgejo" },
+  { name: "Bitbucket", brand: "bitbucket" },
+  { name: "Azure DevOps", brand: "azuredevops" },
+  { name: "Local git", brand: "git" },
 ];
 
-const hosts: [string, string][] = [["GitHub", "GH"], ["GitLab", "GL"], ["Gitea", "GT"], ["Forgejo", "FJ"], ["Bitbucket", "BB"], ["Azure DevOps", "AZ"], ["Local git", "LG"]];
-const models = ["Anthropic", "OpenAI", "Gemini", "Bedrock", "Vertex", "OpenRouter", "Groq", "Ollama", "LM Studio", "llama.cpp", "vLLM"];
+// llama.cpp and vLLM have no official mark (guessBrand would wrongly say Meta for llama.cpp): lucide Server.
+const models: Product[] = [
+  { name: "Anthropic", brand: "anthropic" },
+  { name: "OpenAI", brand: "openai" },
+  { name: "Gemini", brand: "googlegemini" },
+  { name: "Bedrock", brand: "bedrock" },
+  { name: "Vertex", brand: "vertexai" },
+  { name: "OpenRouter", brand: "openrouter" },
+  { name: "Groq", brand: "groq" },
+  { name: "Ollama", brand: "ollama" },
+  { name: "LM Studio", brand: "lmstudio" },
+  { name: "llama.cpp", fallback: Server },
+  { name: "vLLM", fallback: Server },
+];
 
-const editionRows: [string, string, string][] = [
+const languages: Product[] = [
+  { name: "TypeScript", brand: "typescript" },
+  { name: "Go", brand: "go" },
+  { name: "Python", brand: "python" },
+  { name: "SQL", fallback: Database },
+  { name: "Terraform", brand: "terraform" },
+];
+
+const chat: Product[] = [
+  { name: "Slack", brand: "slack" },
+  { name: "Microsoft Teams", brand: "microsoftteams" },
+  { name: "Discord", brand: "discord" },
+  { name: "Jira", brand: "jira" },
+  { name: "Linear", brand: "linear" },
+  { name: "Email", fallback: Mail },
+  { name: "Signed webhooks", fallback: Webhook },
+];
+
+const features: { icon: LucideIcon; title: string; body: string; marks?: Product[] }[] = [
+  { icon: Bot, title: "Agents, not one prompt", body: "A Lead plans the work, specialists for correctness, security, performance, tests and more review in parallel, and a verifier drops what doesn't hold up." },
+  { icon: Workflow, title: "Agent groups you can draw", body: "Quick, Standard and Deep to start. Or lay out your own stages: plan, review, language router, verify, summarize. Fan out per chunk." },
+  { icon: Languages, title: "Language edge cases", body: "A router spawns one agent per language in the diff, each with an edge-case checklist for TypeScript, Go, Python, SQL, Terraform and 11 more.", marks: languages },
+  { icon: BookOpen, title: "Skills", body: "20 built-in skills, from statecharts to data migrations, in the Agent Skills format. Add your own, or keep them in the repo." },
+  { icon: Cpu, title: "Any model, local too", body: "Anthropic, OpenAI, Gemini, Bedrock, Vertex, OpenRouter, Groq, or Ollama, LM Studio, llama.cpp and vLLM when code must not leave the machine.", marks: models },
+  { icon: GitPullRequest, title: "Every git host", body: "GitHub (and GitHub Apps), GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps, and plain local git.", marks: hosts },
+  { icon: SlidersHorizontal, title: "Policies with locks", body: "Set defaults or lock them per org, team or repo: which agents run, effort, models, budgets, whether anything may post." },
+  { icon: MessageSquare, title: "Slack and the rest", body: "@corev review in Slack, Teams or Discord. Findings to Jira or Linear. Alerts by email, chat or signed webhooks.", marks: chat },
+];
+
+/** A product's mark on its own, in colour; the name shows on hover. */
+function Mark({ p }: { p: Product }) {
+  return <BrandIcon brand={p.brand} fallback={p.fallback} title={p.name} />;
+}
+
+/** A product name with its mark in front (mono), for lists and table cells. */
+function Named({ p }: { p: Product }) {
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+      <BrandIcon brand={p.brand} fallback={p.fallback} tone="mono" className="size-3.5" />
+      {p.name}
+    </span>
+  );
+}
+
+const signInProviders: Product[] = [
+  { name: "GitHub", brand: "github" },
+  { name: "GitLab", brand: "gitlab" },
+  { name: "Slack", brand: "slack" },
+  { name: "OIDC", brand: "openid" },
+];
+
+/** GitHub, GitLab, Slack, OIDC and an email link, each with its mark. `last` joins the email link: "or an" in a sentence, "," in the table. */
+function SignInList({ last }: { last: "or an" | "," }) {
+  return (
+    <>
+      {signInProviders.map((p, i) => (
+        <Fragment key={p.name}>
+          <Named p={p} />
+          {i < signInProviders.length - 1 || last === "," ? ", " : " or an "}
+        </Fragment>
+      ))}
+      <Named p={{ name: "email link", fallback: Mail }} />
+    </>
+  );
+}
+
+const install: { id: string; label: string; icon: ReactNode; code: string; runsOn: Product[] }[] = [
+  {
+    id: "brew",
+    label: "Homebrew",
+    icon: <BrandIcon brand="homebrew" tone="mono" />,
+    code: "brew tap phuzle/corev https://github.com/phuzle/corev\nbrew install corev\ncorev serve",
+    runsOn: [
+      { name: "macOS", brand: "apple" },
+      { name: "Linux", brand: "linux" },
+    ],
+  },
+  {
+    id: "script",
+    label: "Script",
+    icon: <SquareTerminal />,
+    code: "curl -fsSL https://corev.phuzle.com/install.sh | sh\ncorev serve",
+    runsOn: [
+      { name: "macOS", brand: "apple" },
+      { name: "Linux", brand: "linux" },
+    ],
+  },
+  // Scoop and Windows have no mark in BrandIcon: lucide Package and AppWindow.
+  { id: "scoop", label: "Scoop", icon: <Package />, code: "scoop bucket add corev https://github.com/phuzle/corev\nscoop install corev", runsOn: [{ name: "Windows", fallback: AppWindow }] },
+  {
+    id: "docker",
+    label: "Docker",
+    icon: <BrandIcon brand="docker" tone="mono" />,
+    code: "docker run -p 4985:4985 \\\n  -v corev:/var/lib/corev \\\n  -e COREV_MASTER_KEY_FILE=/run/secrets/corev \\\n  ghcr.io/phuzle/corev-enterprise",
+    runsOn: [{ name: "Any Docker host", brand: "docker" }],
+  },
+];
+
+const editionRows: [string, ReactNode, ReactNode][] = [
   ["Who", "You, on your laptop or server", "A team server people sign in to"],
-  ["Sign-in", "None, or a passphrase", "GitHub, GitLab, Slack, OIDC, email link"],
+  ["Sign-in", "None, or a passphrase", <SignInList key="sign-in" last="," />],
   ["Tenants", "Isolated workspaces", "Organizations, teams, members"],
   ["Policies", "Workspace and repo", "Instance, org, team and repo, with locks"],
   ["Limits & guardrails", "Yes", "Yes, plus per team and member, IP allowlist"],
@@ -68,7 +196,7 @@ export default function Site() {
         <section className="mx-auto grid max-w-6xl items-center gap-10 px-4 pt-14 pb-16 sm:px-6 lg:grid-cols-[1.1fr_1fr] lg:pt-20">
           <div className="space-y-6">
             <Badge variant="outline" className="gap-1.5">
-              <span className="size-1.5 rounded-full bg-amber-500" /> Open source · MIT · not released yet
+              <span className="size-1.5 rounded-full bg-amber-500" /> Source-available · FSL · not released yet
             </Badge>
             <h1 className="font-heading text-4xl leading-[1.05] font-semibold tracking-tight sm:text-5xl lg:text-6xl">AI code review you run yourself.</h1>
             <p className="max-w-xl text-lg text-muted-foreground">
@@ -79,7 +207,7 @@ export default function Site() {
                 <TooltipTrigger asChild>
                   <span tabIndex={0}>
                     <Button size="lg" disabled>
-                      Install · coming soon
+                      <Download /> Install · coming soon
                     </Button>
                   </span>
                 </TooltipTrigger>
@@ -107,9 +235,9 @@ export default function Site() {
             <div className="space-y-3">
               <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Git hosts</div>
               <div className="flex flex-wrap gap-2">
-                {hosts.map(([h, short]) => (
-                  <Badge key={h} variant="outline" className="h-7 gap-1.5 bg-background px-2.5">
-                    <Monogram text={short} size="sm" className="size-4 text-[7px]" /> {h}
+                {hosts.map((h) => (
+                  <Badge key={h.name} variant="outline" className="h-7 gap-1.5 bg-background px-2.5 [&>svg]:size-4!">
+                    <BrandIcon brand={h.brand} fallback={h.fallback} /> {h.name}
                   </Badge>
                 ))}
               </div>
@@ -118,8 +246,8 @@ export default function Site() {
               <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Models</div>
               <div className="flex flex-wrap gap-2">
                 {models.map((m) => (
-                  <Badge key={m} variant="outline" className="h-7 bg-background px-2.5">
-                    {m}
+                  <Badge key={m.name} variant="outline" className="h-7 gap-1.5 bg-background px-2.5 [&>svg]:size-4!">
+                    <BrandIcon brand={m.brand} fallback={m.fallback} /> {m.name}
                   </Badge>
                 ))}
               </div>
@@ -140,6 +268,13 @@ export default function Site() {
                   <CardTitle>{f.title}</CardTitle>
                   <CardDescription className="leading-relaxed">{f.body}</CardDescription>
                 </CardHeader>
+                {f.marks && (
+                  <CardContent className="mt-auto flex flex-wrap items-center gap-2.5">
+                    {f.marks.map((p) => (
+                      <Mark key={p.name} p={p} />
+                    ))}
+                  </CardContent>
+                )}
               </Card>
             ))}
           </div>
@@ -194,8 +329,9 @@ export default function Site() {
                   ))}
                 </ul>
               </CardContent>
-              <CardFooter>
-                <code className="rounded bg-muted px-2 py-1 font-mono text-xs">brew install phuzle/corev/corev</code>
+              <CardFooter className="gap-2">
+                <BrandIcon brand="homebrew" title="Homebrew" />
+                <code className="min-w-0 rounded bg-muted px-2 py-1 font-mono text-xs break-all">brew install phuzle/corev/corev</code>
               </CardFooter>
             </Card>
             <Card>
@@ -207,15 +343,22 @@ export default function Site() {
               </CardHeader>
               <CardContent>
                 <ul className="space-y-2 text-sm">
-                  {["Sign in with GitHub, GitLab, Slack, OIDC or an email link", "Organizations, teams, five roles, invites", "Policies per org, team and repo, with locks", "Budgets, guardrails and an append-only audit log"].map((x) => (
+                  <li className="flex gap-2">
+                    <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+                    <span>
+                      Sign in with <SignInList last="or an" />
+                    </span>
+                  </li>
+                  {["Organizations, teams, five roles, invites", "Policies per org, team and repo, with locks", "Budgets, guardrails and an append-only audit log"].map((x) => (
                     <li key={x} className="flex gap-2">
                       <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" /> {x}
                     </li>
                   ))}
                 </ul>
               </CardContent>
-              <CardFooter>
-                <code className="rounded bg-muted px-2 py-1 font-mono text-xs">docker run ghcr.io/phuzle/corev-enterprise</code>
+              <CardFooter className="gap-2">
+                <BrandIcon brand="docker" title="Docker" />
+                <code className="min-w-0 rounded bg-muted px-2 py-1 font-mono text-xs break-all">docker run ghcr.io/phuzle/corev-enterprise</code>
               </CardFooter>
             </Card>
           </div>
@@ -250,7 +393,7 @@ export default function Site() {
               </Badge>
               <h2 className="font-heading text-3xl font-semibold tracking-tight">Install</h2>
               <p className="text-muted-foreground">There's no release yet. These are the commands you'll use once there is. Watch the repo on GitHub to hear about the first one.</p>
-              <Button variant="outline" onClick={() => toast("Opens github.com/phuzle/corev")}>
+              <Button variant="outline" onClick={() => toast.info("Opens github.com/phuzle/corev")}>
                 <Eye /> Watch releases
               </Button>
             </div>
@@ -258,30 +401,39 @@ export default function Site() {
               <Tabs defaultValue="brew">
                 <div className="overflow-x-auto border-b px-3 pt-3">
                   <TabsList variant="line">
-                    <TabsTrigger value="brew">Homebrew</TabsTrigger>
-                    <TabsTrigger value="script">Script</TabsTrigger>
-                    <TabsTrigger value="scoop">Scoop</TabsTrigger>
-                    <TabsTrigger value="docker">Docker</TabsTrigger>
+                    {install.map((m) => (
+                      <TabsTrigger key={m.id} value={m.id}>
+                        {m.icon} {m.label}
+                      </TabsTrigger>
+                    ))}
                   </TabsList>
                 </div>
-                {[
-                  ["brew", "brew tap phuzle/corev https://github.com/phuzle/corev\nbrew install corev\ncorev serve"],
-                  ["script", "curl -fsSL https://corev.phuzle.com/install.sh | sh\ncorev serve"],
-                  ["scoop", "scoop bucket add corev https://github.com/phuzle/corev\nscoop install corev"],
-                  ["docker", "docker run -p 4985:4985 \\\n  -v corev:/var/lib/corev \\\n  -e COREV_MASTER_KEY_FILE=/run/secrets/corev \\\n  ghcr.io/phuzle/corev-enterprise"],
-                ].map(([k, code]) => (
-                  <TabsContent key={k} value={k} className="relative">
+                {install.map((m) => (
+                  <TabsContent key={m.id} value={m.id} className="relative">
                     <pre className="overflow-x-auto p-4 font-mono text-xs leading-6 text-muted-foreground">
-                      {code.split("\n").map((l, i) => (
+                      {m.code.split("\n").map((l, i) => (
                         <div key={i}>
                           <span className="mr-3 select-none opacity-40">$</span>
                           {l}
                         </div>
                       ))}
                     </pre>
-                    <Button size="icon-sm" variant="ghost" className="absolute top-2 right-2" aria-label="Copy" disabled>
-                      <Copy />
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
+                      <span>Runs on</span>
+                      {m.runsOn.map((p) => (
+                        <Named key={p.name} p={p} />
+                      ))}
+                    </div>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span tabIndex={0} className="absolute top-2 right-2">
+                          <Button size="icon-sm" variant="ghost" aria-label="Copy command" disabled>
+                            <Copy />
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>Copy command, once there's a release</TooltipContent>
+                    </Tooltip>
                   </TabsContent>
                 ))}
               </Tabs>
@@ -316,15 +468,26 @@ export default function Site() {
         <section className="mx-auto max-w-3xl px-4 pb-20 sm:px-6">
           <h2 className="mb-4 font-heading text-2xl font-semibold tracking-tight">Questions</h2>
           <Accordion type="single" collapsible className="rounded-xl border px-4">
-            {[
-              ["Does corev approve pull requests?", "No. It only comments. It never approves, requests changes or votes, on any host."],
-              ["Can I use it without an API key?", "Yes. Point it at Ollama, LM Studio, llama.cpp or vLLM and your code never leaves the machine."],
-              ["What does it cost?", "corev is MIT licensed and free. You pay your model provider, if you use a hosted one. corev shows an estimate before each run and stops at your budget."],
-              ["Which edition do I need?", "If it's just you, corev. If people need to sign in, with teams and roles, corev-enterprise."],
-            ].map(([q, a]) => (
+            {(
+              [
+                [GitPullRequest, "Does corev approve pull requests?", "No. It only comments. It never approves, requests changes or votes, on any host."],
+                [KeyRound, "Can I use it without an API key?", "Yes. Point it at Ollama, LM Studio, llama.cpp or vLLM and your code never leaves the machine."],
+                [
+                  Wallet,
+                  "What does it cost?",
+                  "The Personal edition is free to use, and its source is available under the Functional Source License (FSL-1.1-ALv2); each release becomes Apache 2.0 after two years. Enterprise is free for noncommercial use (PolyForm Noncommercial); companies buy a commercial licence from Phuzle Labs. Either way you pay your model provider, if you use a hosted one. corev shows an estimate before each run and stops at your budget.",
+                ],
+                [Layers, "Which edition do I need?", "If it's just you, corev. If people need to sign in, with teams and roles, corev-enterprise."],
+              ] as [LucideIcon, string, string][]
+            ).map(([Icon, q, a]) => (
               <AccordionItem key={q} value={q}>
-                <AccordionTrigger>{q}</AccordionTrigger>
-                <AccordionContent className="text-muted-foreground">{a}</AccordionContent>
+                <AccordionTrigger>
+                  <span className="flex items-start gap-2.5">
+                    <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    {q}
+                  </span>
+                </AccordionTrigger>
+                <AccordionContent className="pl-6.5 text-muted-foreground">{a}</AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>
@@ -347,25 +510,28 @@ function SectionTitle({ kicker, title, body }: { kicker: string; title: string; 
 }
 
 function HeroVisual() {
-  const lanes = [
-    { a: "Correctness", p: 100, s: "3 found" },
-    { a: "Security", p: 100, s: "2 found" },
-    { a: "TypeScript edge cases", p: 100, s: "1 found" },
-    { a: "Verify", p: 70, s: "running" },
+  const lanes: { a: string; icon: ReactNode; p: number; s: string }[] = [
+    { a: "Correctness", icon: <Bot className="size-3.5 shrink-0 text-muted-foreground" />, p: 100, s: "3 found" },
+    { a: "Security", icon: <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />, p: 100, s: "2 found" },
+    { a: "TypeScript edge cases", icon: <BrandIcon brand="typescript" className="size-3.5" />, p: 100, s: "1 found" },
+    { a: "Verify", icon: <Eye className="size-3.5 shrink-0 text-muted-foreground" />, p: 70, s: "running" },
   ];
   return (
     <div className="relative">
       <Card className="relative z-10">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-sm">
-            <Monogram text="GH" size="sm" /> acme/payments#482
+            <BrandIcon brand="github" title="GitHub" /> acme/payments#482
           </CardTitle>
           <CardDescription>Payments strict · 8 agents · $0.31 of $2.00</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2.5 pb-3">
           {lanes.map((l) => (
             <div key={l.a} className="grid grid-cols-[9rem_1fr_4.5rem] items-center gap-3 text-xs">
-              <span className="truncate font-medium">{l.a}</span>
+              <span className="flex min-w-0 items-center gap-1.5">
+                {l.icon}
+                <span className="truncate font-medium">{l.a}</span>
+              </span>
               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                 <div className={`h-full rounded-full ${l.p === 100 ? "bg-emerald-500" : "bg-sky-500"}`} style={{ width: `${l.p}%` }} />
               </div>
@@ -378,7 +544,7 @@ function HeroVisual() {
         <CardContent className="space-y-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="flex size-5 items-center justify-center rounded-full bg-foreground text-background">
-              <LogoMark id={currentLogo} size={12} tone="brand" />
+              <LogoMark id={currentLogo} size={12} />
             </span>
             <span className="font-medium">corev[bot]</span>
             <span className="text-muted-foreground">commented on src/webhooks/retry.ts:57</span>

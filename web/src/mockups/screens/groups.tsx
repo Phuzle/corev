@@ -1,13 +1,17 @@
 import { cn } from "cn";
 import {
+  Bot,
   CheckCheck,
   ChevronDown,
+  Code,
   Coins,
   Copy,
-  Cpu,
+  Database,
+  FilePlus,
   FileText,
   FolderGit2,
   Gauge,
+  History,
   Layers,
   ListTree,
   type LucideIcon,
@@ -16,13 +20,16 @@ import {
   Plus,
   Save,
   ScanSearch,
+  Server,
   ShieldCheck,
   Split,
   Timer,
   Trash2,
+  Workflow,
 } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +48,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { agentGroups, agents, dryRun, type FlowNode, languageNames, modelOptions, tasks, type TaskType, taskMeta } from "../data";
 import { Kv, PageHeader } from "../kit";
+import { useNav } from "../lib/nav";
 
 type GNode = FlowNode & { languages?: string[]; paths?: string };
 type GStage = { name: string; nodes: GNode[] };
@@ -89,10 +97,15 @@ function TaskBadge({ task }: { task: TaskType }) {
   );
 }
 
+function LangMark({ lang, tone }: { lang: string; tone?: "mono" }) {
+  return <BrandIcon brand={guessBrand(lang)} fallback={/sql/i.test(lang) ? Database : Code} tone={tone} />;
+}
+
 export default function GroupsScreen() {
-  const [groupId, setGroupId] = useState("standard");
+  const { params, href } = useNav();
+  const [groupId, setGroupId] = useState(() => (agentGroups.some((g) => g.id === params.group) ? params.group : "standard"));
   const [graphs, setGraphs] = useState(initialGraphs);
-  const [selected, setSelected] = useState<string | null>(() => defaultNode(graphs.standard));
+  const [selected, setSelected] = useState<string | null>(() => defaultNode(graphs[groupId]));
   const [sheetOpen, setSheetOpen] = useState(false);
   const [validating, setValidating] = useState(false);
 
@@ -129,7 +142,7 @@ export default function GroupsScreen() {
     updateStages((st) => st.map((s) => ({ ...s, nodes: s.nodes.filter((n) => n.id !== id).map((n) => ({ ...n, inputs: n.inputs.filter((i) => i !== id) })) })));
     setSelected(null);
     setSheetOpen(false);
-    toast("Node removed");
+    toast.info("Node removed");
   };
 
   const addNode = (si: number) => {
@@ -144,14 +157,14 @@ export default function GroupsScreen() {
 
   const addStage = () => {
     updateStages((st) => [...st, { name: `Stage ${st.length + 1}`, nodes: [] }]);
-    toast(`Added stage ${stages.length + 1}`);
+    toast.success(`Added stage ${stages.length + 1}`);
   };
 
   const validate = () => {
     setValidating(true);
     setTimeout(() => {
       setValidating(false);
-      toast(`DAG ok · ${stages.length} stages · ${allNodes.length} nodes · no cycles`);
+      toast.info(`DAG ok · ${stages.length} stages · ${allNodes.length} nodes · no cycles`);
     }, 700);
   };
 
@@ -173,11 +186,13 @@ export default function GroupsScreen() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuLabel>Start from</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => toast("Created Untitled group")}>Blank</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => toast.success("Created Untitled group")}>
+                <FilePlus /> Blank
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               {agentGroups.map((g) => (
-                <DropdownMenuItem key={g.id} onSelect={() => toast(`Created ${g.name} (copy)`)}>
-                  Copy of {g.name}
+                <DropdownMenuItem key={g.id} onSelect={() => toast.success(`Created ${g.name} (copy)`)}>
+                  <Copy /> Copy of {g.name}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -198,13 +213,14 @@ export default function GroupsScreen() {
               className={cn("cursor-pointer bg-card text-left hover:bg-muted/50", active && "border-primary bg-primary/5 hover:bg-primary/5 dark:bg-primary/10")}
             >
               <button type="button" onClick={() => pickGroup(g.id)} aria-pressed={active}>
+                <Workflow className="size-4 shrink-0 self-start text-muted-foreground" />
                 <ItemContent className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-medium">{g.name}</span>
                     {g.builtin ? <Badge variant="secondary">Built-in</Badge> : <Badge variant="outline">Custom</Badge>}
                   </div>
                   <ItemDescription className="text-xs">
-                    {count} nodes · {g.avgCost} · {g.avgTime}
+                    {count} {count === 1 ? "node" : "nodes"} · {g.avgCost} · {g.avgTime}
                   </ItemDescription>
                 </ItemContent>
               </button>
@@ -220,6 +236,7 @@ export default function GroupsScreen() {
           <SelectContent>
             {agentGroups.map((g) => (
               <SelectItem key={g.id} value={g.id}>
+                <Workflow className="text-muted-foreground" />
                 {g.name}
                 <span className="text-xs text-muted-foreground">{g.builtin ? "built-in" : "custom"}</span>
               </SelectItem>
@@ -232,6 +249,7 @@ export default function GroupsScreen() {
       <Card className="mb-4">
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
+            <Workflow className="size-5 text-muted-foreground" />
             {group.name}
             {group.builtin ? <Badge variant="secondary">Built-in</Badge> : <Badge variant="outline">Custom</Badge>}
           </CardTitle>
@@ -245,8 +263,13 @@ export default function GroupsScreen() {
             <Stat icon={FolderGit2} label="Used by" value={`${group.usedBy} repos`} />
           </dl>
           <div className="flex flex-wrap gap-2">
+            <Button variant="outline" asChild>
+              <a href={href("group-history", { group: group.id })}>
+                <History /> History
+              </a>
+            </Button>
             {group.builtin && (
-              <Button variant="outline" onClick={() => toast(`Created ${group.name} (copy)`, { description: "Built-in groups stay as they are. Edit the copy." })}>
+              <Button variant="outline" onClick={() => toast.success(`Created ${group.name} (copy)`, { description: "Built-in groups stay as they are. Edit the copy." })}>
                 <Copy /> Duplicate to edit
               </Button>
             )}
@@ -254,7 +277,7 @@ export default function GroupsScreen() {
               {validating ? <Spinner /> : <CheckCheck />} Validate
             </Button>
             <DryRunDialog />
-            <Button onClick={() => toast(group.builtin ? `Saved as ${group.name} (copy)` : `Saved ${group.name}`, { description: "New runs use this flow." })}>
+            <Button onClick={() => toast.info(group.builtin ? `Saved as ${group.name} (copy)` : `Saved ${group.name}`, { description: "New runs use this flow." })}>
               <Save /> {group.builtin ? "Save as copy" : "Save"}
             </Button>
           </div>
@@ -462,6 +485,7 @@ function NodeCard({ node, selected, onSelect, elRef }: { node: GNode; selected: 
               <div className="flex flex-wrap gap-1">
                 {routes.slice(0, 4).map((r) => (
                   <Badge key={r} variant="outline" className="font-normal">
+                    <LangMark lang={r} tone="mono" />
                     {r}
                   </Badge>
                 ))}
@@ -476,7 +500,7 @@ function NodeCard({ node, selected, onSelect, elRef }: { node: GNode; selected: 
           {node.note && <p className="italic">{node.note}</p>}
           {node.model && (
             <Badge variant="secondary" className="max-w-full font-normal">
-              <Cpu /> <span className="truncate">{modelLabel(node.model)}</span>
+              <BrandIcon brand={guessBrand(node.model)} fallback={Server} tone="mono" /> <span className="truncate">{modelLabel(node.model)}</span>
             </Badge>
           )}
         </CardContent>
@@ -522,6 +546,7 @@ function NodeSettings({ node, stages, onChange, onRemove }: { node: GNode; stage
                 <SelectLabel>Agents</SelectLabel>
                 {agentOptions.map((a) => (
                   <SelectItem key={a} value={a}>
+                    {a === "Language router" ? <Split className="text-muted-foreground" /> : <Bot className="text-muted-foreground" />}
                     {a}
                   </SelectItem>
                 ))}
@@ -531,6 +556,7 @@ function NodeSettings({ node, stages, onChange, onRemove }: { node: GNode; stage
                 <SelectLabel>Language agents</SelectLabel>
                 {langAgents.map((a) => (
                   <SelectItem key={a} value={a}>
+                    <LangMark lang={a} />
                     {a}
                   </SelectItem>
                 ))}
@@ -546,14 +572,18 @@ function NodeSettings({ node, stages, onChange, onRemove }: { node: GNode; stage
               <SelectValue>{taskMeta[node.task].label}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {tasks.map((t) => (
-                <SelectItem key={t} value={t}>
-                  <span className="flex flex-col">
-                    <span>{taskMeta[t].label}</span>
-                    <span className="text-xs text-muted-foreground">{taskMeta[t].hint}</span>
-                  </span>
-                </SelectItem>
-              ))}
+              {tasks.map((t) => {
+                const TaskIcon = taskStyle[t].icon;
+                return (
+                  <SelectItem key={t} value={t}>
+                    <TaskIcon className="text-muted-foreground" />
+                    <span className="flex flex-col">
+                      <span>{taskMeta[t].label}</span>
+                      <span className="text-xs text-muted-foreground">{taskMeta[t].hint}</span>
+                    </span>
+                  </SelectItem>
+                );
+              })}
             </SelectContent>
           </Select>
           <FieldDescription className="text-xs">{taskMeta[node.task].hint}.</FieldDescription>
@@ -596,15 +626,22 @@ function NodeSettings({ node, stages, onChange, onRemove }: { node: GNode; stage
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="inherit">Agent's own model</SelectItem>
+              <SelectItem value="inherit">
+                <Bot className="text-muted-foreground" />
+                Agent's own model
+              </SelectItem>
               {connectors.map((c) => (
                 <SelectGroup key={c}>
                   <SelectSeparator />
-                  <SelectLabel>{c}</SelectLabel>
+                  <SelectLabel className="flex items-center gap-1.5">
+                    <BrandIcon brand={guessBrand(c)} fallback={Server} tone="mono" className="size-3.5" />
+                    {c}
+                  </SelectLabel>
                   {modelOptions
                     .filter((o) => o.connector === c)
                     .map((o) => (
                       <SelectItem key={o.value} value={o.value}>
+                        <BrandIcon brand={guessBrand(o.value)} fallback={Server} />
                         {o.label}
                       </SelectItem>
                     ))}
@@ -628,6 +665,7 @@ function NodeSettings({ node, stages, onChange, onRemove }: { node: GNode; stage
           >
             {languageNames.map((l) => (
               <ToggleGroupItem key={l} value={l} className="h-6 px-2 text-xs data-[state=on]:border-primary/40 data-[state=on]:bg-primary/10">
+                <LangMark lang={l} />
                 {l}
               </ToggleGroupItem>
             ))}

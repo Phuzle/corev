@@ -1,6 +1,11 @@
 // Fake data for the M0 mockups. Nothing here talks to the API.
 // Today, for every relative time below, is 10 Dec 2026.
 
+import { GitCommitHorizontal, GitPullRequest, type LucideIcon } from "lucide-react";
+import type { SkillDraft } from "./cori/thread";
+import type { PatchFile } from "./drop/classify";
+import type { RunOptions, RunPrefill } from "./lib/run-prefill";
+
 export type Edition = "personal" | "enterprise";
 export type Severity = "critical" | "major" | "minor" | "nit";
 export type HostId = "github" | "gitlab" | "gitea" | "bitbucket" | "azure" | "local";
@@ -24,7 +29,7 @@ export interface Tenant {
 export const workspaces: Tenant[] = [
   { id: "personal", name: "Personal", initials: "P", detail: "6 repos · gh login" },
   { id: "northwind", name: "Northwind (client)", initials: "N", detail: "3 repos · token" },
-  { id: "oss", name: "Open source", initials: "O", detail: "4 repos · Codeberg" },
+  { id: "side", name: "Side projects", initials: "S", detail: "4 repos · Codeberg" },
 ];
 
 export const orgs: Tenant[] = [
@@ -1308,6 +1313,9 @@ export const permissions: { id: string; label: string; group: string }[] = [
   { id: "agents.manage", label: "Edit agents and groups", group: "Configuration" },
   { id: "skills.manage", label: "Edit skills", group: "Configuration" },
   { id: "slack.manage", label: "Set up Slack and chat", group: "Configuration" },
+  { id: "memory.view", label: "Read memory", group: "Memory" },
+  { id: "memory.manage", label: "Add, edit and delete memory", group: "Memory" },
+  { id: "memory.approve", label: "Approve memory proposals", group: "Memory" },
   { id: "review.view", label: "View reviews", group: "Reviews" },
   { id: "review.run", label: "Run reviews", group: "Reviews" },
   { id: "review.post", label: "Post reviews", group: "Reviews" },
@@ -1316,10 +1324,10 @@ export const permissions: { id: string; label: string; group: string }[] = [
 
 export const roleMatrix: Record<Role, string[]> = {
   Owner: permissions.map((p) => p.id),
-  Admin: ["members.manage", "audit.view", "connectors.manage", "agents.manage", "skills.manage", "slack.manage", "review.view", "review.run", "review.post", "review.autopost"],
-  Maintainer: ["agents.manage", "skills.manage", "review.view", "review.run", "review.post"],
-  Reviewer: ["review.view", "review.run"],
-  Viewer: ["review.view"],
+  Admin: ["members.manage", "audit.view", "connectors.manage", "agents.manage", "skills.manage", "slack.manage", "memory.view", "memory.manage", "memory.approve", "review.view", "review.run", "review.post", "review.autopost"],
+  Maintainer: ["agents.manage", "skills.manage", "memory.view", "memory.manage", "review.view", "review.run", "review.post"],
+  Reviewer: ["memory.view", "review.view", "review.run"],
+  Viewer: ["memory.view", "review.view"],
 };
 
 export const invites: { email: string; role: Role; team: string; by: string; sent: string; expires: string; status: "pending" | "expired" | "accepted" }[] = [
@@ -1838,7 +1846,7 @@ export const workers: Record<"personal" | "enterprise", { tenant: string; initia
   personal: [
     { tenant: "Personal", initials: "P", pid: 48211, state: "running", memory: "184 MB", uptime: "2 h 14 min", note: "1 review running" },
     { tenant: "Northwind (client)", initials: "N", pid: 48377, state: "idle", memory: "96 MB", uptime: "38 min", note: "stops in 4 min" },
-    { tenant: "Open source", initials: "O", pid: null, state: "stopped", memory: "—", uptime: "—", note: "idle since yesterday" },
+    { tenant: "Side projects", initials: "S", pid: null, state: "stopped", memory: "—", uptime: "—", note: "idle since yesterday" },
   ],
   enterprise: [
     { tenant: "Acme Inc.", initials: "A", pid: 2114, state: "running", memory: "412 MB", uptime: "3 d 4 h", note: "2 reviews running · restarted once (crash, 2 d ago)" },
@@ -2246,7 +2254,7 @@ export const defaultCorevUrl = "http://corev.localhost:4985";
 
 export const publishSteps = [
   { title: "Fork phuzle/corev-skills", body: "One folder per skill under skills/<name>/, with SKILL.md and any reference files." },
-  { title: "Add eval fixtures", body: "At least three seeded PRs with known issues and two clean ones, under evals/fixtures/." },
+  { title: "Add eval fixtures", body: "At least one seeded PR with known issues and one clean one, under evals/fixtures/. Write them by hand or draft synthetic ones; never copy code from a private repo." },
   { title: "Open a pull request", body: "CI lints the frontmatter, checks the licence, runs corev's security and unslop agents on the skill, and runs your evals." },
   { title: "Review and merge", body: "A maintainer reviews it. On merge the index updates, and the skill appears here and in every corev's Marketplace tab." },
 ];
@@ -2398,3 +2406,626 @@ export const installReviewHighlights: Record<string, string[]> = {
   t4: ["comprehensive, robust and powerful", "leverages industry best practices", "supercharge your reviews"],
   t5: ["It is important to note that it is very important"],
 };
+
+// ───────────────────────── Review of acme/payments#482: Run 2, reruns, PR description ─────────────────────────
+
+/** The options this review (Run 2, rv_8f2c) ran with. Reruns compare against them. */
+export const run2Options: RunOptions = { change: "acme/payments#482", group: "Payments strict", effort: "high", mode: "approve", budget: 2 };
+export const run2 = { runId: "rv_8f2c", label: "Run 2 · 2 h ago", options: run2Options };
+
+/** Prefill for the run dialog: Run 2's options plus `extra`. */
+export function rerunOf(extra: Partial<RunOptions>): RunPrefill {
+  return { ...run2Options, ...extra, source: "rerun", from: run2 };
+}
+
+/** Memory entries (memory/data.ts ids) that shaped a finding, by finding id. */
+export const findingMemory: Record<string, string> = { f3: "pay-webhooks", f7: "pay-errors" };
+
+/** The PR's title and description on GitHub, Lead's suggestion, and where they disagree with the code. */
+export const pr482Description = {
+  currentTitle: "Retry webhook deliveries with idempotency keys",
+  suggestedTitle: "Retry webhook deliveries with backoff, idempotency keys and an attempts column",
+  current: `Adds retries to webhook deliveries.
+
+- Failed deliveries are retried up to 5 times with exponential backoff.
+- Each delivery gets an idempotency key from the \`x-request-id\` header.
+- No schema changes.
+- Adds tests for the retry loop.`,
+  suggested: `Adds retries with idempotency keys to webhook deliveries.
+
+- Failed deliveries are retried up to 8 times (\`config.webhooks.maxAttempts\`), with exponential backoff capped at 30 s.
+- Each delivery gets an idempotency key from the \`x-request-id\` header, falling back to \`eventId\`.
+- Migration 0042 adds an \`attempts\` column to \`webhook_deliveries\` (about 40M rows).
+- \`POST /webhooks/:id/redeliver\` now returns 202 and queues the delivery.
+- Adds tests for the retry loop and the idempotency key.
+- Updates docs/webhooks.md.`,
+  mismatches: [
+    { says: "no schema changes", file: "src/db/migrations/0042_webhook_attempts.sql", line: 12, does: "adds an `attempts` column" },
+    { says: "up to 5 retries", file: "src/config.ts", line: 14, does: "sets `maxAttempts` to 8" },
+    { says: "nothing about the API", file: "src/api/routes/webhooks.ts", line: 44, does: "makes `/redeliver` return 202 instead of 200" },
+  ],
+};
+
+// ───────────────────────── Rerun dialog prefills ─────────────────────────
+
+export const rerunPrefills: Record<string, RunPrefill> = {
+  // Rerun with edits…: effort, model and budget changed, plus a note.
+  edits: rerunOf({
+    effort: "max",
+    model: "anthropic/claude-opus-5-5",
+    budget: 3,
+    notes: "Sofia changed the idempotency key in b7e4a90. Check it still holds when x-request-id is missing, and look hard at the retry state machine in src/webhooks/retry.ts.",
+  }),
+  // Rerun one agent → Security.
+  agent: rerunOf({ agents: ["Security"] }),
+  // Rerun on selected files.
+  files: rerunOf({ files: ["src/webhooks/retry.ts", "src/webhooks/deliver.ts"] }),
+  // Re-check this finding (tiny estimate).
+  finding: rerunOf({ findingId: "f3", agents: ["Correctness"], files: ["src/webhooks/retry.ts"] }),
+  // An action card from Cori: medium effort and auto-post get adjusted to the repo's policy.
+  cori: {
+    change: "https://github.com/acme/payments/pull/482",
+    group: "Payments strict",
+    effort: "medium",
+    mode: "auto",
+    notes: "Sofia asked in #payments-dev whether retries stop when maxAttempts is 0. Focus on src/webhooks/retry.ts.",
+    source: "cori",
+  },
+};
+
+// ───────────────────────── New review: prefills ─────────────────────────
+
+export const noHistoryPrefill: RunPrefill = { change: "https://github.com/acme/payments/pull/482", group: "Deep" };
+export const bundlePrefill: RunPrefill = { change: "acme/payments#482", changes: ["acme/payments#482", "acme/web#2236", "platform/infra!219"] };
+
+// ───────────────────────── Queue: PRs with new commits ─────────────────────────
+
+/** acme/payments#482 is back in the queue: 3 commits were pushed after corev's last run (Run 3). */
+export const payments482Queued: QueuePR = {
+  id: "q0",
+  host: "github",
+  repo: review.repo,
+  ref: review.ref,
+  title: review.title,
+  author: review.author,
+  branch: review.branch,
+  updated: "12 min ago",
+  additions: 607,
+  deletions: 103,
+  files: 15,
+  state: "changed since review",
+  ci: "running",
+  labels: ["payments"],
+};
+
+/** PRs with commits pushed after corev's last run, by queue id. */
+export const newCommitsSince: Record<string, { count: number; since: string; lastRunId: string; lastRun: string }> = {
+  q0: { count: 3, since: "e83b0f6", lastRunId: "rv_93ad", lastRun: "Run 3 · 40 min ago" },
+  q3: { count: 1, since: "4be20c1", lastRunId: "rv_3a71", lastRun: "Run 1 · 2 days ago" },
+};
+
+// ───────────────────────── Follow-up review of acme/payments#482 ─────────────────────────
+
+export type FollowupStatus = "fixed" | "present" | "outdated";
+export const pr482BaseCommit = "9b1f03a";
+export const pr482Run3Head = "e83b0f6";
+export const pr482SinceCommit = pr482Run3Head;
+export const pr482HeadCommit = "5d27c9a";
+
+export const run3Options: RunOptions = { change: "acme/payments#482", group: "Payments strict", effort: "high", mode: "approve", budget: 2, sinceCommit: "a41c9e2" };
+export const run3 = { runId: "rv_93ad", label: "Run 3 · 40 min ago", options: run3Options };
+
+/** What "Start follow-up" opens: Run 3's options, incremental from the last reviewed commit. */
+export function followupPrefill(): RunPrefill {
+  return { ...run3Options, sinceCommit: pr482SinceCommit, source: "followup", from: run3 };
+}
+
+export const pr482NewCommits = [
+  { sha: "5d27c9a", message: "Backfill attempts in batches of 10k", author: "sofia", when: "12 min ago" },
+  { sha: "3c81e47", message: "Claim deliveries with FOR UPDATE SKIP LOCKED", author: "sofia", when: "25 min ago" },
+  { sha: "f02b9d8", message: "Inject the clock into retry tests", author: "lena-k", when: "31 min ago" },
+];
+
+export const pr482Runs: {
+  n: number;
+  id: string;
+  from: string;
+  to: string;
+  commits: number;
+  kind: "full" | "incremental";
+  trigger: { label: string; icon: LucideIcon; brand?: "slack" };
+  group: string;
+  cost: string;
+  found: number;
+  fixed: number;
+  when: string;
+}[] = [
+  { n: 3, id: "rv_93ad", from: "a41c9e2", to: "e83b0f6", commits: 5, kind: "incremental", trigger: { label: "New commits · auto", icon: GitCommitHorizontal }, group: "Payments strict", cost: "$0.14", found: 1, fixed: 4, when: "40 min ago" },
+  { n: 2, id: "rv_8f2c", from: pr482BaseCommit, to: "a41c9e2", commits: 7, kind: "full", trigger: { label: "Slack · @sofia", icon: GitPullRequest, brand: "slack" }, group: "Payments strict", cost: "$0.42", found: 9, fixed: 2, when: "2 h ago" },
+  { n: 1, id: "rv_51b7", from: pr482BaseCommit, to: "c07e5d1", commits: 5, kind: "full", trigger: { label: "PR opened · auto", icon: GitPullRequest }, group: "Payments strict", cost: "$0.51", found: 11, fixed: 0, when: "yesterday" },
+];
+
+export const pr482EarlierFindings: {
+  id: string;
+  status: FollowupStatus;
+  severity: Severity;
+  title: string;
+  file: string;
+  line: number;
+  nowLine?: number;
+  agents: string[];
+  raisedIn: number;
+  /** Outdated: why ("File deleted", "Code moved"). */
+  reason?: string;
+  note?: string;
+  commit?: { sha: string; message: string; run: number };
+}[] = [
+  { id: "f3", status: "present", severity: "major", title: "Two workers can claim the same delivery", file: "src/webhooks/retry.ts", line: 88, nowLine: 91, agents: ["Correctness"], raisedIn: 2, note: "Seen again in Run 3. 3c81e47 may fix it: not reviewed yet." },
+  { id: "f6", status: "present", severity: "minor", title: "Test depends on wall-clock time", file: "test/webhooks/retry.test.ts", line: 64, nowLine: 66, agents: ["Tests"], raisedIn: 2, note: "Seen again in Run 3. f02b9d8 may fix it: not reviewed yet." },
+  { id: "f7", status: "present", severity: "minor", title: "Error from reading the response body is swallowed", file: "src/webhooks/deliver.ts", line: 73, nowLine: 70, agents: ["Correctness"], raisedIn: 2, note: "Seen again in Run 3." },
+  { id: "f1", status: "fixed", severity: "critical", title: "Idempotency key comes from a header the caller controls", file: "src/webhooks/idempotency.ts", line: 20, agents: ["Security", "Payments invariants"], raisedIn: 2, commit: { sha: "b7e4a90", message: "Derive the idempotency key from eventId only", run: 3 } },
+  { id: "f2", status: "fixed", severity: "major", title: "The retry loop never ends when `maxAttempts` is 0", file: "src/webhooks/retry.ts", line: 57, agents: ["Correctness", "TypeScript edge cases"], raisedIn: 2, commit: { sha: "d18c3f2", message: "Stop when attempt >= maxAttempts", run: 3 } },
+  { id: "f5", status: "fixed", severity: "minor", title: "Endpoint loaded once per delivery (N+1)", file: "src/webhooks/deliver.ts", line: 41, agents: ["Performance"], raisedIn: 2, commit: { sha: "e83b0f6", message: "Load endpoints per batch", run: 3 } },
+  { id: "f8", status: "fixed", severity: "nit", title: "Docs say 5 retries; the code defaults to 8", file: "docs/webhooks.md", line: 14, agents: ["Docs consistency"], raisedIn: 2, commit: { sha: "c4e19aa", message: "Docs: retries default to 8", run: 3 } },
+  { id: "r1-jitter", status: "fixed", severity: "minor", title: "Backoff has no jitter, so retries after an outage arrive together", file: "src/lib/backoff.ts", line: 12, agents: ["Performance"], raisedIn: 1, commit: { sha: "4f2a8e1", message: "Add full jitter to backoff", run: 2 } },
+  { id: "r1-retry-after", status: "fixed", severity: "minor", title: "`Retry-After` is ignored on 429 and 503", file: "src/webhooks/deliver.ts", line: 58, agents: ["Correctness"], raisedIn: 1, commit: { sha: "8d0c3b5", message: "Honour Retry-After on 429 and 503", run: 2 } },
+  { id: "f4", status: "outdated", severity: "major", title: "NOT NULL column without a default on a large table", file: "src/db/migrations/0042_webhook_attempts.sql", line: 12, agents: ["SQL edge cases"], raisedIn: 2, reason: "File deleted", note: "the column now comes from 2026_12_delivery_state.sql", commit: { sha: "a90d4c7", message: "Replace migration 0042", run: 3 } },
+  { id: "f9", status: "outdated", severity: "nit", title: "Comment restates the code", file: "src/lib/backoff.ts", line: 3, agents: ["Lead"], raisedIn: 2, reason: "Code moved", note: "computeBackoff now lives in src/lib/retry-policy.ts", commit: { sha: "d18c3f2", message: "Stop when attempt >= maxAttempts", run: 3 } },
+];
+
+export const pr482RejectedFindings: {
+  id: string;
+  severity: Severity;
+  title: string;
+  file: string;
+  line: number;
+  reason: string;
+  by: { name: string; initials: string };
+  run: number;
+  when: string;
+}[] = [
+  { id: "rj1", severity: "major", title: "Log the full webhook payload when a delivery fails", file: "src/webhooks/deliver.ts", line: 80, reason: "Payloads can hold card data. We log the event id and status only, on purpose.", by: { name: "Arjun Mehta", initials: "AM" }, run: 2, when: "2 h ago" },
+  { id: "rj2", severity: "minor", title: "Treat 409 Conflict as retryable", file: "src/webhooks/retry.ts", line: 23, reason: "409 means the receiver already has the event. Retrying it would double-count.", by: { name: "Sofia Rossi", initials: "SR" }, run: 2, when: "2 h ago" },
+  { id: "rj3", severity: "minor", title: "Use UUIDv7 for delivery ids so they sort by time", file: "src/db/schema.ts", line: 31, reason: "We sort by next_at, never by id. Changing the id type means a migration on 40M rows for nothing.", by: { name: "Priya Nair", initials: "PN" }, run: 1, when: "yesterday" },
+];
+
+// ───────────────────────── Run dialog: estimates from past runs ─────────────────────────
+
+/** Typical cost of each agent in a Payments strict run on acme/payments#482. */
+export function runCostPerAgent(): { id: string; label: string; tokens: number; cost: number; local?: boolean }[] {
+  return [
+    { id: "lead", label: "Lead (plan + summary)", tokens: 24, cost: 0.04 },
+    { id: "correctness", label: "Correctness ×4 chunks", tokens: 55, cost: 0.11 },
+    { id: "security", label: "Security (claude-opus-5-5)", tokens: 46, cost: 0.12 },
+    { id: "performance", label: "Performance", tokens: 22, cost: 0.04 },
+    { id: "payments", label: "Payments invariants ×3", tokens: 40, cost: 0.08 },
+    { id: "tests", label: "Tests", tokens: 18, cost: 0.02 },
+    { id: "lang-ts", label: "TypeScript edge cases", tokens: 20, cost: 0, local: true },
+    { id: "lang-sql", label: "SQL edge cases", tokens: 8, cost: 0, local: true },
+    { id: "verify", label: "Verify", tokens: 24, cost: 0.05 },
+  ];
+}
+
+export type PastRuns = { runs: number; tokens: [number, number]; cost: [number, number]; secs: [number, number] };
+
+/** Past full runs in the last 30 days, by "repo|group id". No entry: no history yet. */
+export const pastFullRuns: Record<string, PastRuns> = {
+  "acme/payments|payments-strict": { runs: 14, tokens: [160, 240], cost: [0.3, 0.55], secs: [140, 220] },
+  "acme/payments|standard": { runs: 3, tokens: [110, 150], cost: [0.21, 0.33], secs: [110, 170] },
+  "acme/web|standard": { runs: 31, tokens: [90, 180], cost: [0.14, 0.32], secs: [100, 190] },
+  "acme/web|quick": { runs: 12, tokens: [8, 20], cost: [0.02, 0.05], secs: [30, 55] },
+  "platform/infra|deep": { runs: 9, tokens: [280, 420], cost: [0.7, 1.1], secs: [260, 380] },
+  "tools/cli|quick": { runs: 8, tokens: [6, 14], cost: [0.01, 0.04], secs: [25, 50] },
+  "acme/mobile|standard": { runs: 19, tokens: [120, 260], cost: [0.22, 0.48], secs: [120, 260] },
+};
+
+/** Follow-up (new commits only) runs in the last 30 days, by repo. */
+export const pastFollowupRuns: Record<string, PastRuns> = {
+  "acme/payments": { runs: 6, tokens: [30, 55], cost: [0.07, 0.14], secs: [45, 80] },
+  "tools/cli": { runs: 4, tokens: [3, 8], cost: [0.01, 0.02], secs: [15, 30] },
+};
+
+/** Single-finding re-checks in the last 30 days, by repo. */
+export const pastRecheckRuns: Record<string, PastRuns> = {
+  "acme/payments": { runs: 9, tokens: [4, 9], cost: [0.01, 0.02], secs: [15, 30] },
+};
+
+/** Changes the drop-anywhere overlay bundles with acme/payments#482. */
+export function bundleExtras(): { repo: string; ref: string; title: string; files?: number; additions?: number; deletions?: number }[] {
+  return [
+    { repo: "acme/web", ref: "#2236", title: "Show webhook retry status in the dashboard", files: 6, additions: 148, deletions: 22 },
+    { repo: "platform/infra", ref: "!219", title: "Raise the webhook worker's DB pool to 20", files: 2, additions: 9, deletions: 3 },
+  ];
+}
+
+/** Commits after a reviewed commit (what a follow-up would review), by that commit. */
+export const commitsSince: Record<string, { base: string; head: string; commits: number; files: number; additions: number; deletions: number; newFiles: number }> = {
+  e83b0f6: { base: "9b1f03a", head: "5d27c9a", commits: 3, files: 4, additions: 61, deletions: 18, newFiles: 1 },
+  "4be20c1": { base: "70ac2e9", head: "9e1d5b2", commits: 1, files: 2, additions: 14, deletions: 3, newFiles: 0 },
+};
+
+// ───────────────────────── Agent editor: last 30 days ─────────────────────────
+
+// The Security agent's last 30 days, as the history screen derives them from its runs (agent-history.tsx).
+export const securityLast30: Record<"personal" | "enterprise", { runs: number; tokens: string; cost: string; kept: string; time: string; failed: string }> = {
+  enterprise: { runs: 292, tokens: "42k", cost: "$0.09", kept: "79%", time: "1m 41s", failed: "3.1%" },
+  personal: { runs: 80, tokens: "42k", cost: "$0.09", kept: "75%", time: "1m 39s", failed: "5.0%" },
+};
+
+// ───────────────────────── Agents: kept share ─────────────────────────
+
+// Share of decided findings people kept in the last 30 days. Lead plans and Verify filters,
+// so they have no findings of their own; Style is off. Security comes from its run history
+// (agent-history.tsx) so the two screens agree.
+export const agentKeptShare: Record<string, number> = {
+  correctness: 80,
+  performance: 63,
+  tests: 70,
+  api: 74,
+  docs: 58,
+  data: 83,
+  infra: 78,
+  payments: 84,
+  "lang-ts": 66,
+  "lang-py": 61,
+  "lang-go": 72,
+  "lang-rust": 75,
+  "lang-jvm": 64,
+  "lang-cs": 69,
+  "lang-rb": 57,
+  "lang-swift": 68,
+  "lang-sql": 79,
+  "lang-sh": 62,
+  "lang-tf": 77,
+  "lang-k8s": 71,
+  "lang-ci": 73,
+  "lang-css": 52,
+};
+
+export const securityHistory: Record<Edition, { runs: number; kept: number }> = {
+  enterprise: { runs: 292, kept: 79 },
+  personal: { runs: 80, kept: 75 },
+};
+
+// ───────────────────────── Cori demo thread ─────────────────────────
+
+/** acme/payments#412, the PR in Cori's demo run card. */
+export const pr412 = { title: "Partial refunds for split captures", author: "sofia", files: 9, additions: 312, deletions: 74 };
+
+export const webhookRetriesDraft: SkillDraft = {
+  name: "webhook-retries",
+  description: "Check webhook delivery retries: the same idempotency key on every attempt, capped backoff with jitter, which statuses retry, and dead-lettering after the last try.",
+  excerpt: `---
+name: webhook-retries
+description: Check webhook delivery retries for idempotency, backoff and dead-lettering.
+paths: ["**/webhooks/**", "**/*retry*"]
+agents: [correctness, payments-invariants]
+---
+# Webhook retries
+
+- Every attempt reuses the delivery's idempotency key.
+- Backoff is exponential, capped at 6 h, with jitter.
+- Only 408, 429 and 5xx retry; other 4xx go to the dead-letter queue.`,
+};
+
+// ───────────────────────── Drop or paste anywhere ─────────────────────────
+
+/** A bundle: three PRs for one feature, across two hosts. */
+export function bundlePrs() {
+  return [
+    { host: "github" as HostId, repo: "acme/web", ref: "#2236", title: "Show webhook retry status in the dashboard", files: 9, additions: 214, deletions: 37 },
+    { host: "gitlab" as HostId, repo: "platform/infra", ref: "!219", title: "Add a retry queue for webhook workers", files: 5, additions: 88, deletions: 12 },
+  ];
+}
+
+export const bundleLinks = ["https://github.com/acme/payments/pull/482", "https://github.com/acme/web/pull/2236", "https://gitlab.acme.dev/platform/infra/-/merge_requests/219"];
+
+export const demoRepoUrl = "https://github.com/acme/ledger";
+
+export const demoPatch: { name: string; files: PatchFile[] } = {
+  name: "fix-rounding.patch",
+  files: [
+    { path: "src/ledger/round.ts", add: 58, del: 21 },
+    { path: "src/ledger/round.test.ts", add: 41, del: 0 },
+    { path: "src/ledger/report.ts", add: 17, del: 15 },
+    { path: "migrations/0042_minor_units.sql", add: 4, del: 2 },
+  ],
+};
+
+export type ExportType = "agents" | "groups" | "skills" | "policies" | "alerts";
+export type ExportOutcome = "new" | "replaces" | "exists";
+
+export interface ExportItem {
+  id: string;
+  type: ExportType;
+  name: string;
+  detail: string;
+  outcome: ExportOutcome;
+  /** What replacing changes. */
+  change?: string;
+  /** Model id, for agents. */
+  model?: string;
+  /** Alert channel. */
+  channel?: "Slack" | "Email" | "Webhook";
+}
+
+export const exportMeta = {
+  file: "acme-corev-export.zip",
+  size: "212 kB",
+  version: "corev 2.1.0",
+  exportedAt: "8 Dec 2026, 16:40",
+  checksum: "sha256:4be1…09c7",
+  from: { personal: "workspace Northwind (client)", enterprise: "corev.staging.acme.dev · Acme Inc." },
+  by: { personal: "you", enterprise: "Maya Chen" },
+};
+
+export const exportItems: ExportItem[] = [
+  { id: "a1", type: "agents", name: "Payments invariants", detail: "3 skills · effort high", model: "claude-opus-5-5", outcome: "replaces", change: "Prompt and model changed" },
+  { id: "a2", type: "agents", name: "Ledger auditor", detail: "custom · 2 skills", model: "claude-sonnet-5-5", outcome: "new" },
+  { id: "a3", type: "agents", name: "Security", detail: "built-in, same settings", model: "claude-opus-5-5", outcome: "exists" },
+  { id: "g1", type: "groups", name: "Payments strict", detail: "8 agents · effort high", outcome: "replaces", change: "Adds Ledger auditor to Review" },
+  { id: "g2", type: "groups", name: "Nightly deep", detail: "11 agents · effort max", outcome: "new" },
+  { id: "s1", type: "skills", name: "acme-ledger-rules", detail: "4.0.0 · 3 files", outcome: "new" },
+  { id: "s2", type: "skills", name: "security-acme", detail: "7 files", outcome: "replaces", change: "2 files changed" },
+  { id: "s3", type: "skills", name: "acme-money", detail: "2 files, same content", outcome: "exists" },
+  { id: "p1", type: "policies", name: "Budget cap per run", detail: "$5.00", outcome: "replaces", change: "$1.00 → $5.00" },
+  { id: "p2", type: "policies", name: "Retention", detail: "30 days", outcome: "replaces", change: "90 days → 30 days" },
+  { id: "p3", type: "policies", name: "Minimum severity to post", detail: "minor", outcome: "new" },
+  { id: "r1", type: "alerts", name: "Critical finding", detail: "#sec-alerts", channel: "Slack", outcome: "new" },
+  { id: "r2", type: "alerts", name: "Budget at 80%", detail: "#payments-dev", channel: "Slack", outcome: "exists" },
+  { id: "r3", type: "alerts", name: "Run failed or timed out", detail: "ops.acme.dev/hooks/corev", channel: "Webhook", outcome: "new" },
+];
+
+// ───────────────────────── Skill editor: library skills and drafts ─────────────────────────
+
+/** SKILL.md of library skills. Line 11 (filler) and 25 (internal link) are what the publish checks flag. */
+export const libraryDocs: Record<string, string> = {
+  "acme-money": `---
+name: acme-money
+description: Money at Acme. Integer minor units, banker's rounding only in reports, ISO 4217 codes.
+languages: [typescript, sql]
+paths: ["src/ledger/**", "**/*money*", "**/*price*"]
+agents: [payments-invariants]
+---
+
+# Money at Acme
+
+This skill helps make sure that all money handling is always correct, robust and consistent.
+
+## Rules
+
+- **Integer minor units.** Store and pass amounts as integers in minor units (cents). Never floats, never \`price * 100\`.
+- **Currency travels with the amount.** Every amount column or field has an ISO 4217 code next to it (\`amount_minor\`, \`currency\`).
+- **Banker's rounding only in reports.** Checkout, invoices and refunds round half up per line. Reports may round half to even.
+- **No implicit conversion.** Converting currencies goes through \`fx.convert()\` with a dated rate.
+
+## How to report it
+
+- Name the field and the rule: "\`total\` is a float; keep it in minor units."
+- Severity: *major* for stored or charged amounts, *minor* for display only.
+
+See https://wiki.acme.internal/finance/rounding for the full table.
+`,
+};
+
+export const libraryRefFiles = [
+  { path: "SKILL.md", size: "1.3 KB", note: "Entry point" },
+  { path: "references/rounding.md", size: "4.5 KB", note: "Rounding per flow, with examples" },
+];
+
+/** A library skill without a stored SKILL.md: built from its row. */
+export function libraryDoc(s: Skill) {
+  return `---
+name: ${s.id}
+description: ${s.description}
+languages: []
+paths: []
+agents: [${s.agents.map((a) => a.toLowerCase().replace(/[^a-z0-9]+/g, "-")).join(", ")}]
+---
+
+# ${s.id}
+
+${s.description}
+`;
+}
+
+export function draftDoc(name: string) {
+  return `---
+name: ${name}
+description: Drafted by Cori.
+languages: []
+paths: []
+agents: []
+---
+
+# ${name}
+
+- What to look for, one line each.
+`;
+}
+
+// ───────────────────────── Publish a skill ─────────────────────────
+
+export type CheckStatus = "pass" | "warn" | "fail";
+export type PublishTarget = "public" | "private";
+/** The GitHub account corev pushes the fork branch with. */
+export const publishForkOwner = "sofia-rossi";
+
+export const publishRegistries = {
+  public: {
+    name: "phuzle/corev-skills",
+    from: `github.com/${publishForkOwner}/corev-skills (your fork)`,
+    prUrl: "github.com/phuzle/corev-skills/pull/214",
+    audience: "Anyone, in every corev's Marketplace",
+    how: "corev pushes a branch to your fork with your GitHub connection and opens the PR from it. It never pushes to phuzle/corev-skills itself.",
+    consequence: "The PR and everything in it are public. The skill is listed only after a maintainer merges it.",
+  },
+  private: {
+    name: "acme/corev-skills",
+    from: "github.acme.dev/platform/corev-skills",
+    prUrl: "github.acme.dev/platform/corev-skills/pull/38",
+    audience: "Acme Inc. only",
+    how: "corev pushes a branch to the registry on github.acme.dev and opens the PR there. Only Acme Inc. can see it.",
+    consequence: "Only Acme Inc. can see the PR. The skill is listed in Acme's Marketplace after a maintainer merges it.",
+  },
+};
+
+/** Enterprise: the org policy behind skill-publish-blocked. */
+export const publishPolicy = { label: "Publish skills to public registries", value: "Off", layer: "org Acme Inc.", by: "Maya Chen", when: "3 weeks ago" };
+
+export const lastPublished = { version: "1.1.0", date: "12 Nov" };
+
+export const publishChangelog = `- Banker's rounding is allowed in reports only; checkout, invoices and refunds round half up.
+- New rule: every amount column needs an ISO 4217 currency code next to it.`;
+
+export const publishLicences = [
+  { id: "MIT", note: "Short and permissive. The registry's default." },
+  { id: "Apache-2.0", note: "Permissive, with a patent grant." },
+  { id: "MPL-2.0", note: "Changes to these files stay open." },
+  { id: "CC-BY-4.0", note: "For text: anyone can reuse it with credit." },
+];
+export const privatePublishLicence = { id: "Proprietary", note: "Acme Inc. only. Private registries only." };
+
+export const publishSkillLanguages = [
+  { id: "typescript", label: "TypeScript" },
+  { id: "sql", label: "SQL" },
+];
+
+export const publishLanguageLabel: Record<string, string> = { typescript: "TypeScript", sql: "SQL", go: "Go", python: "Python" };
+
+export function publishLintChecks(target: PublishTarget): { id: string; title: string; detail: string; status: CheckStatus }[] {
+  const reg = publishRegistries[target].name;
+  return [
+    { id: "frontmatter", title: "Frontmatter is valid", detail: "name, description, languages, paths and agents parse; the name matches the folder.", status: "pass" },
+    { id: "name", title: `Name is free in ${reg}`, detail: `acme-money is only yours there: you published ${lastPublished.version} on ${lastPublished.date}.`, status: "pass" },
+    {
+      id: "licence",
+      title: "Licence on the allow-list",
+      detail: target === "public" ? "No license in the frontmatter yet. You pick one in the next step (MIT by default)." : "No license in the frontmatter yet. Private registries also take Proprietary.",
+      status: "warn",
+    },
+    { id: "size", title: "Size", detail: "2 files · 5.8 kB · about 1.5k tokens. The limit is 64 kB.", status: "pass" },
+    { id: "scripts", title: "No scripts that would run", detail: "Text files only: SKILL.md and references/rounding.md.", status: "pass" },
+  ];
+}
+
+export interface PublishReviewFinding {
+  agent: "Security" | "unslop";
+  severity: Severity;
+  file: string;
+  line: number;
+  quote: string;
+  mark: string;
+  why: string;
+  saves?: number;
+}
+
+/** Lines 25 and 11 of acme-money's SKILL.md (see the skill editor). */
+export const publishReviewFindings: { security: PublishReviewFinding; unslop: PublishReviewFinding & { saves: number } } = {
+  security: {
+    agent: "Security",
+    severity: "major",
+    file: "SKILL.md",
+    line: 25,
+    quote: "See https://wiki.acme.internal/finance/rounding for the full table.",
+    mark: "https://wiki.acme.internal/finance/rounding",
+    why: "Links to an internal wiki. Nobody outside Acme can open it, and publishing it names an internal host.",
+  },
+  unslop: {
+    agent: "unslop",
+    severity: "nit",
+    file: "SKILL.md",
+    line: 11,
+    quote: "This skill helps make sure that all money handling is always correct, robust and consistent.",
+    mark: "helps make sure that all money handling is always correct, robust and consistent",
+    why: "Filler: no instruction in it, and agents read it on every run.",
+    saves: 21,
+  },
+};
+
+export interface PublishExpected {
+  severity: Severity;
+  where: string;
+  text: string;
+}
+
+export interface PublishFixture {
+  id: string;
+  name: string;
+  kind: "seeded" | "clean";
+  lang: string;
+  origin: "hand" | "synthetic";
+  /** Synthetic and not reviewed yet: left out until kept. */
+  draft: boolean;
+  diff: string;
+  expected: PublishExpected[];
+}
+
+export const handFixture: PublishFixture = {
+  id: "fx-float-cents-sum",
+  name: "float-cents-sum",
+  kind: "seeded",
+  lang: "typescript",
+  origin: "hand",
+  draft: false,
+  diff: `--- a/src/cart/total.ts
++++ b/src/cart/total.ts
+@@ -3,5 +3,5 @@ import type { Line } from "./types";
+ export function cartTotal(lines: Line[]): number {
+-  return lines.reduce((sum, l) => sum + l.priceMinor * l.qty, 0);
++  return Math.round(lines.reduce((sum, l) => sum + l.price * l.qty, 0) * 100);
+ }`,
+  expected: [{ severity: "major", where: "src/cart/total.ts:5", text: "Money as a float: sum prices in integer minor units, not price × 100." }],
+};
+
+export function syntheticFixtures(): PublishFixture[] {
+  return [
+    {
+      id: "fx-bankers-rounding-in-invoice",
+      name: "bankers-rounding-in-invoice",
+      kind: "seeded",
+      lang: "typescript",
+      origin: "synthetic",
+      draft: true,
+      diff: `--- a/src/invoice/line.ts
++++ b/src/invoice/line.ts
+@@ -8,4 +8,4 @@ export function lineTax(netMinor: number, rate: number) {
+-  return Math.round(netMinor * rate);
++  return roundHalfEven(netMinor * rate);
+ }`,
+      expected: [{ severity: "major", where: "src/invoice/line.ts:9", text: "Banker's rounding outside reports: invoices round half up per line." }],
+    },
+    {
+      id: "fx-amount-without-currency",
+      name: "amount-without-currency",
+      kind: "seeded",
+      lang: "sql",
+      origin: "synthetic",
+      draft: true,
+      diff: `--- a/migrations/0043_refunds.sql
++++ b/migrations/0043_refunds.sql
+@@ -0,0 +1,5 @@
++CREATE TABLE refunds (
++  id bigint PRIMARY KEY,
++  order_id bigint NOT NULL,
++  amount_minor bigint NOT NULL
++);`,
+      expected: [{ severity: "major", where: "migrations/0043_refunds.sql:4", text: "amount_minor has no ISO 4217 currency column next to it." }],
+    },
+    {
+      id: "fx-clean-report-rounding",
+      name: "clean-report-rounding",
+      kind: "clean",
+      lang: "typescript",
+      origin: "synthetic",
+      draft: true,
+      diff: `--- a/src/reports/monthly.ts
++++ b/src/reports/monthly.ts
+@@ -12,4 +12,4 @@ export function monthlyRevenue(rows: Row[]) {
+-  return rows.reduce((s, r) => s + r.amountMinor, 0) / 100;
++  return roundHalfEven(rows.reduce((s, r) => s + r.amountMinor, 0)) / 100;
+ }`,
+      expected: [],
+    },
+  ];
+}

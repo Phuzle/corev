@@ -1,7 +1,8 @@
 import { cn } from "cn";
-import { Check, CircleArrowUp, Copy, Download, Lock, Play, Plus, RotateCcw, Save, X } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CircleArrowUp, Code, Copy, Database, Download, FileDiff, FolderGit2, History, Lock, Play, Plus, RotateCcw, Save, Server, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -33,8 +34,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { agents, BLOCKED_CONNECTORS, type Effort, effortHint, efforts, focusCategories, focusDefault, languageNames, modelConnectors, modelOptions, runLocks, securityPrompt, skills, TENANT_DEFAULT, toolInfo, tryFindings, update210 } from "../data";
-import { Code, Kv, Locked, PageHeader, SeverityBadge } from "../kit";
+import { Code as CodeText, Kv, Locked, PageHeader, SeverityBadge } from "../kit";
 import { useNav } from "../lib/nav";
+import { securityLast30 } from "../data";
 
 const agent = agents.find((a) => a.id === "security")!;
 
@@ -56,7 +58,7 @@ function Cap({ ok, children }: { ok: boolean; children: ReactNode }) {
 }
 
 export default function AgentEditorScreen() {
-  const { edition, go } = useNav();
+  const { edition, go, href } = useNav();
   const locks = runLocks[edition];
 
   const [name, setName] = useState(agent.name);
@@ -96,9 +98,16 @@ export default function AgentEditorScreen() {
         }
         description="Specialist. Runs in Standard, Deep and Payments strict."
         actions={
-          <Button variant="outline" onClick={() => toast("Exported security.agent.json")}>
-            <Download /> Export
-          </Button>
+          <>
+            <Button variant="outline" asChild>
+              <a href={href("agent-history")}>
+                <History /> History
+              </a>
+            </Button>
+            <Button variant="outline" onClick={() => toast.success("Exported security.agent.json")}>
+              <Download /> Export
+            </Button>
+          </>
         }
       />
 
@@ -162,7 +171,10 @@ export default function AgentEditorScreen() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="default">Use default (claude-sonnet-5-5)</SelectItem>
+                      <SelectItem value="default">
+                        <BrandIcon brand={guessBrand(TENANT_DEFAULT)} />
+                        Use default (claude-sonnet-5-5)
+                      </SelectItem>
                       {connectorNames.map((connectorName) => {
                         const opts = modelOptions.filter((o) => o.connector === connectorName);
                         const blocked = BLOCKED_CONNECTORS.has(opts[0].value.split("/")[0]);
@@ -170,12 +182,14 @@ export default function AgentEditorScreen() {
                           <SelectGroup key={connectorName}>
                             <SelectSeparator />
                             <SelectLabel className="flex items-center gap-1.5">
-                              {blocked && <Lock className="size-3" />}
+                              <BrandIcon brand={guessBrand(connectorName)} fallback={Server} tone="mono" className="size-3.5" />
                               {connectorName}
+                              {blocked && <Lock className="size-3" />}
                               {blocked && <span>· not allowed</span>}
                             </SelectLabel>
                             {opts.map((o) => (
                               <SelectItem key={o.value} value={o.value} disabled={blocked}>
+                                <BrandIcon brand={guessBrand(o.value)} fallback={Server} />
                                 {o.label}
                                 {o.local && <span className="text-xs text-muted-foreground">local</span>}
                               </SelectItem>
@@ -192,7 +206,10 @@ export default function AgentEditorScreen() {
                 {resolved && (
                   <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-xs font-medium">{resolved.model.id}</span>
+                      <span className="mr-1 flex items-center gap-1.5 text-xs font-medium">
+                        <BrandIcon brand={guessBrand(`${resolved.connector.id}/${resolved.model.id}`)} fallback={Server} />
+                        {resolved.model.id}
+                      </span>
                       <Cap ok={resolved.model.tools}>Tool calling</Cap>
                       <Cap ok={resolved.model.json}>JSON schema</Cap>
                       <Badge variant="outline">{resolved.model.context} context</Badge>
@@ -268,6 +285,7 @@ export default function AgentEditorScreen() {
                   <ToggleGroup type="multiple" variant="outline" size="sm" value={langs} onValueChange={setLangs} className="flex-wrap" spacing={1.5} aria-label="Languages">
                     {languageNames.map((l) => (
                       <ToggleGroupItem key={l} value={l} className="data-[state=on]:border-primary/40 data-[state=on]:bg-primary/10">
+                        <BrandIcon brand={guessBrand(l)} fallback={l === "SQL" ? Database : Code} />
                         {l}
                       </ToggleGroupItem>
                     ))}
@@ -335,9 +353,10 @@ export default function AgentEditorScreen() {
                                 onSelect={() => {
                                   setAttached([...attached, { id: s.id, on: true }]);
                                   setSkillOpen(false);
-                                  toast(`Attached ${s.id}`);
+                                  toast.info(`Attached ${s.id}`);
                                 }}
                               >
+                                <BookOpen className="text-muted-foreground" />
                                 <div className="flex min-w-0 flex-col">
                                   <span className="font-mono text-xs">{s.id}</span>
                                   <span className="truncate text-xs text-muted-foreground">{s.description}</span>
@@ -357,6 +376,7 @@ export default function AgentEditorScreen() {
                   const s = skills.find((x) => x.id === a.id);
                   return (
                     <li key={a.id} className="flex items-start gap-3 p-3">
+                      <BookOpen className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-sm font-medium">{a.id}</span>
@@ -470,10 +490,10 @@ export default function AgentEditorScreen() {
                       setEffort(agent.effort);
                       setAttached(agent.skills.map((id) => ({ id, on: true })));
                       setTools(agent.tools);
-                      toast("Reset to built-in v" + agent.version);
+                      toast.success("Reset to built-in v" + agent.version);
                     }}
                   >
-                    Reset
+                    <RotateCcw /> Reset
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
@@ -481,13 +501,13 @@ export default function AgentEditorScreen() {
             <Button
               variant="outline"
               onClick={() => {
-                toast("Created Security (copy)", { description: "The copy doesn't get built-in updates." });
+                toast.success("Created Security (copy)", { description: "The copy doesn't get built-in updates." });
                 go("agents");
               }}
             >
               <Copy /> Duplicate
             </Button>
-            <Button onClick={() => toast("Saved Security", { description: "New runs use these settings." })}>
+            <Button onClick={() => toast.success("Saved Security", { description: "New runs use these settings." })}>
               <Save /> Save
             </Button>
           </div>
@@ -500,13 +520,21 @@ export default function AgentEditorScreen() {
           <Card size="sm">
             <CardHeader>
               <CardTitle>Last 30 days</CardTitle>
+              <CardAction>
+                <Button variant="link" size="sm" className="h-auto px-0" asChild>
+                  <a href={href("agent-history")}>
+                    <History /> History <ArrowRight />
+                  </a>
+                </Button>
+              </CardAction>
             </CardHeader>
             <CardContent className="divide-y">
-              <Kv k="Runs">{agent.runs30d}</Kv>
-              <Kv k="Avg cost">{agent.avgCost}</Kv>
-              <Kv k="Avg findings">1.6 per run</Kv>
-              <Kv k="Kept by Verify">88%</Kv>
-              <Kv k="Avg time">1m 48s</Kv>
+              <Kv k="Runs">{securityLast30[edition].runs}</Kv>
+              <Kv k="Median tokens">{securityLast30[edition].tokens}</Kv>
+              <Kv k="Cost per run">{securityLast30[edition].cost}</Kv>
+              <Kv k="Kept by people">{securityLast30[edition].kept}</Kv>
+              <Kv k="Median time">{securityLast30[edition].time}</Kv>
+              <Kv k="Failed">{securityLast30[edition].failed}</Kv>
             </CardContent>
           </Card>
         </aside>
@@ -541,7 +569,7 @@ function UpdateDialog() {
     <Dialog>
       <DialogTrigger asChild>
         <Button size="sm" variant="outline">
-          Review changes
+          <FileDiff /> Review changes
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg">
@@ -561,7 +589,9 @@ function UpdateDialog() {
             <Button variant="outline">Not now</Button>
           </DialogClose>
           <DialogClose asChild>
-            <Button onClick={() => toast(`Updated Security to ${agent.update}`, { description: "Your edits were kept." })}>Update to {agent.update}</Button>
+            <Button onClick={() => toast.success(`Updated Security to ${agent.update}`, { description: "Your edits were kept." })}>
+              <CircleArrowUp /> Update to {agent.update}
+            </Button>
           </DialogClose>
         </DialogFooter>
       </DialogContent>
@@ -576,7 +606,7 @@ function TryCard() {
     setState("running");
     setTimeout(() => {
       setState("done");
-      toast("Security found 3 issues", { description: "acme/payments#482 · 41s · $0.09 · nothing posted" });
+      toast.info("Security found 3 issues", { description: "acme/payments#482 · 41s · $0.09 · nothing posted" });
     }, 1400);
   };
   return (
@@ -587,7 +617,12 @@ function TryCard() {
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex gap-2">
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} aria-label="PR link" className="min-w-0 flex-1 text-xs" />
+          <InputGroup className="min-w-0 flex-1">
+            <InputGroupAddon>
+              <BrandIcon brand={guessBrand(url)} fallback={FolderGit2} tone="mono" />
+            </InputGroupAddon>
+            <InputGroupInput value={url} onChange={(e) => setUrl(e.target.value)} aria-label="PR link" className="text-xs" />
+          </InputGroup>
           <Button onClick={run} disabled={state === "running" || !url.trim()}>
             {state === "running" ? <Spinner /> : <Play />} Run
           </Button>
@@ -603,7 +638,7 @@ function TryCard() {
                     <SeverityBadge severity={f.severity} className="mt-px" />
                     <span className="min-w-0 text-sm leading-snug">{f.title}</span>
                   </div>
-                  <Code className="block truncate text-[11px] text-muted-foreground">{f.where}</Code>
+                  <CodeText className="block truncate text-[11px] text-muted-foreground">{f.where}</CodeText>
                 </li>
               ))}
             </ul>

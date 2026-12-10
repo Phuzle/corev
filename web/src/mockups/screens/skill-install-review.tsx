@@ -1,7 +1,27 @@
 import { cn } from "cn";
-import { BadgeCheck, CircleCheck, Clock, FileCode, FileText, Scissors, ShieldCheck, ShieldExclamationPoint, Sparkles } from "lucide-react";
+import {
+  BadgeCheck,
+  Ban,
+  CircleCheck,
+  ClipboardPaste,
+  Clock,
+  FileArchive,
+  FileCode,
+  FileText,
+  Globe,
+  Power,
+  Scissors,
+  Send,
+  ShieldCheck,
+  ShieldExclamationPoint,
+  Sparkles,
+  Trash2,
+  Upload,
+  User,
+} from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon } from "@/components/brand-icon";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,7 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cleanInstallReview, type Edition, importedSkillMeta, installReview, installReviewHighlights, marketSkillDetail, registrySkills } from "../data";
+import { cleanInstallReview, type Edition, importedSkillMeta, installReview, installReviewHighlights, marketSkillDetail, registrySkills, skillRegistries } from "../data";
 import { Kv, Monogram, PageHeader, SeverityBadge } from "../kit";
 import { useNav } from "../lib/nav";
 
@@ -87,10 +107,10 @@ function useReview(r: Resolved, edition: Edition, onDone?: () => void) {
   const request = () => {
     if (edition !== "enterprise") return;
     setPending(true);
-    toast("Sent to admins", { description: `${admins} can approve ${r.name}. It stays off until one does.` });
+    toast.success("Sent to admins", { description: `${admins} can approve ${r.name}. It stays off until one does.` });
   };
   const discard = () => {
-    toast(`Discarded ${r.name}`, { description: "Nothing was saved." });
+    toast.success(`Discarded ${r.name}`, { description: "Nothing was saved." });
     onDone?.();
   };
   const trim = () => {
@@ -103,6 +123,24 @@ function useReview(r: Resolved, edition: Edition, onDone?: () => void) {
 type ReviewState = ReturnType<typeof useReview>;
 
 // ───────────── content ─────────────
+
+/** Where the skill came from: the git host's mark, or a lucide icon for uploads, pastes and conversions. */
+function SourceIcon({ source }: { source: string }) {
+  const cls = "size-3.5";
+  if (/github/i.test(source)) return <BrandIcon brand="github" tone="mono" className={cls} />;
+  if (/gitlab/i.test(source)) return <BrandIcon brand="gitlab" tone="mono" className={cls} />;
+  if (/bitbucket/i.test(source)) return <BrandIcon brand="bitbucket" tone="mono" className={cls} />;
+  if (/^\.cursor\//.test(source)) return <BrandIcon brand="cursor" tone="mono" className={cls} />;
+  if (/\(marketplace\)$/.test(source)) {
+    // Marketplace skills come from a registry: show its git host.
+    const reg = skillRegistries.find((r) => source.startsWith(`${r.name} `));
+    if (reg && /github/i.test(reg.url)) return <BrandIcon brand="github" tone="mono" className={cls} />;
+    return <Globe className={cn(cls, "shrink-0")} />;
+  }
+  if (/\.zip\b/.test(source)) return <FileArchive className={cn(cls, "shrink-0")} />;
+  if (/^pasted/i.test(source)) return <ClipboardPaste className={cn(cls, "shrink-0")} />;
+  return <Upload className={cn(cls, "shrink-0")} />;
+}
 
 function SkillSummary({ r }: { r: Resolved }) {
   const initials = r.name
@@ -125,11 +163,17 @@ function SkillSummary({ r }: { r: Resolved }) {
         </div>
         <div className="mt-1 grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2 [&>*]:min-w-0">
           <Kv k="Source">
-            <span className="block truncate font-mono text-xs" title={r.source}>
-              {r.source}
+            <span className="flex min-w-0 items-center justify-end gap-1.5 text-muted-foreground" title={r.source}>
+              <SourceIcon source={r.source} />
+              <span className="truncate font-mono text-xs text-foreground">{r.source}</span>
             </span>
           </Kv>
-          <Kv k="Author">{r.author}</Kv>
+          <Kv k="Author">
+            <span className="flex items-center justify-end gap-1.5">
+              <User className="size-3.5 shrink-0 text-muted-foreground" />
+              {r.author}
+            </span>
+          </Kv>
         </div>
       </div>
     </div>
@@ -159,14 +203,18 @@ function CheckStatus({ r, trimmed }: { r: Resolved; trimmed: boolean }) {
         </div>
         {flagged ? (
           <div className="flex flex-wrap items-center gap-1.5 text-sm">
-            <Badge variant="destructive">Flagged</Badge>
+            <Badge variant="destructive">
+              <ShieldExclamationPoint /> Flagged
+            </Badge>
             <span className="text-muted-foreground">
               {security} from Security · {trimmed ? "unslop filler trimmed" : `${unslop} from unslop`}
             </span>
           </div>
         ) : (
           <div className="space-y-1">
-            <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">Nothing flagged</Badge>
+            <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+              <CircleCheck /> Nothing flagged
+            </Badge>
             <p className="text-sm text-muted-foreground">{cleanInstallReview.summary}</p>
           </div>
         )}
@@ -184,7 +232,11 @@ function Files({ r }: { r: Resolved }) {
           <li key={f.path} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
             {f.script ? <FileCode className="size-4 shrink-0 text-muted-foreground" /> : <FileText className="size-4 shrink-0 text-muted-foreground" />}
             <span className="min-w-32 flex-1 truncate font-mono text-xs">{f.path}</span>
-            {f.script && <Badge className="bg-amber-500/15 text-amber-700 max-sm:order-last dark:text-amber-400">kept as reference, never run</Badge>}
+            {f.script && (
+              <Badge className="bg-amber-500/15 text-amber-700 max-sm:order-last dark:text-amber-400">
+                <Ban /> kept as reference, never run
+              </Badge>
+            )}
             <span className="font-mono text-xs text-muted-foreground">{f.detail}</span>
           </li>
         ))}
@@ -224,7 +276,8 @@ function FindingRow({ f, done }: { f: Finding; done: boolean }) {
     <li className={cn("space-y-2 p-3", done && "opacity-60")}>
       <div className="flex flex-wrap items-center gap-2">
         <SeverityBadge severity={f.severity} />
-        <span className="font-mono text-xs text-muted-foreground">
+        <span className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
+          <FileText className="size-3.5 shrink-0" />
           {f.file}:{f.line}
         </span>
         {done && (
@@ -307,7 +360,9 @@ function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (chi
             <Clock /> Waiting for approval
           </>
         ) : (
-          "Enable after admin approval"
+          <>
+            <Send /> Enable after admin approval
+          </>
         )}
       </Button>
     ) : (
@@ -315,7 +370,7 @@ function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (chi
         <TooltipTrigger asChild>
           <span tabIndex={0} className="inline-flex cursor-not-allowed">
             <Button variant="outline" disabled className="w-full">
-              Enable after admin approval
+              <Send /> Enable after admin approval
             </Button>
           </span>
         </TooltipTrigger>
@@ -327,11 +382,11 @@ function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (chi
       {wrap(
         <>
           <Button variant="ghost" onClick={s.discard}>
-            Discard
+            <Trash2 /> Discard
           </Button>
           {flagged && approval}
           <Button variant={flagged ? "destructive" : "default"} onClick={s.enable} disabled={s.pending}>
-            Enable
+            <Power /> Enable
           </Button>
         </>,
       )}
@@ -349,7 +404,7 @@ function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (chi
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={s.enable}>
-              Enable anyway
+              <Power /> Enable anyway
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

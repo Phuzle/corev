@@ -1,18 +1,51 @@
 // corev.phuzle.com/skills/publish: how to publish a skill by pull request to phuzle/corev-skills.
-import { ArrowRight, Ban, ChevronRight, CircleCheck, ExternalLink, FileText, FolderGit2, Lock, Scale } from "lucide-react";
+import {
+  ArrowRight,
+  BadgeCheck,
+  Ban,
+  Braces,
+  ChevronRight,
+  CircleCheck,
+  FileText,
+  FlaskConical,
+  FolderGit2,
+  FolderTree,
+  GitCommitHorizontal,
+  GitFork,
+  GitMerge,
+  GitPullRequest,
+  LayoutGrid,
+  Lock,
+  type LucideIcon,
+  Scale,
+  UserCheck,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon, brandTitle } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { publishSteps, skillRegistries } from "../data";
-import { Code, Monogram } from "../kit";
+import { Code } from "../kit";
 import { useNav } from "../lib/nav";
 import { SiteFooter, SiteHeader } from "./site-chrome";
+import { RegistryTile } from "./skill-market";
 
 const REGISTRY = "phuzle/corev-skills";
+
+/** One icon per step of publishSteps (fork, evals, pull request, merge). */
+const stepIcons: LucideIcon[] = [GitFork, FlaskConical, GitPullRequest, GitMerge];
+
+/** When a check runs. */
+const whenIcons: Record<string, LucideIcon> = { "Every push": GitCommitHorizontal, Maintainers: UserCheck, "On merge": GitMerge };
+
+/** Hosts a private registry can live on. */
+const registryHosts: BrandId[] = ["github", "gitlab", "gitea", "bitbucket", "azuredevops"];
+
+const githubMark = <BrandIcon brand="github" tone="mono" />;
 
 /** [path, note] per line of the folder tree. */
 const layout: [string, string][] = [
@@ -22,7 +55,7 @@ const layout: [string, string][] = [
   ["│   └── retry-schedules.md", ""],
   ["└── evals/", ""],
   ["    ├── README.md", ""],
-  ["    └── fixtures/<case>/", "3+ seeded, 2+ clean"],
+  ["    └── fixtures/<case>/", "1+ seeded, 1+ clean"],
   ["        ├── diff.patch", ""],
   ["        └── expected.yaml", ""],
 ];
@@ -69,7 +102,7 @@ const rules: { icon: typeof Ban; title: string; body: ReactNode }[] = [
 
 export default function SitePublish() {
   const { go, href } = useNav();
-  const openRepo = () => toast(`Opens github.com/${REGISTRY}`);
+  const openRepo = () => toast.info(`Opens github.com/${REGISTRY}`);
 
   return (
     <div className="min-h-svh bg-background">
@@ -99,10 +132,10 @@ export default function SitePublish() {
             </p>
             <div className="flex flex-wrap gap-2">
               <Button size="lg" onClick={openRepo}>
-                <ExternalLink /> Open {REGISTRY}
+                {githubMark} Open {REGISTRY}
               </Button>
               <Button size="lg" variant="outline" onClick={() => go("site-skills")}>
-                Browse skills
+                <LayoutGrid /> Browse skills
               </Button>
             </div>
           </div>
@@ -111,17 +144,23 @@ export default function SitePublish() {
         {/* Steps */}
         <section className="mx-auto max-w-6xl px-4 pb-20 sm:px-6">
           <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {publishSteps.map((s, i) => (
-              <li key={s.title}>
-                <Card size="sm" className="h-full">
-                  <CardHeader>
-                    <span className="mb-1 flex size-7 items-center justify-center rounded-full border bg-muted font-mono text-xs">{i + 1}</span>
-                    <CardTitle>{s.title}</CardTitle>
-                    <CardDescription className="leading-relaxed">{s.body}</CardDescription>
-                  </CardHeader>
-                </Card>
-              </li>
-            ))}
+            {publishSteps.map((s, i) => {
+              const Icon = stepIcons[i] ?? CircleCheck;
+              return (
+                <li key={s.title}>
+                  <Card size="sm" className="h-full">
+                    <CardHeader>
+                      <div className="mb-1 flex items-center gap-2 text-muted-foreground">
+                        <span className="flex size-7 items-center justify-center rounded-full border bg-muted font-mono text-xs text-foreground">{i + 1}</span>
+                        <Icon className="size-4" />
+                      </div>
+                      <CardTitle>{s.title}</CardTitle>
+                      <CardDescription className="leading-relaxed">{s.body}</CardDescription>
+                    </CardHeader>
+                  </Card>
+                </li>
+              );
+            })}
           </ol>
         </section>
 
@@ -132,7 +171,9 @@ export default function SitePublish() {
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
               <Card className="min-w-0 gap-0 py-0">
                 <CardHeader className="border-b py-3">
-                  <CardTitle className="text-sm">Folder layout</CardTitle>
+                  <CardTitle className="flex items-center gap-2 text-sm">
+                    <FolderTree className="size-4 text-muted-foreground" /> Folder layout
+                  </CardTitle>
                 </CardHeader>
                 <pre className="overflow-x-auto p-4 font-mono text-xs leading-6">
                   {layout.map(([path, note]) => (
@@ -149,7 +190,9 @@ export default function SitePublish() {
 
               <Card className="min-w-0 gap-0 py-0">
                 <CardHeader className="border-b py-3">
-                  <CardTitle className="text-sm">Frontmatter</CardTitle>
+                  <CardTitle className="flex items-center gap-2 text-sm">
+                    <Braces className="size-4 text-muted-foreground" /> Frontmatter
+                  </CardTitle>
                 </CardHeader>
                 <Table>
                   <TableHeader>
@@ -191,24 +234,29 @@ export default function SitePublish() {
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
             <Card className="min-w-0 gap-0 py-0">
               <CardHeader className="border-b py-3">
-                <CardTitle className="text-sm">Checks on a pull request</CardTitle>
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <GitPullRequest className="size-4 text-muted-foreground" /> Checks on a pull request
+                </CardTitle>
               </CardHeader>
               <ul className="divide-y">
-                {checks.map((c) => (
-                  <li key={c.id} className="flex gap-3 px-4 py-3">
-                    <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-500" />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-medium">{c.title}</span>
-                        <span className="font-mono text-xs text-muted-foreground">{c.id}</span>
+                {checks.map((c) => {
+                  const When = whenIcons[c.when] ?? GitCommitHorizontal;
+                  return (
+                    <li key={c.id} className="flex gap-3 px-4 py-3">
+                      <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-500" />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-medium">{c.title}</span>
+                          <span className="font-mono text-xs text-muted-foreground">{c.id}</span>
+                        </div>
+                        <p className="text-sm leading-relaxed text-muted-foreground">{c.body}</p>
                       </div>
-                      <p className="text-sm leading-relaxed text-muted-foreground">{c.body}</p>
-                    </div>
-                    <Badge variant="outline" className="hidden shrink-0 sm:inline-flex">
-                      {c.when}
-                    </Badge>
-                  </li>
-                ))}
+                      <Badge variant="outline" className="hidden shrink-0 sm:inline-flex">
+                        <When /> {c.when}
+                      </Badge>
+                    </li>
+                  );
+                })}
               </ul>
             </Card>
 
@@ -254,11 +302,15 @@ export default function SitePublish() {
               <CardContent className="space-y-2">
                 {skillRegistries.slice(0, 2).map((r) => (
                   <div key={r.name} className="flex items-center gap-3 rounded-lg border p-3">
-                    <Monogram text={r.kind === "private" ? "AC" : "PZ"} />
+                    <RegistryTile registry={r} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate font-mono text-xs font-medium">{r.name}</span>
-                        {r.official && <Badge variant="secondary">Official</Badge>}
+                        {r.official && (
+                          <Badge variant="secondary">
+                            <BadgeCheck /> Official
+                          </Badge>
+                        )}
                         {r.kind === "private" && (
                           <Badge variant="outline" className="gap-1">
                             <Lock /> Private
@@ -271,8 +323,13 @@ export default function SitePublish() {
                     </div>
                   </div>
                 ))}
-                <div className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
                   <FolderGit2 className="size-4 shrink-0" /> Any git URL with a skills/ folder
+                  <span className="ml-auto flex items-center gap-2">
+                    {registryHosts.map((b) => (
+                      <BrandIcon key={b} brand={b} tone="mono" title={brandTitle(b)} />
+                    ))}
+                  </span>
                 </div>
               </CardContent>
             </Card>
@@ -289,7 +346,7 @@ export default function SitePublish() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={openRepo}>
-                  <ExternalLink /> Open {REGISTRY}
+                  {githubMark} Open {REGISTRY}
                 </Button>
                 <Button variant="outline" onClick={() => go("site-skills")}>
                   Browse skills <ArrowRight />

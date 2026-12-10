@@ -1,19 +1,22 @@
-// Logo-mark options, drawn like lucide icons: 24×24, 2px stroke, round caps
-// and joins, currentColor (D can take a second colour). The wordmark is Geist.
+// The corev mark (logo D, "comment fork"), drawn like a lucide icon: 24×24,
+// 2px stroke, round caps and joins. Always Ember: graphite or warm-white
+// bubble with an ember fork, whatever UI accent the user picks. Wordmark: Geist.
 import { cn } from "cn";
 import type { SVGProps } from "react";
 
-export type LogoId = "fork" | "lens" | "bubble" | "converge";
+/** corev has one mark: logo D, the comment fork. Kept as a type so call sites read clearly. */
+export type LogoId = "fork";
 
-export const logoOptions: { id: LogoId; name: string; idea: string }[] = [
-  { id: "fork", name: "D · Comment fork (B + C)", idea: "B's comment-bubble c with C's fork mirrored in place of the dot: one comment, many agents fanning out through its mouth." },
-  { id: "lens", name: "A · Lens", idea: "A magnifier over a code chevron pair: corev inspects code. Reads well down to 16 px." },
-  { id: "bubble", name: "B · Comment c", idea: "A lowercase c drawn as a comment bubble: corev only ever comments. Doubles as the letter." },
-  { id: "converge", name: "C · Converge", idea: "Three agent paths merging into one review: the agent-group flow, as a mark." },
-];
+/** Ember, the only brand colouring. Same values as --logo-ink / --logo-fork in index.css. */
+export const ember = {
+  light: { ink: "#1C1917", fork: "#EA580C" },
+  dark: { ink: "#FAFAF9", fork: "#FB923C" },
+  /** App icon / favicon: graphite tile, warm white bubble, light ember fork. */
+  tile: { bg: "#1C1917", ink: "#FAFAF9", fork: "#FB923C" },
+} as const;
 
 type MarkProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
-  id: LogoId;
+  id?: LogoId;
   size?: number;
   title?: string;
   /** Simplified drawing for 16 px (favicons). Only D has one. */
@@ -22,13 +25,13 @@ type MarkProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
   color?: string;
   /** Fork colour, D only. Defaults to `color`. */
   accent?: string;
-  /** "brand" reads --brand-icon / --brand-accent, set by the applied palette. */
-  tone?: "brand";
+  /** "brand" (default) is Ember from --logo-ink / --logo-fork; "current" draws the whole mark in currentColor. */
+  tone?: "brand" | "current";
 };
 
-export function LogoMark({ id, size = 24, strokeWidth = 2, title, small, color, accent, tone, className, ...rest }: MarkProps) {
-  const ink = color ?? (tone === "brand" ? "var(--brand-icon, currentColor)" : "currentColor");
-  const fork = accent ?? (tone === "brand" ? "var(--brand-accent, var(--brand-icon, currentColor))" : ink);
+export function LogoMark({ id = "fork", size = 24, strokeWidth = 2, title, small, color, accent, tone, className, ...rest }: MarkProps) {
+  const ink = color ?? (tone === "current" ? "currentColor" : "var(--logo-ink, currentColor)");
+  const fork = accent ?? (color && tone !== "brand" ? color : tone === "current" ? "currentColor" : "var(--logo-fork, currentColor)");
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -46,14 +49,10 @@ export function LogoMark({ id, size = 24, strokeWidth = 2, title, small, color, 
       {...rest}
     >
       {title && <title>{title}</title>}
-      {id === "fork" ? (
-        <>
-          {forkBubble}
-          <g style={{ stroke: fork }}>{small ? forkSmall : forkProngs}</g>
-        </>
-      ) : (
-        paths[id]
-      )}
+      <g data-logo={id}>
+        {forkBubble}
+        <g style={{ stroke: fork }}>{small ? forkSmall : forkProngs}</g>
+      </g>
     </svg>
   );
 }
@@ -81,38 +80,13 @@ const forkSmall = (
   </>
 );
 
-const paths: Record<Exclude<LogoId, "fork">, React.ReactNode> = {
-  lens: (
-    <>
-      <circle cx="10.5" cy="10.5" r="7.5" />
-      <path d="m21 21-5.2-5.2" />
-      <path d="m8.5 8-2.5 2.5L8.5 13" />
-      <path d="m12.5 8 2.5 2.5-2.5 2.5" />
-    </>
-  ),
-  bubble: (
-    <>
-      <path d="M19.4 6.8A9 9 0 0 0 4 16.1L2.5 21.5 7.9 20A9 9 0 0 0 19.4 17.2" />
-      <path d="M13 12h.01" />
-    </>
-  ),
-  converge: (
-    <>
-      <path d="M3 5c4.5 0 7 7 13 7" />
-      <path d="M3 12h13" />
-      <path d="M3 19c4.5 0 7-7 13-7" />
-      <circle cx="18.5" cy="12" r="2.5" />
-    </>
-  ),
-};
-
 /** Mark + Geist wordmark. `size` is the mark size; the text scales with it. */
 export function Lockup({
-  id,
+  id = "fork",
   size = 24,
   className,
   ...colors
-}: { id: LogoId; size?: number; className?: string } & Pick<MarkProps, "color" | "accent" | "tone">) {
+}: { id?: LogoId; size?: number; className?: string } & Pick<MarkProps, "color" | "accent" | "tone">) {
   return (
     <span className={cn("inline-flex items-center", className)} style={{ gap: size * 0.32 }}>
       <LogoMark id={id} size={size} {...colors} />
@@ -123,5 +97,8 @@ export function Lockup({
   );
 }
 
-/** The current pick, used by the app shell and the site. Change once a logo is chosen. */
+/** The chosen mark (D), used by the app shell and the site. */
 export const currentLogo: LogoId = "fork";
+
+/** Favicon / app-icon SVG: Ember tile with the 16 px cut of the mark. */
+export const faviconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="${ember.tile.bg}"/><g fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" transform="translate(3 3) scale(.75)"><path stroke="${ember.tile.ink}" d="M18 5.3A9 9 0 0 0 4 16.1L2.5 21.5 7.9 20A9 9 0 0 0 18 18.7"/><g stroke="${ember.tile.fork}"><path d="M8.5 12h8"/><path d="M8.5 12c3.5 0 4-4 8-4"/><path d="M8.5 12c3.5 0 4 4 8 4"/></g></g></svg>`;

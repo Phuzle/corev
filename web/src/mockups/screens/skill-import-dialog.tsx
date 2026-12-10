@@ -2,16 +2,22 @@ import { cn } from "cn";
 import {
   ArrowLeft,
   ArrowRight,
+  Ban,
+  Bot,
   Check,
+  CheckCheck,
   ChevronDown,
+  CircleArrowUp,
   CircleCheck,
   CircleExclamationPoint,
   CircleMinus,
+  CirclePlus,
   ClipboardPaste,
   FileArchive,
   FileCode,
   FileText,
   FileUp,
+  Folder,
   FolderUp,
   GitBranch,
   Info,
@@ -26,6 +32,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
+import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,9 +47,11 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agents, convertSample, type ConvertSourceId, convertSources, importGit, importPaste, importSkillDocs, importUpload, registrySkills } from "../data";
 import { Code } from "../kit";
 import { InstallReviewDialog } from "./skill-install-review";
+import { GitHostIcon, LanguageIcon } from "./skill-market";
 
 export type ImportTab = "git" | "upload" | "paste" | "convert";
 type Step = "source" | "preview";
@@ -53,6 +62,20 @@ const tabMeta: { id: ImportTab; label: string; short: string; icon: ReactNode }[
   { id: "paste", label: "Paste SKILL.md", short: "Paste", icon: <ClipboardPaste /> },
   { id: "convert", label: "Convert rules", short: "Convert", icon: <WandSparkles /> },
 ];
+
+/** The tool each convertible rules file comes from. AGENTS.md belongs to no one product: lucide FileText. */
+const convertBrands: Record<ConvertSourceId, BrandId | undefined> = {
+  cursor: "cursor",
+  windsurf: "windsurf",
+  cline: "cline",
+  copilot: "githubcopilot",
+  claude: "claude",
+  agents: undefined,
+};
+
+function ConvertSourceIcon({ source, tone, className }: { source: ConvertSourceId; tone?: "color" | "mono"; className?: string }) {
+  return <BrandIcon brand={convertBrands[source]} tone={tone} fallback={FileText} className={className} />;
+}
 
 // ───────────── SKILL.md parsing ─────────────
 
@@ -265,7 +288,7 @@ function ImportBody({
   const doImport = () => {
     const names = tab === "convert" ? [fm.name] : planned.map((p) => p.name);
     const unverified = names.find((n) => !registrySkills.some((r) => r.name === n && r.verified));
-    if (names.length > 1) toast(`Imported ${names.length} skills`, { description: "Each stays off until you enable it." });
+    if (names.length > 1) toast.success(`Imported ${names.length} skills`, { description: "Each stays off until you enable it." });
     onImport(unverified ?? names[0]);
   };
 
@@ -274,6 +297,12 @@ function ImportBody({
     upload: fileName ?? importUpload.fileName,
     paste: "pasted text",
     convert: rulesName,
+  }[tab];
+  const sourceIcon = {
+    git: <GitHostIcon url={url} tone="mono" className="mt-px size-3.5" />,
+    upload: <FileArchive className="mt-px size-3.5 shrink-0" />,
+    paste: <ClipboardPaste className="mt-px size-3.5 shrink-0" />,
+    convert: <ConvertSourceIcon source={source} tone="mono" className="mt-px size-3.5" />,
   }[tab];
 
   return (
@@ -295,7 +324,7 @@ function ImportBody({
           <TabsList className="w-full">
             {tabMeta.map((t) => (
               <TabsTrigger key={t.id} value={t.id} className="px-1.5">
-                <span className="hidden sm:contents">{t.icon}</span>
+                {t.icon}
                 <span className="sm:hidden">{t.short}</span>
                 <span className="hidden sm:inline">{t.label}</span>
               </TabsTrigger>
@@ -308,20 +337,24 @@ function ImportBody({
             {step === "source" ? (
               <GitSource url={url} setUrl={changeUrl} gitRef={ref} setRef={setRef} scan={scan} onScan={runScan} picked={picked} setPicked={setPicked} />
             ) : (
-              <Preview planned={planned} sourceLabel={sourceLabel} />
+              <Preview planned={planned} sourceLabel={sourceLabel} sourceIcon={sourceIcon} />
             )}
           </TabsContent>
           <TabsContent value="upload">
-            {step === "source" ? <UploadSource fileName={fileName} setFileName={setFileName} /> : <Preview planned={planned} sourceLabel={sourceLabel} />}
+            {step === "source" ? <UploadSource fileName={fileName} setFileName={setFileName} /> : <Preview planned={planned} sourceLabel={sourceLabel} sourceIcon={sourceIcon} />}
           </TabsContent>
           <TabsContent value="paste">
-            {step === "source" ? <PasteSource text={pasted} setText={setPasted} parsed={parsedPaste} check={pasteCheck} /> : <Preview planned={planned} sourceLabel={sourceLabel} />}
+            {step === "source" ? (
+              <PasteSource text={pasted} setText={setPasted} parsed={parsedPaste} check={pasteCheck} />
+            ) : (
+              <Preview planned={planned} sourceLabel={sourceLabel} sourceIcon={sourceIcon} />
+            )}
           </TabsContent>
           <TabsContent value="convert">
             {step === "source" ? (
               <ConvertSource source={source} setSource={setSource} fileName={rulesName} setFileName={setRulesName} text={rules} setText={setRules} />
             ) : (
-              <ConvertPreview fm={fm} setFm={setFm} body={convertBody} sourceLabel={sourceLabel} />
+              <ConvertPreview fm={fm} setFm={setFm} body={convertBody} sourceLabel={sourceLabel} sourceIcon={sourceIcon} />
             )}
           </TabsContent>
         </div>
@@ -432,12 +465,22 @@ function GitSource({
       <FieldGroup className="gap-4">
         <Field>
           <FieldLabel htmlFor="imp-git-url">Repository or SKILL.md URL</FieldLabel>
-          <Input id="imp-git-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/acme/review-skills" className="font-mono text-xs" />
+          <InputGroup>
+            <InputGroupAddon>
+              <GitHostIcon url={url} />
+            </InputGroupAddon>
+            <InputGroupInput id="imp-git-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/acme/review-skills" className="font-mono text-xs" />
+          </InputGroup>
         </Field>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <Field className="sm:w-48">
             <FieldLabel htmlFor="imp-git-ref">Branch, tag or commit</FieldLabel>
-            <Input id="imp-git-ref" value={gitRef} onChange={(e) => setRef(e.target.value)} className="font-mono text-xs" />
+            <InputGroup>
+              <InputGroupAddon>
+                <GitBranch />
+              </InputGroupAddon>
+              <InputGroupInput id="imp-git-ref" value={gitRef} onChange={(e) => setRef(e.target.value)} className="font-mono text-xs" />
+            </InputGroup>
           </Field>
           <Button variant="secondary" onClick={onScan} disabled={!url.trim() || scan === "scanning"}>
             {scan === "scanning" ? <Spinner /> : <Search />} Scan
@@ -459,6 +502,7 @@ function GitSource({
               </span>
             </FieldLegend>
             <Button variant="link" size="xs" className="h-auto px-0" onClick={() => setPicked((p) => (p.length === valid.length ? [] : valid.map((f) => f.path)))}>
+              {picked.length === valid.length ? <X /> : <CheckCheck />}
               {picked.length === valid.length ? "Clear" : "Select all"}
             </Button>
           </div>
@@ -477,10 +521,25 @@ function GitSource({
                     <FieldContent className="min-w-0">
                       <FieldTitle className="flex-wrap">
                         <span className="font-mono">{f.name}</span>
-                        {f.exists && <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">{f.exists}</Badge>}
-                        {!f.valid && <Badge variant="destructive">Can't import</Badge>}
+                        {f.exists && (
+                          <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">
+                            <CircleArrowUp /> {f.exists}
+                          </Badge>
+                        )}
+                        {!f.valid && (
+                          <Badge variant="destructive">
+                            <Ban /> Can't import
+                          </Badge>
+                        )}
                       </FieldTitle>
-                      <span className="font-mono text-xs break-all text-muted-foreground">{f.path}/SKILL.md</span>
+                      <span className="flex min-w-0 items-start gap-1.5 font-mono text-xs text-muted-foreground">
+                        {f.path.startsWith(".claude/") ? (
+                          <BrandIcon brand="claude" tone="mono" className="mt-px size-3.5" title="Claude Code skills folder" />
+                        ) : (
+                          <Folder className="mt-px size-3.5 shrink-0" />
+                        )}
+                        <span className="min-w-0 break-all">{f.path}/SKILL.md</span>
+                      </span>
                       {f.description && <FieldDescription className="text-xs">{f.description}</FieldDescription>}
                       {f.problem && (
                         <span className="flex items-center gap-1 text-xs text-destructive">
@@ -668,7 +727,10 @@ function ConvertSource({
               <Field orientation="horizontal">
                 <RadioGroupItem value={s.id} id={`conv-${s.id}`} />
                 <FieldContent className="min-w-0">
-                  <FieldTitle>{s.label}</FieldTitle>
+                  <FieldTitle>
+                    <ConvertSourceIcon source={s.id} />
+                    {s.label}
+                  </FieldTitle>
                   <span className="font-mono text-xs break-all text-muted-foreground">{s.path}</span>
                 </FieldContent>
               </Field>
@@ -697,7 +759,7 @@ function ConvertSource({
           />
         </div>
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <FileText className="size-3.5 shrink-0" />
+          <ConvertSourceIcon source={source} tone="mono" className="size-3.5" />
           <span className="truncate font-mono">{fileName}</span>
         </span>
         <Textarea id="conv-text" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} className="max-h-72 min-h-40 font-mono text-xs md:text-xs" />
@@ -717,11 +779,12 @@ function FrontmatterSummary({ p }: { p: Pick<Parsed, "name" | "description" | "l
     </div>
   );
   const none = <span className="text-muted-foreground">none</span>;
-  const chips = (items: string[], mono?: boolean) =>
+  const chips = (items: string[], mono?: boolean, icon?: (x: string) => ReactNode) =>
     items.length ? (
       <span className="flex flex-wrap gap-1">
         {items.map((x) => (
           <Badge key={x} variant="secondary" className={cn("max-w-full", mono && "font-mono")}>
+            {icon?.(x)}
             <span className="truncate">{x}</span>
           </Badge>
         ))}
@@ -733,9 +796,9 @@ function FrontmatterSummary({ p }: { p: Pick<Parsed, "name" | "description" | "l
     <dl className="space-y-2">
       {row("name", p.name ? <span className="font-mono break-all">{p.name}</span> : none)}
       {row("description", p.description || none)}
-      {row("languages", chips(p.languages))}
+      {row("languages", chips(p.languages, false, (l) => <LanguageIcon lang={l} tone="mono" className="size-3" />))}
       {row("paths", chips(p.paths, true))}
-      {p.agents.length > 0 && row("agents", chips(p.agents))}
+      {p.agents.length > 0 && row("agents", chips(p.agents, false, () => <Bot />))}
     </dl>
   );
 }
@@ -750,7 +813,7 @@ function TextOnlyNote() {
   );
 }
 
-function Preview({ planned, sourceLabel }: { planned: Planned[]; sourceLabel: string }) {
+function Preview({ planned, sourceLabel, sourceIcon }: { planned: Planned[]; sourceLabel: string; sourceIcon: ReactNode }) {
   const updates = planned.filter((p) => p.status !== "new").length;
   return (
     <div className="space-y-4">
@@ -764,7 +827,10 @@ function Preview({ planned, sourceLabel }: { planned: Planned[]; sourceLabel: st
             · {updates} {updates === 1 ? "updates an installed skill" : "update installed skills"}
           </span>
         )}
-        <span className="block font-mono text-xs break-all text-muted-foreground">{sourceLabel}</span>
+        <span className="flex items-start gap-1.5 font-mono text-xs text-muted-foreground">
+          {sourceIcon}
+          <span className="min-w-0 break-all">{sourceLabel}</span>
+        </span>
       </p>
       <div className="space-y-3">
         {planned.map((p, i) => (
@@ -772,7 +838,15 @@ function Preview({ planned, sourceLabel }: { planned: Planned[]; sourceLabel: st
             <CardHeader>
               <CardTitle className="flex flex-wrap items-center gap-2">
                 <span className="font-mono break-all">{p.name}</span>
-                {p.status === "new" ? <Badge variant="outline">New</Badge> : <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">{p.status}</Badge>}
+                {p.status === "new" ? (
+                  <Badge variant="outline">
+                    <CirclePlus /> New
+                  </Badge>
+                ) : (
+                  <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">
+                    <CircleArrowUp /> {p.status}
+                  </Badge>
+                )}
                 <span className="text-xs font-normal text-muted-foreground">{p.files}</span>
               </CardTitle>
             </CardHeader>
@@ -799,17 +873,35 @@ function Preview({ planned, sourceLabel }: { planned: Planned[]; sourceLabel: st
 
 const agentChoices = agents.filter((a) => a.kind === "specialist" || a.kind === "custom").map((a) => a.name);
 
-function ConvertPreview({ fm, setFm, body, sourceLabel }: { fm: typeof convertSample.inferred; setFm: (fn: (f: typeof convertSample.inferred) => typeof convertSample.inferred) => void; body: string; sourceLabel: string }) {
+function ConvertPreview({
+  fm,
+  setFm,
+  body,
+  sourceLabel,
+  sourceIcon,
+}: {
+  fm: typeof convertSample.inferred;
+  setFm: (fn: (f: typeof convertSample.inferred) => typeof convertSample.inferred) => void;
+  body: string;
+  sourceLabel: string;
+  sourceIcon: ReactNode;
+}) {
   return (
     <div className="space-y-4">
       <p className="text-sm">
         <span className="font-medium">1 skill to create</span>
-        <span className="block font-mono text-xs break-all text-muted-foreground">from {sourceLabel}</span>
+        <span className="flex items-start gap-1.5 font-mono text-xs text-muted-foreground">
+          {sourceIcon}
+          <span className="min-w-0 break-all">from {sourceLabel}</span>
+        </span>
       </p>
       <Card size="sm">
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">
-            Inferred frontmatter <Badge variant="outline">New</Badge>
+            Inferred frontmatter
+            <Badge variant="outline">
+              <CirclePlus /> New
+            </Badge>
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -822,7 +914,14 @@ function ConvertPreview({ fm, setFm, body, sourceLabel }: { fm: typeof convertSa
               <FieldLabel htmlFor="conv-desc">Description</FieldLabel>
               <Textarea id="conv-desc" value={fm.description} onChange={(e) => setFm((f) => ({ ...f, description: e.target.value }))} className="min-h-14" aria-invalid={!fm.description.trim() || undefined} />
             </Field>
-            <Chips label="Languages" id="conv-langs" value={fm.languages} onChange={(v) => setFm((f) => ({ ...f, languages: v }))} placeholder="Add a language" />
+            <Chips
+              label="Languages"
+              id="conv-langs"
+              value={fm.languages}
+              onChange={(v) => setFm((f) => ({ ...f, languages: v }))}
+              placeholder="Add a language"
+              icon={(l) => <LanguageIcon lang={l.toLowerCase()} tone="mono" className="size-3" />}
+            />
             <Chips label="Paths" id="conv-paths" value={fm.paths} onChange={(v) => setFm((f) => ({ ...f, paths: v }))} placeholder="Add a glob" mono />
             <FieldSet>
               <FieldLegend variant="label">Agents</FieldLegend>
@@ -837,6 +936,7 @@ function ConvertPreview({ fm, setFm, body, sourceLabel }: { fm: typeof convertSa
                         onCheckedChange={(v) => setFm((f) => ({ ...f, agents: v ? [...f.agents, a] : f.agents.filter((x) => x !== a) }))}
                       />
                       <FieldLabel htmlFor={id} className="font-normal">
+                        <Bot className="size-4 text-muted-foreground" />
                         {a}
                       </FieldLabel>
                     </Field>
@@ -869,7 +969,24 @@ function ConvertPreview({ fm, setFm, body, sourceLabel }: { fm: typeof convertSa
   );
 }
 
-function Chips({ label, id, value, onChange, placeholder, mono }: { label: string; id: string; value: string[]; onChange: (v: string[]) => void; placeholder: string; mono?: boolean }) {
+function Chips({
+  label,
+  id,
+  value,
+  onChange,
+  placeholder,
+  mono,
+  icon,
+}: {
+  label: string;
+  id: string;
+  value: string[];
+  onChange: (v: string[]) => void;
+  placeholder: string;
+  mono?: boolean;
+  /** Leading mark for each chip, e.g. a language's brand. */
+  icon?: (v: string) => ReactNode;
+}) {
   const [draft, setDraft] = useState("");
   const add = () => {
     const v = draft.trim();
@@ -883,10 +1000,16 @@ function Chips({ label, id, value, onChange, placeholder, mono }: { label: strin
         <div className="flex flex-wrap gap-1.5">
           {value.map((v) => (
             <Badge key={v} variant="secondary" className={cn("max-w-full gap-1 pr-1", mono && "font-mono")}>
+              {icon?.(v)}
               <span className="truncate">{v}</span>
-              <button type="button" aria-label={`Remove ${v}`} className="rounded-full p-0.5 hover:bg-foreground/10" onClick={() => onChange(value.filter((x) => x !== v))}>
-                <X />
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button type="button" aria-label={`Remove ${v}`} className="rounded-full p-0.5 hover:bg-foreground/10" onClick={() => onChange(value.filter((x) => x !== v))}>
+                    <X />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Remove</TooltipContent>
+              </Tooltip>
             </Badge>
           ))}
         </div>
@@ -906,9 +1029,14 @@ function Chips({ label, id, value, onChange, placeholder, mono }: { label: strin
           }}
         />
         <InputGroupAddon align="inline-end">
-          <InputGroupButton onClick={add} aria-label={`Add to ${label}`}>
-            <Plus />
-          </InputGroupButton>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <InputGroupButton onClick={add} aria-label={`Add to ${label}`}>
+                <Plus />
+              </InputGroupButton>
+            </TooltipTrigger>
+            <TooltipContent>Add</TooltipContent>
+          </Tooltip>
         </InputGroupAddon>
       </InputGroup>
     </Field>

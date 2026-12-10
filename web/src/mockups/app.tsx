@@ -1,6 +1,6 @@
-import { ChevronLeft, ChevronRight, LayoutGrid, Moon, Smartphone, Sun, Tablet } from "lucide-react";
+import { ChevronLeft, ChevronRight, LayoutGrid, Moon, RotateCw, Settings2, Smartphone, Sun, Tablet, TriangleAlert } from "lucide-react";
 import { useTheme } from "next-themes";
-import { Suspense, useEffect, useState } from "react";
+import { Component, type ReactNode, Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { currentLogo, LogoMark } from "./brand/logos";
-import { type PaletteId, paletteById, palettes, setPalette, usePalette } from "./brand/palettes";
+import { accents, AccentSwatch, type AccentId, setAccent, useAccent } from "./lib/appearance";
 import type { Edition } from "./data";
 import { IndexPage } from "./index-page";
 import { useNav } from "./lib/nav";
@@ -42,8 +42,41 @@ function ScreenView({ def }: { def: ScreenDef }) {
   const { edition } = useNav();
   const gated = def.edition && def.edition !== edition;
   const body = gated ? <EditionGate need={def.edition!} title={def.title} /> : <def.Component key={def.id} />;
-  const content = <Suspense fallback={<Loading />}>{body}</Suspense>;
+  const content = (
+    <ScreenBoundary key={def.id}>
+      <Suspense fallback={<Loading />}>{body}</Suspense>
+    </ScreenBoundary>
+  );
   return def.chrome === "app" ? <AppShell screen={def}>{content}</AppShell> : content;
+}
+
+/** Keeps a screen that fails to load or render from blanking the whole app. Keyed by screen id, so it resets on navigation. */
+class ScreenBoundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="flex min-h-[60svh] items-center justify-center p-6">
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <TriangleAlert />
+            </EmptyMedia>
+            <EmptyTitle>This screen didn't load</EmptyTitle>
+            <EmptyDescription className="font-mono text-xs break-all">{this.state.error.message}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button onClick={() => location.reload()}>
+              <RotateCw /> Reload
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    );
+  }
 }
 
 function Loading() {
@@ -144,7 +177,7 @@ function MockBar({ def }: { def: ScreenDef }) {
         <Button variant="ghost" size="icon-sm" className="rounded-full" onClick={toggleTheme} aria-label="Toggle theme">
           {resolvedTheme === "dark" ? <Sun /> : <Moon />}
         </Button>
-        <PalettePicker />
+        <AccentMenu />
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm" className="hidden rounded-full sm:inline-flex" asChild>
@@ -160,47 +193,38 @@ function MockBar({ def }: { def: ScreenDef }) {
   );
 }
 
-/** Two-colour dot: the palette's icon and accent in the current mode. */
-export function PaletteDot({ id, className }: { id: PaletteId; className?: string }) {
-  const { resolvedTheme } = useTheme();
-  const t = paletteById[id][resolvedTheme === "dark" ? "dark" : "light"];
-  return (
-    <span
-      aria-hidden
-      className={className ?? "size-3.5 shrink-0 rounded-full ring-1 ring-foreground/15"}
-      style={{ background: `linear-gradient(135deg, ${t.icon} 50%, ${t.accent} 50%)` }}
-    />
-  );
-}
-
-function PalettePicker() {
-  const id = usePalette();
+/** Mock-bar shortcut to the real Appearance setting (Settings → Appearance). */
+function AccentMenu() {
+  const id = useAccent();
   const { href } = useNav();
+  const name = accents.find((a) => a.id === id)!.name;
   return (
     <DropdownMenu>
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Colours: ${paletteById[id].name}`}>
-              <PaletteDot id={id} />
+            <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Accent: ${name}`}>
+              <AccentSwatch id={id} className="size-3.5" />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>Colours: {paletteById[id].name}</TooltipContent>
+        <TooltipContent>Accent: {name}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent side="top" align="center" className="w-48">
-        <DropdownMenuLabel>Logo colours</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={id} onValueChange={(v) => setPalette(v as PaletteId)}>
-          {palettes.map((p) => (
-            <DropdownMenuRadioItem key={p.id} value={p.id}>
-              <PaletteDot id={p.id} />
-              {p.name}
+        <DropdownMenuLabel>Accent</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={id} onValueChange={(v) => setAccent(v as AccentId)}>
+          {accents.map((a) => (
+            <DropdownMenuRadioItem key={a.id} value={a.id}>
+              <AccentSwatch id={a.id} className="size-3.5" />
+              {a.name}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
-          <a href={href("colors")}>Compare variants</a>
+          <a href={href("settings", { section: "appearance" })}>
+            <Settings2 /> Appearance settings
+          </a>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -215,9 +239,8 @@ function FramePage() {
   const id = params.screen ?? "queue";
   const def = screenById[id];
   const theme = params.theme ?? resolvedTheme ?? "light";
-  const src = `${location.pathname}#/${id}?frame=1&theme=${theme}&edition=${edition}`;
-  const [key, setKey] = useState(0);
-  useEffect(() => setKey((k) => k + 1), [theme, edition]);
+  const accent = params.accent ? `&accent=${params.accent}` : "";
+  const src = `${location.pathname}#/${id}?frame=1&theme=${theme}&edition=${edition}${accent}`;
   return (
     <div className="flex min-h-svh flex-col bg-muted/40">
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-background px-4 py-2">
@@ -245,7 +268,7 @@ function FramePage() {
         </div>
       </div>
       <div className="flex flex-1 justify-center overflow-auto p-6">
-        <iframe key={key} title={def?.title ?? id} src={src} className="h-[844px] shrink-0 rounded-[28px] border-8 border-foreground/90 bg-background shadow-xl" style={{ width: Number(width) + 16 }} />
+        <iframe key={src} title={def?.title ?? id} src={src} className="h-[844px] shrink-0 rounded-[28px] border-8 border-foreground/90 bg-background shadow-xl" style={{ width: Number(width) + 16 }} />
       </div>
     </div>
   );

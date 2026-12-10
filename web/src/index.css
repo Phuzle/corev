@@ -5,6 +5,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Horizontal tab strips that scroll on phones without showing a scrollbar. */
+@utility no-scrollbar {
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+        display: none;
+    }
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
@@ -55,8 +63,6 @@
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
@@ -66,32 +72,36 @@
     --destructive: oklch(0.577 0.245 27.325);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
     --radius: 0.625rem;
+    --chart-1: var(--primary);
+    --chart-2: #0284C7;
+    --chart-3: #D97706;
+    --chart-4: #059669;
+    --chart-5: #E11D48;
+    /* corev logo D in Ember: fixed, never follows the accent */
+    --logo-ink: #1C1917;
+    --logo-fork: #EA580C;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
     --sidebar-accent: oklch(0.97 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
 }
 
 .dark {
+    --chart-1: var(--primary);
+    --chart-2: #38BDF8;
+    --chart-3: #FBBF24;
+    --chart-4: #34D399;
+    --chart-5: #FB7185;
+    --logo-ink: #FAFAF9;
+    --logo-fork: #FB923C;
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
     --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
@@ -101,20 +111,126 @@
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+}
+
+
+/* ── UI accents ──────────────────────────────────────────────────────────
+   The user picks one of six accents (Settings → Appearance); it lands on
+   <html data-accent="…">. Plum is the default. Components only use
+   bg-primary, text-primary, ring-ring and friends, never an accent colour.
+   The nested selectors let a preview swatch show another accent. */
+
+:root, [data-accent="plum"] {
+    --primary: #7C3AED;
+    --primary-foreground: #FFFFFF;
+    --ring: #A78BFA;
+    --sidebar-primary: #7C3AED;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #A78BFA;
+}
+
+.dark, .dark[data-accent="plum"], .dark [data-accent="plum"], [data-accent="plum"] .dark {
+    --primary: #A78BFA;
+    --primary-foreground: #2E1065;
+    --ring: #8B5CF6;
+    --sidebar-primary: #A78BFA;
+    --sidebar-primary-foreground: #2E1065;
+    --sidebar-ring: #8B5CF6;
+}
+
+[data-accent="ember"] {
+    --primary: #C2410C;
+    --primary-foreground: #FFFFFF;
+    --ring: #FB923C;
+    --sidebar-primary: #C2410C;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #FB923C;
+}
+
+.dark[data-accent="ember"], .dark [data-accent="ember"], [data-accent="ember"] .dark {
+    --primary: #FB923C;
+    --primary-foreground: #431407;
+    --ring: #EA580C;
+    --sidebar-primary: #FB923C;
+    --sidebar-primary-foreground: #431407;
+    --sidebar-ring: #EA580C;
+}
+
+[data-accent="indigo"] {
+    --primary: #4F46E5;
+    --primary-foreground: #FFFFFF;
+    --ring: #818CF8;
+    --sidebar-primary: #4F46E5;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #818CF8;
+}
+
+.dark[data-accent="indigo"], .dark [data-accent="indigo"], [data-accent="indigo"] .dark {
+    --primary: #818CF8;
+    --primary-foreground: #1E1B4B;
+    --ring: #6366F1;
+    --sidebar-primary: #818CF8;
+    --sidebar-primary-foreground: #1E1B4B;
+    --sidebar-ring: #6366F1;
+}
+
+[data-accent="lagoon"] {
+    --primary: #0F766E;
+    --primary-foreground: #FFFFFF;
+    --ring: #2DD4BF;
+    --sidebar-primary: #0F766E;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #2DD4BF;
+}
+
+.dark[data-accent="lagoon"], .dark [data-accent="lagoon"], [data-accent="lagoon"] .dark {
+    --primary: #2DD4BF;
+    --primary-foreground: #042F2E;
+    --ring: #14B8A6;
+    --sidebar-primary: #2DD4BF;
+    --sidebar-primary-foreground: #042F2E;
+    --sidebar-ring: #14B8A6;
+}
+
+[data-accent="moss"] {
+    --primary: #3F7A34;
+    --primary-foreground: #FFFFFF;
+    --ring: #86B86F;
+    --sidebar-primary: #3F7A34;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #86B86F;
+}
+
+.dark[data-accent="moss"], .dark [data-accent="moss"], [data-accent="moss"] .dark {
+    --primary: #8FC27A;
+    --primary-foreground: #11290B;
+    --ring: #5E9A4C;
+    --sidebar-primary: #8FC27A;
+    --sidebar-primary-foreground: #11290B;
+    --sidebar-ring: #5E9A4C;
+}
+
+[data-accent="mono"] {
+    --primary: #171717;
+    --primary-foreground: #FAFAFA;
+    --ring: #A3A3A3;
+    --sidebar-primary: #171717;
+    --sidebar-primary-foreground: #FAFAFA;
+    --sidebar-ring: #A3A3A3;
+}
+
+.dark[data-accent="mono"], .dark [data-accent="mono"], [data-accent="mono"] .dark {
+    --primary: #E5E5E5;
+    --primary-foreground: #171717;
+    --ring: #737373;
+    --sidebar-primary: #E5E5E5;
+    --sidebar-primary-foreground: #171717;
+    --sidebar-ring: #737373;
 }
 
 @layer base {

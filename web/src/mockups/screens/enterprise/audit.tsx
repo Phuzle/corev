@@ -1,12 +1,13 @@
 import { cn } from "cn";
-import { Copy, Download, Search, ShieldCheck } from "lucide-react";
+import { Bot, Copy, Download, Globe, KeyRound, Layers, LogIn, type LucideIcon, Play, Plug, Search, SearchX, Send, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, User, UserCog, Users, UserX } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -25,6 +26,51 @@ const kindClass: Partial<Record<Kind, string>> = {
   role: "bg-violet-500/15 text-violet-700 dark:text-violet-400",
   token: "bg-violet-500/15 text-violet-700 dark:text-violet-400",
 };
+
+const kindIcon: Record<Kind, LucideIcon> = {
+  auth: LogIn,
+  role: UserCog,
+  connector: Plug,
+  agent: Bot,
+  run: Play,
+  post: Send,
+  policy: SlidersHorizontal,
+  token: KeyRound,
+  guardrail: ShieldCheck,
+};
+
+function KindIcon({ kind }: { kind: Kind }) {
+  const Icon = kindIcon[kind];
+  return <Icon />;
+}
+
+function KindBadge({ kind }: { kind: Kind }) {
+  return (
+    <Badge variant="outline" className={cn("capitalize", kindClass[kind] && "border-transparent", kindClass[kind])}>
+      <KindIcon kind={kind} /> {kind}
+    </Badge>
+  );
+}
+
+/** corev itself, an anonymous caller, someone acting through Slack, or a member. */
+function ActorIcon({ actor, className }: { actor: string; className?: string }) {
+  const brand = guessBrand(actor);
+  if (brand) return <BrandIcon brand={brand} tone="mono" className={className} />;
+  const Icon = actor === "corev" ? Server : actor === "unknown" ? UserX : User;
+  return <Icon className={cn("size-4", className)} />;
+}
+
+/** The product a target names (OpenAI, GitHub, Ollama…), if any. Mono, since it sits in table rows. */
+function TargetMark({ target, className }: { target: string; className?: string }) {
+  const brand = guessBrand(target);
+  return brand ? <BrandIcon brand={brand} tone="mono" className={cn("shrink-0 text-muted-foreground", className)} /> : null;
+}
+
+/** Browsers have no mark of their own here, so the OS mark stands in; curl and the worker get lucide icons. */
+function ClientIcon({ ua }: { ua: string }) {
+  const Fallback = /curl/i.test(ua) ? SquareTerminal : /worker/i.test(ua) ? Server : Globe;
+  return <BrandIcon brand={guessBrand(ua)} tone="mono" fallback={Fallback} className="text-muted-foreground" />;
+}
 
 type Range = "24h" | "7d" | "30d";
 const NOW = Date.parse("2026-12-10T14:05:00Z");
@@ -124,10 +170,12 @@ export default function Screen() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
-                <SelectItem value="all">All kinds</SelectItem>
+                <SelectItem value="all">
+                  <Layers /> All kinds
+                </SelectItem>
                 {kinds.map((k) => (
                   <SelectItem key={k} value={k} className="capitalize">
-                    {k}
+                    <KindIcon kind={k} /> {k}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -140,10 +188,12 @@ export default function Screen() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
-                <SelectItem value="all">All actors</SelectItem>
+                <SelectItem value="all">
+                  <Users /> All actors
+                </SelectItem>
                 {actors.map((a) => (
                   <SelectItem key={a} value={a}>
-                    {a}
+                    <ActorIcon actor={a} /> {a}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -191,20 +241,27 @@ export default function Screen() {
                     {e.at.slice(11)}
                   </TableCell>
                   <TableCell className="max-w-32 sm:max-w-44">
-                    <span className="block truncate">{e.actor}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <ActorIcon actor={e.actor} className="shrink-0 text-muted-foreground" />
+                      <span className="truncate">{e.actor}</span>
+                    </span>
                   </TableCell>
                   <TableCell className="max-w-44 sm:max-w-72">
                     <div className="truncate font-medium">{e.action}</div>
-                    <div className="truncate text-xs text-muted-foreground lg:hidden">{e.target}</div>
+                    <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground lg:hidden">
+                      <TargetMark target={e.target} className="size-3.5" />
+                      <span className="truncate">{e.target}</span>
+                    </div>
                   </TableCell>
                   <TableCell className="hidden max-w-80 lg:table-cell">
-                    <span className="block truncate text-muted-foreground">{e.target}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <TargetMark target={e.target} />
+                      <span className="truncate text-muted-foreground">{e.target}</span>
+                    </span>
                   </TableCell>
                   <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">{e.ip}</TableCell>
                   <TableCell className="pr-4">
-                    <Badge variant="outline" className={cn("capitalize", kindClass[e.kind] && "border-transparent", kindClass[e.kind])}>
-                      {e.kind}
-                    </Badge>
+                    <KindBadge kind={e.kind} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -213,6 +270,9 @@ export default function Screen() {
                   <TableCell colSpan={6}>
                     <Empty className="py-10">
                       <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <SearchX />
+                        </EmptyMedia>
                         <EmptyTitle>No entries match</EmptyTitle>
                         <EmptyDescription>Widen the range or clear a filter.</EmptyDescription>
                       </EmptyHeader>
@@ -279,23 +339,37 @@ export default function Screen() {
           {entry && open !== null && (
             <>
               <SheetHeader className="border-b">
-                <SheetTitle className="pr-8">
-                  {entry.actor} · {entry.action}
+                <SheetTitle className="flex items-center gap-2 pr-8">
+                  <ActorIcon actor={entry.actor} className="shrink-0 text-muted-foreground" />
+                  <span className="min-w-0">
+                    {entry.actor} · {entry.action}
+                  </span>
                 </SheetTitle>
                 <SheetDescription className="font-mono text-xs">{entry.at} UTC</SheetDescription>
               </SheetHeader>
               <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
                 <div className="divide-y">
                   <Kv k="Kind">
-                    <Badge variant="outline" className={cn("capitalize", kindClass[entry.kind] && "border-transparent", kindClass[entry.kind])}>
-                      {entry.kind}
-                    </Badge>
+                    <KindBadge kind={entry.kind} />
                   </Kv>
-                  <Kv k="Target">{entry.target}</Kv>
+                  <Kv k="Target">
+                    <span className="inline-flex max-w-full items-center gap-1.5">
+                      <TargetMark target={entry.target} />
+                      <span className="truncate">{entry.target}</span>
+                    </span>
+                  </Kv>
                   <Kv k="IP">
                     <span className="font-mono text-xs">{entry.ip}</span>
                   </Kv>
-                  <Kv k="Client">{userAgents[entry.ip] ?? "—"}</Kv>
+                  <Kv k="Client">
+                    {userAgents[entry.ip] ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <ClientIcon ua={userAgents[entry.ip]} /> {userAgents[entry.ip]}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </Kv>
                 </div>
                 <pre className="overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed">{toJson(entry, open)}</pre>
               </div>
@@ -304,7 +378,7 @@ export default function Screen() {
                   variant="outline"
                   onClick={() => {
                     void navigator.clipboard?.writeText(toJson(entry, open)).catch(() => undefined);
-                    toast("Entry copied as JSON");
+                    toast.info("Entry copied as JSON");
                   }}
                 >
                   <Copy /> Copy JSON
