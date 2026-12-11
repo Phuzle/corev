@@ -37,6 +37,8 @@ These files were downloaded by hand from each brand's Brandfetch page as the bra
 | Groq | `groq.svg` | https://brandfetch.com/groq.com (brand `idxygbEPCQ`) | `Groq/Groq_idYugcx2il_3.svg` (orange tile with white bolt) | **Not cleared for release.** Groq's trademark policy (https://groq.com/trademark-policy, effective 2025-10-24) limits fair use to word marks ("no logos"). Logo use needs Groq's written permission (trademark-legal@groq.com). Get a licence, or drop the `src` in `index.ts` so the lucide fallback returns, before a release. |
 | AWS | `aws.svg` (mono) | https://brandfetch.com/aws.com (brand `idVoqFQ-78`) | `Amazon_Web_Services/Amazon_Web_Services_Logo_2.svg` (squid-ink Smile logo) | AWS's trademark guidelines (https://aws.amazon.com/trademark-guidelines/) count the AWS Smile logo as an AWS Mark. The guidelines license only the "Powered by AWS" logo, and only to identify content or tools that use AWS; other logo use needs a written agreement with AWS. |
 | Microsoft Azure | `azure.svg` | https://brandfetch.com/azure.com (brand `idgS27aNck`) | `Microsoft_Azure/Microsoft_Azure_Logo_12.svg` (Azure "A" icon) | Microsoft's Trademark and Brand Guidelines (https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks) say many uses of its logos and product icons, Azure's included, "will require a license first"; don't modify. |
+| SendGrid | `sendgrid.svg` | Brandfetch brand `idHHcfw5Qu` (SendGrid) | `SendGrid/SendGrid_Symbol_0.svg` (blue `#51A9E3` symbol; the other zip had the same paths in Twilio ink `#121C2D`) | **Permission needed before release.** Twilio's trademark page (https://www.twilio.com/en-us/legal/trademark, updated 2025-09-08) lists SENDGRID as a Twilio mark and says not to use Twilio's logos without express written permission; plain-text references are fine. Contact: trademark@twilio.com. |
+| Postmark | `postmark.svg` | Brandfetch brand `iduRT_MsOS` (Postmark) | `Postmark/Postmark_id4H7tq5Y__1.svg` (yellow stamp with black P) | **Permission needed before release.** Postmark (ActiveCampaign) publishes no brand page (`/brand` and `/press` return 404). Its terms (https://postmarkapp.com/terms-of-service, effective 2024-12-10, section 8) license its logos only for talking to your own contacts and need prior written permission for anything else. |
 
 ## From open icon sets and project sites (fetched 2026-12-11)
 
@@ -51,8 +53,9 @@ The user picked these sources. Each open set's licence covers its own files, not
 | llama.cpp | `llamacpp.svg` (mono) | ggml-org's official brand repo: https://github.com/ggml-org/llama-brand/blob/9e91eb167731ae69a3f2108b3b577b6baf32dede/logo/svg/icon/icon-light.svg | CC BY-NC 4.0, plus ggml-org's grant in `BRAND-USAGE.md` | ggml-org lets anyone, commercially too, reproduce the mark to identify or refer to llama.cpp, rendered in one colour if needed. Don't reshape or redraw it, combine it with other marks, put it on merchandise, or imply endorsement. Attribution: this row names the source repo, as the grant requires. |
 | Playwright | `playwright.svg` | Pasted by the user from Streamline's "Svg Logos" set (https://streamlinehq.com) | Streamline's free-icon terms | Playwright is a Microsoft project; Microsoft's Trademark and Brand Guidelines apply. Use only to refer to Playwright. |
 | KEDA | `keda.svg` | CNCF's official artwork repo: https://github.com/cncf/artwork/blob/2ccc6e6ad8d78c6c7bd10cd49dc64565c5d31995/projects/keda/icon/color/keda-icon-color.svg | Linux Foundation trademark usage guidelines (the repo's `LICENSE.md`) | Use the mark only to refer to KEDA accurately, without implying that the Linux Foundation or KEDA sponsors or endorses corev. |
+| Mailjet | `mailjet.svg` | homarr-labs dashboard-icons: https://github.com/homarr-labs/dashboard-icons/blob/a3b1928ca23eb004d33577c7473474aeb0d58bef/svg/mailjet.svg (the user's link was the jsDelivr copy, same bytes) | Apache-2.0 (the collection; its README says marks belong to their owners and are shown for identification) | **Permission needed before release.** Mailjet is part of Sinch Email. Its terms (https://www.mailjet.com/legal/terms/, revised 2025-01-15, section 12) bar using the Sinch Email name or logo without prior written consent. No Mailjet brand page was found. |
 
-Changes: the Qwen and vLLM files lost Lobe Icons' `width`, `height` and `style="flex:none;line-height:1"`, Jan's and llama.cpp's their root `width`/`height`, and Playwright its `id`, `width`, `height` and Streamline `<desc>`. KEDA lost its root `id="Warstwa_1"` and `data-name`. LocalAI is unchanged.
+Changes: the Qwen and vLLM files lost Lobe Icons' `width`, `height` and `style="flex:none;line-height:1"`, Jan's and llama.cpp's their root `width`/`height`, and Playwright its `id`, `width`, `height` and Streamline `<desc>`. KEDA lost its root `id="Warstwa_1"` and `data-name`, and Mailjet its root `xml:space`. LocalAI is unchanged.
 
 ## Rendering notes
 
@@ -62,13 +65,13 @@ Changes: the Qwen and vLLM files lost Lobe Icons' `width`, `height` and `style="
 - **Fireworks AI**: purple `#6720FF` in both themes, about 2:1 wide.
 - **llama.cpp**: single colour (`#111111`; the brand ships a `#FAFAFA` copy for dark grounds), so it is `mono` and follows `currentColor`, as `BRAND-USAGE.md` allows.
 - **Jan**: jan.ai's logo is a 1024 px PNG wrapped in an SVG, so the file is 110 KB and isn't a vector.
+- **SendGrid**: blue in both themes. **Postmark**: a yellow stamp with a black P, the same in both themes. **Mailjet**: lavender `#9585F4` in both themes.
 - **KEDA**: a vector mark with one small embedded PNG (`data:` URI, no external link) for the highlight; 25 KB.
 - **LocalAI**: the navy triangle behind the llama is faint on dark backgrounds; the llama stays visible.
 - **Cerebras**: the inner "c" of the C logo is black and the press kit has no dark-background SVG (only EPS and PNG), so the inner "c" disappears on dark backgrounds; the orange arcs stay visible.
 
 ## Gaps
 
-- **Postmark**, **SendGrid** and **Mailjet** are registered with no file yet; Simple Icons 16.40 doesn't have them. They render the lucide `Mail` icon until the user downloads them by hand.
 - **Amazon SES** and **Microsoft 365** use the AWS and Microsoft marks.
 - Three marks are licensed for diagrams and docs only: Amazon Bedrock, Azure DevOps and Microsoft Entra ID.
 

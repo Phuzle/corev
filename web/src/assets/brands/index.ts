@@ -15,13 +15,16 @@ import groqSvg from "./groq.svg";
 import kedaSvg from "./keda.svg";
 import janSvg from "./jan.svg";
 import llamacppSvg from "./llamacpp.svg";
+import mailjetSvg from "./mailjet.svg";
 import localaiSvg from "./localai.svg";
 import microsoftSvg from "./microsoft.svg";
 import microsoftteamsSvg from "./microsoftteams.svg";
 import openaiSvg from "./openai.svg";
 import openaiDarkSvg from "./openai-dark.svg";
 import playwrightSvg from "./playwright.svg";
+import postmarkSvg from "./postmark.svg";
 import qwenSvg from "./qwen.svg";
+import sendgridSvg from "./sendgrid.svg";
 import slackSvg from "./slack.svg";
 import togetheraiSvg from "./togetherai.svg";
 import vertexaiSvg from "./vertexai.svg";
@@ -96,10 +99,9 @@ export const officialBrands: Record<OfficialBrandId, OfficialMark> = {
   llamacpp: { title: "llama.cpp", kind: "model", src: llamacppSvg, mono: true },
   playwright: { title: "Playwright", kind: "devops", src: playwrightSvg },
   keda: { title: "KEDA", kind: "devops", src: kedaSvg },
-  // No SVG yet: waiting for the user's Brandfetch downloads (see SOURCES.md).
-  postmark: { title: "Postmark", kind: "email" },
-  sendgrid: { title: "SendGrid", kind: "email" },
-  mailjet: { title: "Mailjet", kind: "email" },
+  postmark: { title: "Postmark", kind: "email", src: postmarkSvg },
+  sendgrid: { title: "SendGrid", kind: "email", src: sendgridSvg },
+  mailjet: { title: "Mailjet", kind: "email", src: mailjetSvg },
   csharp: { title: "C#", kind: "language", src: csharpSvg },
   vscode: { title: "Visual Studio Code", kind: "editor", src: vscodeSvg },
 };
