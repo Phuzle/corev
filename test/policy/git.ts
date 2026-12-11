@@ -66,6 +66,8 @@ export function fixtureDiff() {
     write(dir, "docs/clé.pem", "not really a key\n");
     write(dir, "keys/deploy.p12", new Uint8Array([0x30, 0x82, 0, 1, 2]));
     git(dir, "add", "-A");
+    // Windows has no exec bit: set the mode in the index so every OS sees the same change.
+    git(dir, "update-index", "--chmod=+x", "scripts/id_rsa_helper.sh");
     const diff = git(dir, "diff", "--cached", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "HEAD");
     return { diff, secrets: s };
   } finally {
