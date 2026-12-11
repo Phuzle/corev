@@ -4,7 +4,7 @@ These are marks that Simple Icons doesn't carry. Each comes from the company's o
 
 Changes made to every file:
 - Removed: the XML declaration, comments, editor export attributes (Adobe Illustrator's `data-name`, `id="Layer_1"`, `version`, `x`/`y`, `enable-background`, `xml:space`), unused `xmlns:xlink`, website CSS classes, and the root `width`/`height`.
-- Untouched: paths, colours and `viewBox`. The exceptions are Slack and Fireworks AI, whose `viewBox` was cut to the symbol (see their rows).
+- Untouched: paths, colours and `viewBox`. The exceptions are OpenAI, Slack and Fireworks AI, whose `viewBox` was cut to the symbol (see their rows).
 - Checked: no file had scripts, `<metadata>`, `<foreignObject>`, event handlers or external `href`s.
 
 A file's source doesn't change the brand's rules. A Brandfetch copy is still covered by the brand's own trademark terms, listed in the last column.
@@ -13,7 +13,7 @@ A file's source doesn't change the brand's rules. A Brandfetch copy is still cov
 
 | Brand | File(s) | Source page | Direct file | Usage rules |
 | --- | --- | --- | --- | --- |
-| OpenAI | `openai.svg` (mono), `openai-dark.svg` | https://openai.com/brand/ | https://cdn.openai.com/brand/openai-logos.zip → `OpenAI-logos/SVGs/OAI_OpenAI-Blossom_Black.svg`, `OAI_OpenAI-Blossom_White.svg` | Use only where it directly relates to OpenAI services; don't recolour, alter or add to the Blossom; keep its clear space; don't show it more prominently than your own marks. |
+| OpenAI | `openai.svg` (mono), `openai-dark.svg` | https://openai.com/brand/ | https://cdn.openai.com/brand/openai-logos.zip → `OpenAI-logos/SVGs/OAI_OpenAI-Blossom_Black.svg`, `OAI_OpenAI-Blossom_White.svg` | **Changed:** the `viewBox` is cut from `0 0 716 716` to the Blossom's bounds, `180.5 180.5 354.674 354.674`. The file's built-in clear space made the mark too small at icon size; the gap around it in each row now provides the clear space. Use only where it directly relates to OpenAI services; don't recolour, alter or add to the Blossom; keep its clear space; don't show it more prominently than your own marks. |
 | Amazon Bedrock | `bedrock.svg` | https://aws.amazon.com/architecture/icons/ | https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip → `Architecture-Service-Icons_07312026/Arch_Artificial-Intelligence/16/Arch_Amazon-Bedrock_16.svg` | **Diagrams and docs only.** AWS allows these icons in architecture diagrams and materials such as whitepapers and presentations; other use needs a licence (https://aws.amazon.com/trademark-guidelines/); don't modify. |
 | Microsoft | `microsoft.svg` | https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-branding-in-apps | https://learn.microsoft.com/en-us/entra/identity-platform/media/howto-add-branding-in-apps/ms-symbollockup_mssymbol_19.svg | Use to show Microsoft sign-in (work or school, or personal accounts); don't alter the logo; don't show end users the Azure or Active Directory names. |
 | Azure DevOps | `azuredevops.svg` | https://learn.microsoft.com/en-us/azure/architecture/icons/ | https://arch-center.azureedge.net/icons/Azure_Public_Service_Icons_V25.zip → `Icons/devops/10261-icon-service-Azure-DevOps.svg` | **Diagrams and docs only.** Microsoft permits these icons in architecture diagrams, training materials or documentation only; any other use needs Microsoft's permission; don't modify. |
@@ -40,7 +40,7 @@ These files were downloaded by hand from each brand's Brandfetch page as the bra
 
 ## Rendering notes
 
-- **OpenAI**: the Blossom file carries OpenAI's clear space inside its `viewBox`, so the mark fills only about half the box (about 8 px at `size-4`). Single colour, so it is `mono` and follows `currentColor`.
+- **OpenAI**: single colour, so it is `mono` and follows `currentColor`. Its `viewBox` is cropped to the Blossom, so it fills the box like a Simple Icons mark.
 - **Slack**: four-colour, so it keeps its colours in both themes. Its `viewBox` is cropped to the symbol, so it fills the box like a Simple Icons mark.
 - **AWS** and **xAI**: single-colour (squid ink and black), so they are `mono` and follow `currentColor` in light and dark. Both are wide (AWS 109:64, xAI 759:290), so they render shorter than a square icon.
 - **Fireworks AI**: purple `#6720FF` in both themes, about 2:1 wide.
