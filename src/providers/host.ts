@@ -1,4 +1,6 @@
-import type { Change, DescriptionUpdate, ListInfo, ListItem, PostInput, PostResult } from "./types";
+import type { Change, ChangeComment, CheckRun, DescriptionUpdate, ListInfo, ListItem, OpenChange, PostInput, PostResult, WebhookEvent } from "./types";
+
+export type { WebhookEvent } from "./types";
 
 // Git host providers, v2. A tenant can connect several accounts on several hosts
 // (e.g. Codeberg and a self-hosted Forgejo). Each provider gets the account it
@@ -39,14 +41,6 @@ export interface HostRef {
   ref: string;
 }
 
-export interface WebhookEvent {
-  kind: "pr.opened" | "pr.updated" | "pr.comment" | "pr.labeled";
-  ref: string;
-  /** For comments: the text and who wrote it (for `@corev review` commands). */
-  comment?: { body: string; author: string };
-  label?: string;
-}
-
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface HostProvider {
@@ -63,6 +57,14 @@ export interface HostProvider {
   updateDescription?(acc: HostAccount, ref: string, update: DescriptionUpdate, f: Fetch): Promise<{ url: string | null }>;
   /** Verifies the signature with `secret`, then maps the payload; null for events corev ignores. */
   parseWebhook?(headers: Record<string, string>, body: string, secret: string): WebhookEvent | null;
+
+  // ---- M5 (optional; same meaning as on Provider in types.ts)
+  open?(acc: HostAccount, repo: string, f: Fetch, opts?: { etag?: string }): Promise<{ items: OpenChange[]; etag?: string; notModified?: boolean }>;
+  comments?(acc: HostAccount, ref: string, since: string, f: Fetch): Promise<ChangeComment[]>;
+  reply?(acc: HostAccount, ref: string, commentId: string, body: string, f: Fetch): Promise<{ url: string | null }>;
+  checks?(acc: HostAccount, ref: string, sha: string, f: Fetch): Promise<CheckRun[]>;
+  checkLog?(acc: HostAccount, ref: string, checkId: string, f: Fetch, maxBytes?: number): Promise<string | null>;
+  branchChecks?(acc: HostAccount, repo: string, branch: string, commits: number, f: Fetch): Promise<{ sha: string; checks: CheckRun[] }[]>;
 }
 
 /** Picks the account whose host matches a parsed ref (the first, when several do). */

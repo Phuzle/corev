@@ -4,7 +4,7 @@ import { github, parseGitHubRef } from "./github";
 import { gitlab, parseGitLabRef } from "./gitlab";
 import { local, parseLocalRef, repoRoot } from "./local";
 import { realpathSync } from "node:fs";
-import type { Provider, ProviderId } from "./types";
+import type { ChangeComment, CheckRun, OpenChange, Provider, ProviderId, WebhookEvent } from "./types";
 
 /** The v1 providers (workspace-configured). v2 hosts (host.ts) join them in M5. */
 export const providers: Record<Extract<ProviderId, "github" | "gitlab" | "local">, Provider> = { github, gitlab, local };
@@ -47,4 +47,57 @@ export async function checkLocalRepo(w: Workspace, path: string) {
   const root = real(await repoRoot(path));
   const allowed = w.local_repos.map(real).filter(Boolean);
   if (!root || !allowed.includes(root)) throw new HttpError(403, `${path} isn't one of this workspace's local repos: add it in Settings → Local first`);
+}
+
+// ---- M5 dispatch. Triggers and CI call these, never a provider directly, so v2 hosts
+// (Gitea, Bitbucket, Azure DevOps) can join here without touching their callers.
+
+function v1(id: ProviderId): Provider | undefined {
+  return (providers as Record<string, Provider>)[id];
+}
+
+function unsupported(id: string, what: string): never {
+  throw new HttpError(501, `${id} can't ${what} yet`);
+}
+
+/** Open PRs/MRs of a repo ("owner/repo"), for polling. */
+export async function openChanges(w: Workspace, provider: ProviderId, repo: string, opts?: { etag?: string }): Promise<{ items: OpenChange[]; etag?: string; notModified?: boolean }> {
+  const p = v1(provider);
+  return p?.open ? p.open(w, repo, opts) : unsupported(provider, "list open changes");
+}
+
+/** Comments on a change since an ISO time, oldest first. */
+export async function changeComments(w: Workspace, ref: string, since: string): Promise<ChangeComment[]> {
+  const { provider } = resolveRef(w, ref);
+  return provider.comments ? provider.comments(w, ref, since) : unsupported(provider.id, "read comments");
+}
+
+/** A reply under one of corev's own comments. */
+export async function replyTo(w: Workspace, ref: string, commentId: string, body: string): Promise<{ url: string | null }> {
+  const { provider } = resolveRef(w, ref);
+  return provider.reply ? provider.reply(w, ref, commentId, body) : unsupported(provider.id, "reply to comments");
+}
+
+/** CI checks on a commit of a change. */
+export async function changeChecks(w: Workspace, ref: string, sha: string): Promise<CheckRun[]> {
+  const { provider } = resolveRef(w, ref);
+  return provider.checks ? provider.checks(w, ref, sha) : unsupported(provider.id, "read CI checks");
+}
+
+/** The tail of a failed check's log. */
+export async function checkLog(w: Workspace, ref: string, checkId: string, maxBytes?: number): Promise<string | null> {
+  const { provider } = resolveRef(w, ref);
+  return provider.checkLog ? provider.checkLog(w, ref, checkId, maxBytes) : unsupported(provider.id, "read CI logs");
+}
+
+/** Check results on a branch's latest commits, newest first. */
+export async function branchChecks(w: Workspace, provider: ProviderId, repo: string, branch: string, commits: number): Promise<{ sha: string; checks: CheckRun[] }[]> {
+  const p = v1(provider);
+  return p?.branchChecks ? p.branchChecks(w, repo, branch, commits) : unsupported(provider, "read branch CI history");
+}
+
+/** Verifies and maps a webhook delivery for a provider; throws on a bad signature. */
+export function parseWebhook(provider: ProviderId, headers: Record<string, string>, body: string, secret: string): WebhookEvent | null {
+  const p = v1(provider);
+  return p?.parseWebhook ? p.parseWebhook(headers, body, secret) : unsupported(provider, "receive webhooks");
 }

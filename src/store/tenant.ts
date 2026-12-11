@@ -56,6 +56,24 @@ const MIGRATIONS = [
   SKILLS_MIGRATION,
   // 5: alert channels, subscriptions, delivery jobs and log (M4).
   ALERTS_MIGRATION,
+  // 6: M5. Git host accounts (v2 hosts; secrets live in "secrets" as "host:<id>"), triggers,
+  // polling state, webhook dedupe, trigger history, and CI check history per repo.
+  `CREATE TABLE host_accounts (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE triggers (repo TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE poll_state (repo TEXT PRIMARY KEY, etag TEXT, data TEXT NOT NULL, polled_at INTEGER NOT NULL);
+   CREATE TABLE webhook_seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+   CREATE TABLE trigger_events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, repo TEXT NOT NULL,
+     source TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT, actor TEXT,
+     outcome TEXT NOT NULL, review_id TEXT, detail TEXT
+   );
+   CREATE INDEX trigger_events_at ON trigger_events(at DESC);
+   CREATE TABLE ci_history (
+     repo TEXT NOT NULL, check_name TEXT NOT NULL, sha TEXT NOT NULL, branch TEXT,
+     ref TEXT, state TEXT NOT NULL, at INTEGER NOT NULL,
+     PRIMARY KEY (repo, check_name, sha)
+   );
+   CREATE INDEX ci_history_name ON ci_history(repo, check_name, at DESC);`
 ];
 
 export const tenantDbFile = (id: string) => join(paths.tenant(id), "tenant.db");

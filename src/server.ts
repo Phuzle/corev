@@ -87,6 +87,9 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.get("/healthz", (c) => c.json({ ok: true, version: VERSION }));
 
   app.use("*", async (c, next) => {
+    // Git host webhooks come from the host's servers, on whatever public name points here.
+    // They carry no X-Corev; the tenant worker verifies each one's signature instead.
+    if (c.req.method === "POST" && new URL(c.req.url).pathname.startsWith("/hooks/")) return next();
     const host = c.req.header("host") ?? "";
     if (!hosts.has(host)) return c.json({ error: `open corev at http://corev.localhost:${o.publicPort}` }, 403);
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-corev") !== "1") {
@@ -208,6 +211,20 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     const t = control.tenant(id)!;
     return { ...w, name: t.name, host_credentials: t.host_credentials };
   };
+
+  /** A git host webhook for one workspace. The worker checks the signature, dedupes and acts (src/api/triggers.ts). */
+  app.post("/hooks/:ws/:provider", async (c) => {
+    const ws = tenantOf(c);
+    if (vault.locked) return c.json({ error: "corev is locked" }, 503);
+    const len = Number(c.req.header("content-length") ?? 0);
+    if (len > 1024 * 1024) return c.json({ error: "payload too large" }, 413);
+    const body = await c.req.text();
+    if (body.length > 1024 * 1024) return c.json({ error: "payload too large" }, 413);
+    const headers: Record<string, string> = {};
+    c.req.raw.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
+    const r = await sup.call<{ status?: number; outcome: string }>(ws, "triggers.webhook", { provider: c.req.param("provider"), headers, body, actor: "webhook" }, 15_000);
+    return c.json({ outcome: r.outcome }, (r.status ?? 202) as 200 | 202);
+  });
 
   app.post("/api/workspaces", async (c) => {
     const { name } = await c.req.json<{ name?: string }>();
