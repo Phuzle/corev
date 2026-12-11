@@ -5,7 +5,10 @@ import { estimate, type Estimate, DEFAULT_PRICES } from "./engine/history";
 import { outboundFetch, pickModel } from "./engine/models";
 import { languagesOf } from "./engine/languages";
 import { forecast, redactFromPolicy, runEngine, safeDiff } from "./engine/run";
+import { acceptPending, catalog, editSetup, ensureSetup, repoKey, type RepoState, repoState, setupForRun } from "./engine/setup";
+import type { RepoSetup } from "./engine/stack";
 import { mergeFollowup, planFollowup, type PreviousRun } from "./engine/thread";
+import type { Skill } from "./engine/skills";
 import { checkApply, type DescribeSuggestion, runDescribe, suggestionComment } from "./engine/describe";
 import { proposeFromRejections, selectMemory } from "./memory";
 import { builtinSkills, mergeSkills } from "./engine/skills";
@@ -155,6 +158,36 @@ async function policyValues(repo?: string): Promise<Record<string, unknown>> {
   return Object.fromEntries(Object.entries(resolveAll(await policyLayers(repo))).map(([k, v]) => [k, v.value]));
 }
 
+/** Setup keys a policy lock holds, so stack proposals leave them alone. */
+async function lockedSetupKeys(repo?: string): Promise<string[]> {
+  const r = resolveAll(await policyLayers(repo));
+  const out: string[] = [];
+  if (r["review.group"]?.locked_by) out.push("group");
+  if (r["review.effort"]?.locked_by || r["review.effort.min"]?.locked_by || r["review.effort.max"]?.locked_by) out.push("effort");
+  for (const a of (r["review.agents.required"]?.value as string[] | undefined) ?? []) out.push(`agent:${a}`);
+  for (const a of (r["review.agents.blocked"]?.value as string[] | undefined) ?? []) out.push(`agent:${a}`);
+  return out;
+}
+
+/** Built-in skills plus the tenant's. Repo skills from the base branch join when hosts can read it (M5). */
+function tenantSkills(): Skill[] {
+  return mergeSkills(builtinSkills()).skills;
+}
+
+/** Detect (or re-detect) a repo's stack and keep its setup current. */
+export async function detectRepo(ws: string, c: Change, force = false): Promise<RepoState | null> {
+  assertTenant(ws);
+  const t = tenant();
+  const values = await policyValues(c.repo);
+  const agentStore = t.store.agents;
+  return ensureSetup(t.store, c, {
+    mode: (values["repos.auto_setup"] as "apply" | "suggest" | "off") ?? "suggest",
+    catalog: catalog(agentStore.agentMap(), agentStore.groups().map((g) => g.id), tenantSkills()),
+    locked: await lockedSetupKeys(c.repo),
+    force,
+  });
+}
+
 function picker(w: Workspace, values: Record<string, unknown>) {
   const t = tenant();
   const store = t.store.connectors;
@@ -253,10 +286,18 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     if (total > 3_000_000) throw new HttpError(422, `the diff is too large to review (${total.toLocaleString()} characters)`);
 
     const repo = fetched[0].repo;
-    const values = await policyValues(repo);
     const agentStore = t.store.agents;
     const agents = agentStore.agentMap();
-    const options: RunOptions = { ...(job.options ?? {}) };
+    // Repo setup (§5c): detected from the base branch the first time, then applied as this run's defaults.
+    let setup: RepoState | null = null;
+    try {
+      setup = await detectRepo(job.ws, fetched[0]);
+    } catch (e) {
+      job.notes.push(`Stack detection failed: ${(e as Error).message}`);
+    }
+    const tuned = setupForRun(setup?.setup, { ...(job.options ?? {}) }, await policyValues(repo), t.store.get<string[]>("skills.disabled") ?? []);
+    const values = tuned.values;
+    const options: RunOptions = tuned.options;
     job.diffs = fetched.map((c) => safeDiff(c.diff, values));
 
     // Follow-up (§5a): build on the last finished run of this PR.
@@ -299,8 +340,8 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       policy: values,
       agents,
       groups: agentStore.groups(),
-      skills: mergeSkills(builtinSkills()).skills,
-      disabledSkills: t.store.get<string[]>("skills.disabled") ?? [],
+      skills: tenantSkills(),
+      disabledSkills: tuned.disabledSkills,
       pick: picker(w, values),
       signal: abort.signal,
       fetch: outboundFetch(values),
@@ -348,7 +389,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     job.model = mostUsedModel(res.runs) ?? res.models[0] ?? "";
     job.group = res.group;
     job.effort = res.effort;
-    job.notes = res.notes;
+    job.notes = [...job.notes, ...res.notes];
     job.stopped = res.stopped;
     // PR title and description suggestions (§5a): one cheap call per PR.
     const wantDescribe = options.describe ?? (res.group !== "quick" && values["review.describe"] !== false);
@@ -412,11 +453,12 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
   const uniq = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
   if (!uniq.length) throw new HttpError(400, "nothing to estimate");
   const changes = await Promise.all(uniq.map((r) => fetchChange(w, r)));
-  const values = await policyValues(changes[0].repo);
   const t = tenant();
+  const tuned = setupForRun(repoState(t.store, repoKey(changes[0]))?.setup, options, await policyValues(changes[0].repo), []);
+  const values = tuned.values;
   const agentStore = t.store.agents;
   const agents = agentStore.agentMap();
-  const f = forecast({ changes, options, policy: values, agents, groups: agentStore.groups() });
+  const f = forecast({ changes, options: tuned.options, policy: values, agents, groups: agentStore.groups() });
   const pick = picker(w, values);
   const modelOf = new Map<string, string>();
   const model = (agent: string) => {
@@ -623,3 +665,35 @@ export function toMarkdown(job: Job) {
   return lines.join("\n");
 }
 
+
+// ---------------------------------------------------------------- repo setup
+
+/** The repo's detected stack and setup; detects it first when asked or when it's new. */
+export async function repoSetup(ws: string, ref: string, detect: boolean) {
+  const c = await fetchChange(getWorkspace(ws), ref);
+  const state = detect ? await detectRepo(ws, c, true) : (repoState(tenant().store, repoKey(c)) ?? (await detectRepo(ws, c)));
+  if (!state && c.provider !== "local") throw new HttpError(501, `stack detection for ${c.provider} repos needs base-branch reads, which arrive with git hosts v2`);
+  return state;
+}
+
+export async function acceptRepoSetup(ws: string, ref: string, keys: string[], actor: string) {
+  const c = await fetchChange(getWorkspace(ws), ref);
+  try {
+    const s = acceptPending(tenant().store, repoKey(c), keys, await lockedSetupKeys(c.repo));
+    tenant().store.audit({ actor, action: "repo.setup.accept", target: s.key, detail: { keys } });
+    return s;
+  } catch (e) {
+    throw new HttpError(409, (e as Error).message);
+  }
+}
+
+export async function editRepoSetup(ws: string, ref: string, setup: RepoSetup, edited: string[], actor: string) {
+  const c = await fetchChange(getWorkspace(ws), ref);
+  try {
+    const s = editSetup(tenant().store, repoKey(c), setup, edited);
+    tenant().store.audit({ actor, action: "repo.setup.edit", target: s.key, detail: { keys: edited } });
+    return s;
+  } catch (e) {
+    throw new HttpError(409, (e as Error).message);
+  }
+}

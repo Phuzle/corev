@@ -213,3 +213,66 @@ describe("follow-up reviews, memory and findings", () => {
     expect(r.status).toBe(409);
   });
 });
+
+describe("repo setup from the detected stack", () => {
+  let home: ReturnType<typeof tempHome>;
+  let inst: ReturnType<typeof testInstance>;
+  let ws = "";
+  let repo = "";
+
+  beforeAll(async () => {
+    home = tempHome();
+    inst = testInstance({ workers: 1 });
+    repo = join(home.dir, "repos", "shop-api");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    mkdirSync(join(repo, "migrations"), { recursive: true });
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "shop-api", dependencies: { hono: "^4.0.0", xstate: "^5.0.0" }, devDependencies: { vitest: "^2.0.0" } }));
+    writeFileSync(join(repo, "Dockerfile"), "FROM oven/bun:1\nCOPY . .\n");
+    writeFileSync(join(repo, "migrations", "001_init.sql"), "CREATE TABLE orders (id INT);\n");
+    writeFileSync(join(repo, "src", "app.ts"), "export const app = 1;\n");
+    writeFileSync(join(repo, "AGENTS.md"), "Use integer cents.\n");
+    await Bun.$`git init -q ${repo} && git -C ${repo} add -A && git -C ${repo} -c user.email=t@t -c user.name=t commit -q -m init`.quiet();
+    writeFileSync(join(repo, "src", "app.ts"), "export const app = 2;\nexport const total = (n: number) => n * 1.1;\n");
+    ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Shop API" }) })).json()) as any).id;
+    await inst.app.request(`/api/w/${ws}/local`, { method: "POST", headers: W, body: JSON.stringify({ path: repo }) });
+  });
+  afterAll(async () => {
+    await inst.close();
+    home.done();
+  });
+
+  const ref = () => `local:${repo}::uncommitted`;
+
+  test("the first review detects the stack and applies the setup (Personal default)", async () => {
+    const { id } = (await (await inst.app.request(`/api/w/${ws}/reviews`, { method: "POST", headers: W, body: JSON.stringify({ refs: [ref()] }) })).json()) as any;
+    let j: any;
+    for (let i = 0; i < 200; i++) {
+      j = await (await inst.app.request(`/api/w/${ws}/reviews/${id}`, { headers: HOST })).json();
+      if (!["queued", "fetching", "reviewing"].includes(j.state)) break;
+      await Bun.sleep(50);
+    }
+    expect(j.state).toBe("done");
+    const s = (await (await inst.app.request(`/api/w/${ws}/repos/setup?ref=${encodeURIComponent(ref())}`, { headers: HOST })).json()) as any;
+    const tech = s.profile.tech.map((t: any) => t.id);
+    expect(tech).toEqual(expect.arrayContaining(["hono", "xstate", "vitest", "docker"]));
+    expect(s.profile.migrations).toContain("migrations");
+    expect(s.profile.ruleFiles.map((r: any) => r.path)).toContain("AGENTS.md");
+    expect(Object.keys(s.setup.agents).length + Object.keys(s.setup.skills).length).toBeGreaterThan(0);
+    // Automatic setup only turns agents on; turning one off waits for a person.
+    expect(Object.values(s.setup.agents).every((on) => on === true)).toBe(true);
+    expect(s.pending.some((i: any) => i.kind === "agent" && i.enabled === false)).toBe(true);
+    // The run used the setup's group when none was chosen.
+    if (s.setup.group) expect(j.group).toBe(s.setup.group);
+  });
+
+  test("a person's edit sticks through re-detection", async () => {
+    let s = (await (await inst.app.request(`/api/w/${ws}/repos/setup?ref=${encodeURIComponent(ref())}`, { headers: HOST })).json()) as any;
+    const r = await inst.app.request(`/api/w/${ws}/repos/setup`, { method: "PUT", headers: W, body: JSON.stringify({ ref: ref(), setup: { ...s.setup, group: "quick" }, edited: ["group"] }) });
+    expect(r.status).toBe(200);
+    s = (await (await inst.app.request(`/api/w/${ws}/repos/setup/detect`, { method: "POST", headers: W, body: JSON.stringify({ ref: ref() }) })).json()) as any;
+    expect(s.setup.group).toBe("quick");
+    expect(s.pending.some((i: any) => i.key === "group")).toBe(false);
+    const e = (await (await inst.app.request(`/api/w/${ws}/reviews/estimate`, { method: "POST", headers: W, body: JSON.stringify({ refs: [ref()] }) })).json()) as any;
+    expect(e.group).toBe("quick");
+  });
+});

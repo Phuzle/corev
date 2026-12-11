@@ -1,0 +1,163 @@
+import { run } from "../exec";
+import { parseLocalRef, repoRoot } from "../providers/local";
+import type { Change } from "../providers/types";
+import type { TenantStore } from "../store/tenant";
+import type { Skill } from "./skills";
+import { applyProposal, type Catalog, detectStack, diffProfiles, type Proposal, type ProfileChange, proposeSetup, type RepoSetup, type StackInput, type StackProfile } from "./stack";
+import type { AgentDef, RunOptions } from "./types";
+
+// Repo setup (plan §5c): what corev detected about a repo from its base branch,
+// what it proposed, and the settings in force. Kept per repo in the tenant's kv.
+
+export interface RepoState {
+  key: string;
+  profile: StackProfile;
+  /** Base commit the profile was read at. */
+  base_sha: string;
+  detected_at: number;
+  setup: RepoSetup;
+  /** Keys a person changed: later proposals never overwrite them. */
+  edited: string[];
+  /** Proposal items not applied yet (suggest mode, later changes, marketplace skills). */
+  pending: Proposal["items"];
+  /** What changed in the stack since the last detection. */
+  changes: ProfileChange[];
+}
+
+const EMPTY: RepoSetup = { agents: {}, skills: {}, routes: {}, never_send: [], rule_imports: {} };
+const MAX_FILES = 50_000;
+const MAX_READ = 512 * 1024;
+
+export const repoKey = (c: Pick<Change, "provider" | "repo" | "ref">) => (c.provider === "local" ? `local:${parseLocalRef(c.ref)?.path ?? c.repo}` : `${c.provider}:${c.repo}`);
+const kvKey = (key: string) => `repo_setup:${key}`;
+
+export function repoState(store: TenantStore, key: string): RepoState | null {
+  return store.get<RepoState>(kvKey(key)) ?? null;
+}
+
+function saveState(store: TenantStore, s: RepoState) {
+  store.set(kvKey(s.key), s);
+}
+
+/** The base tree of a local repo at `rev`, read with git (never the working copy, so uncommitted edits can't steer setup). */
+export async function localBaseTree(path: string, rev: string): Promise<StackInput> {
+  const repo = await repoRoot(path);
+  const r = await run(["git", "-C", repo, "ls-tree", "-r", "-l", "-z", "--full-tree", rev], { timeoutMs: 30_000 });
+  if (!r.ok) throw new Error(`git ls-tree failed: ${r.stderr.trim().slice(0, 200)}`);
+  const files: string[] = [];
+  const sizes: Record<string, number> = {};
+  for (const rec of r.stdout.split("\0")) {
+    const tab = rec.indexOf("\t");
+    if (tab < 0) continue;
+    const [, type, , size] = rec.slice(0, tab).split(/\s+/);
+    if (type !== "blob") continue;
+    const p = rec.slice(tab + 1);
+    files.push(p);
+    sizes[p] = Number(size) || 0;
+    if (files.length >= MAX_FILES) break;
+  }
+  return {
+    files,
+    sizes,
+    async read(p) {
+      if (!(p in sizes) || sizes[p] > MAX_READ) return null;
+      const x = await run(["git", "-C", repo, "show", `${rev}:${p}`], { timeoutMs: 15_000 });
+      return x.ok ? x.stdout : null;
+    },
+  };
+}
+
+export function catalog(agents: Map<string, AgentDef>, groups: string[], skills: Skill[]): Catalog {
+  return {
+    agents: [...agents.values()].filter((a) => a.enabled).map((a) => ({ id: a.id, languages: a.languages, paths: a.paths })),
+    groups,
+    skills: skills.map((s) => ({ name: s.name, languages: s.languages, paths: s.paths })),
+  };
+}
+
+/**
+ * Detect the stack when the repo is new or its base moved. The first time, in
+ * `apply` mode, the proposal is applied; otherwise (suggest mode, or a later
+ * change) it waits in `pending`. Settings a person edited are never touched.
+ */
+export async function ensureSetup(
+  store: TenantStore,
+  c: Change,
+  input: { mode: "apply" | "suggest" | "off"; catalog: Catalog; locked: string[]; force?: boolean; tree?: StackInput },
+): Promise<RepoState | null> {
+  const key = repoKey(c);
+  const prev = repoState(store, key);
+  if (input.mode === "off" && !input.force) return prev;
+  if (prev && prev.base_sha === c.base_sha && !input.force) return prev;
+  let tree = input.tree;
+  if (!tree) {
+    if (c.provider !== "local") return prev; // hosts can't read the base branch yet (M5)
+    tree = await localBaseTree(parseLocalRef(c.ref)!.path, c.base_sha || "HEAD");
+  }
+  const profile = await detectStack(tree);
+  const proposal = proposeSetup(profile, input.catalog);
+  const changes = prev ? diffProfiles(prev.profile, profile) : [];
+  const state: RepoState = { key, profile, base_sha: c.base_sha, detected_at: Date.now(), setup: prev?.setup ?? EMPTY, edited: prev?.edited ?? [], pending: [], changes };
+  if (!prev && input.mode === "apply") {
+    // Automatic setup only adds: turning a reviewer off waits for a person, since the base
+    // branch can miss what a PR brings (a first Python file, a first migration).
+    const offs = proposal.items.filter((i) => i.kind === "agent" && !i.enabled);
+    const res = applyProposal({ items: proposal.items.filter((i) => !offs.includes(i)) }, state.setup, state.edited, input.locked);
+    state.setup = res.settings;
+    state.pending = [...res.pending, ...offs];
+  } else if (!prev || changes.length || input.force) {
+    // Suggest: everything not already in force waits for a person.
+    const res = applyProposal(proposal, state.setup, state.edited, input.locked);
+    state.pending = proposal.items.filter((i) => res.applied.includes(i.key) || res.pending.some((p) => p.key === i.key));
+  } else {
+    state.pending = prev.pending;
+  }
+  saveState(store, state);
+  return state;
+}
+
+/** Apply some pending items (by key), as a person accepting suggestions. */
+export function acceptPending(store: TenantStore, key: string, keys: string[], locked: string[]): RepoState {
+  const s = repoState(store, key);
+  if (!s) throw new Error("this repo has no setup yet");
+  const chosen = s.pending.filter((i) => keys.includes(i.key) && i.kind !== "marketplace");
+  const res = applyProposal({ items: chosen }, s.setup, [], locked);
+  s.setup = res.settings;
+  s.pending = s.pending.filter((i) => !res.applied.includes(i.key) && !(keys.includes(i.key) && res.skipped.some((x) => x.key === i.key)));
+  saveState(store, s);
+  return s;
+}
+
+/** A person's own edit of the setup: the keys they touch are theirs from now on. */
+export function editSetup(store: TenantStore, key: string, setup: RepoSetup, editedKeys: string[]): RepoState {
+  const s = repoState(store, key);
+  if (!s) throw new Error("this repo has no setup yet");
+  s.setup = { ...EMPTY, ...setup };
+  s.edited = [...new Set([...s.edited, ...editedKeys])];
+  s.pending = s.pending.filter((i) => !editedKeys.includes(i.key));
+  saveState(store, s);
+  return s;
+}
+
+/** The setup's effect on one run: defaults for options, plus never-send paths and agents/skills turned off. */
+export function setupForRun(setup: RepoSetup | undefined, options: RunOptions, values: Record<string, unknown>, disabledSkills: string[]) {
+  if (!setup) return { options, values, disabledSkills };
+  const blocked = Object.entries(setup.agents).filter(([, on]) => !on).map(([id]) => id);
+  const skillsOn = Object.entries(setup.skills).filter(([, on]) => on).map(([n]) => n);
+  const skillsOff = Object.entries(setup.skills).filter(([, on]) => !on).map(([n]) => n);
+  const union = (a: unknown, b: string[]) => [...new Set([...((a as string[] | undefined) ?? []), ...b])];
+  return {
+    options: {
+      ...options,
+      group: options.group ?? setup.group,
+      effort: options.effort ?? setup.effort,
+      skills: options.skills ?? (skillsOn.length ? skillsOn : undefined),
+    },
+    values: {
+      ...values,
+      "review.agents.blocked": union(values["review.agents.blocked"], blocked.filter((a) => !((values["review.agents.required"] as string[] | undefined) ?? []).includes(a))),
+      "guardrails.never_send_paths": union(values["guardrails.never_send_paths"], setup.never_send),
+    },
+    disabledSkills: [...new Set([...disabledSkills, ...skillsOff])],
+  };
+}

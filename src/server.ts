@@ -289,6 +289,11 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.post("/api/w/:ws/reviews/:id/description/post", async (c) => c.json(await call(c, "reviews.description.post", { id: c.req.param("id"), ...(await c.req.json<any>()) }, 120_000)));
   app.post("/api/w/:ws/reviews/:id/description/apply", async (c) => c.json(await call(c, "reviews.description.apply", { id: c.req.param("id"), ...(await c.req.json<any>()) }, 120_000)));
 
+  app.get("/api/w/:ws/repos/setup", async (c) => c.json(await call(c, "repos.setup", { ref: c.req.query("ref"), detect: false }, 120_000)));
+  app.post("/api/w/:ws/repos/setup/detect", async (c) => c.json(await call(c, "repos.setup", { ref: (await c.req.json<any>()).ref, detect: true }, 120_000)));
+  app.post("/api/w/:ws/repos/setup/accept", async (c) => c.json(await call(c, "repos.setup.accept", await c.req.json<any>(), 120_000)));
+  app.put("/api/w/:ws/repos/setup", async (c) => c.json(await call(c, "repos.setup.edit", await c.req.json<any>(), 120_000)));
+
   app.get("/api/w/:ws/memory", async (c) => c.json(await call(c, "memory.list", { scope: c.req.query("scope") })));
   app.post("/api/w/:ws/memory/tabs", async (c) => c.json(await call(c, "memory.tab.create", await c.req.json<any>()), 201));
   app.patch("/api/w/:ws/memory/tabs/:id", async (c) => c.json(await call(c, "memory.tab.rename", { id: c.req.param("id"), name: (await c.req.json<any>()).name })));

@@ -12,7 +12,7 @@ import type { AgentDef, GroupDef } from "../engine/types";
 import { outboundFetch } from "../engine/models";
 import { staleEntries } from "../memory";
 import { redactFromPolicy } from "../engine/run";
-import { applyDescription, cancelJob, deleteJob, estimateReview, getJob, listJobs, postDescription, postReview, publicJob, setFindingState, startReview, toMarkdown } from "../review";
+import { acceptRepoSetup, applyDescription, cancelJob, editRepoSetup, repoSetup, deleteJob, estimateReview, getJob, listJobs, postDescription, postReview, publicJob, setFindingState, startReview, toMarkdown } from "../review";
 import { policyLayers, tenant } from "./context";
 import type { Handler } from "./rpc";
 
@@ -99,6 +99,11 @@ export function handlers(): Record<string, Handler> {
     "reviews.finding": (p) => setFindingState(ws(), str(p.id), str(p.finding), p.state, str(p.reason ?? ""), str(p.actor) || "user"),
     "reviews.description.post": (p) => postDescription(ws(), str(p.id), Number(p.change) || 0, { title: p.title, description: p.description }),
     "reviews.description.apply": (p) => applyDescription(ws(), str(p.id), Number(p.change) || 0, { title: p.title, description: p.description }),
+
+    // ---- repo setup (§5c)
+    "repos.setup": (p) => repoSetup(ws(), str(p.ref), p.detect === true),
+    "repos.setup.accept": (p) => acceptRepoSetup(ws(), str(p.ref), Array.isArray(p.keys) ? p.keys.map(String) : [], actor(p)),
+    "repos.setup.edit": (p) => editRepoSetup(ws(), str(p.ref), p.setup ?? {}, Array.isArray(p.edited) ? p.edited.map(String) : [], actor(p)),
 
     // ---- memory (§5d)
     "memory.list": async (p) => {
