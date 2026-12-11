@@ -16,6 +16,7 @@
     "build:web": "cd web && bun run build",
     "embed": "bun scripts/embed.ts",
     "embed:skills": "bun scripts/embed-skills.ts",
+    "eval:skills": "bun scripts/eval-skills.ts",
     "build": "bun run build:web && bun run embed && bun build src/main.ts --compile --minify --sourcemap --outfile dist/corev",
     "typecheck": "tsc --noEmit -p . && cd web && bun run typecheck",
     "test": "bun test",
