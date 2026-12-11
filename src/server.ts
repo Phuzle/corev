@@ -316,6 +316,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   app.post("/api/w/:ws/reviews/:id/cancel", async (c) => c.json(await call(c, "reviews.cancel", { id: c.req.param("id") })));
 
+  app.get("/api/w/:ws/usage", async (c) => c.json(await call(c, "usage.now")));
   app.get("/api/w/:ws/agents", async (c) => c.json(await call(c, "agents.list")));
   app.put("/api/w/:ws/agents/:id", async (c) => c.json(await call(c, "agents.save", { agent: { ...(await c.req.json<any>()), id: c.req.param("id") } })));
   app.delete("/api/w/:ws/agents/:id", async (c) => c.json(await call(c, "agents.delete", { id: c.req.param("id") })));

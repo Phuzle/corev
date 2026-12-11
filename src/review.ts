@@ -1,7 +1,7 @@
 import { getWorkspace, type Workspace } from "./config";
 import { ConnectorError, type Effort, type Usage } from "./connectors";
 import { type Anchors, annotateDiff, findAnchor } from "./diff";
-import { estimate, type Estimate, DEFAULT_PRICES } from "./engine/history";
+import { costOf, DEFAULT_PRICES, estimate, type Estimate, type Price } from "./engine/history";
 import { outboundFetch, pickModel } from "./engine/models";
 import { languagesOf } from "./engine/languages";
 import { forecast, redactFromPolicy, runEngine, safeDiff } from "./engine/run";
@@ -217,6 +217,55 @@ function cleanOptions(o: any): RunOptions {
   };
 }
 
+function priceOf(ref: string): Price | null {
+  const prices = tenant().store.get<Record<string, Price>>("prices") ?? {};
+  return prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
+}
+
+const startOfDay = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+const startOfMonth = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+/** This workspace's usage against its limits (tokens and reviews today, cost this month). */
+export async function usageNow(ws: string) {
+  assertTenant(ws);
+  const t = tenant();
+  const values = await policyValues();
+  const today = t.store.history.usageSince(startOfDay());
+  const month = t.store.history.usageSince(startOfMonth());
+  const tokensToday = today.reduce((n, m) => n + m.input + m.output, 0);
+  const reviewsToday = t.store.reviews<Job>(1000).filter((j) => j.created >= startOfDay()).length;
+  const unpriced = new Set<string>();
+  const costMonth = month.reduce((n, m) => {
+    const p = priceOf(m.model);
+    if (!p) unpriced.add(m.model);
+    return n + (p ? costOf(m, p) : 0);
+  }, 0);
+  const limit = (k: string) => (typeof values[k] === "number" ? (values[k] as number) : null);
+  return {
+    tokens_today: { used: tokensToday, limit: limit("limits.daily_tokens") },
+    reviews_today: { used: reviewsToday, limit: limit("limits.reviews_per_day") },
+    cost_month_usd: { used: Math.round(costMonth * 100) / 100, limit: limit("limits.monthly_cost_usd"), unpriced: [...unpriced] },
+    by_model: month.map((m) => {
+      const p = priceOf(m.model);
+      return { ...m, cost_usd: p ? Math.round(costOf(m, p) * 10000) / 10000 : null };
+    }),
+  };
+}
+
+/** Refuses a run over a hard limit and warns at 80%. Returns the tokens left for today, or null with no daily limit. */
+async function checkLimits(ws: string): Promise<number | null> {
+  const u = await usageNow(ws);
+  const over = (x: { used: number; limit: number | null }) => x.limit !== null && x.used >= x.limit;
+  if (over(u.reviews_today)) throw new HttpError(429, `this workspace reached its limit of ${u.reviews_today.limit} reviews today (limits.reviews_per_day)`);
+  if (over(u.tokens_today)) throw new HttpError(429, `this workspace used all ${u.tokens_today.limit} tokens it may use today (limits.daily_tokens)`);
+  if (over(u.cost_month_usd)) throw new HttpError(429, `this workspace reached its monthly budget of ${u.cost_month_usd.limit} USD (limits.monthly_cost_usd)`);
+  const checks = [["limits.reviews_per_day", u.reviews_today], ["limits.daily_tokens", u.tokens_today], ["limits.monthly_cost_usd", u.cost_month_usd]] as const;
+  for (const [k, x] of checks) {
+    if (x.limit && x.used >= x.limit * 0.8) tenant().emit("limit.warning", { key: k, used: x.used, limit: x.limit });
+  }
+  return u.tokens_today.limit === null ? null : u.tokens_today.limit - u.tokens_today.used;
+}
+
 export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}): Promise<Job> {
   const w = getWorkspace(ws);
   const options = cleanOptions(rawOptions);
@@ -226,6 +275,9 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   if (uniq.length > maxBundle) throw new HttpError(400, `a bundle can hold at most ${maxBundle} changes`);
   const maxParallel = await policy<number>("limits.concurrent_reviews");
   for (const r of uniq) resolveRef(w, r); // fail fast on bad refs
+  const tokensLeft = await checkLimits(ws);
+  // A run may not spend past today's token limit.
+  if (tokensLeft !== null) options.budget_tokens = Math.max(1000, Math.min(options.budget_tokens ?? Number.MAX_SAFE_INTEGER, tokensLeft));
   // Fail fast when no model is set up, before anything is queued.
   picker(w, await policyValues())([options.model ?? ""]);
   if (options.mode === "autopost" && !(await policy<boolean>("posting.autopost_allowed"))) throw new HttpError(403, "auto-post isn't allowed by policy");
@@ -472,11 +524,10 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
     }
     return modelOf.get(agent)!;
   };
-  const prices = t.store.get<Record<string, { input: number; output: number; cache_read: number; cache_write: number }>>("prices") ?? {};
   const est = estimate(f.runs, t.store.history.recent(f.runs.map((r) => r.agent)), {
     model,
     version: (a) => agents.get(a)?.version ?? 1,
-    price: (ref) => prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null),
+    price: priceOf,
   });
   return { ...est, group: f.group, effort: f.effort, files: f.files, lines: f.lines, agents: f.runs.filter((r) => r.task === "review").length };
 }

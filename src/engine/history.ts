@@ -96,6 +96,22 @@ export class HistoryStore {
   forReview(review: string): HistoryRow[] {
     return (this.db.query("SELECT * FROM agent_runs WHERE review_id = ? ORDER BY id").all(review) as any[]).map(row);
   }
+
+  /** Tokens per model since `at`, for limits and the usage page. */
+  usageSince(at: number): { model: string; input: number; output: number; cache_read: number; cache_write: number; runs: number; reviews: number }[] {
+    return this.db
+      .query(
+        `SELECT model, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read_tokens) AS cache_read,
+                SUM(cache_write_tokens) AS cache_write, COUNT(*) AS runs, COUNT(DISTINCT review_id) AS reviews
+         FROM agent_runs WHERE at >= ? AND model != '' GROUP BY model ORDER BY model`,
+      )
+      .all(at) as any[];
+  }
+}
+
+/** Estimated USD for some usage at a price (per million tokens). */
+export function costOf(u: { input: number; output: number; cache_read: number; cache_write: number }, p: Price): number {
+  return (u.input * p.input + u.output * p.output + u.cache_read * p.cache_read + u.cache_write * p.cache_write) / 1_000_000;
 }
 
 function row(r: any): HistoryRow {

@@ -12,7 +12,7 @@ import type { AgentDef, GroupDef } from "../engine/types";
 import { outboundFetch } from "../engine/models";
 import { staleEntries } from "../memory";
 import { redactFromPolicy } from "../engine/run";
-import { acceptRepoSetup, applyDescription, cancelJob, editRepoSetup, repoSetup, deleteJob, estimateReview, getJob, listJobs, postDescription, postReview, publicJob, setFindingState, startReview, toMarkdown } from "../review";
+import { acceptRepoSetup, applyDescription, cancelJob, usageNow, editRepoSetup, repoSetup, deleteJob, estimateReview, getJob, listJobs, postDescription, postReview, publicJob, setFindingState, startReview, toMarkdown } from "../review";
 import { policyLayers, tenant } from "./context";
 import type { Handler } from "./rpc";
 
@@ -89,6 +89,7 @@ export function handlers(): Record<string, Handler> {
       tenant().store.audit({ actor: str(p.actor) || "user", action: "review.start", target: job.id, detail: { refs, options: job.options } });
       return { id: job.id };
     },
+    "usage.now": () => usageNow(ws()),
     "reviews.estimate": (p) => estimateReview(ws(), Array.isArray(p.refs) ? p.refs.map(String) : [str(p.refs)], p.options ?? {}),
     "reviews.cancel": (p) => {
       cancelJob(ws(), str(p.id));

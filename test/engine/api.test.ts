@@ -90,6 +90,24 @@ describe("review engine through the API", () => {
     await inst.app.request(`/api/w/${ws}/policy`, { method: "PUT", headers: W, body: JSON.stringify({ layer: "tenant", key: "review.effort.max", value: null }) });
   });
 
+  test("usage is reported and the daily limits stop new runs", async () => {
+    const u = (await (await inst.app.request(`/api/w/${ws}/usage`, { headers: HOST })).json()) as any;
+    expect(u.reviews_today.used).toBeGreaterThan(0);
+    expect(u.tokens_today.used).toBeGreaterThan(0);
+    expect(u.by_model[0].model).toBe("mock/mock");
+    expect(u.cost_month_usd.unpriced).toEqual([]);
+    const set = (key: string, value: unknown) => inst.app.request(`/api/w/${ws}/policy`, { method: "PUT", headers: W, body: JSON.stringify({ layer: "tenant", key, value }) });
+    await set("limits.reviews_per_day", u.reviews_today.used);
+    let r = await inst.app.request(`/api/w/${ws}/reviews`, { method: "POST", headers: W, body: JSON.stringify({ refs: [ref()] }) });
+    expect(r.status).toBe(429);
+    expect(await r.text()).toContain("limits.reviews_per_day");
+    await set("limits.reviews_per_day", null);
+    await set("limits.daily_tokens", 1);
+    r = await inst.app.request(`/api/w/${ws}/reviews`, { method: "POST", headers: W, body: JSON.stringify({ refs: [ref()] }) });
+    expect(r.status).toBe(429);
+    await set("limits.daily_tokens", null);
+  });
+
   test("auto-post is refused unless policy allows it", async () => {
     const r = await inst.app.request(`/api/w/${ws}/reviews`, { method: "POST", headers: W, body: JSON.stringify({ refs: [ref()], options: { mode: "autopost" } }) });
     expect(r.status).toBe(403);

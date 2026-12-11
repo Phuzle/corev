@@ -12,6 +12,7 @@
 // decrypted config, nothing here reads the environment for credentials.
 
 import { existsSync, readFileSync } from "node:fs";
+import { gates } from "../gates";
 import { anthropicAdapter, supportsStructuredOutput } from "./anthropic";
 import { mockAdapter } from "./mock";
 import { openaiAdapter, openaiQuirks, resetOpenAIQuirks } from "./openai";
@@ -83,7 +84,11 @@ export async function listModels(cfg: ConnectorConfig, opts: ListOptions = {}): 
 export async function chat(cfg: ConnectorConfig, req: ChatRequest, opts: ChatOptions = {}): Promise<ChatResult> {
   const adapter = adapterFor(cfg);
   aborted(opts.signal);
-  return adapter.chat(cfg, req, opts);
+  // One capacity slot per request in flight (limits.concurrent_model_calls and --concurrency).
+  return gates.model(() => {
+    aborted(opts.signal);
+    return adapter.chat(cfg, req, opts);
+  });
 }
 
 /** Throw the matching ConnectorError for a refused or cut-off turn. */

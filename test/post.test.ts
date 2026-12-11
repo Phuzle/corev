@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { seed } from "../src/dev/seed";
+import { gates } from "../src/gates";
 import { providers } from "../src/providers";
 import { postReview, type Job } from "../src/review";
 import { ControlStore } from "../src/store/control";
@@ -22,8 +23,11 @@ test("two clicks on Post make one post", async () => {
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;
     if (m.method === "policy.upper") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: [] }));
+    else if (m.method === "slot.acquire" || m.method === "slot.release") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: null }));
     else queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: false, error: { status: 503, message: "no main in this test" } }));
   }, id);
+  // setTenant installs this worker's capacity gates globally; put the old ones back after.
+  const savedGates = { ...gates };
   setTenant({ id, store, hostCredentials: false, main, emit() {}, setBusy() {} });
 
   const review = store.review<Job>("20261201-100000-demo1")!;
@@ -50,6 +54,7 @@ test("two clicks on Post make one post", async () => {
     expect(store.review<Job>(review.id)!.changes[0].posted?.by).toBe("me");
   } finally {
     Object.assign(gh, real);
+    Object.assign(gates, savedGates);
     store.close();
     control.close();
   }
