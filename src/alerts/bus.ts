@@ -31,6 +31,8 @@ export interface AlertBusOptions {
   now?: () => number;
   /** Instance name in footers. Default "corev". */
   instance?: string;
+  /** The workspace this bus serves, for links in test messages. */
+  tenant?: string;
   tenantName?: (tenant: string) => string | undefined;
   pathFor?: RenderOptions["pathFor"];
   canSee?: MatchOptions["canSee"];
@@ -132,6 +134,6 @@ export function createAlertBus(opts: AlertBusOptions): AlertBus {
     stop: () => queue.stop(),
     idle: () => queue.idle(),
     history: async (q) => opts.store.listLog(q),
-    test: (channel) => testChannel(channel, { ...opts.sendOptions, baseUrl: opts.baseUrl, instance: opts.instance, now }),
+    test: (channel) => testChannel(channel, { ...opts.sendOptions, baseUrl: opts.baseUrl, instance: opts.instance, tenant: opts.tenant, now }),
   };
 }

@@ -355,7 +355,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     if (vault.locked) throw new HttpError(423, "unlock corev, then start the GitHub App setup again");
     const { ws, install_url } = await sup.call<{ ws: string; install_url: string }>(id, "github.finish", { code: c.req.query("code") ?? "", state });
     control.audit({ tenant: id, actor: "user", action: "github_app.created" });
-    return c.redirect(install_url || `/?ws=${encodeURIComponent(ws)}`);
+    return c.redirect(install_url || `/w/${encodeURIComponent(ws)}/git-hosts?app=created`);
   });
 
   app.delete("/api/w/:ws/github/app", async (c) => c.json(withControl(tenantOf(c), await call(c, "github.remove"))));

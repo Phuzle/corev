@@ -59,9 +59,9 @@ describe("render: snapshots", () => {
   });
 
   test("test message (slack)", () => {
-    const r = renderTest("slack", { baseUrl: "https://corev.acme.dev" });
+    const r = renderTest("slack", { baseUrl: "https://corev.acme.dev", tenant: "acme" });
     expect(r.text).toContain("corev test alert");
-    expect(JSON.stringify(r)).toContain("https://corev.acme.dev/#/settings/alerts");
+    expect(JSON.stringify(r)).toContain("https://corev.acme.dev/w/acme/alerts");
   });
 });
 
@@ -124,7 +124,7 @@ describe("render: escaping", () => {
 
 describe("render: links and sign-in email", () => {
   test("linkTo keeps a base path and refuses odd bases", () => {
-    expect(linkTo("https://x.dev/corev/", "/#/reviews/1")).toBe("https://x.dev/corev/#/reviews/1");
+    expect(linkTo("https://x.dev/corev/", "/w/acme/reviews/1")).toBe("https://x.dev/corev/w/acme/reviews/1");
     expect(linkTo("http://localhost:4985", "//evil.example/x")).toBe("http://localhost:4985/evil.example/x");
     expect(() => linkTo("javascript:alert(1)", "/x")).toThrow();
   });
@@ -135,7 +135,7 @@ describe("render: links and sign-in email", () => {
   });
 
   test("review ids are URL-encoded", () => {
-    expect(defaultPath(sample("review.started", { data: { review_id: "a/b?c" } }))).toBe("/#/reviews/a%2Fb%3Fc");
+    expect(defaultPath(sample("review.started", { data: { review_id: "a/b?c" } }))).toBe("/w/acme/reviews/a%2Fb%3Fc");
   });
 
   test("sign-in email: link only, code only, and bad input", () => {

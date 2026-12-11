@@ -11,7 +11,7 @@ import { mergeFollowup, planFollowup, type PreviousRun } from "./engine/thread";
 import type { Skill } from "./engine/skills";
 import { checkApply, type DescribeSuggestion, runDescribe, suggestionComment } from "./engine/describe";
 import { proposeFromRejections, selectMemory } from "./memory";
-import { builtinSkills, mergeSkills } from "./engine/skills";
+import { librarySkills } from "./skills/store";
 import type { AgentRun, Finding, RunEvent, RunOptions } from "./engine/types";
 import { HttpError } from "./exec";
 import { checkPost, orgInstruction } from "./policy/guardrails";
@@ -169,9 +169,9 @@ async function lockedSetupKeys(repo?: string): Promise<string[]> {
   return out;
 }
 
-/** Built-in skills plus the tenant's. Repo skills from the base branch join when hosts can read it (M5). */
+/** Built-in skills plus the tenant's library (a tenant skill replaces a built-in of its name), minus the ones turned off. Repo skills from the base branch join when hosts can read it (M5). */
 function tenantSkills(): Skill[] {
-  return mergeSkills(builtinSkills()).skills;
+  return librarySkills(tenant().store);
 }
 
 /** Detect (or re-detect) a repo's stack and keep its setup current. */
@@ -279,7 +279,8 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   // A run may not spend past today's token limit.
   if (tokensLeft !== null) options.budget_tokens = Math.max(1000, Math.min(options.budget_tokens ?? Number.MAX_SAFE_INTEGER, tokensLeft));
   // Fail fast when no model is set up, before anything is queued.
-  picker(w, await policyValues())([options.model ?? ""]);
+  const pv = await policyValues();
+  picker(w, pv)([options.model ?? "", (pv["models.default"] as string) ?? ""]);
   if (options.mode === "autopost" && !(await policy<boolean>("posting.autopost_allowed"))) throw new HttpError(403, "auto-post isn't allowed by policy");
   for (const { job: j } of running.values()) {
     if (j.ws === ws && j.changes.length === uniq.length && uniq.every((r) => j.changes.some((c) => c.ref === r))) return j;

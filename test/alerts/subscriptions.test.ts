@@ -23,7 +23,7 @@ const sub = (id: string, events: string[], over: Partial<Subscription> = {}): Su
 
 describe("events", () => {
   test("the catalogue has every plan §7 event, each with a label, group and severity", () => {
-    expect(EVENT_TYPES).toHaveLength(24);
+    expect(EVENT_TYPES).toHaveLength(25);
     for (const t of EVENT_TYPES) {
       expect(EVENTS[t].label.length).toBeGreaterThan(3);
       expect(t.startsWith(`${EVENTS[t].group}.`)).toBe(true);

@@ -1,0 +1,298 @@
+// Payload types for the Connections, Settings and System pages (models, git hosts,
+// repos, workspace settings, instance). Self-contained like api.ts: no imports,
+// no runtime code, so the web build can include it.
+
+// ---- connectors (models)
+
+export interface ConnectorCapabilities {
+  tools: boolean;
+  json_schema: boolean;
+  vision?: boolean;
+  local: boolean;
+}
+
+export interface PresetField {
+  key: "api_version" | "deployment" | "aws_region" | "aws_access_key_id" | "gcp_project" | "gcp_region";
+  label: string;
+  required: boolean;
+  placeholder?: string;
+}
+
+export interface ConnectorPreset {
+  id: string;
+  label: string;
+  group: "hosted" | "local" | "claude-cloud";
+  adapter: "anthropic" | "openai" | "mock";
+  base_url?: string;
+  needs_base_url: boolean;
+  key: "required" | "optional" | "none";
+  key_label?: string;
+  local: boolean;
+  docs: string;
+  capabilities: ConnectorCapabilities;
+  models: string;
+  default_model?: string;
+  static_models?: string[];
+  fields?: PresetField[];
+  dev_only?: boolean;
+}
+
+/** A saved connector as the UI sees it: the key is never sent, only whether one is saved. */
+export interface SavedConnector {
+  id: string;
+  type: string;
+  name: string;
+  base_url?: string;
+  has_key: boolean;
+  extra?: Record<string, unknown> & { machine_login?: boolean; test_model?: string; deployment?: string; local?: boolean };
+}
+
+export interface ModelPrice {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+export interface ConnectorsResponse {
+  connectors: SavedConnector[];
+  presets: ConnectorPreset[];
+  /** Keyed by "connector/model", USD per 1M tokens. */
+  prices: Record<string, ModelPrice>;
+}
+
+/** What the Add / Edit form sends. `api_key`: a string replaces it, null removes it, omitted keeps it. */
+export interface ConnectorInput {
+  type: string;
+  name: string;
+  base_url?: string;
+  api_key?: string | null;
+  extra?: Record<string, unknown>;
+}
+
+export interface ConnectorTest {
+  ok: boolean;
+  latency_ms: number;
+  models?: number;
+  sample?: string[];
+  model?: string;
+  error?: { code: string; status: number; message: string };
+  hint?: string;
+}
+
+export interface ConnectorModel {
+  id: string;
+  name?: string;
+  context_window?: number;
+  max_output_tokens?: number;
+  capabilities: ConnectorCapabilities;
+}
+
+export interface ConnectorProbe {
+  model: string;
+  capabilities: ConnectorCapabilities;
+  context_window?: number;
+  max_output_tokens?: number;
+  checked: "static" | "live";
+  latency_ms: number;
+  notes: string[];
+}
+
+// ---- workspace settings and git hosts
+
+export interface GitHubAppInfo {
+  id: number;
+  slug: string;
+  name: string;
+  owner: string;
+  html_url: string;
+}
+
+/** GET/PATCH /api/w/:ws: a workspace's settings without secrets. */
+export interface WorkspaceSettings {
+  id: string;
+  name: string;
+  host_credentials: boolean;
+  orgs: string[];
+  local_repos: string[];
+  llm: {
+    provider: "anthropic" | "openai";
+    anthropic_model: string;
+    effort: string;
+    openai_model: string;
+    openai_base_url: string;
+    use_env: boolean;
+    instructions: string;
+    max_context_chars: number;
+    has_anthropic_key: boolean;
+    has_openai_key: boolean;
+    anthropic_credential: "workspace" | "env" | "profile" | null;
+    openai_credential: "workspace" | "env" | null;
+  };
+  github: { actor: "gh" | "token" | "app" | "off"; host: string; gh_user: string; has_token: boolean; app: GitHubAppInfo | null };
+  gitlab: { actor: "glab" | "token" | "off"; host: string; has_token: boolean };
+}
+
+export interface HostIdentity {
+  login: string;
+  via: string;
+}
+
+export interface IdentityResponse {
+  github: HostIdentity | null;
+  gitlab: HostIdentity | null;
+}
+
+/** One resolved setting from GET /api/w/:ws/policy. */
+export interface ResolvedSetting<T = unknown> {
+  value: T;
+  source: string;
+  locked_by?: { layer: string; scope?: string; by?: string };
+}
+
+// ---- system
+
+/** GET /api/instance/info: facts about this corev process. */
+export interface InstanceInfo {
+  version: string;
+  edition: "personal" | "enterprise";
+  started_at: number;
+  uptime_s: number;
+  pid: number;
+  platform: string;
+  arch: string;
+  runtime: string;
+  rss_bytes: number;
+  total_memory_bytes: number;
+  data: {
+    path: string;
+    total_bytes: number;
+    free_bytes: number | null;
+    parts: { label: string; path: string; bytes: number; note?: string }[];
+  };
+}
+
+/** GET /api/instance/capacity */
+export interface CapacityValue {
+  value: number;
+  source: "flag" | "env" | "dashboard" | "default";
+  locked_by?: string;
+}
+
+export interface InstanceCapacity {
+  workers: CapacityValue;
+  concurrency: CapacityValue;
+  sandboxes: CapacityValue;
+  usage: { model: { size: number; used: number; waiting: number }; sandbox: { size: number; used: number; waiting: number } };
+  workers_alive: { tenant: string; pid: number; jobs: number; inflight: number; held?: { model: number; sandbox: number }; started?: number; last_used?: number }[];
+}
+
+/** GET /api/instance/audit: newest first. */
+export interface InstanceAuditRow {
+  id: number;
+  at: number;
+  tenant: string | null;
+  actor: string;
+  action: string;
+  target: string | null;
+  detail: unknown;
+  ip: string | null;
+}
+
+// ---- repos
+
+export type RepoEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface RepoTech {
+  id: string;
+  label: string;
+  kind: string;
+  /** BrandIcon id, when the product has a mark. */
+  brand?: string;
+  tags: string[];
+  version?: string;
+  evidence: string[];
+  packages?: string[];
+}
+
+export interface RepoLanguageShare {
+  id: string;
+  files: number;
+  share: number;
+  bytes?: number;
+  byteShare?: number;
+}
+
+export interface RepoProfile {
+  version: 1;
+  files: number;
+  bytes?: number;
+  languages: RepoLanguageShare[];
+  tech: RepoTech[];
+  packages: { path: string; name?: string; manifests: string[]; files: number; languages: RepoLanguageShare[]; tech: RepoTech[] }[];
+  monorepo?: { kinds: string[] };
+  migrations: string[];
+  ruleFiles: { path: string; kind: string }[];
+  sensitive: { pattern: string; paths: string[] }[];
+  /** Left out of GET /repos (the list); present from /repos/setup. */
+  dependencies?: string[];
+  read?: { files: string[]; skipped: { path: string; why: string }[] };
+}
+
+/** The per-repo settings corev applies to each run. */
+export interface RepoSetupSettings {
+  group?: string;
+  effort?: RepoEffort;
+  agents: Record<string, boolean>;
+  skills: Record<string, boolean>;
+  routes: Record<string, { agents: string[]; skills: string[] }>;
+  never_send: string[];
+  rule_imports: Record<string, { skill: string; paths: string[] }>;
+}
+
+interface RepoProposalBase {
+  key: string;
+  reason: string;
+}
+
+export type RepoProposalItem =
+  | (RepoProposalBase & { kind: "group"; group: string })
+  | (RepoProposalBase & { kind: "effort"; effort: RepoEffort })
+  | (RepoProposalBase & { kind: "agent"; agent: string; enabled: boolean })
+  | (RepoProposalBase & { kind: "skill"; skill: string })
+  | (RepoProposalBase & { kind: "marketplace"; skill: string })
+  | (RepoProposalBase & { kind: "route"; folder: string; agents: string[]; skills: string[] })
+  | (RepoProposalBase & { kind: "never-send"; pattern: string })
+  | (RepoProposalBase & { kind: "import-rules"; path: string; skill: string; paths: string[] });
+
+/** GET /api/w/:ws/repos/setup (and the accept / edit / detect answers): null when nothing was detected yet. */
+export interface RepoSetupState {
+  key: string;
+  profile: RepoProfile;
+  base_sha: string;
+  detected_at: number;
+  setup: RepoSetupSettings;
+  /** Keys a person changed; proposals never overwrite them. */
+  edited: string[];
+  pending: RepoProposalItem[];
+  changes: { key: string; change: "added" | "removed"; what: string; id: string; reason: string }[];
+}
+
+/** One row of GET /api/w/:ws/repos. */
+export interface RepoListItem {
+  /** "local:/abs/path" or "github:owner/repo". */
+  key: string;
+  provider: string;
+  name: string;
+  /** Local repos: the folder. */
+  path: string | null;
+  /** The ref to pass to /repos/setup*; null where setup can't be read yet (hosted repos until M5). */
+  ref: string | null;
+  /** Listed in the workspace's local repos. */
+  listed: boolean;
+  state: RepoSetupState | null;
+}
+
+export interface ReposResponse {
+  repos: RepoListItem[];
+}

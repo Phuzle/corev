@@ -242,8 +242,8 @@ describe("smtp: channel and sign-in email", () => {
     const mail = parseMail(s.messages[0]!.data);
     expect(mail.headers.subject).toBe("[corev] Critical finding in acme/api");
     expect(mail.headers["x-corev-severity"]).toBe("critical");
-    expect(mail.text).toContain("https://corev.acme.dev/#/reviews/rv_42");
-    expect(mail.html).toContain('href="https://corev.acme.dev/#/reviews/rv_42"');
+    expect(mail.text).toContain("https://corev.acme.dev/w/acme/reviews/rv_42");
+    expect(mail.html).toContain('href="https://corev.acme.dev/w/acme/reviews/rv_42"');
   });
 
   test("the Enterprise sign-in email goes over the same sender", async () => {

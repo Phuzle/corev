@@ -71,7 +71,7 @@ describe("webhook channel", () => {
     expect(c.headers["x-corev-delivery"]).toBe("dlv_1");
     expect(c.headers["x-corev-timestamp"]).toBe(String(T0 / 1000));
     expect(c.headers.authorization).toBe("Bearer receiver-token");
-    expect(JSON.parse(c.body).url).toBe("https://corev.acme.dev/#/reviews/rv_42");
+    expect(JSON.parse(c.body).url).toBe("https://corev.acme.dev/w/acme/reviews/rv_42");
     expect(verify({ secret: SECRET, body: c.body, signature: c.headers["x-corev-signature"], timestamp: c.headers["x-corev-timestamp"], now: () => T0 })).toEqual({ ok: true });
     expect(c.body).not.toContain(SECRET);
   });
@@ -196,7 +196,7 @@ describe("chat channels", () => {
     expect(body.type).toBe("message");
     expect(body.attachments[0].contentType).toBe("application/vnd.microsoft.card.adaptive");
     expect(body.attachments[0].content.type).toBe("AdaptiveCard");
-    expect(body.attachments[0].content.actions[0]).toEqual({ type: "Action.OpenUrl", title: "Open in corev", url: "https://corev.acme.dev/#/reviews/rv_42" });
+    expect(body.attachments[0].content.actions[0]).toEqual({ type: "Action.OpenUrl", title: "Open in corev", url: "https://corev.acme.dev/w/acme/reviews/rv_42" });
   });
 
   test("Discord: embed, name override and thread", async () => {
@@ -228,6 +228,6 @@ describe("chat channels", () => {
     const body = JSON.parse(f.calls[0]!.body);
     expect(body.channel).toBe("alerts");
     expect(body.username).toBe("corev");
-    expect(body.attachments[0].title_link).toBe("https://corev.acme.dev/#/reviews/rv_42");
+    expect(body.attachments[0].title_link).toBe("https://corev.acme.dev/w/acme/reviews/rv_42");
   });
 });

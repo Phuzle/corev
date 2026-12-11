@@ -41,7 +41,8 @@ import { CommandPalette } from "./command-palette";
 import { usePageCrumb } from "./crumbs";
 import { initials, type Meta, rememberWorkspace, useMeta } from "./meta";
 import { FOOTER_NAV, NAV_GROUPS, type NavItem, QUEUE } from "./nav";
-import { NewReviewProvider, useNewReview } from "./new-review";
+import { NewReviewProvider } from "./new-review";
+import { useNewReview } from "./new-review-context";
 
 function NavLink({ item, active, ws }: { item: NavItem; active?: string; ws: string }) {
   return (

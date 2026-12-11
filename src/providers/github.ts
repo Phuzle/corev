@@ -294,7 +294,7 @@ export function appManifest(w: Workspace, origin: string, org: string) {
     url: "https://github.com/phuzle/corev",
     description: "corev: AI code review that you run yourself. It only comments; it never approves.",
     redirect_url: `${origin}/api/github/app/callback`,
-    setup_url: `${origin}/?ws=${encodeURIComponent(w.id)}&app=installed`,
+    setup_url: `${origin}/w/${encodeURIComponent(w.id)}/git-hosts?app=installed`,
     public: false,
     // corev reviews when you click Review, so the webhook is off.
     hook_attributes: { url: "https://example.invalid/corev-webhook", active: false },

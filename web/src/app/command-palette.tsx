@@ -7,7 +7,7 @@ import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, Comma
 import { type ReviewSummary, shortRef, useWsQuery } from "@/lib/client";
 import { initials, type Meta } from "./meta";
 import { ALL_NAV } from "./nav";
-import { useNewReview } from "./new-review";
+import { useNewReview } from "./new-review-context";
 import { hostOf } from "@/lib/refs";
 
 /** PR/MR links and local refs found in pasted text. */

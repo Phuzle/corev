@@ -57,6 +57,7 @@ export interface EventDataMap {
     findings: { critical?: number; major?: number; minor?: number; nit?: number };
     duration_ms?: number;
   };
+  "review.failed": { review_id: string; title?: string; url?: string; error: string };
   "review.critical_finding": { review_id: string; title?: string; url?: string; finding: string; path?: string; line?: number; category?: string };
   "review.posted": { review_id: string; title?: string; url?: string; comments: number };
   "review.post_blocked": { review_id: string; title?: string; url?: string; reason: string; policy?: string };
@@ -103,6 +104,7 @@ export const EVENTS: { readonly [K in EventType]: EventInfo } = {
   "agents.config.changed": { group: "agents", severity: "info", label: "Agent configuration changed" },
   "review.started": { group: "review", severity: "info", label: "Review started" },
   "review.finished": { group: "review", severity: "info", label: "Review finished" },
+  "review.failed": { group: "review", severity: "warning", label: "Review failed" },
   "review.critical_finding": { group: "review", severity: "critical", label: "Critical finding" },
   "review.posted": { group: "review", severity: "info", label: "Review posted" },
   "review.post_blocked": { group: "review", severity: "warning", label: "Post blocked by policy" },

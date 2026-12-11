@@ -1,4 +1,5 @@
 import { annotateDiff, findAnchor } from "../diff";
+import type { AgentRun } from "../engine/types";
 import type { Finding, Job } from "../review";
 import type { ControlStore } from "../store/control";
 import { TenantStore } from "../store/tenant";
@@ -103,9 +104,105 @@ export function seed(control: ControlStore, vault: Vault): string {
         finding(0, "web/src/Checkout.tsx", 12, "major", "maintainability", "A div is not a button", "Keyboard and screen-reader users can't pay: a `<div onClick>` isn't focusable and has no role.", "  return <button type=\"button\" onClick={pay} disabled={loading}>Pay {cart.total}</button>;"),
         finding(0, "web/src/Checkout.tsx", 8, "minor", "reliability", "A failed payment leaves the button stuck", "If `api.pay` throws, nothing catches it, so the error state is never set and the spinner never stops."),
       ]));
+    seedHistory(store, now);
     store.audit({ actor: "cli", action: "dev.seed" });
   } finally {
     store.close();
   }
   return id;
+}
+
+/** A small deterministic random source, so every seed looks the same. */
+function rng(seed: number) {
+  let x = seed >>> 0 || 1;
+  return () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * 30 days of agent runs (about 2 reviews a day) across a few repos, models and
+ * agents, so Usage and agent history have something to chart. Rows use review
+ * ids `seed-hist-<n>`; reseeding skips the ones already there.
+ */
+function seedHistory(store: TenantStore, now: number) {
+  const rand = rng(482);
+  const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)]!;
+  const repos = [
+    { repo: "acme/orders", languages: ["typescript"] },
+    { repo: "acme/web", languages: ["typescript", "css"] },
+    { repo: "acme/billing", languages: ["go"] },
+    { repo: "acme/infra", languages: ["terraform", "yaml"] },
+  ];
+  // Opus is priced by default; Fable too; the Ollama model has no price on purpose (shows as unpriced).
+  const models = ["anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5", "anthropic/claude-fable-5-2", "ollama/qwen3-coder"];
+  const groups: Record<string, { node: string; agent: string; task: AgentRun["task"] }[]> = {
+    quick: [{ node: "review", agent: "general", task: "review" }],
+    standard: [
+      { node: "plan", agent: "lead", task: "plan" },
+      { node: "correctness", agent: "correctness", task: "review" },
+      { node: "security", agent: "security", task: "review" },
+      { node: "performance", agent: "performance", task: "review" },
+      { node: "verify", agent: "verifier", task: "verify" },
+      { node: "summary", agent: "lead", task: "summarize" },
+    ],
+    deep: [
+      { node: "plan", agent: "lead", task: "plan" },
+      { node: "correctness", agent: "correctness", task: "review" },
+      { node: "security", agent: "security", task: "review" },
+      { node: "performance", agent: "performance", task: "review" },
+      { node: "tests", agent: "tests", task: "review" },
+      { node: "api", agent: "api", task: "review" },
+      { node: "verify", agent: "verifier", task: "verify" },
+      { node: "summary", agent: "lead", task: "summarize" },
+    ],
+  };
+  const day = 86_400_000;
+  let n = 0;
+  for (let d = 30; d >= 1; d--) {
+    const count = 1 + Math.floor(rand() * 3);
+    for (let i = 0; i < count; i++, n++) {
+      const review = `seed-hist-${n}`;
+      if (store.history.forReview(review).length) continue;
+      const { repo, languages } = pick(repos);
+      const model = pick(models);
+      const group = pick(["quick", "standard", "standard", "deep"] as const);
+      const effort = group === "deep" ? "high" : group === "quick" ? "low" : "medium";
+      const lines = 20 + Math.floor(rand() * 600);
+      const files = 1 + Math.floor(lines / 60);
+      let t = now - d * day + Math.floor(rand() * 10 * 3_600_000) + 8 * 3_600_000;
+      const kept = new Map<string, number>();
+      const runs: AgentRun[] = groups[group]!.map((g) => {
+        const failed = rand() < 0.04;
+        const input = Math.round((2500 + lines * (30 + rand() * 40)) * (effort === "high" ? 1.6 : effort === "low" ? 0.6 : 1));
+        const output = Math.round(input * (0.04 + rand() * 0.08));
+        const ms = Math.round(4000 + lines * (40 + rand() * 80));
+        const findings = g.task === "review" && !failed ? Math.floor(rand() * 5) : 0;
+        if (findings) kept.set(g.agent, Math.min(findings, Math.round(findings * (0.4 + rand() * 0.6))));
+        const run: AgentRun = {
+          node: g.node,
+          agent: g.agent,
+          task: g.task,
+          state: failed ? "failed" : "done",
+          model,
+          started: t,
+          finished: t + ms,
+          usage: { input_tokens: input, output_tokens: output, cache_read_tokens: Math.round(input * rand() * 0.5), cache_write_tokens: Math.round(input * 0.1) },
+          tool_calls: g.task === "review" ? Math.floor(rand() * 12) : 0,
+          findings,
+          files,
+          lines,
+          languages,
+          effort,
+          ...(failed ? { error: "model timed out after 120 s" } : {}),
+        };
+        t += g.task === "review" ? 0 : ms;
+        return run;
+      });
+      store.history.record(review, repo, runs, new Map(), kept);
+    }
+  }
 }

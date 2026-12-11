@@ -8,6 +8,8 @@ import { MEMORY_MIGRATION, MemoryStore } from "../memory";
 import type { RedactOptions } from "../policy/redact";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
+import { SKILLS_MIGRATION } from "../skills/store";
+import { ALERTS_MIGRATION } from "../alerts/store";
 import { openDb } from "./sqlite";
 
 // tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
@@ -50,6 +52,10 @@ const MIGRATIONS = [
    CREATE INDEX reviews_thread ON reviews(thread, created_at DESC);`,
   // 3: memory tabs, entries and proposals (plan §5d).
   MEMORY_MIGRATION,
+  // 4: the tenant skill library (M4).
+  SKILLS_MIGRATION,
+  // 5: alert channels, subscriptions, delivery jobs and log (M4).
+  ALERTS_MIGRATION,
 ];
 
 export const tenantDbFile = (id: string) => join(paths.tenant(id), "tenant.db");

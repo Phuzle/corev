@@ -183,6 +183,8 @@ export interface SendOptions {
 export interface TestOptions extends SendOptions {
   baseUrl?: string;
   instance?: string;
+  /** The workspace, for the "Manage alerts" link. */
+  tenant?: string;
 }
 
 export interface SendResult {

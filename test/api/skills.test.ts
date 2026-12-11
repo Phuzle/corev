@@ -1,0 +1,180 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Database } from "bun:sqlite";
+import { routeSkills } from "../../src/engine/skills";
+import { convertToSkill, librarySkills, SKILLS_MIGRATION, SkillStore, SkillStoreError } from "../../src/skills/store";
+import { HOST, tempHome, testInstance, W } from "../helpers";
+
+const MONEY = `---
+name: money-rules
+description: Money is integer cents; flag floats used for amounts.
+paths: ["src/billing/**"]
+---
+## What to look for
+- Amounts held in floating point.
+`;
+
+/** An in-memory stand-in for TenantStore's db and kv. */
+function host() {
+  const db = new Database(":memory:");
+  db.exec(SKILLS_MIGRATION);
+  const kv = new Map<string, unknown>();
+  return { db, get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v) };
+}
+
+describe("tenant skill library", () => {
+  test("a tenant skill joins the library, routes like a built-in, and a disabled one is left out", () => {
+    const h = host();
+    const store = new SkillStore(h);
+    store.save("money-rules", MONEY, { by: "me" });
+    let lib = librarySkills(h);
+    expect(lib.find((s) => s.name === "money-rules")?.source).toBe("tenant");
+    // What run.ts does for every reviewer: route the library for the agent and its files.
+    const routed = routeSkills(lib, { files: ["src/billing/charge.ts"], agentId: "correctness" }).map((r) => r.skill.name);
+    expect(routed).toContain("money-rules");
+    expect(routeSkills(lib, { files: ["docs/x.md"], agentId: "correctness" }).map((r) => r.skill.name)).not.toContain("money-rules");
+
+    store.setEnabled("money-rules", false);
+    store.setEnabled("security", false);
+    lib = librarySkills(h);
+    expect(lib.some((s) => s.name === "money-rules")).toBe(false);
+    expect(lib.some((s) => s.name === "security")).toBe(false);
+    // Picking a disabled skill by hand doesn't bring it back.
+    expect(routeSkills(lib, { files: ["src/billing/charge.ts"], agentId: "security", include: ["security"] }).map((r) => r.skill.name)).not.toContain("security");
+    expect(h.get<string[]>("skills.disabled")).toEqual(["money-rules", "security"]);
+  });
+
+  test("a tenant skill with a built-in's name replaces it", () => {
+    const h = host();
+    new SkillStore(h).save("security", "---\nname: security\ndescription: Our own security checklist.\ndefault: on\n---\nCheck our auth middleware.\n");
+    const s = librarySkills(h).filter((x) => x.name === "security");
+    expect(s.length).toBe(1);
+    expect(s[0].source).toBe("tenant");
+    expect(s[0].description).toBe("Our own security checklist.");
+  });
+
+  test("bad SKILL.md, a name mismatch and a duplicate create are refused", () => {
+    const store = new SkillStore(host());
+    expect(() => store.save("x", "no frontmatter")).toThrow(SkillStoreError);
+    expect(() => store.save("other", MONEY)).toThrow(/must be "other"/);
+    try {
+      store.save("money-rules", "---\nname: money-rules\nkind: weird\n---\nbody\n");
+      throw new Error("should have failed");
+    } catch (e) {
+      expect((e as SkillStoreError).problems.length).toBe(2); // description and kind
+    }
+    store.save("money-rules", MONEY, { create: true });
+    expect(() => store.save("money-rules", MONEY, { create: true })).toThrow(/already exists/);
+  });
+
+  test("rules files convert to a SKILL.md", () => {
+    const cursor = convertToSkill("---\ndescription: Billing rules\nglobs: src/billing/**, **/*.sql\nalwaysApply: false\n---\nUse integer cents.\n", { filename: "billing.mdc" });
+    expect(cursor.format).toBe("cursor");
+    expect(cursor.text).toContain("name: billing");
+    expect(cursor.text).toContain('paths: ["src/billing/**", "**/*.sql"]');
+    expect(cursor.text).toContain("default: auto");
+    const always = convertToSkill("---\ndescription: Always\nalwaysApply: true\n---\nBe kind.\n", { filename: "style.mdc" });
+    expect(always.text).toContain("default: on");
+    const agents = convertToSkill("# Repo guide\n\nAll handlers validate input before touching the database.\n\n- Use zod.\n", { filename: "AGENTS.md" });
+    expect(agents.format).toBe("agents");
+    expect(agents.text).toContain("name: agents-md");
+    expect(agents.text).toContain('description: "All handlers validate input before touching the database."');
+    expect(agents.text).toContain("default: on");
+    expect(convertToSkill("# Rules\n\nNo default exports.\n", { filename: "CLAUDE.md", name: "house-style" }).text).toContain("name: house-style");
+    expect(convertToSkill(MONEY).format).toBe("skill");
+  });
+});
+
+describe("skills through the API", () => {
+  let home: ReturnType<typeof tempHome>;
+  let inst: ReturnType<typeof testInstance>;
+  let ws = "";
+  let repo = "";
+  const req = (path: string, init?: { method?: string; body?: unknown }) =>
+    inst.app.request(`/api/w/${ws}${path}`, { method: init?.method ?? "GET", headers: init?.method && init.method !== "GET" ? W : HOST, body: init?.body === undefined ? undefined : JSON.stringify(init.body) });
+
+  beforeAll(async () => {
+    home = tempHome();
+    inst = testInstance({ workers: 1 });
+    repo = join(home.dir, "repos", "shop");
+    mkdirSync(join(repo, "src", "billing"), { recursive: true });
+    writeFileSync(join(repo, "src", "billing", "charge.ts"), "export const charge = (cents: number) => cents;\n");
+    await Bun.$`git init -q ${repo} && git -C ${repo} add -A && git -C ${repo} -c user.email=t@t -c user.name=t commit -q -m init`.quiet();
+    writeFileSync(join(repo, "src", "billing", "charge.ts"), "export const charge = (cents: number) => cents / 100;\n");
+    ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Skills" }) })).json()) as any).id;
+    await inst.app.request(`/api/w/${ws}/local`, { method: "POST", headers: W, body: JSON.stringify({ path: repo }) });
+  });
+  afterAll(async () => {
+    await inst.close();
+    home.done();
+  });
+
+  test("lists built-ins, saves, enables, routes and deletes a tenant skill", async () => {
+    let list = (await (await req("/skills")).json()) as any;
+    expect(list.skills.find((s: any) => s.name === "security")).toMatchObject({ source: "builtin", enabled: true, forks_builtin: false });
+    expect(list.skills.find((s: any) => s.name === "accessibility").files.length).toBeGreaterThan(0);
+
+    let r = await req("/skills/money-rules", { method: "PUT", body: { text: MONEY, create: true, origin: "editor" } });
+    expect(r.status).toBe(200);
+    const saved = (await r.json()) as any;
+    expect(saved).toMatchObject({ name: "money-rules", source: "tenant", origin: "editor", enabled: true });
+    expect(saved.text).toBe(MONEY);
+    expect((await req("/skills/money-rules", { method: "PUT", body: { text: MONEY, create: true } })).status).toBe(409);
+    expect((await req("/skills/money-rules", { method: "PUT", body: { text: "---\nname: money-rules\n---\n" } })).status).toBe(400);
+    expect((await req("/skills/new", { method: "PUT", body: { text: MONEY.replace("money-rules", "new") } })).status).toBe(400);
+
+    let routed = (await (await req("/skills/route", { method: "POST", body: { paths: ["src/billing/charge.ts"], agent: "correctness" } })).json()) as any;
+    expect(routed.skills.find((s: any) => s.name === "money-rules")).toMatchObject({ reason: "path", files: ["src/billing/charge.ts"] });
+
+    r = await req("/skills/money-rules/enabled", { method: "PUT", body: { enabled: false } });
+    expect(r.status).toBe(200);
+    routed = (await (await req("/skills/route", { method: "POST", body: { paths: ["src/billing/charge.ts"], agent: "correctness" } })).json()) as any;
+    expect(routed.skills.some((s: any) => s.name === "money-rules")).toBe(false);
+    list = (await (await req("/skills")).json()) as any;
+    expect(list.skills.find((s: any) => s.name === "money-rules").enabled).toBe(false);
+    await req("/skills/money-rules/enabled", { method: "PUT", body: { enabled: true } });
+
+    // A review on a matching file runs with the tenant library in place.
+    const start = await req("/reviews", { method: "POST", body: { refs: [`local:${repo}::uncommitted`], options: { group: "quick" } } });
+    const { id } = (await start.json()) as any;
+    let j: any;
+    for (let i = 0; i < 200; i++) {
+      j = await (await req(`/reviews/${id}`)).json();
+      if (!["queued", "fetching", "reviewing"].includes(j.state)) break;
+      await Bun.sleep(50);
+    }
+    expect(j.state).toBe("done");
+
+    expect((await req("/skills/money-rules", { method: "DELETE" })).status).toBe(200);
+    expect((await req("/skills/money-rules")).status).toBe(404);
+    expect((await req("/skills/security", { method: "DELETE" })).status).toBe(404);
+    // The audit names the skill but never stores its text.
+    const audit = JSON.stringify(await (await req("/audit")).json());
+    expect(audit).toContain("skill.save");
+    expect(audit).not.toContain("floating point");
+  });
+
+  test("editing a built-in makes a copy that delete resets", async () => {
+    const original = (await (await req("/skills/unslop")).json()) as any;
+    expect(original.source).toBe("builtin");
+    expect(original.text.startsWith("---\nname: unslop")).toBe(true);
+    const edited = original.text.replace(/^description: .*$/m, "description: Our stricter unslop.");
+    const saved = (await (await req("/skills/unslop", { method: "PUT", body: { text: edited } })).json()) as any;
+    expect(saved).toMatchObject({ source: "tenant", forks_builtin: true, description: "Our stricter unslop." });
+    expect(saved.builtin_text).toBe(original.text);
+    expect((await req("/skills/unslop", { method: "DELETE" })).status).toBe(200);
+    expect(((await (await req("/skills/unslop")).json()) as any).source).toBe("builtin");
+  });
+
+  test("import preview converts without saving", async () => {
+    const r = await req("/skills/import/preview", { method: "POST", body: { text: "# Guide\n\nEvery endpoint checks the caller's role first.\n", filename: "CLAUDE.md" } });
+    const p = (await r.json()) as any;
+    expect(p).toMatchObject({ format: "claude", problems: [], exists: null });
+    expect(p.skill).toMatchObject({ name: "claude-md", default: "on" });
+    expect(((await (await req("/skills")).json()) as any).skills.some((s: any) => s.name === "claude-md")).toBe(false);
+    const clash = (await (await req("/skills/import/preview", { method: "POST", body: { text: "x\n", filename: "AGENTS.md", name: "security" } })).json()) as any;
+    expect(clash.exists).toBe("builtin");
+    expect((await req("/skills/import/preview", { method: "POST", body: { text: "" } })).status).toBe(400);
+  });
+});

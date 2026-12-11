@@ -67,7 +67,11 @@ export function mergeFollowup(prev: PreviousRun, plan: FollowupPlan, fresh: Find
   const resolved = plan.carried
     .filter((c) => c.status === "fixed" || c.status === "outdated")
     .map((c) => ({ finding: c.finding, status: c.status as "fixed" | "outdated", why: c.why }));
-  const { kept, dropped } = suppressRejected(fresh, prev.rejected);
+  // This run numbers its findings from f1 again; renumber any that clash with ids kept from earlier runs.
+  const taken = new Set([...open, ...resolved.map((r) => r.finding), ...prev.rejected].map((f) => f.id));
+  let n = Math.max(0, ...[...taken, ...fresh.map((f) => f.id)].map((id) => Number(/^f(\d+)$/.exec(id)?.[1] ?? 0)));
+  const renumbered = fresh.map((f) => (taken.has(f.id) ? { ...f, id: `f${++n}` } : f));
+  const { kept, dropped } = suppressRejected(renumbered, prev.rejected);
   const { merged, duplicates } = dedupeAcrossRuns(open, kept.map((d) => d.finding));
   return { findings: merged, resolved, suppressed: dropped.map((d) => ({ finding: d.finding, reason: d.reason })), duplicates: duplicates.length };
 }

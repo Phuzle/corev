@@ -36,6 +36,10 @@ export const SAMPLE_DATA: { [K in EventType]: { data: EventDataMap[K]; repo?: st
     data: { review_id: "rv_42", title: "Add billing export (#123)", findings: { critical: 1, major: 2, minor: 5 }, duration_ms: 154_000 },
     repo: "acme/api",
   },
+  "review.failed": {
+    data: { review_id: "rv_42", title: "Add billing export (#123)", error: "the model connector returned 401" },
+    repo: "acme/api",
+  },
   "review.critical_finding": {
     data: { review_id: "rv_42", title: "Add billing export (#123)", finding: "SQL built from user input", path: "src/export.ts", line: 88, category: "security" },
     repo: "acme/api",

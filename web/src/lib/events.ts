@@ -49,7 +49,11 @@ export function useEventStream(ws: string): StreamState {
       const s = JSON.parse((e as MessageEvent).data) as ReviewSummary;
       qc.setQueryData<ReviewSummary[]>(qk(ws, "reviews"), (list) => (list ? [s, ...list.filter((r) => r.id !== s.id)].sort((a, b) => b.created - a.created) : list));
       void qc.invalidateQueries({ queryKey: qk(ws, "reviews", s.id) });
-      if (s.state === "done" || s.state === "error" || s.state === "cancelled") void qc.invalidateQueries({ queryKey: qk(ws, "usage") });
+      if (s.state === "done" || s.state === "error" || s.state === "cancelled") {
+        // A list fetch started before this event could land after it with the old state; fetch again.
+        void qc.invalidateQueries({ queryKey: qk(ws, "reviews"), exact: true });
+        void qc.invalidateQueries({ queryKey: qk(ws, "usage") });
+      }
       emit("review", s);
     });
     es.addEventListener("review.run", (e) => emit("review.run", JSON.parse((e as MessageEvent).data) as RunEvent));

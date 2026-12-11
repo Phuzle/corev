@@ -208,6 +208,13 @@ function describe(e: AlertEvent, tenant: string): Described {
       add("Change", d.title), add("Findings", countFindings(d.findings)), add("Link", d.url);
       break;
     }
+    case "review.failed": {
+      const d = e.data;
+      title = `Review failed${onRepo(e)}`;
+      summary = `Review of ${d.title ?? e.repo ?? d.review_id} failed: ${d.error}.`;
+      add("Change", d.title), add("Error", d.error), add("Link", d.url);
+      break;
+    }
     case "review.critical_finding": {
       const d = e.data;
       title = `Critical finding${e.repo ? ` in ${e.repo}` : ""}`;
@@ -291,19 +298,21 @@ export const truncate = (s: string, n: number) => (s.length <= n ? s : `${s.slic
 
 // ---- links ----------------------------------------------------------------------
 
-/** The corev page an event links to. The web UI uses hash routes. */
+const ws = (tenant: string) => `/w/${encodeURIComponent(tenant)}`;
+
+/** The corev page an event links to, inside its workspace. */
 export function defaultPath(e: AlertEvent): string {
   const id = (e.data as { review_id?: string }).review_id;
   if (id && (e.type.startsWith("review.") || e.type.startsWith("agents.run.") || e.type === "limits.guardrail.triggered"))
-    return `/#/reviews/${encodeURIComponent(id)}`;
-  if (e.type === "agents.connector.error") return "/#/connectors";
-  if (e.type.startsWith("agents.")) return "/#/agents";
-  if (e.type.startsWith("auth.")) return "/#/audit";
-  if (e.type.startsWith("limits.")) return "/#/usage";
-  return "/#/settings";
+    return `${ws(e.tenant)}/reviews/${encodeURIComponent(id)}`;
+  if (e.type === "agents.connector.error") return `${ws(e.tenant)}/connectors`;
+  if (e.type.startsWith("agents.")) return `${ws(e.tenant)}/agents`;
+  if (e.type.startsWith("limits.")) return `${ws(e.tenant)}/usage`;
+  return `${ws(e.tenant)}/alerts`;
 }
 
-export const ALERT_SETTINGS_PATH = "/#/settings/alerts";
+/** Where alerts are managed: the workspace's Alerts page, or the home page when the workspace isn't known. */
+export const alertsPath = (tenant?: string) => (tenant ? `${ws(tenant)}/alerts` : "/");
 
 /** baseUrl + path. Only http(s) base URLs; the path must be site-relative. */
 export function linkTo(baseUrl: string, path: string): string {
@@ -344,7 +353,7 @@ function context(event: AlertEvent, opts: RenderOptions): Ctx {
     summary: scrubText(d.summary),
     fields: d.fields.map(([k, v]) => [k, scrubText(v)]),
     url: linkTo(opts.baseUrl, path),
-    manageUrl: linkTo(opts.baseUrl, ALERT_SETTINGS_PATH),
+    manageUrl: linkTo(opts.baseUrl, alertsPath(e.tenant)),
     severity: e.severity,
     label: EVENTS[e.type].label,
     type: e.type,
@@ -540,15 +549,15 @@ export function renderAll(event: AlertEvent, types: Iterable<ChannelType>, opts:
 }
 
 /** The message a channel's "Send test" button sends. */
-export function renderTest<T extends ChannelType>(type: T, opts: { baseUrl?: string; instance?: string; tenantName?: string } = {}): RenderedMap[T] {
+export function renderTest<T extends ChannelType>(type: T, opts: { baseUrl?: string; instance?: string; tenantName?: string; tenant?: string } = {}): RenderedMap[T] {
   const instance = opts.instance ?? "corev";
   const baseUrl = opts.baseUrl ?? "http://localhost:4985";
   const c: Ctx = {
     title: `${instance} test alert`,
     summary: `This is a test from ${instance}. If you can read it, alerts to this channel work.`,
     fields: [],
-    url: linkTo(baseUrl, ALERT_SETTINGS_PATH),
-    manageUrl: linkTo(baseUrl, ALERT_SETTINGS_PATH),
+    url: linkTo(baseUrl, alertsPath(opts.tenant)),
+    manageUrl: linkTo(baseUrl, alertsPath(opts.tenant)),
     severity: "info",
     label: "Test alert",
     type: "corev.test",

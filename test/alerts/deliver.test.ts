@@ -253,7 +253,7 @@ describe("alert bus", () => {
     const hook = f.calls[2]!;
     expect(verify({ secret: SECRET, body: hook.body, signature: hook.headers["x-corev-signature"], timestamp: hook.headers["x-corev-timestamp"], now: clock.now })).toEqual({ ok: true });
     expect(hook.headers["x-corev-delivery"]).toBe(res.deliveries[2]!.delivery_id);
-    expect(JSON.parse(hook.body).url).toBe("https://corev.acme.dev/#/reviews/rv_42");
+    expect(JSON.parse(hook.body).url).toBe("https://corev.acme.dev/w/acme/reviews/rv_42");
     // Nothing secret from channel config is stored with the jobs or the log.
     const stored = JSON.stringify([...store.jobs.values(), ...store.log]);
     for (const s of ["SLACK-URL-SECRET", SECRET, "DISCORD-SECRET"]) expect(stored).not.toContain(s);
