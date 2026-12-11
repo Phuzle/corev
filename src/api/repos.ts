@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { getWorkspace } from "../config";
 import type { RepoState } from "../engine/setup";
 import { localRef } from "../providers/local";
@@ -16,6 +17,23 @@ function slim(s: RepoState): RepoListItem["state"] {
   return { ...s, profile } as RepoListItem["state"];
 }
 
+/**
+ * The same local folder can be spelled differently: the workspace keeps the path
+ * as added, while a review's setup is keyed by the path its ref resolved to
+ * (on Windows: backslashes, drive-letter case, 8.3 short names). Compare real paths.
+ */
+function sameKey(key: string) {
+  if (!key.startsWith("local:")) return key;
+  let p = key.slice(6);
+  try {
+    p = realpathSync.native(p);
+  } catch {
+    // Gone from disk: compare as written.
+  }
+  p = p.replace(/\\/g, "/");
+  return `local:${process.platform === "win32" ? p.toLowerCase() : p}`;
+}
+
 function listRepos(): ReposResponse {
   const t = tenant();
   const w = getWorkspace(t.id);
@@ -23,25 +41,30 @@ function listRepos(): ReposResponse {
   const states = new Map<string, RepoState>();
   for (const r of rows) {
     try {
-      states.set(r.key.slice(PREFIX.length), JSON.parse(r.value) as RepoState);
+      states.set(sameKey(r.key.slice(PREFIX.length)), JSON.parse(r.value) as RepoState);
     } catch {}
   }
   const out: RepoListItem[] = [];
   const seen = new Set<string>();
   const local = (path: string, listed: boolean): RepoListItem => {
     const key = `local:${path}`;
-    seen.add(key);
-    const s = states.get(key);
+    seen.add(sameKey(key));
+    const s = states.get(sameKey(key));
     return { key, provider: "local", name: path.split(/[\\/]/).filter(Boolean).pop() ?? path, path, ref: localRef(path, "uncommitted"), listed, state: s ? slim(s) : null };
   };
   for (const p of w.local_repos) out.push(local(p, true));
-  for (const [key, s] of states) {
-    if (seen.has(key)) continue;
+  for (const r of rows) {
+    const key = r.key.slice(PREFIX.length);
+    const s = states.get(sameKey(key));
+    if (!s || seen.has(sameKey(key))) continue;
     const colon = key.indexOf(":");
     const provider = key.slice(0, colon);
     const rest = key.slice(colon + 1);
     if (provider === "local") out.push(local(rest, false));
-    else out.push({ key, provider, name: rest, path: null, ref: null, listed: false, state: slim(s) });
+    else {
+      seen.add(sameKey(key));
+      out.push({ key, provider, name: rest, path: null, ref: null, listed: false, state: slim(s) });
+    }
   }
   return { repos: out };
 }
