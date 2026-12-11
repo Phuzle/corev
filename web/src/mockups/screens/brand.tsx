@@ -305,7 +305,7 @@ export default function Brand() {
               <Boxes className="size-5 text-muted-foreground" /> Product marks
             </h2>
             <p className="max-w-2xl text-sm text-muted-foreground">
-              Every third-party mark <code className="font-mono">BrandIcon</code> can show, in colour and in one colour. Simple Icons (CC0) first; the rest come from each company's brand page, listed in <code className="font-mono">web/src/assets/brands/SOURCES.md</code>. Marks with no official SVG show a lucide icon and are flagged.
+              Every third-party mark <code className="font-mono">BrandIcon</code> can show, in colour and in one colour. Simple Icons (CC0) first; the rest come from each company's brand page or Brandfetch, listed in <code className="font-mono">web/src/assets/brands/SOURCES.md</code>. Marks with no official SVG show a lucide icon and are flagged.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -322,7 +322,7 @@ export default function Brand() {
                       <CircleAlert className="size-3.5" /> gap
                     </span>
                   ) : official ? (
-                    <span className="text-[10px] text-muted-foreground">press kit</span>
+                    <span className="text-[10px] text-muted-foreground">official</span>
                   ) : null}
                 </div>
               );
