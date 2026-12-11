@@ -1,0 +1,25 @@
+{
+  "state": "failure",
+  "sha": "9c1e4b7a2f3d5e6c8b0a1d2e3f4a5b6c7d8e9f0a",
+  "total_count": 2,
+  "statuses": [
+    {
+      "id": 21001,
+      "state": "failure",
+      "context": "ci/circleci: build",
+      "description": "Your tests failed on CircleCI",
+      "target_url": "https://circleci.com/gh/acme/widgets/881",
+      "created_at": "2026-12-10T09:31:00Z",
+      "updated_at": "2026-12-10T09:35:10Z"
+    },
+    {
+      "id": 21002,
+      "state": "pending",
+      "context": "security/snyk",
+      "description": "Testing",
+      "target_url": "",
+      "created_at": "2026-12-10T09:31:00Z",
+      "updated_at": "2026-12-10T09:31:00Z"
+    }
+  ]
+}

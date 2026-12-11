@@ -1,0 +1,34 @@
+{
+  "action": "created",
+  "issue": {
+    "number": 12,
+    "pull_request": {
+      "url": "https://api.github.com/repos/acme/widgets/pulls/12"
+    }
+  },
+  "comment": {
+    "id": 1001,
+    "body": "@corev review deep",
+    "user": {
+      "login": "alice",
+      "id": 101,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    }
+  },
+  "repository": {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "html_url": "https://github.com/acme/widgets",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "alice",
+    "id": 101,
+    "type": "User",
+    "html_url": "https://github.com/alice"
+  }
+}

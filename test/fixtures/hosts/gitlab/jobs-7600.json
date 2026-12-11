@@ -1,0 +1,28 @@
+[
+  {
+    "id": 86001,
+    "name": "test",
+    "stage": "test",
+    "status": "failed",
+    "allow_failure": false,
+    "started_at": "2026-12-10T09:31:00.000Z",
+    "finished_at": "2026-12-10T09:33:00.000Z",
+    "web_url": "https://gitlab.com/acme/shop/api/-/jobs/86001",
+    "pipeline": {
+      "id": 7712
+    }
+  },
+  {
+    "id": 86002,
+    "name": "lint",
+    "stage": "test",
+    "status": "success",
+    "allow_failure": false,
+    "started_at": "2026-12-10T09:31:00.000Z",
+    "finished_at": "2026-12-10T09:33:00.000Z",
+    "web_url": "https://gitlab.com/acme/shop/api/-/jobs/86002",
+    "pipeline": {
+      "id": 7712
+    }
+  }
+]

@@ -39,9 +39,9 @@ export function languageOf(path: string) {
 /** The language's mark, or a lucide icon for SQL and files left out of the review. */
 // ───────────────────────── run and review states ─────────────────────────
 
-export const taskLabel: Record<Task, string> = { plan: "Plan", review: "Review", router: "Router", verify: "Verify", summarize: "Summary" };
+export const taskLabel: Record<Task, string> = { plan: "Plan", review: "Review", router: "Router", verify: "Verify", summarize: "Summary", ci: "CI doctor" };
 
-const RUNNING: ReviewState[] = ["queued", "fetching", "reviewing"];
+const RUNNING: ReviewState[] = ["queued", "fetching", "waiting_ci", "reviewing"];
 export const reviewRunning = (s: ReviewState) => RUNNING.includes(s);
 
 export type Outcome = "running" | "posted" | "ready to post" | "review only" | "failed" | "cancelled";

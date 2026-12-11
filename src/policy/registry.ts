@@ -48,6 +48,13 @@ const defs: SettingDef[] = [
   { key: "repos.auto_setup", group: "review", label: "Set up new repos", help: "When corev first sees a repo, detect its stack and apply (or suggest) agents and skills.", type: "enum", options: ["apply", "suggest", "off"], default: EDITION === "personal" ? "apply" : "suggest", merge: "override", layers: ADMIN },
   { key: "review.instructions", group: "review", label: "Extra instructions", help: "Added to every agent's instructions; each layer's text adds to the one above.", type: "string", default: "", merge: "append", layers: ADMIN },
 
+  // ---- CI-aware reviews (§4a)
+  { key: "ci.wait", group: "review", label: "Wait for CI", help: "Start triggered reviews when the head commit's checks finish. Manual runs wait only when the run dialog's box is ticked.", type: "enum", options: ["off", "wait"], default: "wait", merge: "override", layers: ALL },
+  { key: "ci.wait_timeout_min", group: "review", label: "Wait for CI at most (minutes)", help: "Then the review starts with the checks that finished.", type: "number", min: 1, max: 240, integer: true, default: 30, merge: "min", layers: ALL },
+  { key: "ci.known_failing_after", group: "review", label: "Known failing after (base runs)", help: "A check that failed on this many of the base branch's latest commits is known failing.", type: "number", min: 1, max: 20, integer: true, default: 3, merge: "override", layers: ADMIN },
+  { key: "ci.skip_known_failing", group: "review", label: "Skip known-failing checks", help: "Don't wait for checks that already fail on the base branch, and don't blame the PR for them.", type: "boolean", default: true, merge: "override", layers: ADMIN },
+  { key: "ci.post_suggestions", group: "review", label: "Post CI suggestions", help: "The CI doctor's suggestions go in their own PR comment: with the review, only from the CI tab, or never.", type: "enum", options: ["with_review", "manual", "off"], default: "with_review", merge: "override", layers: ADMIN },
+
   // ---- memory
   { key: "memory.enabled", group: "memory", label: "Use memory", help: "Give agents the workspace and repo notes that match the changed files.", type: "boolean", default: true, merge: "override", layers: ALL },
   { key: "memory.budget_tokens", group: "memory", label: "Memory per scope (tokens)", help: "How much of each scope's notes a run may use.", type: "number", min: 0, max: 20000, integer: true, default: 1500, merge: "min", layers: ADMIN },

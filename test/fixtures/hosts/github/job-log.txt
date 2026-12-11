@@ -1,0 +1,5 @@
+﻿2026-12-10T09:31:10.1234567Z ##[group]Run bun test
+2026-12-10T09:31:10.1234568Z [36;1mbun test[0m
+2026-12-10T09:33:38.0000000Z (fail) addItem > rejects zero
+2026-12-10T09:33:38.0000001Z error: expect(received).toThrow()
+2026-12-10T09:33:39.0000000Z ##[error]Process completed with exit code 1.

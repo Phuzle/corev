@@ -1,7 +1,7 @@
 import type { HostIdentity } from "@shared/connections";
 import { Link } from "@tanstack/react-router";
-import { RefreshCw, Terminal } from "lucide-react";
-import { type ReactNode } from "react";
+import { Check, Copy, RefreshCw, Terminal } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -86,5 +86,29 @@ export function SandboxHint({ ws, cli }: { ws: string; cli: "gh" | "glab" }) {
         </p>
       </AlertDescription>
     </Alert>
+  );
+}
+
+/** Copies `text`; the icon turns into a tick for a moment. */
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={done ? "Copied" : label}
+      onClick={() => {
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          })
+          .catch(() => undefined);
+      }}
+    >
+      {done ? <Check /> : <Copy />}
+    </Button>
   );
 }

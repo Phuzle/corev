@@ -10,6 +10,7 @@
 //   `mock-invalid` (first report_finding call has invalid input), `mock-error-<code>` (throws
 //   a ConnectorError with that code, e.g. `mock-error-rate_limit`).
 
+import { ciDoctorReply } from "./mock-ci";
 import { describeReply } from "./mock-describe";
 import { defaultCapabilities, presetFor } from "./presets";
 import {
@@ -311,6 +312,11 @@ async function chat(cfg: ConnectorConfig, req: ChatRequest, opts: ChatOptions): 
     return result(req, partial, [], "max_tokens", model);
   }
 
+  const doctored = ciDoctorReply(req);
+  if (doctored) {
+    emitText(doctored, opts);
+    return result(req, doctored, [], "end", model);
+  }
   const described = describeReply(req);
   if (described !== null) {
     emitText(described, opts);

@@ -1,0 +1,5 @@
+[0KRunning with gitlab-runner 17.6.0
+section_start:1733822000:step_script[0K[0K[36;1mExecuting "step_script" stage of the job script[0;m
+$ bun test
+(fail) addItem > rejects zero
+section_end:1733822100:step_script[0K[31;1mERROR: Job failed: exit code 1[0;m

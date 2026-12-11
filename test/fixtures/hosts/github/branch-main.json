@@ -1,0 +1,22 @@
+{
+  "name": "main",
+  "commit": {
+    "sha": "1f2e3d4c5b6a79880716253443526170899aabbc"
+  },
+  "protected": true,
+  "protection": {
+    "enabled": true,
+    "required_status_checks": {
+      "enforcement_level": "non_admins",
+      "contexts": [
+        "lint"
+      ],
+      "checks": [
+        {
+          "context": "lint",
+          "app_id": 15368
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": 30433642,
+  "name": "test (ubuntu-latest)",
+  "status": "completed",
+  "conclusion": "failure",
+  "app": {
+    "id": 15368,
+    "slug": "github-actions",
+    "name": "GitHub Actions"
+  },
+  "output": {
+    "title": null,
+    "summary": null,
+    "text": null
+  }
+}

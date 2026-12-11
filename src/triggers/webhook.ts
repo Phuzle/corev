@@ -1,0 +1,107 @@
+import { createHash } from "node:crypto";
+import { HttpError } from "../exec";
+import type { WebhookEvent } from "../providers/types";
+import type { TriggerHost } from "../shared/triggers";
+import { refInRepo, repoOfRef } from "./command";
+import { act, decide, type StartDeps } from "./engine";
+import { isHost, type TriggerStore } from "./store";
+
+// Webhook deliveries (POST /hooks/:ws/:provider → worker "triggers.webhook").
+// The URL names no repo, so the delivery is checked against the secret of each
+// repo that takes webhooks from that host (the one the payload names first) until
+// one verifies. Only then is the delivery id remembered, so unsigned requests
+// can't use up ids, and the event must be about that same repo.
+
+export interface WebhookDeps extends StartDeps {
+  parse(provider: TriggerHost, headers: Record<string, string>, body: string, secret: string): WebhookEvent | null;
+  self(provider: TriggerHost, ref: string): Promise<string | null>;
+  allow(): string[];
+  ciFinished(ref: string, sha: string): Promise<void> | void;
+}
+
+export interface WebhookResult {
+  status: number;
+  outcome: string;
+}
+
+/** Most repos one delivery is checked against; more than this and the payload must name the repo. */
+const MAX_CANDIDATES = 200;
+
+const DELIVERY_HEADERS = ["x-github-delivery", "x-gitlab-event-uuid", "x-gitea-delivery", "x-forgejo-delivery", "x-gogs-delivery", "x-request-uuid", "x-hook-uuid", "x-vss-activityid"];
+
+/** The host's delivery id, or a hash of the body when it sends none (a redelivery is then the same body). */
+export function deliveryId(headers: Record<string, string>, body: string): string {
+  for (const h of DELIVERY_HEADERS) {
+    const v = headers[h]?.trim();
+    if (v && v.length <= 200) return `${h}:${v}`;
+  }
+  return `sha256:${createHash("sha256").update(body).digest("hex")}`;
+}
+
+/** The repo a payload says it is about, unverified: only used to try that repo's secret first. */
+export function guessRepo(body: string): string | null {
+  try {
+    const p = JSON.parse(body);
+    return p?.repository?.full_name ?? p?.project?.path_with_namespace ?? p?.resource?.repository?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, input: { provider: unknown; headers: Record<string, string>; body: string }): Promise<WebhookResult> {
+  const provider = input.provider;
+  if (!isHost(provider)) return { status: 404, outcome: "unknown host" };
+  const headers = Object.fromEntries(Object.entries(input.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  const guess = guessRepo(input.body)?.toLowerCase();
+  const named = (repo: string) => !!guess && (repo.toLowerCase() === guess || repo.toLowerCase().endsWith(`/${guess}`));
+  const candidates = store
+    .list()
+    .filter((r) => r.provider === provider && r.config.webhook && store.hasSecret(r.key))
+    .sort((a, b) => Number(named(b.repo)) - Number(named(a.repo)))
+    .slice(0, MAX_CANDIDATES);
+  if (!candidates.length) return { status: 404, outcome: `no repo here takes webhooks from ${provider}` };
+
+  let event: WebhookEvent | null = null;
+  let match: (typeof candidates)[number] | null = null;
+  for (const c of candidates) {
+    try {
+      event = deps.parse(provider, headers, input.body, store.secret(c.key)!);
+      match = c;
+      break;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 501) return { status: 501, outcome: e.message };
+      // A bad signature for this repo's secret: try the next repo.
+    }
+  }
+  if (!match) {
+    const known = candidates.find((c) => named(c.repo));
+    store.log({ repo: known?.key ?? "", source: "webhook", kind: "webhook", outcome: "denied", detail: "the signature didn't match any repo's webhook secret" });
+    return { status: 401, outcome: "bad signature" };
+  }
+
+  if (!store.firstDelivery(`${provider}:${deliveryId(headers, input.body)}`, deps.now())) return { status: 200, outcome: "duplicate delivery" };
+  if (!event) return { status: 202, outcome: "ignored: not an event corev acts on" };
+
+  if (!refInRepo(event.ref, match.repo)) {
+    store.log({ repo: match.key, source: "webhook", kind: event.kind, ref: event.ref, outcome: "denied", detail: `the delivery is about ${repoOfRef(event.ref)?.repo ?? "another repo"}, not ${match.repo}` });
+    return { status: 403, outcome: "this secret belongs to another repo" };
+  }
+
+  if (event.kind === "ci.finished") {
+    const sha = (event as WebhookEvent & { sha?: string }).sha ?? "";
+    try {
+      await deps.ciFinished(event.ref, sha);
+      return { status: 202, outcome: "ci noted" };
+    } catch (e) {
+      store.log({ repo: match.key, source: "webhook", kind: event.kind, ref: event.ref, outcome: "error", detail: (e as Error).message });
+      return { status: 202, outcome: "ci noted with an error" };
+    }
+  }
+
+  const self = event.kind === "pr.comment" ? await deps.self(provider, event.ref).catch(() => null) : null;
+  const ev = { kind: event.kind, ref: event.ref, label: event.label, comment: event.comment };
+  const d = decide(match.config, ev, { provider, allow: deps.allow(), self });
+  if (!d) return { status: 202, outcome: "ignored" };
+  const out = await act(store, deps, match.key, ev, d, "webhook");
+  return { status: 202, outcome: out.outcome === "started" ? `started review ${out.review_id}` : `${out.outcome}: ${out.detail}` };
+}

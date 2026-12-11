@@ -1,0 +1,26 @@
+{
+  "object_kind": "merge_request",
+  "event_type": "merge_request",
+  "user": {
+    "id": 11,
+    "name": "Alice",
+    "username": "alice"
+  },
+  "project": {
+    "id": 4321,
+    "name": "api",
+    "web_url": "https://gitlab.com/acme/shop/api",
+    "path_with_namespace": "acme/shop/api"
+  },
+  "object_attributes": {
+    "iid": 5,
+    "action": "update",
+    "oldrev": "4444444444444444444444444444444444444444"
+  },
+  "changes": {
+    "updated_at": {
+      "previous": "a",
+      "current": "b"
+    }
+  }
+}

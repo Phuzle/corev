@@ -67,6 +67,50 @@ export interface HostProvider {
   branchChecks?(acc: HostAccount, repo: string, branch: string, commits: number, f: Fetch): Promise<{ sha: string; checks: CheckRun[] }[]>;
 }
 
+/** How a v2 change names its repo: its ref without "#n" ("codeberg.org/acme/widgets", "dev.azure.com/org/project/repo"). */
+export const repoIdOf = (ref: string) => ref.slice(0, ref.lastIndexOf("#"));
+
+/** The last `max` bytes of a body (CI logs can be large; the end says what failed). */
+export async function readTail(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  let parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    total += value.byteLength;
+    // Drop whole chunks from the front once they're past the window.
+    while (parts.length > 1 && total - parts[0].byteLength >= max) total -= parts.shift()!.byteLength;
+  }
+  const all = Buffer.concat(parts);
+  parts = [];
+  const cut = all.byteLength > max ? all.subarray(all.byteLength - max) : all;
+  // Start at a line boundary when one is near, so the first line isn't half a line.
+  const text = new TextDecoder().decode(cut);
+  const nl = all.byteLength > max ? text.indexOf("\n") : -1;
+  return nl >= 0 && nl < 512 ? text.slice(nl + 1) : text;
+}
+
+/** Runs `fn` over `items`, at most `n` at a time, keeping their order. */
+export async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+/** base tree listings stop here (the Change.baseTree contract). */
+export const MAX_TREE_FILES = 50_000;
+
 /** Picks the account whose host matches a parsed ref (the first, when several do). */
 export function accountFor(accounts: HostAccount[], kind: HostKind, host: string): HostAccount | undefined {
   const h = host.toLowerCase();

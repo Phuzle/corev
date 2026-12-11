@@ -1,0 +1,13 @@
+{
+  "id": 3200,
+  "type": null,
+  "body": "…",
+  "author": {
+    "id": 99,
+    "username": "corev-bot",
+    "name": "Corev-Bot",
+    "web_url": "https://gitlab.com/corev-bot"
+  },
+  "system": false,
+  "noteable_type": "MergeRequest"
+}

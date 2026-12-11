@@ -1,0 +1,17 @@
+{
+  "action": "completed",
+  "workflow_run": {
+    "id": 7002,
+    "head_sha": "1f2e3d4c5b6a79880716253443526170899aabbc",
+    "pull_requests": []
+  },
+  "repository": {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "html_url": "https://github.com/acme/widgets",
+    "owner": {
+      "login": "acme"
+    }
+  }
+}

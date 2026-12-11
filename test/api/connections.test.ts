@@ -118,7 +118,7 @@ describe("connections, settings and system API", () => {
     expect(w.github).toMatchObject({ actor: "off", has_token: false });
     // The app actor needs an app first.
     expect((await send("PATCH", `/api/w/${ws}`, { github: { actor: "app" } })).status).toBe(400);
-    expect((await get(`/api/w/${ws}/identity`)).body).toEqual({ github: null, gitlab: null });
+    expect((await get(`/api/w/${ws}/identity`)).body).toEqual({ github: null, gitlab: null, gitea: null, bitbucket: null, azure: null });
   });
 
   test("the GitHub App manifest goes back to this corev", async () => {
@@ -128,7 +128,7 @@ describe("connections, settings and system API", () => {
     const m = JSON.parse(r.manifest);
     expect(m.redirect_url).toBe(`http://${HOST.host}/api/github/app/callback`);
     expect(m.public).toBe(false);
-    expect(m.default_permissions).toEqual({ pull_requests: "write", contents: "read", metadata: "read" });
+    expect(m.default_permissions).toEqual({ pull_requests: "write", contents: "read", metadata: "read", checks: "read", statuses: "read", actions: "read" });
   });
 
   test("rename, allowed orgs and this computer's logins", async () => {

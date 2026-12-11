@@ -1,0 +1,87 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { classify, knownFailing, pendingChecks } from "../../src/ci/classify";
+import { type BaseRun, CiHistory, foldRuns } from "../../src/ci/history";
+import type { CheckRun } from "../../src/providers/types";
+
+const run = (name: string, state: CheckRun["state"], extra: Partial<CheckRun> = {}): CheckRun => ({ id: `${name}-${state}`, name, state, url: `https://ci.example/${name}`, ...extra });
+const base = (...commits: Record<string, "passed" | "failed" | "flaky">[]): BaseRun[] =>
+  commits.map((checks, i) => ({ sha: `base${i}`.padEnd(40, "0"), at: 100 - i, checks: new Map(Object.entries(checks)) }));
+const opts = (b: BaseRun[], extra = {}) => ({ base: b, baseBranch: "main", after: 3, skipKnownFailing: true, ...extra });
+
+describe("classification", () => {
+  test("a check failing on the base's last 3 commits is known failing", () => {
+    const b = base({ lint: "failed", test: "passed" }, { lint: "failed", test: "passed" }, { lint: "failed", test: "passed" });
+    const [lint, test_] = classify([run("lint", "failed"), run("test", "failed")], opts(b));
+    expect(lint).toMatchObject({ class: "known_failing", why: "failed on the last 3 commits of main too" });
+    expect(test_).toMatchObject({ class: "new" });
+    expect(test_.why).toContain("passes on main");
+  });
+
+  test("two base failures aren't enough, and a pass in between breaks the streak", () => {
+    expect(knownFailing(base({ lint: "failed" }, { lint: "failed" }), 3).size).toBe(0);
+    expect(knownFailing(base({ lint: "failed" }, { lint: "passed" }, { lint: "failed" }, { lint: "failed" }), 3).size).toBe(0);
+    // Commits that didn't run the check don't count either way.
+    expect(knownFailing(base({ lint: "failed" }, { other: "passed" }, { lint: "failed" }, { lint: "failed" }), 3).has("lint")).toBe(true);
+  });
+
+  test("skip_known_failing off: a known-failing check is blamed like any failure", () => {
+    const b = base({ lint: "failed" }, { lint: "failed" }, { lint: "failed" });
+    expect(classify([run("lint", "failed")], opts(b, { skipKnownFailing: false }))[0].class).toBe("new");
+  });
+
+  test("pass and fail on one commit is flaky: re-runs on the head, history, or a base commit", () => {
+    const flipped = classify([run("e2e", "failed", { started: "2026-12-11T10:00:00Z" }), run("e2e", "passed", { started: "2026-12-11T09:00:00Z" })], opts([]));
+    expect(flipped).toHaveLength(1);
+    expect(flipped[0]).toMatchObject({ state: "failed", class: "flaky", why: "passed and failed on this commit" });
+    expect(classify([run("e2e", "failed")], opts([], { headHistory: new Map([["e2e", "flaky"]]) }))[0].class).toBe("flaky");
+    const onBase = classify([run("e2e", "failed")], opts(base({ e2e: "passed" }, { e2e: "flaky" })))[0];
+    expect(onBase.class).toBe("flaky");
+    expect(onBase.why).toContain("one base commit");
+  });
+
+  test("with no base history a failure is new; passing and running checks get no class", () => {
+    const r = classify([run("build", "failed"), run("unit", "passed"), run("deploy", "running")], opts([]));
+    expect(r[0]).toMatchObject({ class: "new", why: "no runs on main to compare with" });
+    expect(r[1].class).toBeUndefined();
+    expect(r[2].class).toBeUndefined();
+  });
+
+  test("pending checks leave out known-failing ones", () => {
+    expect(pendingChecks([run("lint", "running"), run("test", "queued"), run("build", "passed")], new Set(["lint"]))).toEqual({ pending: ["test"], skipped: ["lint"] });
+  });
+});
+
+describe("ci_history", () => {
+  const db = () => {
+    const d = new Database(":memory:");
+    d.exec(`CREATE TABLE ci_history (repo TEXT NOT NULL, check_name TEXT NOT NULL, sha TEXT NOT NULL, branch TEXT, ref TEXT, state TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repo, check_name, sha));`);
+    return d;
+  };
+
+  test("records finished checks only, and a flip on one commit becomes flaky", () => {
+    const h = new CiHistory(db());
+    h.record("github:acme/web", "abc", [run("test", "failed"), run("lint", "running")], { branch: "feature" });
+    expect([...h.commit("github:acme/web", "abc")]).toEqual([["test", "failed"]]);
+    h.record("github:acme/web", "abc", [run("test", "failed")]);
+    expect(h.commit("github:acme/web", "abc").get("test")).toBe("failed");
+    h.record("github:acme/web", "abc", [run("test", "passed")]);
+    expect(h.commit("github:acme/web", "abc").get("test")).toBe("flaky");
+    // Cancelled doesn't turn a result into a flip.
+    h.record("github:acme/web", "abc", [run("lint", "passed")]);
+    h.record("github:acme/web", "abc", [run("lint", "cancelled")]);
+    expect(h.commit("github:acme/web", "abc").get("lint")).toBe("passed");
+  });
+
+  test("a branch's commits come back newest first", () => {
+    const h = new CiHistory(db());
+    h.record("r", "old", [run("t", "passed")], { branch: "main", at: 1 });
+    h.record("r", "new", [run("t", "failed")], { branch: "main", at: 3 });
+    h.record("r", "pr", [run("t", "failed")], { branch: "feature", at: 5 });
+    expect(h.branch("r", "main", 10).map((b) => b.sha)).toEqual(["new", "old"]);
+  });
+
+  test("same-named runs fold to one state", () => {
+    expect([...foldRuns([run("a", "failed"), run("a", "passed"), run("b", "cancelled"), run("b", "failed")])]).toEqual([["a", "flaky"], ["b", "failed"]]);
+  });
+});

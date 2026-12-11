@@ -99,7 +99,7 @@ describe("gitea: account calls", () => {
       {
         ref: "codeberg.org/acme/widgets#12",
         provider: "gitea",
-        repo: "acme/widgets",
+        repo: "codeberg.org/acme/widgets",
         number: 12,
         title: "Validate quantities before checkout",
         author: "alice",
@@ -128,7 +128,7 @@ describe("gitea: fetch", () => {
       ref: "codeberg.org/acme/widgets#12",
       provider: "gitea",
       owner: "acme",
-      repo: "widgets",
+      repo: "codeberg.org/acme/widgets",
       number: 12,
       title: "Validate quantities before checkout",
       body: "Rejects zero and negative quantities.",

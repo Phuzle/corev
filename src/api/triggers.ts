@@ -1,12 +1,105 @@
-import type { ApiArea } from "./types";
+import type { Context } from "hono";
+import { EDITION } from "../edition";
+import { HttpError } from "../exec";
+import type { TriggerEventsResponse, TriggersResponse, WebhookSecretResponse } from "../shared/triggers";
+import { handleWebhook, pollRepo, triggerStore, wireTriggers, workerDeps } from "../triggers";
+import { checkRepo, cleanConfig, webhookPath } from "../triggers/store";
+import { tenant } from "../worker/context";
+import { actorOf, type ApiArea, str } from "./types";
 
 // M5 triggers: per-repo trigger settings, polling, webhooks (POST /hooks/:ws/:provider in
 // server.ts lands in "triggers.webhook" here), PR comment commands and the trigger log.
-// Filled in by the triggers work; the webhook answers 501 until then.
+
+function list(): TriggersResponse {
+  const s = triggerStore();
+  const ws = tenant().id;
+  return { repos: s.list().map((r) => s.view(ws, r)), allow: s.allow(), edition: EDITION };
+}
 
 export const triggers: ApiArea = {
-  routes() {},
-  handlers: () => ({
-    "triggers.webhook": () => ({ status: 202, outcome: "ignored: triggers aren't set up yet" }),
-  }),
+  routes(app, call) {
+    const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    app.get("/api/w/:ws/triggers", async (c) => c.json(await call(c, "triggers.list")));
+    app.put("/api/w/:ws/triggers", async (c) => c.json(await call(c, "triggers.save", await body(c))));
+    app.delete("/api/w/:ws/triggers", async (c) => c.json(await call(c, "triggers.remove", { provider: c.req.query("provider"), repo: c.req.query("repo") })));
+    app.post("/api/w/:ws/triggers/secret", async (c) => c.json(await call(c, "triggers.secret", await body(c))));
+    app.put("/api/w/:ws/triggers/allow", async (c) => c.json(await call(c, "triggers.allow", await body(c))));
+    app.post("/api/w/:ws/triggers/poll", async (c) => c.json(await call(c, "triggers.poll", await body(c), 120_000)));
+    app.get("/api/w/:ws/triggers/events", async (c) => c.json(await call(c, "triggers.events", { provider: c.req.query("provider"), repo: c.req.query("repo"), limit: c.req.query("limit") })));
+  },
+  handlers: () => {
+    // The worker installs its handlers once, after its tenant is set: start the poller then.
+    wireTriggers();
+    return {
+      "triggers.list": () => list(),
+
+      /** Creates or replaces a repo's triggers. Turning webhooks on makes a secret if there is none. */
+      "triggers.save": (p) => {
+        const { provider, repo, key } = checkRepo(p.provider, p.repo);
+        const s = triggerStore();
+        const config = cleanConfig(p.config);
+        const before = s.get(key);
+        s.save(key, config);
+        let secret: string | undefined;
+        if (config.webhook && !s.hasSecret(key)) secret = s.rotateSecret(key);
+        // New settings take effect on the next tick, not after the old interval.
+        if (!before || before.interval_min !== config.interval_min || before.poll !== config.poll) {
+          const st = s.poll(key);
+          const { etag, polled_at, ...data } = st;
+          s.savePoll(key, { ...data, next_at: null }, etag, polled_at ?? 0);
+        }
+        tenant().store.audit({ actor: actorOf(p), action: before ? "triggers.update" : "triggers.create", target: key, detail: { config } });
+        const view = s.view(tenant().id, { provider, repo, key, config, updated_at: Date.now() });
+        return secret ? { ...view, secret } : view;
+      },
+
+      "triggers.remove": (p) => {
+        const { key } = checkRepo(p.provider, p.repo);
+        if (!triggerStore().remove(key)) throw new HttpError(404, "this repo has no triggers");
+        tenant().store.audit({ actor: actorOf(p), action: "triggers.delete", target: key });
+        return { ok: true };
+      },
+
+      /** A new webhook secret, returned this once. The old one stops working. */
+      "triggers.secret": (p): WebhookSecretResponse => {
+        const { provider, key } = checkRepo(p.provider, p.repo);
+        const s = triggerStore();
+        if (!s.get(key)) throw new HttpError(404, "save the repo's triggers first");
+        const secret = s.rotateSecret(key);
+        tenant().store.audit({ actor: actorOf(p), action: "triggers.secret_rotated", target: key });
+        return { secret, webhook_path: webhookPath(tenant().id, provider) };
+      },
+
+      "triggers.allow": (p) => {
+        const allow = triggerStore().setAllow(p.allow);
+        tenant().store.audit({ actor: actorOf(p), action: "triggers.allow", detail: { count: allow.length } });
+        return { allow };
+      },
+
+      /** Poll one repo now ("Check now"), whatever its interval. */
+      "triggers.poll": async (p) => {
+        const { provider, repo, key } = checkRepo(p.provider, p.repo);
+        const s = triggerStore();
+        const config = s.get(key);
+        if (!config) throw new HttpError(404, "this repo has no triggers");
+        const r = await pollRepo(s, workerDeps(), { provider, repo, key, config });
+        return { ...r, poll: s.pollStatus(key) };
+      },
+
+      "triggers.events": (p): TriggerEventsResponse => {
+        const repo = p.provider || p.repo ? checkRepo(p.provider, p.repo).key : undefined;
+        return { events: triggerStore().events({ repo, limit: Number(p.limit) || 100 }) };
+      },
+
+      /** A webhook delivery from POST /hooks/:ws/:provider. Never throws: the host gets a status and a short outcome. */
+      "triggers.webhook": async (p) => {
+        try {
+          return await handleWebhook(triggerStore(), workerDeps(), { provider: p.provider, headers: (p.headers ?? {}) as Record<string, string>, body: str(p.body) });
+        } catch (e) {
+          console.error("[triggers] webhook:", (e as Error).message);
+          return { status: 500, outcome: "corev couldn't handle this delivery" };
+        }
+      },
+    };
+  },
 };

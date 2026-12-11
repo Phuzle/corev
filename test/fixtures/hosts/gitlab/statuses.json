@@ -1,0 +1,22 @@
+[
+  {
+    "id": 88001,
+    "sha": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+    "ref": "fix-qty",
+    "status": "failed",
+    "name": "test",
+    "target_url": "https://gitlab.com/acme/shop/api/-/jobs/88001",
+    "allow_failure": false
+  },
+  {
+    "id": 99001,
+    "sha": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+    "ref": "fix-qty",
+    "status": "success",
+    "name": "jenkins/integration",
+    "target_url": "https://ci.acme.internal/job/api/412",
+    "allow_failure": false,
+    "started_at": "2026-12-10T09:31:00.000Z",
+    "finished_at": "2026-12-10T09:40:00.000Z"
+  }
+]

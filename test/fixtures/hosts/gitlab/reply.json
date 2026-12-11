@@ -1,0 +1,11 @@
+{
+  "id": 3300,
+  "type": "DiffNote",
+  "body": "Looks fixed in 5e6f7a8b.",
+  "author": {
+    "id": 99,
+    "username": "corev-bot",
+    "name": "Corev-Bot",
+    "web_url": "https://gitlab.com/corev-bot"
+  }
+}

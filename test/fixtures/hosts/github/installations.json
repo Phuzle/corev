@@ -1,0 +1,30 @@
+[
+  {
+    "id": 4501,
+    "account": {
+      "login": "acme",
+      "id": 9001,
+      "type": "Organization",
+      "avatar_url": "https://avatars.githubusercontent.com/u/9001?v=4"
+    },
+    "repository_selection": "selected",
+    "html_url": "https://github.com/organizations/acme/settings/installations/4501",
+    "app_id": 777,
+    "app_slug": "corev-acme",
+    "suspended_at": null
+  },
+  {
+    "id": 4502,
+    "account": {
+      "login": "alice",
+      "id": 101,
+      "type": "User",
+      "avatar_url": "https://avatars.githubusercontent.com/u/101?v=4"
+    },
+    "repository_selection": "all",
+    "html_url": "https://github.com/settings/installations/4502",
+    "app_id": 777,
+    "app_slug": "corev-acme",
+    "suspended_at": "2026-11-01T00:00:00Z"
+  }
+]

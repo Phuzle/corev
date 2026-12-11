@@ -127,6 +127,15 @@ const SPECIALISTS: AgentDef[] = [
     instructions: "Report readability problems and breaks of the repository's stated conventions only. Mark them as nit unless they hide a bug.",
   }),
   agent({
+    id: "ci-doctor",
+    name: "CI doctor",
+    description: "Reads failed CI checks and suggests fixes, in their own thread.",
+    skills: ["ci-doctor"],
+    tools: [],
+    instructions:
+      "For each CI check this change broke, find the failing test, step or error in its log, connect it to the changed lines, and suggest the smallest fix that makes it pass. Say plainly when a check was already failing on the base branch or looks flaky.",
+  }),
+  agent({
     id: "verifier",
     name: "Verifier",
     description: "Re-checks findings against the code; drops false positives.",
@@ -191,15 +200,16 @@ export const BUILTIN_GROUPS: GroupDef[] = [
   {
     id: "standard",
     name: "Standard",
-    description: "Plan, specialists and language agents in parallel, one verifier, summary.",
+    description: "Plan, specialists and language agents in parallel, one verifier, summary, and the CI doctor.",
     builtin: true,
-    version: 1,
+    version: 2,
     nodes: [
       n("plan", "plan", "lead"),
       ...REVIEWERS.map((a) => n(a, "review", a, ["plan"])),
       n("languages", "router", undefined, ["plan"]),
       n("verify", "verify", "verifier", [...REVIEWERS, "languages"]),
       n("summary", "summarize", "lead", ["verify"]),
+      n("ci", "ci", "ci-doctor"),
     ],
   },
   {
@@ -207,7 +217,7 @@ export const BUILTIN_GROUPS: GroupDef[] = [
     name: "Deep",
     description: "More specialists, two independent verifiers that must agree, higher effort.",
     builtin: true,
-    version: 1,
+    version: 2,
     effort: "xhigh",
     nodes: [
       n("plan", "plan", "lead"),
@@ -216,6 +226,7 @@ export const BUILTIN_GROUPS: GroupDef[] = [
       n("verify-a", "verify", "verifier", [...REVIEWERS, "style", "languages"]),
       n("verify-b", "verify", "verifier", [...REVIEWERS, "style", "languages"]),
       n("summary", "summarize", "lead", ["verify-a", "verify-b"]),
+      n("ci", "ci", "ci-doctor"),
     ],
   },
 ];
@@ -234,6 +245,7 @@ export function validateGroup(g: GroupDef, agents: Map<string, AgentDef>): strin
   }
   for (const node of g.nodes) for (const dep of node.after) if (!ids.has(dep)) problems.push(`Node "${node.id}" waits for "${dep}", which isn't in the group.`);
   if (g.nodes.filter((x) => x.task === "summarize").length > 1) problems.push("A group can have at most one summarize node.");
+  if (g.nodes.filter((x) => x.task === "ci").length > 1) problems.push("A group can have at most one CI node.");
   // Cycle check (Kahn).
   const indeg = new Map(g.nodes.map((x) => [x.id, x.after.filter((d) => ids.has(d)).length]));
   const queue = [...indeg].filter(([, d]) => d === 0).map(([id]) => id);

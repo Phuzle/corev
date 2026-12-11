@@ -1,0 +1,12 @@
+[
+  {
+    "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
+    "short_id": "0a1b2c3d",
+    "title": "Merge branch 'x'"
+  },
+  {
+    "id": "cafecafecafecafecafecafecafecafecafecafe",
+    "short_id": "cafecafe",
+    "title": "Fix"
+  }
+]

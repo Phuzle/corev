@@ -1,0 +1,25 @@
+{
+  "action": "created",
+  "issue": {
+    "number": 41
+  },
+  "comment": {
+    "id": 1002,
+    "body": "@corev review",
+    "user": {
+      "login": "alice",
+      "id": 101,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    }
+  },
+  "repository": {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "html_url": "https://github.com/acme/widgets",
+    "owner": {
+      "login": "acme"
+    }
+  }
+}

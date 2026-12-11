@@ -1,0 +1,24 @@
+{
+  "object_kind": "note",
+  "event_type": "note",
+  "user": {
+    "id": 11,
+    "name": "Alice",
+    "username": "alice"
+  },
+  "project": {
+    "id": 4321,
+    "name": "api",
+    "web_url": "https://gitlab.acme.internal/acme/shop/api",
+    "path_with_namespace": "acme/shop/api"
+  },
+  "object_attributes": {
+    "id": 3010,
+    "note": "@corev review deep",
+    "noteable_type": "MergeRequest",
+    "system": false
+  },
+  "merge_request": {
+    "iid": 5
+  }
+}

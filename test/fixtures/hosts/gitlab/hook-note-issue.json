@@ -1,0 +1,23 @@
+{
+  "object_kind": "note",
+  "event_type": "note",
+  "user": {
+    "id": 11,
+    "name": "Alice",
+    "username": "alice"
+  },
+  "project": {
+    "id": 4321,
+    "name": "api",
+    "web_url": "https://gitlab.com/acme/shop/api",
+    "path_with_namespace": "acme/shop/api"
+  },
+  "object_attributes": {
+    "id": 3011,
+    "note": "@corev review",
+    "noteable_type": "Issue"
+  },
+  "issue": {
+    "iid": 41
+  }
+}

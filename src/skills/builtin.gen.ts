@@ -7,79 +7,80 @@ import f2 from "./builtin/accessibility/references/widget-patterns.md" with { ty
 import f3 from "./builtin/api-design/SKILL.md" with { type: "text" };
 import f4 from "./builtin/api-design/references/http-contracts.md" with { type: "text" };
 import f5 from "./builtin/api-design/references/schema-compat.md" with { type: "text" };
-import f6 from "./builtin/concurrency/SKILL.md" with { type: "text" };
-import f7 from "./builtin/concurrency/references/databases.md" with { type: "text" };
-import f8 from "./builtin/concurrency/references/runtimes.md" with { type: "text" };
-import f9 from "./builtin/data-migrations/SKILL.md" with { type: "text" };
-import f10 from "./builtin/data-migrations/references/lock-levels.md" with { type: "text" };
-import f11 from "./builtin/data-migrations/references/safe-recipes.md" with { type: "text" };
-import f12 from "./builtin/dependencies/SKILL.md" with { type: "text" };
-import f13 from "./builtin/dependencies/references/ecosystems.md" with { type: "text" };
-import f14 from "./builtin/docs-consistency/SKILL.md" with { type: "text" };
-import f15 from "./builtin/docs-consistency/references/verify-claims.md" with { type: "text" };
-import f16 from "./builtin/error-handling/SKILL.md" with { type: "text" };
-import f17 from "./builtin/error-handling/references/languages.md" with { type: "text" };
-import f18 from "./builtin/error-handling/references/retries.md" with { type: "text" };
-import f19 from "./builtin/feature-flags/SKILL.md" with { type: "text" };
-import f20 from "./builtin/formal-verification/SKILL.md" with { type: "text" };
-import f21 from "./builtin/formal-verification/references/spec-sketches.md" with { type: "text" };
-import f22 from "./builtin/i18n-time-money/SKILL.md" with { type: "text" };
-import f23 from "./builtin/i18n-time-money/references/format-tokens.md" with { type: "text" };
-import f24 from "./builtin/i18n-time-money/references/money.md" with { type: "text" };
-import f25 from "./builtin/infra-ci/SKILL.md" with { type: "text" };
-import f26 from "./builtin/infra-ci/references/blast-radius.md" with { type: "text" };
-import f27 from "./builtin/lang-ci/SKILL.md" with { type: "text" };
-import f28 from "./builtin/lang-ci/references/examples.md" with { type: "text" };
-import f29 from "./builtin/lang-cpp/SKILL.md" with { type: "text" };
-import f30 from "./builtin/lang-cpp/references/examples.md" with { type: "text" };
-import f31 from "./builtin/lang-csharp/SKILL.md" with { type: "text" };
-import f32 from "./builtin/lang-csharp/references/examples.md" with { type: "text" };
-import f33 from "./builtin/lang-css/SKILL.md" with { type: "text" };
-import f34 from "./builtin/lang-css/references/examples.md" with { type: "text" };
-import f35 from "./builtin/lang-dockerfile/SKILL.md" with { type: "text" };
-import f36 from "./builtin/lang-dockerfile/references/examples.md" with { type: "text" };
-import f37 from "./builtin/lang-go/SKILL.md" with { type: "text" };
-import f38 from "./builtin/lang-go/references/examples.md" with { type: "text" };
-import f39 from "./builtin/lang-java/SKILL.md" with { type: "text" };
-import f40 from "./builtin/lang-java/references/examples.md" with { type: "text" };
-import f41 from "./builtin/lang-javascript/SKILL.md" with { type: "text" };
-import f42 from "./builtin/lang-javascript/references/examples.md" with { type: "text" };
-import f43 from "./builtin/lang-kubernetes/SKILL.md" with { type: "text" };
-import f44 from "./builtin/lang-kubernetes/references/examples.md" with { type: "text" };
-import f45 from "./builtin/lang-php/SKILL.md" with { type: "text" };
-import f46 from "./builtin/lang-php/references/examples.md" with { type: "text" };
-import f47 from "./builtin/lang-python/SKILL.md" with { type: "text" };
-import f48 from "./builtin/lang-python/references/examples.md" with { type: "text" };
-import f49 from "./builtin/lang-ruby/SKILL.md" with { type: "text" };
-import f50 from "./builtin/lang-ruby/references/examples.md" with { type: "text" };
-import f51 from "./builtin/lang-rust/SKILL.md" with { type: "text" };
-import f52 from "./builtin/lang-rust/references/examples.md" with { type: "text" };
-import f53 from "./builtin/lang-shell/SKILL.md" with { type: "text" };
-import f54 from "./builtin/lang-shell/references/examples.md" with { type: "text" };
-import f55 from "./builtin/lang-sql/SKILL.md" with { type: "text" };
-import f56 from "./builtin/lang-sql/references/examples.md" with { type: "text" };
-import f57 from "./builtin/lang-swift/SKILL.md" with { type: "text" };
-import f58 from "./builtin/lang-swift/references/examples.md" with { type: "text" };
-import f59 from "./builtin/lang-terraform/SKILL.md" with { type: "text" };
-import f60 from "./builtin/lang-terraform/references/examples.md" with { type: "text" };
-import f61 from "./builtin/lang-typescript/SKILL.md" with { type: "text" };
-import f62 from "./builtin/lang-typescript/references/react.md" with { type: "text" };
-import f63 from "./builtin/observability/SKILL.md" with { type: "text" };
-import f64 from "./builtin/performance/SKILL.md" with { type: "text" };
-import f65 from "./builtin/performance/references/n-plus-one.md" with { type: "text" };
-import f66 from "./builtin/privacy/SKILL.md" with { type: "text" };
-import f67 from "./builtin/security/SKILL.md" with { type: "text" };
-import f68 from "./builtin/security/references/asvs-map.md" with { type: "text" };
-import f69 from "./builtin/security/references/sinks.md" with { type: "text" };
-import f70 from "./builtin/statechart/SKILL.md" with { type: "text" };
-import f71 from "./builtin/statechart/references/patterns.md" with { type: "text" };
-import f72 from "./builtin/testing/SKILL.md" with { type: "text" };
-import f73 from "./builtin/ui/SKILL.md" with { type: "text" };
-import f74 from "./builtin/ui/references/state-matrix.md" with { type: "text" };
-import f75 from "./builtin/ui/references/token-drift.md" with { type: "text" };
-import f76 from "./builtin/unslop/SKILL.md" with { type: "text" };
-import f77 from "./builtin/unslop/references/patterns.md" with { type: "text" };
-import f78 from "./builtin/unslop/references/review-comments.md" with { type: "text" };
+import f6 from "./builtin/ci-doctor/SKILL.md" with { type: "text" };
+import f7 from "./builtin/concurrency/SKILL.md" with { type: "text" };
+import f8 from "./builtin/concurrency/references/databases.md" with { type: "text" };
+import f9 from "./builtin/concurrency/references/runtimes.md" with { type: "text" };
+import f10 from "./builtin/data-migrations/SKILL.md" with { type: "text" };
+import f11 from "./builtin/data-migrations/references/lock-levels.md" with { type: "text" };
+import f12 from "./builtin/data-migrations/references/safe-recipes.md" with { type: "text" };
+import f13 from "./builtin/dependencies/SKILL.md" with { type: "text" };
+import f14 from "./builtin/dependencies/references/ecosystems.md" with { type: "text" };
+import f15 from "./builtin/docs-consistency/SKILL.md" with { type: "text" };
+import f16 from "./builtin/docs-consistency/references/verify-claims.md" with { type: "text" };
+import f17 from "./builtin/error-handling/SKILL.md" with { type: "text" };
+import f18 from "./builtin/error-handling/references/languages.md" with { type: "text" };
+import f19 from "./builtin/error-handling/references/retries.md" with { type: "text" };
+import f20 from "./builtin/feature-flags/SKILL.md" with { type: "text" };
+import f21 from "./builtin/formal-verification/SKILL.md" with { type: "text" };
+import f22 from "./builtin/formal-verification/references/spec-sketches.md" with { type: "text" };
+import f23 from "./builtin/i18n-time-money/SKILL.md" with { type: "text" };
+import f24 from "./builtin/i18n-time-money/references/format-tokens.md" with { type: "text" };
+import f25 from "./builtin/i18n-time-money/references/money.md" with { type: "text" };
+import f26 from "./builtin/infra-ci/SKILL.md" with { type: "text" };
+import f27 from "./builtin/infra-ci/references/blast-radius.md" with { type: "text" };
+import f28 from "./builtin/lang-ci/SKILL.md" with { type: "text" };
+import f29 from "./builtin/lang-ci/references/examples.md" with { type: "text" };
+import f30 from "./builtin/lang-cpp/SKILL.md" with { type: "text" };
+import f31 from "./builtin/lang-cpp/references/examples.md" with { type: "text" };
+import f32 from "./builtin/lang-csharp/SKILL.md" with { type: "text" };
+import f33 from "./builtin/lang-csharp/references/examples.md" with { type: "text" };
+import f34 from "./builtin/lang-css/SKILL.md" with { type: "text" };
+import f35 from "./builtin/lang-css/references/examples.md" with { type: "text" };
+import f36 from "./builtin/lang-dockerfile/SKILL.md" with { type: "text" };
+import f37 from "./builtin/lang-dockerfile/references/examples.md" with { type: "text" };
+import f38 from "./builtin/lang-go/SKILL.md" with { type: "text" };
+import f39 from "./builtin/lang-go/references/examples.md" with { type: "text" };
+import f40 from "./builtin/lang-java/SKILL.md" with { type: "text" };
+import f41 from "./builtin/lang-java/references/examples.md" with { type: "text" };
+import f42 from "./builtin/lang-javascript/SKILL.md" with { type: "text" };
+import f43 from "./builtin/lang-javascript/references/examples.md" with { type: "text" };
+import f44 from "./builtin/lang-kubernetes/SKILL.md" with { type: "text" };
+import f45 from "./builtin/lang-kubernetes/references/examples.md" with { type: "text" };
+import f46 from "./builtin/lang-php/SKILL.md" with { type: "text" };
+import f47 from "./builtin/lang-php/references/examples.md" with { type: "text" };
+import f48 from "./builtin/lang-python/SKILL.md" with { type: "text" };
+import f49 from "./builtin/lang-python/references/examples.md" with { type: "text" };
+import f50 from "./builtin/lang-ruby/SKILL.md" with { type: "text" };
+import f51 from "./builtin/lang-ruby/references/examples.md" with { type: "text" };
+import f52 from "./builtin/lang-rust/SKILL.md" with { type: "text" };
+import f53 from "./builtin/lang-rust/references/examples.md" with { type: "text" };
+import f54 from "./builtin/lang-shell/SKILL.md" with { type: "text" };
+import f55 from "./builtin/lang-shell/references/examples.md" with { type: "text" };
+import f56 from "./builtin/lang-sql/SKILL.md" with { type: "text" };
+import f57 from "./builtin/lang-sql/references/examples.md" with { type: "text" };
+import f58 from "./builtin/lang-swift/SKILL.md" with { type: "text" };
+import f59 from "./builtin/lang-swift/references/examples.md" with { type: "text" };
+import f60 from "./builtin/lang-terraform/SKILL.md" with { type: "text" };
+import f61 from "./builtin/lang-terraform/references/examples.md" with { type: "text" };
+import f62 from "./builtin/lang-typescript/SKILL.md" with { type: "text" };
+import f63 from "./builtin/lang-typescript/references/react.md" with { type: "text" };
+import f64 from "./builtin/observability/SKILL.md" with { type: "text" };
+import f65 from "./builtin/performance/SKILL.md" with { type: "text" };
+import f66 from "./builtin/performance/references/n-plus-one.md" with { type: "text" };
+import f67 from "./builtin/privacy/SKILL.md" with { type: "text" };
+import f68 from "./builtin/security/SKILL.md" with { type: "text" };
+import f69 from "./builtin/security/references/asvs-map.md" with { type: "text" };
+import f70 from "./builtin/security/references/sinks.md" with { type: "text" };
+import f71 from "./builtin/statechart/SKILL.md" with { type: "text" };
+import f72 from "./builtin/statechart/references/patterns.md" with { type: "text" };
+import f73 from "./builtin/testing/SKILL.md" with { type: "text" };
+import f74 from "./builtin/ui/SKILL.md" with { type: "text" };
+import f75 from "./builtin/ui/references/state-matrix.md" with { type: "text" };
+import f76 from "./builtin/ui/references/token-drift.md" with { type: "text" };
+import f77 from "./builtin/unslop/SKILL.md" with { type: "text" };
+import f78 from "./builtin/unslop/references/patterns.md" with { type: "text" };
+import f79 from "./builtin/unslop/references/review-comments.md" with { type: "text" };
 
 /** Every built-in skill file by path relative to src/skills/builtin/, e.g. `security/SKILL.md`. */
 export const builtinSkillFiles: Record<string, string> = {
@@ -89,77 +90,78 @@ export const builtinSkillFiles: Record<string, string> = {
   "api-design/SKILL.md": f3,
   "api-design/references/http-contracts.md": f4,
   "api-design/references/schema-compat.md": f5,
-  "concurrency/SKILL.md": f6,
-  "concurrency/references/databases.md": f7,
-  "concurrency/references/runtimes.md": f8,
-  "data-migrations/SKILL.md": f9,
-  "data-migrations/references/lock-levels.md": f10,
-  "data-migrations/references/safe-recipes.md": f11,
-  "dependencies/SKILL.md": f12,
-  "dependencies/references/ecosystems.md": f13,
-  "docs-consistency/SKILL.md": f14,
-  "docs-consistency/references/verify-claims.md": f15,
-  "error-handling/SKILL.md": f16,
-  "error-handling/references/languages.md": f17,
-  "error-handling/references/retries.md": f18,
-  "feature-flags/SKILL.md": f19,
-  "formal-verification/SKILL.md": f20,
-  "formal-verification/references/spec-sketches.md": f21,
-  "i18n-time-money/SKILL.md": f22,
-  "i18n-time-money/references/format-tokens.md": f23,
-  "i18n-time-money/references/money.md": f24,
-  "infra-ci/SKILL.md": f25,
-  "infra-ci/references/blast-radius.md": f26,
-  "lang-ci/SKILL.md": f27,
-  "lang-ci/references/examples.md": f28,
-  "lang-cpp/SKILL.md": f29,
-  "lang-cpp/references/examples.md": f30,
-  "lang-csharp/SKILL.md": f31,
-  "lang-csharp/references/examples.md": f32,
-  "lang-css/SKILL.md": f33,
-  "lang-css/references/examples.md": f34,
-  "lang-dockerfile/SKILL.md": f35,
-  "lang-dockerfile/references/examples.md": f36,
-  "lang-go/SKILL.md": f37,
-  "lang-go/references/examples.md": f38,
-  "lang-java/SKILL.md": f39,
-  "lang-java/references/examples.md": f40,
-  "lang-javascript/SKILL.md": f41,
-  "lang-javascript/references/examples.md": f42,
-  "lang-kubernetes/SKILL.md": f43,
-  "lang-kubernetes/references/examples.md": f44,
-  "lang-php/SKILL.md": f45,
-  "lang-php/references/examples.md": f46,
-  "lang-python/SKILL.md": f47,
-  "lang-python/references/examples.md": f48,
-  "lang-ruby/SKILL.md": f49,
-  "lang-ruby/references/examples.md": f50,
-  "lang-rust/SKILL.md": f51,
-  "lang-rust/references/examples.md": f52,
-  "lang-shell/SKILL.md": f53,
-  "lang-shell/references/examples.md": f54,
-  "lang-sql/SKILL.md": f55,
-  "lang-sql/references/examples.md": f56,
-  "lang-swift/SKILL.md": f57,
-  "lang-swift/references/examples.md": f58,
-  "lang-terraform/SKILL.md": f59,
-  "lang-terraform/references/examples.md": f60,
-  "lang-typescript/SKILL.md": f61,
-  "lang-typescript/references/react.md": f62,
-  "observability/SKILL.md": f63,
-  "performance/SKILL.md": f64,
-  "performance/references/n-plus-one.md": f65,
-  "privacy/SKILL.md": f66,
-  "security/SKILL.md": f67,
-  "security/references/asvs-map.md": f68,
-  "security/references/sinks.md": f69,
-  "statechart/SKILL.md": f70,
-  "statechart/references/patterns.md": f71,
-  "testing/SKILL.md": f72,
-  "ui/SKILL.md": f73,
-  "ui/references/state-matrix.md": f74,
-  "ui/references/token-drift.md": f75,
-  "unslop/SKILL.md": f76,
-  "unslop/references/patterns.md": f77,
-  "unslop/references/review-comments.md": f78,
+  "ci-doctor/SKILL.md": f6,
+  "concurrency/SKILL.md": f7,
+  "concurrency/references/databases.md": f8,
+  "concurrency/references/runtimes.md": f9,
+  "data-migrations/SKILL.md": f10,
+  "data-migrations/references/lock-levels.md": f11,
+  "data-migrations/references/safe-recipes.md": f12,
+  "dependencies/SKILL.md": f13,
+  "dependencies/references/ecosystems.md": f14,
+  "docs-consistency/SKILL.md": f15,
+  "docs-consistency/references/verify-claims.md": f16,
+  "error-handling/SKILL.md": f17,
+  "error-handling/references/languages.md": f18,
+  "error-handling/references/retries.md": f19,
+  "feature-flags/SKILL.md": f20,
+  "formal-verification/SKILL.md": f21,
+  "formal-verification/references/spec-sketches.md": f22,
+  "i18n-time-money/SKILL.md": f23,
+  "i18n-time-money/references/format-tokens.md": f24,
+  "i18n-time-money/references/money.md": f25,
+  "infra-ci/SKILL.md": f26,
+  "infra-ci/references/blast-radius.md": f27,
+  "lang-ci/SKILL.md": f28,
+  "lang-ci/references/examples.md": f29,
+  "lang-cpp/SKILL.md": f30,
+  "lang-cpp/references/examples.md": f31,
+  "lang-csharp/SKILL.md": f32,
+  "lang-csharp/references/examples.md": f33,
+  "lang-css/SKILL.md": f34,
+  "lang-css/references/examples.md": f35,
+  "lang-dockerfile/SKILL.md": f36,
+  "lang-dockerfile/references/examples.md": f37,
+  "lang-go/SKILL.md": f38,
+  "lang-go/references/examples.md": f39,
+  "lang-java/SKILL.md": f40,
+  "lang-java/references/examples.md": f41,
+  "lang-javascript/SKILL.md": f42,
+  "lang-javascript/references/examples.md": f43,
+  "lang-kubernetes/SKILL.md": f44,
+  "lang-kubernetes/references/examples.md": f45,
+  "lang-php/SKILL.md": f46,
+  "lang-php/references/examples.md": f47,
+  "lang-python/SKILL.md": f48,
+  "lang-python/references/examples.md": f49,
+  "lang-ruby/SKILL.md": f50,
+  "lang-ruby/references/examples.md": f51,
+  "lang-rust/SKILL.md": f52,
+  "lang-rust/references/examples.md": f53,
+  "lang-shell/SKILL.md": f54,
+  "lang-shell/references/examples.md": f55,
+  "lang-sql/SKILL.md": f56,
+  "lang-sql/references/examples.md": f57,
+  "lang-swift/SKILL.md": f58,
+  "lang-swift/references/examples.md": f59,
+  "lang-terraform/SKILL.md": f60,
+  "lang-terraform/references/examples.md": f61,
+  "lang-typescript/SKILL.md": f62,
+  "lang-typescript/references/react.md": f63,
+  "observability/SKILL.md": f64,
+  "performance/SKILL.md": f65,
+  "performance/references/n-plus-one.md": f66,
+  "privacy/SKILL.md": f67,
+  "security/SKILL.md": f68,
+  "security/references/asvs-map.md": f69,
+  "security/references/sinks.md": f70,
+  "statechart/SKILL.md": f71,
+  "statechart/references/patterns.md": f72,
+  "testing/SKILL.md": f73,
+  "ui/SKILL.md": f74,
+  "ui/references/state-matrix.md": f75,
+  "ui/references/token-drift.md": f76,
+  "unslop/SKILL.md": f77,
+  "unslop/references/patterns.md": f78,
+  "unslop/references/review-comments.md": f79,
 };

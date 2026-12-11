@@ -1,0 +1,31 @@
+[
+  {
+    "id": 7712,
+    "iid": 301,
+    "project_id": 4321,
+    "sha": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+    "ref": "refs/merge-requests/5/head",
+    "status": "failed",
+    "source": "merge_request_event",
+    "web_url": "https://gitlab.com/acme/shop/api/-/pipelines/7712"
+  },
+  {
+    "id": 7700,
+    "iid": 300,
+    "project_id": 4321,
+    "sha": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+    "ref": "fix-qty",
+    "status": "failed",
+    "source": "push",
+    "web_url": "https://gitlab.com/acme/shop/api/-/pipelines/7700"
+  },
+  {
+    "id": 7650,
+    "iid": 299,
+    "project_id": 4321,
+    "sha": "1111111111111111111111111111111111111111",
+    "ref": "fix-qty",
+    "status": "success",
+    "source": "push"
+  }
+]

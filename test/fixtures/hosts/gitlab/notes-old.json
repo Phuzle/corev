@@ -1,0 +1,14 @@
+[
+  {
+    "id": 2900,
+    "body": "looks fine",
+    "author": {
+      "id": 12,
+      "username": "bob",
+      "name": "Bob",
+      "web_url": "https://gitlab.com/bob"
+    },
+    "system": false,
+    "created_at": "2026-12-01T09:00:00.000Z"
+  }
+]

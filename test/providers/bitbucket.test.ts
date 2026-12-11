@@ -111,7 +111,7 @@ describe("bitbucket: account calls", () => {
       {
         ref: "bitbucket.org/acme/hooks#9",
         provider: "bitbucket",
-        repo: "acme/hooks",
+        repo: "bitbucket.org/acme/hooks",
         number: 9,
         title: "Draft: retry webhooks",
         author: "corev-bot",
@@ -127,7 +127,7 @@ describe("bitbucket: account calls", () => {
       {
         ref: "git.example.com/WID/widgets#7",
         provider: "bitbucket",
-        repo: "WID/widgets",
+        repo: "git.example.com/WID/widgets",
         number: 7,
         title: "Validate quantities before checkout",
         author: "alice",
@@ -170,7 +170,7 @@ describe("bitbucket: fetch", () => {
       ref: "bitbucket.org/acme/widgets#7",
       provider: "bitbucket",
       owner: "acme",
-      repo: "widgets",
+      repo: "bitbucket.org/acme/widgets",
       number: 7,
       title: "Validate quantities before checkout",
       body: "Rejects zero and negative quantities.",
@@ -216,7 +216,7 @@ describe("bitbucket: fetch", () => {
     expect(c).toMatchObject({
       ref: "git.example.com/WID/widgets#7",
       owner: "WID",
-      repo: "widgets",
+      repo: "git.example.com/WID/widgets",
       author: "alice",
       url: "https://git.example.com/projects/WID/repos/widgets/pull-requests/7",
       base_label: "main",

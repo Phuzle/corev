@@ -1,0 +1,25 @@
+{
+  "action": "labeled",
+  "number": 12,
+  "label": {
+    "name": "corev:review"
+  },
+  "pull_request": {
+    "number": 12
+  },
+  "repository": {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "html_url": "https://github.com/acme/widgets",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "alice",
+    "id": 101,
+    "type": "User",
+    "html_url": "https://github.com/alice"
+  }
+}

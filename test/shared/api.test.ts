@@ -29,6 +29,11 @@ export type Checks = [
   Assert<Fits<ServerMemoryProposal, Shared.MemoryProposal>>,
 ];
 
+test("the shared CI types file has no imports", async () => {
+  const src = await Bun.file(new URL("../../src/shared/ci.ts", import.meta.url)).text();
+  expect(src).not.toMatch(/^\s*import\s/m);
+});
+
 test("the shared API types file has no imports", async () => {
   const src = await Bun.file(new URL("../../src/shared/api.ts", import.meta.url)).text();
   expect(src).not.toMatch(/^\s*import\s/m);

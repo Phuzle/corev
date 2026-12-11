@@ -1,0 +1,97 @@
+import { notifyCiFinished } from "../ci";
+import { getWorkspace } from "../config";
+import { resolveAll } from "../policy/resolve";
+import { changeComments, openChanges, parseWebhook, providerFor, replyTo } from "../providers";
+import type { ProviderId } from "../providers/types";
+import { type Job, postReview, startReview } from "../review";
+import type { TriggerHost } from "../shared/triggers";
+import { inWorker, policyLayers, tenant } from "../worker/context";
+import { replyWhenFixed } from "./fixed";
+import { type PollDeps, startPoller } from "./poller";
+import { TriggerStore } from "./store";
+import type { WebhookDeps } from "./webhook";
+
+export { handleWebhook } from "./webhook";
+export { pollRepo } from "./poller";
+export { TriggerStore } from "./store";
+
+// Triggers in a tenant worker: the poller, auto-post for triggered runs, and
+// "looks fixed" replies after follow-up runs. Started once, when the worker
+// installs its handlers (src/api/triggers.ts).
+
+export const triggerStore = () => new TriggerStore(tenant().store);
+
+async function values(repo?: string): Promise<Record<string, unknown>> {
+  return Object.fromEntries(Object.entries(resolveAll(await policyLayers(repo))).map(([k, v]) => [k, v.value]));
+}
+
+/** Reviews a trigger started in auto-post mode: posted when they finish. In memory: a restart drops the wait. */
+const autopost = new Set<string>();
+
+export function workerDeps(): PollDeps & WebhookDeps {
+  const ws = tenant().id;
+  const w = () => getWorkspace(ws);
+  return {
+    now: () => Date.now(),
+    async start(ref, options) {
+      const before = Date.now();
+      const job = await startReview(ws, [ref], { ...options });
+      const fresh = job.created >= before;
+      if (fresh && options.mode === "autopost") autopost.add(job.id);
+      return { id: job.id, fresh };
+    },
+    open: (provider, repo, opts) => openChanges(w(), provider, repo, opts),
+    comments: (ref, since) => changeComments(w(), ref, since),
+    parse: (provider, headers, body, secret) => parseWebhook(provider, headers, body, secret),
+    async self(provider: TriggerHost, ref: string) {
+      const p = providerFor(provider as ProviderId, ref);
+      return (await p?.whoami(w()).catch(() => null))?.login ?? null;
+    },
+    allow: () => triggerStore().allow(),
+    ciFinished: (ref, sha) => notifyCiFinished(ws, ref, sha),
+  };
+}
+
+/** After a run finishes: auto-post it if a trigger asked, then reply under comments it found fixed. */
+async function afterRun(id: string) {
+  const t = tenant();
+  const job = t.store.review<Job>(id);
+  if (!job || job.state !== "done") return;
+  if (autopost.delete(id)) {
+    const c = job.changes[0];
+    const findings = job.findings.filter((f) => f.change === 0 && f.state !== "rejected").map((f) => ({ id: f.id, body: f.body }));
+    const key = c ? `${c.provider}:${c.repo}` : "";
+    try {
+      if (!c?.can_post) throw new Error("this change can't be posted");
+      if (!findings.length && !job.summary.trim()) throw new Error("nothing to post");
+      await postReview(t.id, id, { change: 0, summary: job.summary, findings }, { auto: true });
+      triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c.ref, outcome: "started", review_id: id, detail: `auto-posted ${findings.length} ${findings.length === 1 ? "finding" : "findings"}` });
+    } catch (e) {
+      triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c?.ref ?? null, outcome: "skipped", review_id: id, detail: `not auto-posted: ${(e as Error).message}` });
+    }
+  }
+  const latest = t.store.review<Job>(id) ?? job;
+  await replyWhenFixed(t.store, latest, { reply: (ref, commentId, body) => replyTo(getWorkspace(t.id), ref, commentId, body), policy: values });
+}
+
+let wired = false;
+
+/** Taps finished reviews and starts the poller. Called once per worker. */
+export function wireTriggers() {
+  if (wired || !inWorker()) return;
+  wired = true;
+  const c = tenant();
+  const done = new Set<string>();
+  const emit = c.emit;
+  c.emit = (name, data) => {
+    emit(name, data);
+    if (name !== "review") return;
+    const r = data as { id: string; state: string };
+    // A finished review is saved again when it's posted or edited: act on it once.
+    if (r.state !== "done" || done.has(r.id)) return;
+    done.add(r.id);
+    if (done.size > 5000) done.delete(done.values().next().value!);
+    setTimeout(() => void afterRun(r.id).catch((e) => console.error("[triggers] after run:", (e as Error).message)), 0);
+  };
+  startPoller(triggerStore(), workerDeps());
+}

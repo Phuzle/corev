@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import type { Fetch, HostAccount, HostProvider, HostRef, WebhookEvent } from "./host";
-import type { Change, DescriptionUpdate, ListItem, PostComment, PostInput, PostResult } from "./types";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
  * Bitbucket Cloud (`api.bitbucket.org/2.0`) and Bitbucket Data Center / Server
@@ -29,6 +29,10 @@ const MAX_DIFF = 20 << 20;
 /** readHead/readBase answer null past this: guideline files are small. */
 const MAX_FILE = 1 << 20;
 const AI_TAG = "🤖 _AI agent comment (corev)_";
+/** Pages read per list (open PRs, comments, statuses). */
+const MAX_PAGES = 5;
+/** Pages read for a base tree (Cloud: 100 entries a page; Data Center: 1,000). */
+const TREE_PAGES = { cloud: 200, dc: 60 };
 const SCOPE = {
   cloud: {
     user: `"Account: Read" (account, or read:user:bitbucket for API tokens)`,
@@ -118,6 +122,11 @@ interface Req {
   raw?: boolean;
   scope: string;
   what: string;
+  headers?: Record<string, string>;
+  /** Hand a 304 back instead of failing (conditional GETs). */
+  notModified?: boolean;
+  /** Data Center: the path is under the server root, not /rest/api/1.0 (e.g. /rest/build-status/1.0). */
+  root?: boolean;
 }
 
 /** At most `max` bytes of the body; null when it's longer. */
@@ -168,7 +177,8 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
     "User-Agent": "corev",
   };
   if (o.body !== undefined) headers["Content-Type"] = "application/json";
-  let url = `${dc ? dcBase(acc) : cloudBase(acc)}${path}`;
+  Object.assign(headers, o.headers);
+  let url = `${dc ? (o.root ? dcRoot(acc) : dcBase(acc)) : cloudBase(acc)}${path}`;
   let res: Response;
   for (let hop = 0; ; hop++) {
     try {
@@ -192,7 +202,7 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
     }
     url = next.toString();
   }
-  if (res.ok) return res;
+  if (res.ok || (res.status === 304 && o.notModified)) return res;
   const why = await reason(res);
   const tail = why ? `: ${why}` : "";
   if (res.status === 401) {
@@ -206,7 +216,10 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
 }
 
 async function call(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<any> {
-  const res = await send(acc, f, path, o);
+  return body(await send(acc, f, path, o), path, o);
+}
+
+async function body(res: Response, path: string, o: Req): Promise<any> {
   const max = o.raw ? MAX_DIFF : MAX_JSON;
   const bytes = await readCapped(res, max);
   const p = path.split("?")[0];
@@ -268,10 +281,11 @@ function dcItem(acc: HostAccount, pr: any): ListItem {
   const repo = pr.toRef?.repository ?? {};
   const owner: string = repo.project?.key ?? "";
   const slug: string = repo.slug ?? "";
+  const ref = bitbucketRef(normHost(acc.host), owner, slug, pr.id);
   return {
-    ref: bitbucketRef(normHost(acc.host), owner, slug, pr.id),
+    ref,
     provider: "bitbucket",
-    repo: `${owner}/${slug}`,
+    repo: repoIdOf(ref),
     number: pr.id,
     title: pr.title ?? "",
     author: pr.author?.user?.slug ?? pr.author?.user?.name ?? "",
@@ -279,6 +293,110 @@ function dcItem(acc: HostAccount, pr: any): ListItem {
     draft: !!pr.draft,
     url: pr.links?.self?.[0]?.href ?? `${dcRepoWeb(acc, owner, slug)}/pull-requests/${pr.id}`,
   };
+}
+
+/** A PR ref of this account's host, or a 400. */
+function prRef(acc: HostAccount, ref: string): HostRef {
+  const r = parseBitbucketRef(ref, [acc]);
+  if (!r) throw new HttpError(400, `not a Bitbucket pull request reference: ${ref}`);
+  return r;
+}
+
+/** A repo id ("bitbucket.org/ws/repo", "git.example.com/KEY/repo") of this account's host, or a 400. */
+function repoRef(acc: HostAccount, repo: string): HostRef {
+  const r = parseBitbucketRef(`${repo}#1`, [acc]);
+  if (!r) throw new HttpError(400, `not a Bitbucket repo: ${repo} (use host/workspace/repo)`);
+  return r;
+}
+
+const cloudRepo = (r: HostRef) => `/repositories/${enc(r.owner)}/${enc(r.repo)}`;
+const prPath = (acc: HostAccount, r: HostRef) => (isDataCenter(acc) ? `${dcRepoPath(r.owner, r.repo)}/pull-requests/${r.number}` : `${cloudRepo(r)}/pullrequests/${r.number}`);
+
+/** A Cloud `next` link as a path under the API base; null when it points anywhere else. */
+function nextPath(acc: HostAccount, next: unknown): string | null {
+  const base = cloudBase(acc);
+  return typeof next === "string" && next.startsWith(`${base}/`) ? next.slice(base.length) : null;
+}
+
+/** Bitbucket build status → CheckRun. Pipelines statuses get an id checkLog can follow. */
+function checkOf(s: any): CheckRun {
+  const state: CheckRun["state"] =
+    ({ SUCCESSFUL: "passed", FAILED: "failed", INPROGRESS: "running", STOPPED: "cancelled", CANCELLED: "cancelled" } as Record<string, CheckRun["state"]>)[String(s.state ?? "").toUpperCase()] ?? "queued";
+  const pipeline = String(s.url ?? "").match(/\/pipelines\/results\/(\d+)|#!\/results\/(\d+)/);
+  const started = s.created_on ?? (s.dateAdded ? new Date(s.dateAdded).toISOString() : undefined);
+  const finished = s.updated_on ?? (s.dateAdded ? new Date(s.dateAdded).toISOString() : undefined);
+  const done = state !== "running" && state !== "queued";
+  return {
+    id: pipeline ? `pipeline:${pipeline[1] ?? pipeline[2]}` : `status:${s.key ?? s.name ?? ""}`,
+    name: s.name || s.key || "",
+    state,
+    url: s.url || null,
+    ...(started ? { started } : {}),
+    ...(done && finished ? { finished } : {}),
+  };
+}
+
+async function statuses(acc: HostAccount, f: Fetch, r: HostRef, sha: string): Promise<CheckRun[]> {
+  const what = `commit ${sha.slice(0, 12)}`;
+  if (isDataCenter(acc)) {
+    const out: any[] = [];
+    for (let start = 0, i = 0; i < MAX_PAGES; i++) {
+      const page = await call(acc, f, `/rest/build-status/1.0/commits/${enc(sha)}?limit=100&start=${start}`, { root: true, scope: SCOPE.dc.read, what });
+      out.push(...(page?.values ?? []));
+      if (page?.isLastPage !== false || page?.nextPageStart == null) break;
+      start = page.nextPageStart;
+    }
+    return out.map(checkOf);
+  }
+  const out: any[] = [];
+  let path: string | null = `${cloudRepo(r)}/commit/${enc(sha)}/statuses?pagelen=100`;
+  for (let i = 0; path && i < MAX_PAGES; i++) {
+    const page = await call(acc, f, path, { scope: SCOPE.cloud.src, what });
+    out.push(...(page?.values ?? []));
+    path = nextPath(acc, page?.next);
+  }
+  return out.map(checkOf);
+}
+
+/** Every file on a Cloud commit: `src` listed recursively, 100 entries a page. */
+async function cloudTree(acc: HostAccount, f: Fetch, full: string, sha: string): Promise<BaseTree | null> {
+  if (!sha) return null;
+  const files: string[] = [];
+  const sizes: Record<string, number> = {};
+  let truncated = false;
+  let path: string | null = `/repositories/${fullPath(full)}/src/${enc(sha)}/?max_depth=64&pagelen=100`;
+  for (let i = 0; path; i++) {
+    if (i >= TREE_PAGES.cloud || files.length >= MAX_TREE_FILES) {
+      truncated = true;
+      break;
+    }
+    const page = await call(acc, f, path, { scope: SCOPE.cloud.src, what: `the files of ${full}` });
+    for (const e of page?.values ?? []) {
+      if (e.type !== "commit_file" || !e.path) continue;
+      files.push(e.path);
+      if (typeof e.size === "number") sizes[e.path] = e.size;
+    }
+    path = nextPath(acc, page?.next);
+  }
+  return { files: files.slice(0, MAX_TREE_FILES), sizes, ...(truncated ? { truncated } : {}) };
+}
+
+/** Every file on a Data Center commit (paths only: the files resource has no sizes). */
+async function dcTree(acc: HostAccount, f: Fetch, repoPath: string, sha: string): Promise<BaseTree | null> {
+  if (!sha) return null;
+  const files: string[] = [];
+  let truncated = false;
+  for (let start = 0, i = 0; ; i++) {
+    if (i >= TREE_PAGES.dc || files.length >= MAX_TREE_FILES) {
+      truncated = true;
+      break;
+    }
+    const page = await call(acc, f, `${repoPath}/files?at=${enc(sha)}&limit=1000&start=${start}`, { scope: SCOPE.dc.src, what: "the repo's files" });
+    files.push(...((page?.values ?? []) as unknown[]).filter((x): x is string => typeof x === "string"));
+    if (page?.isLastPage !== false || page?.nextPageStart == null) break;
+    start = page.nextPageStart;
+  }
+  return { files: files.slice(0, MAX_TREE_FILES), ...(truncated ? { truncated } : {}) };
 }
 
 // ---------------------------------------------------------------- provider
@@ -323,10 +441,11 @@ export const bitbucket: HostProvider = {
     return (page.values ?? []).map((pr: any): ListItem => {
       const full: string = pr.destination?.repository?.full_name ?? "";
       const [ws, repo] = full.split("/");
+      const ref = bitbucketRef(CLOUD_HOST, ws, repo, pr.id);
       return {
-        ref: bitbucketRef(CLOUD_HOST, ws, repo, pr.id),
+        ref,
         provider: "bitbucket",
-        repo: full,
+        repo: repoIdOf(ref),
         number: pr.id,
         title: pr.title ?? "",
         author: pr.author?.nickname ?? pr.author?.display_name ?? "",
@@ -354,7 +473,7 @@ export const bitbucket: HostProvider = {
         ref: r.ref,
         provider: "bitbucket",
         owner: r.owner,
-        repo: r.repo,
+        repo: repoIdOf(r.ref),
         number: r.number,
         title: pr.title ?? "",
         body: pr.description ?? "",
@@ -368,6 +487,7 @@ export const bitbucket: HostProvider = {
         can_post: true,
         readHead: read(repoOf(pr.fromRef?.repository), head),
         readBase: read(repoOf(pr.toRef?.repository), base),
+        baseTree: () => dcTree(acc, f, repoOf(pr.toRef?.repository), base),
       } satisfies Change;
     }
     const p = `/repositories/${enc(r.owner)}/${enc(r.repo)}/pullrequests/${r.number}`;
@@ -385,7 +505,7 @@ export const bitbucket: HostProvider = {
       ref: r.ref,
       provider: "bitbucket",
       owner: r.owner,
-      repo: r.repo,
+      repo: repoIdOf(r.ref),
       number: r.number,
       title: pr.title ?? "",
       body: pr.description ?? pr.summary?.raw ?? "",
@@ -400,6 +520,7 @@ export const bitbucket: HostProvider = {
       // A fork PR's head commit lives in the fork.
       readHead: read(pr.source?.repository?.full_name ?? own, head),
       readBase: read(pr.destination?.repository?.full_name ?? own, base),
+      baseTree: () => cloudTree(acc, f, pr.destination?.repository?.full_name ?? own, base),
     } satisfies Change;
   },
 
@@ -414,6 +535,7 @@ export const bitbucket: HostProvider = {
       ? `${dcRepoPath(r.owner, r.repo)}/pull-requests/${r.number}/comments`
       : `/repositories/${enc(r.owner)}/${enc(r.repo)}/pullrequests/${r.number}/comments`;
     const failed: PostComment[] = [];
+    const ids: Record<string, string> = {};
     let inline = 0;
     for (const c of input.comments) {
       const body = dc
@@ -430,7 +552,8 @@ export const bitbucket: HostProvider = {
           }
         : { content: { raw: tagged(c.body) }, inline: c.side === "RIGHT" ? { path: c.path, to: c.line } : { path: c.path, from: c.line } };
       try {
-        await call(acc, f, path, { method: "POST", body, scope, what });
+        const res = await call(acc, f, path, { method: "POST", body, scope, what });
+        if (c.key && res?.id != null) ids[c.key] = String(res.id);
         inline++;
       } catch (e) {
         // Bad credentials or a missing PR fail every comment the same way: stop and say so.
@@ -445,7 +568,7 @@ export const bitbucket: HostProvider = {
         ? `${dcRepoWeb(acc, r.owner, r.repo)}/pull-requests/${r.number}/overview?commentId=${res.id}`
         : null
       : (res?.links?.html?.href ?? null);
-    return { url, inline, failed: failed.length };
+    return { url, inline, failed: failed.length, ...(Object.keys(ids).length ? { ids } : {}) };
   },
 
   async updateDescription(acc, ref, update: DescriptionUpdate, f) {
@@ -466,6 +589,146 @@ export const bitbucket: HostProvider = {
     const title = update.title ?? (await call(acc, f, p, { scope: SCOPE.cloud.read, what })).title;
     const res = await call(acc, f, p, { method: "PUT", body: { title, description: update.body }, scope: SCOPE.cloud.write, what });
     return { url: res?.links?.html?.href ?? `https://${CLOUD_HOST}/${r.owner}/${r.repo}/pull-requests/${r.number}` };
+  },
+
+  async open(acc, repo, f, opts) {
+    const r = repoRef(acc, repo);
+    const items: OpenChange[] = [];
+    let etag: string | undefined;
+    if (isDataCenter(acc)) {
+      for (let start = 0, i = 0; i < MAX_PAGES; i++) {
+        const page = await call(acc, f, `${dcRepoPath(r.owner, r.repo)}/pull-requests?state=OPEN&order=NEWEST&limit=50&start=${start}`, { scope: SCOPE.dc.read, what: `repo ${repo}` });
+        for (const pr of page?.values ?? []) {
+          items.push({
+            ref: bitbucketRef(r.host, r.owner, r.repo, pr.id),
+            number: pr.id,
+            title: pr.title ?? "",
+            author: pr.author?.user?.slug ?? pr.author?.user?.name ?? "",
+            head_sha: pr.fromRef?.latestCommit ?? "",
+            labels: [],
+            draft: !!pr.draft,
+            updated: pr.updatedDate ? new Date(pr.updatedDate).toISOString() : "",
+          });
+        }
+        if (page?.isLastPage !== false || page?.nextPageStart == null) break;
+        start = page.nextPageStart;
+      }
+      return { items };
+    }
+    let path: string | null = `${cloudRepo(r)}/pullrequests?state=OPEN&pagelen=50&sort=-updated_on`;
+    for (let i = 0; path && i < MAX_PAGES; i++) {
+      const o: Req = { scope: SCOPE.cloud.read, what: `repo ${repo}`, ...(i === 0 && opts?.etag ? { headers: { "If-None-Match": opts.etag }, notModified: true } : {}) };
+      const res = await send(acc, f, path, o);
+      if (res.status === 304) {
+        await res.body?.cancel().catch(() => {});
+        return { items: [], etag: opts?.etag, notModified: true };
+      }
+      if (i === 0) etag = res.headers.get("etag") ?? undefined;
+      const page = await body(res, path, o);
+      for (const pr of page?.values ?? []) {
+        items.push({
+          ref: bitbucketRef(r.host, r.owner, r.repo, pr.id),
+          number: pr.id,
+          title: pr.title ?? "",
+          author: pr.author?.nickname ?? pr.author?.display_name ?? "",
+          head_sha: pr.source?.commit?.hash ?? "",
+          // Bitbucket has no PR labels.
+          labels: [],
+          draft: !!pr.draft,
+          updated: pr.updated_on ?? "",
+        });
+      }
+      path = nextPath(acc, page?.next);
+    }
+    return { items, ...(etag ? { etag } : {}) };
+  },
+
+  /** Comments created after `since`, oldest first. */
+  async comments(acc, ref, since, f) {
+    const r = prRef(acc, ref);
+    const after = Date.parse(since);
+    const out: ChangeComment[] = [];
+    const what = `pull request ${r.ref}`;
+    if (isDataCenter(acc)) {
+      // Activities come newest first: stop at the first comment older than `since`.
+      outer: for (let start = 0, i = 0; i < MAX_PAGES; i++) {
+        const page = await call(acc, f, `${prPath(acc, r)}/activities?limit=100&start=${start}`, { scope: SCOPE.dc.read, what });
+        for (const a of page?.values ?? []) {
+          if (a.createdDate && a.createdDate <= after) break outer;
+          if (a.action !== "COMMENTED" || (a.commentAction && a.commentAction !== "ADDED") || !a.comment) continue;
+          const c = a.comment;
+          out.push({ id: String(c.id), body: c.text ?? "", author: c.author?.slug ?? c.author?.name ?? "", at: new Date(c.createdDate ?? a.createdDate).toISOString() });
+        }
+        if (page?.isLastPage !== false || page?.nextPageStart == null) break;
+        start = page.nextPageStart;
+      }
+    } else {
+      let path: string | null = `${prPath(acc, r)}/comments?pagelen=100&sort=created_on&q=${enc(`created_on > ${since}`)}`;
+      for (let i = 0; path && i < MAX_PAGES * 2; i++) {
+        const page = await call(acc, f, path, { scope: SCOPE.cloud.read, what });
+        for (const c of page?.values ?? []) {
+          if (c.deleted || !(Date.parse(c.created_on) > after)) continue;
+          out.push({ id: String(c.id), body: c.content?.raw ?? "", author: c.user?.nickname ?? c.user?.display_name ?? "", at: c.created_on });
+        }
+        path = nextPath(acc, page?.next);
+      }
+    }
+    return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  },
+
+  /** A reply in the comment's thread (`parent`), tagged as an AI agent comment. */
+  async reply(acc, ref, commentId, text, f) {
+    const r = prRef(acc, ref);
+    const id = Number(commentId);
+    if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, `not a Bitbucket comment id: ${commentId}`);
+    const dc = isDataCenter(acc);
+    const res = await call(acc, f, `${prPath(acc, r)}/comments`, {
+      method: "POST",
+      body: dc ? { text: tagged(text), parent: { id } } : { content: { raw: tagged(text) }, parent: { id } },
+      scope: dc ? SCOPE.dc.write : SCOPE.cloud.write,
+      what: `pull request ${r.ref}`,
+    });
+    if (dc) return { url: res?.id ? `${dcRepoWeb(acc, r.owner, r.repo)}/pull-requests/${r.number}/overview?commentId=${res.id}` : null };
+    return { url: res?.links?.html?.href ?? null };
+  },
+
+  async checks(acc, ref, sha, f) {
+    return statuses(acc, f, prRef(acc, ref), sha);
+  },
+
+  /**
+   * Bitbucket Pipelines only (checks with a `pipeline:<n>` id): the log of the failed
+   * step, or the last one. Other build servers keep their logs to themselves: null.
+   */
+  async checkLog(acc, ref, checkId, f, maxBytes = 64 << 10) {
+    const m = checkId.match(/^pipeline:(\d+)$/);
+    if (!m || isDataCenter(acc)) return null;
+    const r = prRef(acc, ref);
+    const what = `pipeline ${m[1]}`;
+    try {
+      const run = await call(acc, f, `${cloudRepo(r)}/pipelines/${m[1]}`, { scope: SCOPE.cloud.src, what });
+      const uuid: string | undefined = run?.uuid;
+      if (!uuid) return null;
+      const steps: any[] = (await call(acc, f, `${cloudRepo(r)}/pipelines/${enc(uuid)}/steps/?pagelen=100`, { scope: SCOPE.cloud.src, what }))?.values ?? [];
+      const step = steps.find((s) => /FAILED|ERROR/i.test(s.state?.result?.name ?? "")) ?? steps.at(-1);
+      if (!step?.uuid) return null;
+      const res = await send(acc, f, `${cloudRepo(r)}/pipelines/${enc(uuid)}/steps/${enc(step.uuid)}/log`, { raw: true, scope: SCOPE.cloud.src, what });
+      return await readTail(res, maxBytes);
+    } catch (e) {
+      if (e instanceof HttpError && [401, 429].includes(e.status)) throw e;
+      return null;
+    }
+  },
+
+  async branchChecks(acc, repo, branch, commits, f) {
+    const r = repoRef(acc, repo);
+    const n = Math.max(1, Math.min(commits, 20));
+    const what = `branch ${branch} of ${repo}`;
+    const page = isDataCenter(acc)
+      ? await call(acc, f, `${dcRepoPath(r.owner, r.repo)}/commits?until=${enc(branch)}&limit=${n}`, { scope: SCOPE.dc.src, what })
+      : await call(acc, f, `${cloudRepo(r)}/commits/${enc(branch)}?pagelen=${n}`, { scope: SCOPE.cloud.src, what });
+    const shas = ((page?.values ?? []) as any[]).map((c) => String(c.hash ?? c.id ?? "")).filter(Boolean).slice(0, n);
+    return pool(shas, 4, async (sha) => ({ sha, checks: await statuses(acc, f, r, sha) }));
   },
 
   parseWebhook(headers, body, secret): WebhookEvent | null {

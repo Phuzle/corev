@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Bot, Check, CircleCheck, Copy, ExternalLink, KeyRound, Lock, MessageSquare, Send, TriangleAlert } from "lucide-react";
+import { Bot, Check, CircleCheck, Copy, ExternalLink, KeyRound, Lock, MessageSquare, Send, Stethoscope, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import type { ResolvedPolicy } from "@shared/reviews";
@@ -145,6 +145,11 @@ export function PostPanel({ ws, review, change, drafts, summary, setSummary, bar
           <li className="flex gap-2">
             <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /> Not posted before: no double posts.
           </li>
+          {(c.ci?.suggestions.length ?? 0) > 0 && !c.ci?.posted && policy.data?.["ci.post_suggestions"]?.value === "with_review" && (
+            <li className="flex gap-2">
+              <Stethoscope className="mt-0.5 size-3.5 shrink-0" /> {plural(c.ci!.suggestions.length, "CI suggestion")} also {c.ci!.suggestions.length === 1 ? "goes" : "go"} in a separate comment.
+            </li>
+          )}
         </ul>
         {error && (
           <Alert variant="destructive">

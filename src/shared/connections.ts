@@ -108,6 +108,56 @@ export interface GitHubAppInfo {
   html_url: string;
 }
 
+/** One repo an installation of the workspace's GitHub App can see. */
+export interface GitHubInstallRepo {
+  full_name: string;
+  private: boolean;
+  url: string | null;
+  pushed_at: string | null;
+  default_branch: string | null;
+}
+
+/** One installation of the workspace's GitHub App (an account or org it was installed on). */
+export interface GitHubInstallation {
+  id: number;
+  account: string;
+  account_type: "User" | "Organization";
+  avatar_url: string | null;
+  /** "all": every repo of the account, now and later; "selected": the ones chosen on GitHub. */
+  repository_selection: "all" | "selected";
+  /** GitHub's page for changing the repos or uninstalling. */
+  manage_url: string;
+  suspended: boolean;
+  repos: GitHubInstallRepo[];
+  /** May be more than `repos` when the listing was cut. */
+  total_repos: number;
+  /** Set when the repos couldn't be read. */
+  error?: string;
+}
+
+/** GET /api/w/:ws/github/app/installations */
+export interface GitHubAppInstallsResponse {
+  installations: GitHubInstallation[];
+  /** Repos picked for corev ("owner/repo", lower case). Empty: every repo the app can see. */
+  picked: string[];
+  install_url: string | null;
+}
+
+/** GET/POST /api/w/:ws/github/gh-login: the workspace's own `gh auth login --web`. */
+export interface GhLoginState {
+  /** unavailable: the workspace uses this computer's gh login instead. */
+  state: "idle" | "waiting" | "done" | "failed" | "unavailable";
+  host?: string;
+  /** The one-time device code to type on GitHub. */
+  code?: string;
+  /** Where to type it, e.g. https://github.com/login/device. */
+  url?: string;
+  login?: string;
+  error?: string;
+  started_at?: number;
+  expires_at?: number;
+}
+
 /** GET/PATCH /api/w/:ws: a workspace's settings without secrets. */
 export interface WorkspaceSettings {
   id: string;
@@ -141,6 +191,9 @@ export interface HostIdentity {
 export interface IdentityResponse {
   github: HostIdentity | null;
   gitlab: HostIdentity | null;
+  gitea?: HostIdentity | null;
+  bitbucket?: HostIdentity | null;
+  azure?: HostIdentity | null;
 }
 
 /** One resolved setting from GET /api/w/:ws/policy. */

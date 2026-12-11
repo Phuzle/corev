@@ -40,7 +40,7 @@ export interface AgentDef {
   enabled: boolean;
 }
 
-export const TASKS = ["plan", "review", "router", "verify", "summarize"] as const;
+export const TASKS = ["plan", "review", "router", "verify", "summarize", "ci"] as const;
 export type Task = (typeof TASKS)[number];
 
 export interface GroupNode {
@@ -83,6 +83,10 @@ export interface RunOptions {
   fresh?: boolean;
   /** Suggest a better PR title and description. Default: on for groups with a plan step. */
   describe?: boolean;
+  /** Wait for the head commit's CI before reviewing (the run dialog's box). Unset: policy ci.wait for triggered runs, no wait for manual ones. */
+  ci_wait?: boolean;
+  /** What started the run when it wasn't a person: poll, webhook, comment, label. */
+  trigger?: string;
 }
 
 export interface Finding {

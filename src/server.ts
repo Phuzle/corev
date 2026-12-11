@@ -376,6 +376,14 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   });
 
   app.delete("/api/w/:ws/github/app", async (c) => c.json(withControl(tenantOf(c), await call(c, "github.remove"))));
+  app.get("/api/w/:ws/github/app/installations", async (c) => c.json(await call(c, "github.installations", {}, 60_000)));
+  app.put("/api/w/:ws/github/app/repos", async (c) => c.json(await call(c, "github.pick", { repos: (await c.req.json<any>()).repos }, 60_000)));
+
+  // A workspace's own gh login (`gh auth login --web` in its sandbox home), and logout.
+  app.get("/api/w/:ws/github/gh-login", async (c) => c.json(await call(c, "github.login.state")));
+  app.post("/api/w/:ws/github/gh-login", async (c) => c.json(await call(c, "github.login.start", {}, 30_000)));
+  app.delete("/api/w/:ws/github/gh-login", async (c) => c.json(await call(c, "github.login.cancel")));
+  app.post("/api/w/:ws/github/gh-logout", async (c) => c.json(await call(c, "github.logout", {}, 30_000)));
 
   // ---------------------------------------------------------------- the page
 

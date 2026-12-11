@@ -1,0 +1,22 @@
+{
+  "action": "completed",
+  "workflow_run": {
+    "id": 7001,
+    "head_sha": "9c1e4b7a2f3d5e6c8b0a1d2e3f4a5b6c7d8e9f0a",
+    "conclusion": "failure",
+    "pull_requests": [
+      {
+        "number": 12
+      }
+    ]
+  },
+  "repository": {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "html_url": "https://ghe.acme.internal/acme/widgets",
+    "owner": {
+      "login": "acme"
+    }
+  }
+}

@@ -205,13 +205,13 @@ function Waiting({ ws, reviews }: { ws: string; reviews: ReviewSummary[] }) {
   const [host, setHost] = useState<HostFilter>("all");
   const [picked, setPicked] = useState<Record<string, string>>({});
 
-  const providers = (["github", "gitlab", "local"] as const).filter((p) => (p === "local" ? (workspace.data?.local_repos.length ?? 0) > 0 : !!identity.data?.[p]));
+  const providers = (["github", "gitlab", "gitea", "bitbucket", "azure", "local"] as const).filter((p) => (p === "local" ? (workspace.data?.local_repos.length ?? 0) > 0 : !!identity.data?.[p]));
   const listsOf = (p: string) => lists.data?.filter((l) => l.provider === p) ?? [];
   const chosen = providers.filter((p) => host === "all" || host === p).map((p) => ({ provider: p, list: picked[p] ?? listsOf(p)[0]?.id })).filter((x): x is { provider: (typeof providers)[number]; list: string } => !!x.list);
   const results = useQueries({
     queries: chosen.map((c) => ({
       queryKey: qk(ws, "list", c.provider, c.list),
-      queryFn: ({ signal }: { signal: AbortSignal }) => api<ListItem[]>(wsPath(ws, `/list/${c.provider}/${c.list}`), { signal }),
+      queryFn: ({ signal }: { signal: AbortSignal }) => api<ListItem[]>(wsPath(ws, `/list/${c.provider}/${encodeURIComponent(c.list)}`), { signal }),
       staleTime: 30_000,
     })),
   });

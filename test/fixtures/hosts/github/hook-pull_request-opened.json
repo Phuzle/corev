@@ -1,0 +1,26 @@
+{
+  "action": "opened",
+  "number": 12,
+  "pull_request": {
+    "number": 12,
+    "title": "Reject non-positive cart quantities",
+    "head": {
+      "sha": "9c1e4b7a2f3d5e6c8b0a1d2e3f4a5b6c7d8e9f0a"
+    }
+  },
+  "repository": {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "html_url": "https://github.com/acme/widgets",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "alice",
+    "id": 101,
+    "type": "User",
+    "html_url": "https://github.com/alice"
+  }
+}

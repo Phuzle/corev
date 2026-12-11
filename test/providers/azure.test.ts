@@ -143,7 +143,7 @@ describe("azure: account calls", () => {
       {
         ref: "dev.azure.com/acme/Storefront/widgets#42",
         provider: "azure",
-        repo: "Storefront/widgets",
+        repo: "dev.azure.com/acme/Storefront/widgets",
         number: 42,
         title: "Validate quantities before checkout",
         author: "alice@acme.example",
@@ -188,7 +188,7 @@ describe("azure: fetch builds a unified diff", () => {
       ref: "dev.azure.com/acme/Storefront/widgets#42",
       provider: "azure",
       owner: "acme/Storefront",
-      repo: "widgets",
+      repo: "dev.azure.com/acme/Storefront/widgets",
       number: 42,
       title: "Validate quantities before checkout",
       body: "Rejects zero and negative quantities.",

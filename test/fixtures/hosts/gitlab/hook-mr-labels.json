@@ -1,0 +1,39 @@
+{
+  "object_kind": "merge_request",
+  "event_type": "merge_request",
+  "user": {
+    "id": 11,
+    "name": "Alice",
+    "username": "alice"
+  },
+  "project": {
+    "id": 4321,
+    "name": "api",
+    "web_url": "https://gitlab.com/acme/shop/api",
+    "path_with_namespace": "acme/shop/api"
+  },
+  "object_attributes": {
+    "iid": 5,
+    "action": "update"
+  },
+  "changes": {
+    "labels": {
+      "previous": [
+        {
+          "id": 1,
+          "title": "backend"
+        }
+      ],
+      "current": [
+        {
+          "id": 1,
+          "title": "backend"
+        },
+        {
+          "id": 7,
+          "title": "corev:review"
+        }
+      ]
+    }
+  }
+}

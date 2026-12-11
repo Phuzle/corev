@@ -1,0 +1,21 @@
+{
+  "object_kind": "pipeline",
+  "user": {
+    "id": 11,
+    "name": "Alice",
+    "username": "alice"
+  },
+  "project": {
+    "id": 4321,
+    "name": "api",
+    "web_url": "https://gitlab.com/acme/shop/api",
+    "path_with_namespace": "acme/shop/api"
+  },
+  "object_attributes": {
+    "id": 7713,
+    "status": "running"
+  },
+  "merge_request": {
+    "iid": 5
+  }
+}

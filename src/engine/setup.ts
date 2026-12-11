@@ -2,7 +2,9 @@ import { run } from "../exec";
 import { parseLocalRef, repoRoot } from "../providers/local";
 import type { Change } from "../providers/types";
 import type { TenantStore } from "../store/tenant";
-import type { Skill } from "./skills";
+import { type MemoryEntry, parseRepoMemory } from "../memory";
+import type { RedactOptions } from "../policy/redact";
+import { loadRepoSkills, type Skill } from "./skills";
 import { applyProposal, type Catalog, detectStack, diffProfiles, type Proposal, type ProfileChange, proposeSetup, type RepoSetup, type StackInput, type StackProfile } from "./stack";
 import type { AgentDef, RunOptions } from "./types";
 
@@ -67,6 +69,71 @@ export async function localBaseTree(path: string, rev: string): Promise<StackInp
   };
 }
 
+/**
+ * The base tree of any change: a local repo through git, a hosted one through the
+ * host's `baseTree` (M5). Null when the host can't list its base branch. Never the
+ * head, so a PR can't steer what corev reads about its repo.
+ */
+export async function baseInput(c: Change): Promise<StackInput | null> {
+  if (c.provider === "local") return localBaseTree(parseLocalRef(c.ref)!.path, c.base_sha || "HEAD");
+  const tree = c.baseTree ? await c.baseTree() : null;
+  if (!tree) return null;
+  const files = tree.files.slice(0, MAX_FILES);
+  const known = new Set(files);
+  const sizes = tree.sizes;
+  return {
+    files,
+    sizes,
+    async read(p) {
+      if (!known.has(p) || (sizes?.[p] ?? 0) > MAX_READ) return null;
+      const text = await c.readBase(p).catch(() => null);
+      return text !== null && text.length <= MAX_READ && !text.includes("\u0000") ? text : null;
+    },
+  };
+}
+
+/** Where repo memory and repo skills live; read from the base branch only. */
+const REPO_DIRS = [".corev/memory/", ".corev/skills/", ".claude/skills/"];
+const REPO_FILES_MAX = 300;
+const REPO_BYTES_MAX = 2 * 1024 * 1024;
+const baseCache = new Map<string, Record<string, string>>();
+
+/** `.corev/memory/*.md`, `.corev/skills/**` and `.claude/skills/**` at the base commit, cached per repo and base. */
+export async function repoBaseFiles(c: Change, input?: StackInput | null): Promise<Record<string, string> | null> {
+  const cacheKey = c.base_sha ? `${repoKey(c)}@${c.base_sha}` : "";
+  if (cacheKey && baseCache.has(cacheKey)) return baseCache.get(cacheKey)!;
+  const tree = input === undefined ? await baseInput(c) : input;
+  if (!tree) return null;
+  const out: Record<string, string> = {};
+  let bytes = 0;
+  const wanted = tree.files.filter((p) => REPO_DIRS.some((d) => p.startsWith(d))).slice(0, REPO_FILES_MAX);
+  for (const p of wanted) {
+    if (tree.sizes?.[p] !== undefined && bytes + tree.sizes[p] > REPO_BYTES_MAX) continue;
+    const text = await tree.read(p);
+    if (text === null || bytes + text.length > REPO_BYTES_MAX) continue;
+    bytes += text.length;
+    out[p] = text;
+  }
+  if (cacheKey) {
+    baseCache.set(cacheKey, out);
+    if (baseCache.size > 50) baseCache.delete(baseCache.keys().next().value!);
+  }
+  return out;
+}
+
+/** The repo's own memory notes and skills, from the base branch, for one run. */
+export async function repoExtras(c: Change, redact: RedactOptions): Promise<{ memoryScope: string; memory: MemoryEntry[]; skills: Skill[]; notes: string[] }> {
+  const memoryScope = c.provider === "local" ? `repo:local:${c.repo.replace(/[^\w.:/@~+-]/g, "-").slice(0, 280) || "repo"}` : `repo:${c.provider}:${c.repo}`;
+  const files = await repoBaseFiles(c);
+  if (!files) return { memoryScope, memory: [], skills: [], notes: [`${c.provider} can't list the base branch yet, so repo memory and repo skills were not read.`] };
+  const notes: string[] = [];
+  const mem = parseRepoMemory(files, memoryScope, { redact });
+  for (const p of mem.problems.slice(0, 3)) notes.push(`Repo memory ${p.path}: ${p.message}`);
+  const sk = loadRepoSkills(files);
+  for (const e of sk.errors.slice(0, 3)) notes.push(`Repo skill ${e.origin}: ${e.message}`);
+  return { memoryScope, memory: mem.entries, skills: sk.skills, notes };
+}
+
 export function catalog(agents: Map<string, AgentDef>, groups: string[], skills: Skill[]): Catalog {
   return {
     agents: [...agents.values()].filter((a) => a.enabled).map((a) => ({ id: a.id, languages: a.languages, paths: a.paths })),
@@ -91,8 +158,8 @@ export async function ensureSetup(
   if (prev && prev.base_sha === c.base_sha && !input.force) return prev;
   let tree = input.tree;
   if (!tree) {
-    if (c.provider !== "local") return prev; // hosts can't read the base branch yet (M5)
-    tree = await localBaseTree(parseLocalRef(c.ref)!.path, c.base_sha || "HEAD");
+    tree = (await baseInput(c)) ?? undefined;
+    if (!tree) return prev; // this host can't list its base branch (yet)
   }
   const profile = await detectStack(tree);
   const proposal = proposeSetup(profile, input.catalog);

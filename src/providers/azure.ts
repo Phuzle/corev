@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import type { Fetch, HostAccount, HostProvider, HostRef, WebhookEvent } from "./host";
-import type { Change, DescriptionUpdate, ListItem, PostComment, PostInput, PostResult } from "./types";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
  * Azure DevOps Services (dev.azure.com, <org>.visualstudio.com) and Azure DevOps
@@ -32,7 +32,11 @@ const SCOPE = {
   read: `the "Code (Read)" scope (vso.code)`,
   write: `the "Code (Read & write)" scope (vso.code_write)`,
   profile: `the "User Profile (Read)" scope (vso.profile)`,
+  build: `the "Build (Read)" scope (vso.build)`,
+  status: `the "Code (Status)" or "Code (Read)" scope`,
 };
+/** Open PRs read per poll: 5 pages of 100. */
+const OPEN_PAGES = 5;
 
 /** Diff limits: files beyond these are named in the diff with a note instead of their content. */
 export const AZURE_LIMITS = { files: 300, fileBytes: 512 * 1024, diffBytes: 3 * 1024 * 1024 };
@@ -189,6 +193,8 @@ interface Req {
   body?: unknown;
   /** Ask for raw bytes (blobs, items). */
   bytes?: boolean;
+  /** Ask for plain text (build logs). */
+  text?: boolean;
   scope: string;
   what: string;
 }
@@ -233,7 +239,7 @@ async function send(acc: HostAccount, f: Fetch, url: string, o: Req): Promise<Re
   const p = new URL(url).pathname;
   const headers: Record<string, string> = {
     Authorization: authorization(acc),
-    Accept: o.bytes ? "application/octet-stream" : "application/json",
+    Accept: o.bytes ? "application/octet-stream" : o.text ? "text/plain" : "application/json",
     "User-Agent": "corev",
   };
   if (o.body !== undefined) headers["Content-Type"] = "application/json";
@@ -266,7 +272,7 @@ async function send(acc: HostAccount, f: Fetch, url: string, o: Req): Promise<Re
   }
   // Or answers with the sign-in page itself (203, HTML) instead of a 401.
   const html = /text\/html/i.test(res.headers.get("content-type") ?? "");
-  if (res.status === 203 || (res.ok && html && !o.bytes)) {
+  if (res.status === 203 || (res.ok && html && !o.bytes && !o.text)) {
     throw new HttpError(401, `${NAME} (${acc.host}) answered with its sign-in page: the personal access token wasn't accepted (it may be wrong, expired, or for another organization)`);
   }
   if (res.ok) return res;
@@ -460,19 +466,6 @@ function fileChanges(entries: any[]): FileChange[] {
 
 type Content = { text: string } | { binary: true } | { big: number } | null;
 
-async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (next < items.length) {
-        const i = next++;
-        out[i] = await fn(items[i]);
-      }
-    }),
-  );
-  return out;
-}
 
 /** A blob's content, read up to the per-file limit. */
 async function decode(res: Response): Promise<Content> {
@@ -540,6 +533,98 @@ function prParts(acc: HostAccount, r: HostRef) {
   };
 }
 
+/** A PR ref of this account's host, or a 400. */
+function prRef(acc: HostAccount, ref: string): HostRef {
+  const r = parseAzureRef(ref, [acc]);
+  if (!r) throw new HttpError(400, `not an Azure DevOps pull request reference: ${ref}`);
+  return r;
+}
+
+/** A repo id ("dev.azure.com/org/project/repo") of this account's host, or a 400. */
+function repoRef(acc: HostAccount, repo: string): HostRef {
+  const r = parseAzureRef(`${repo}#1`, [acc]);
+  if (!r) throw new HttpError(400, `not an Azure DevOps repo: ${repo} (use dev.azure.com/org/project/repo)`);
+  return r;
+}
+
+const done = (s: CheckRun["state"]) => s !== "running" && s !== "queued";
+
+/** A PR or commit status (policies, external CI) → CheckRun. */
+function statusCheck(s: any): CheckRun {
+  const state: CheckRun["state"] =
+    ({ succeeded: "passed", failed: "failed", error: "failed", pending: "running", notapplicable: "skipped", partiallysucceeded: "neutral", notset: "queued" } as Record<string, CheckRun["state"]>)[String(s.state ?? "").toLowerCase()] ?? "queued";
+  const name = s.context?.genre ? `${s.context.genre}/${s.context.name ?? ""}` : (s.context?.name ?? "");
+  return {
+    id: `status:${s.id ?? name}`,
+    name,
+    state,
+    url: s.targetUrl || null,
+    ...(s.creationDate ? { started: s.creationDate } : {}),
+    ...(done(state) && (s.updatedDate || s.creationDate) ? { finished: s.updatedDate || s.creationDate } : {}),
+  };
+}
+
+/** An Azure Pipelines build → CheckRun (its id leads checkLog to the build's timeline). */
+function buildCheck(b: any): CheckRun {
+  const status = String(b.status ?? "").toLowerCase();
+  const result = String(b.result ?? "").toLowerCase();
+  const state: CheckRun["state"] =
+    status === "completed"
+      ? (({ succeeded: "passed", partiallysucceeded: "neutral", failed: "failed", canceled: "cancelled" } as Record<string, CheckRun["state"]>)[result] ?? "neutral")
+      : status === "inprogress" || status === "cancelling"
+        ? "running"
+        : "queued";
+  return {
+    id: `build:${b.id}`,
+    name: b.definition?.name ?? `build ${b.id}`,
+    state,
+    url: b._links?.web?.href ?? null,
+    ...(b.startTime ? { started: b.startTime } : {}),
+    ...(done(state) && b.finishTime ? { finished: b.finishTime } : {}),
+  };
+}
+
+/** Builds of a repo on one branch name, newest first; [] when the token can't read builds. */
+async function builds(acc: HostAccount, f: Fetch, coll: string, project: string, repoId: string, branchName: string): Promise<any[]> {
+  try {
+    const q = `repositoryId=${enc(repoId)}&repositoryType=TfsGit&branchName=${enc(branchName)}&queryOrder=queueTimeDescending&$top=100&${API}`;
+    return (await call(acc, f, `${coll}/${enc(project)}/_apis/build/builds?${q}`, { scope: SCOPE.build, what: "the builds" }))?.value ?? [];
+  } catch (e) {
+    // Without "Build (Read)", PR and commit statuses still tell most of the story.
+    if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return [];
+    throw e;
+  }
+}
+
+/** The newest build per pipeline: an older run of the same pipeline isn't a separate check. */
+function latestPerPipeline(rows: any[]): CheckRun[] {
+  const seen = new Set<string>();
+  const out: CheckRun[] = [];
+  for (const b of rows) {
+    const key = String(b.definition?.id ?? b.definition?.name ?? b.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(buildCheck(b));
+  }
+  return out;
+}
+
+/** Every file on a commit, listed recursively (paths only: items carry no sizes here). */
+async function tree(acc: HostAccount, f: Fetch, repoBase: string, sha: string): Promise<BaseTree | null> {
+  if (!sha) return null;
+  const q = `scopePath=${enc("/")}&recursionLevel=Full&versionDescriptor.version=${enc(sha)}&versionDescriptor.versionType=commit&${API}`;
+  let rows: any[];
+  try {
+    rows = (await call(acc, f, `${repoBase}/items?${q}`, { scope: SCOPE.read, what: `the files of ${sha.slice(0, 12)}` }))?.value ?? [];
+  } catch (e) {
+    // Too big to list in one answer: say there's no tree rather than half a tree.
+    if (e instanceof HttpError && e.status === 502) return null;
+    throw e;
+  }
+  const files = rows.filter((x) => !x.isFolder && x.gitObjectType !== "tree" && x.path).map((x) => stripSlash(x.path));
+  return { files: files.slice(0, MAX_TREE_FILES), ...(files.length > MAX_TREE_FILES ? { truncated: true } : {}) };
+}
+
 export const azure: HostProvider = {
   kind: "azure",
   label: "Azure DevOps",
@@ -585,10 +670,11 @@ export const azure: HostProvider = {
     return (rows.value ?? []).map((pr: any): ListItem => {
       const project: string = pr.repository?.project?.name ?? "";
       const repo: string = pr.repository?.name ?? "";
+      const ref = azureRef(host, orgName, project, repo, pr.pullRequestId);
       return {
-        ref: azureRef(host, orgName, project, repo, pr.pullRequestId),
+        ref,
         provider: "azure",
-        repo: `${project}/${repo}`,
+        repo: repoIdOf(ref),
         number: pr.pullRequestId,
         title: pr.title ?? "",
         author: pr.createdBy?.uniqueName ?? pr.createdBy?.displayName ?? "",
@@ -674,7 +760,7 @@ export const azure: HostProvider = {
       ref: r.ref,
       provider: "azure",
       owner: r.owner,
-      repo: r.repo,
+      repo: repoIdOf(r.ref),
       number: r.number,
       title: pr.title ?? "",
       body: pr.description ?? "",
@@ -688,6 +774,7 @@ export const azure: HostProvider = {
       can_post: true,
       readHead: read(head),
       readBase: read(last.targetRefCommit?.commitId ?? base),
+      baseTree: () => tree(acc, f, repoBase, last.targetRefCommit?.commitId ?? base),
     } satisfies Change;
   },
 
@@ -699,6 +786,7 @@ export const azure: HostProvider = {
     const url = `${prBase}/threads?${API}`;
     const what = `pull request ${r.ref}`;
     const failed: PostComment[] = [];
+    const ids: Record<string, string> = {};
     let inline = 0;
     for (const c of input.comments) {
       const start = { line: c.start_line && c.start_line < c.line ? c.start_line : c.line, offset: 1 };
@@ -708,12 +796,14 @@ export const azure: HostProvider = {
           ? { filePath: `/${c.path}`, rightFileStart: start, rightFileEnd: end }
           : { filePath: `/${c.path}`, leftFileStart: start, leftFileEnd: end };
       try {
-        await call(acc, f, url, {
+        const t = await call(acc, f, url, {
           method: "POST",
           body: { comments: [{ parentCommentId: 0, content: tagged(c.body), commentType: 1 }], status: 1, threadContext },
           scope: SCOPE.write,
           what,
         });
+        // "<thread id>/<comment id>": a reply goes in the thread, under that comment.
+        if (c.key && t?.id != null) ids[c.key] = `${t.id}/${t.comments?.[0]?.id ?? 1}`;
         inline++;
       } catch (e) {
         if (e instanceof HttpError && [401, 403, 404, 429, 504].includes(e.status)) throw e;
@@ -727,7 +817,7 @@ export const azure: HostProvider = {
       scope: SCOPE.write,
       what,
     });
-    return { url: res?.id ? `${web}?_a=overview&discussionId=${res.id}` : web, inline, failed: failed.length };
+    return { url: res?.id ? `${web}?_a=overview&discussionId=${res.id}` : web, inline, failed: failed.length, ...(Object.keys(ids).length ? { ids } : {}) };
   },
 
   /** Sends only title and description: reviewers, votes, status and auto-complete stay as they are. */
@@ -739,6 +829,124 @@ export const azure: HostProvider = {
     const body = update.title === undefined ? { description: update.body } : { title: update.title, description: update.body };
     await call(acc, f, `${prBase}?${API}`, { method: "PATCH", body, scope: SCOPE.write, what: `pull request ${r.ref}` });
     return { url: web };
+  },
+
+  async open(acc, repo, f) {
+    const r = repoRef(acc, repo);
+    const { org, project } = splitOwner(r.owner);
+    const { repoBase } = prParts(acc, r);
+    const items: OpenChange[] = [];
+    for (let page = 0; page < OPEN_PAGES; page++) {
+      const rows: any[] = (await call(acc, f, `${repoBase}/pullrequests?searchCriteria.status=active&$top=100&$skip=${page * 100}&${API}`, { scope: SCOPE.read, what: `repo ${repo}` }))?.value ?? [];
+      for (const pr of rows) {
+        items.push({
+          ref: azureRef(r.host, org, project, r.repo, pr.pullRequestId),
+          number: pr.pullRequestId,
+          title: pr.title ?? "",
+          author: pr.createdBy?.uniqueName ?? pr.createdBy?.displayName ?? "",
+          head_sha: pr.lastMergeSourceCommit?.commitId ?? "",
+          labels: (pr.labels ?? []).filter((l: any) => l?.active !== false).map((l: any) => l?.name).filter(Boolean),
+          draft: !!pr.isDraft,
+          // Azure has no "updated" time on PRs; head_sha tells new pushes apart.
+          updated: pr.creationDate ?? "",
+        });
+      }
+      if (rows.length < 100) break;
+    }
+    return { items };
+  },
+
+  /** Text comments (not system ones) published after `since`, oldest first. Ids are "<thread>/<comment>". */
+  async comments(acc, ref, since, f) {
+    const r = prRef(acc, ref);
+    const { prBase } = prParts(acc, r);
+    const after = Date.parse(since);
+    const threads: any[] = (await call(acc, f, `${prBase}/threads?${API}`, { scope: SCOPE.read, what: `pull request ${r.ref}` }))?.value ?? [];
+    const out: ChangeComment[] = [];
+    for (const t of threads) {
+      if (t.isDeleted) continue;
+      for (const c of t.comments ?? []) {
+        if (c.isDeleted || (c.commentType && c.commentType !== "text" && c.commentType !== 1)) continue;
+        if (!(Date.parse(c.publishedDate) > after)) continue;
+        out.push({ id: `${t.id}/${c.id}`, body: c.content ?? "", author: c.author?.uniqueName ?? c.author?.displayName ?? "", at: c.publishedDate });
+      }
+    }
+    return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  },
+
+  /** A comment in the thread, under the given comment. Never changes the thread's status. */
+  async reply(acc, ref, commentId, text, f) {
+    const r = prRef(acc, ref);
+    const m = commentId.match(/^(\d+)(?:\/(\d+))?$/);
+    if (!m) throw new HttpError(400, `an Azure DevOps comment id is "<thread id>/<comment id>", not ${commentId}`);
+    const { prBase, web } = prParts(acc, r);
+    await call(acc, f, `${prBase}/threads/${m[1]}/comments?${API}`, {
+      method: "POST",
+      body: { content: tagged(text), parentCommentId: Number(m[2] ?? 1), commentType: 1 },
+      scope: SCOPE.write,
+      what: `thread ${m[1]} on ${r.ref}`,
+    });
+    return { url: `${web}?_a=overview&discussionId=${m[1]}` };
+  },
+
+  /** PR statuses for the iteration whose head is `sha`, plus the Azure Pipelines builds of that commit. */
+  async checks(acc, ref, sha, f) {
+    const r = prRef(acc, ref);
+    const { coll, project, prBase } = prParts(acc, r);
+    const what = `pull request ${r.ref}`;
+    const [pr, its, sts] = await Promise.all([
+      call(acc, f, `${prBase}?${API}`, { scope: SCOPE.read, what }),
+      call(acc, f, `${prBase}/iterations?${API}`, { scope: SCOPE.read, what }),
+      call(acc, f, `${prBase}/statuses?${API}`, { scope: SCOPE.status, what }),
+    ]);
+    const it = (its?.value ?? []).find((i: any) => i.sourceRefCommit?.commitId === sha);
+    // Newest status per name, for this iteration (or for the whole PR).
+    const seen = new Set<string>();
+    const out: CheckRun[] = [];
+    for (const s of [...(sts?.value ?? [])].reverse()) {
+      if (s.iterationId != null && s.iterationId !== it?.id) continue;
+      const c = statusCheck(s);
+      if (seen.has(c.name)) continue;
+      seen.add(c.name);
+      out.push(c);
+    }
+    const rows = await builds(acc, f, coll, project, pr?.repository?.id ?? r.repo, `refs/pull/${r.number}/merge`);
+    out.push(...latestPerPipeline(rows.filter((b) => b.triggerInfo?.["pr.sourceSha"] === sha || b.sourceVersion === sha)));
+    return out;
+  },
+
+  /** Azure Pipelines builds (`build:<id>`): the log of the last failed task, or null. */
+  async checkLog(acc, ref, checkId, f, maxBytes = 64 << 10) {
+    const m = checkId.match(/^build:(\d+)$/);
+    if (!m) return null;
+    const r = prRef(acc, ref);
+    const { coll, project } = prParts(acc, r);
+    const base = `${coll}/${enc(project)}/_apis/build/builds/${m[1]}`;
+    const what = `build ${m[1]}`;
+    const records: any[] = (await call(acc, f, `${base}/timeline?${API}`, { scope: SCOPE.build, what }))?.records ?? [];
+    const failed = records.filter((x) => String(x.result ?? "").toLowerCase() === "failed" && x.log?.id != null);
+    const pick = failed.filter((x) => x.type === "Task").at(-1) ?? failed.at(-1);
+    if (!pick) return null;
+    const res = await send(acc, f, `${base}/logs/${pick.log.id}?${API}`, { text: true, scope: SCOPE.build, what });
+    return readTail(res, maxBytes);
+  },
+
+  /** The branch's latest commits, newest first, with their commit statuses and builds. */
+  async branchChecks(acc, repo, branch, commits, f) {
+    const r = repoRef(acc, repo);
+    const { coll, project, repoBase } = prParts(acc, r);
+    const n = Math.max(1, Math.min(commits, 20));
+    const what = `branch ${branch} of ${repo}`;
+    const [log, info] = await Promise.all([
+      call(acc, f, `${repoBase}/commits?searchCriteria.itemVersion.version=${enc(branch)}&searchCriteria.itemVersion.versionType=branch&searchCriteria.$top=${n}&${API}`, { scope: SCOPE.read, what }),
+      call(acc, f, `${repoBase}?${API}`, { scope: SCOPE.read, what: `repo ${repo}` }),
+    ]);
+    const shas: string[] = ((log?.value ?? []) as any[]).map((c) => String(c.commitId ?? "")).filter(Boolean).slice(0, n);
+    const rows = await builds(acc, f, coll, project, info?.id ?? r.repo, `refs/heads/${branch}`);
+    return pool(shas, 4, async (sha) => {
+      const sts: any[] = (await call(acc, f, `${repoBase}/commits/${enc(sha)}/statuses?latestOnly=true&${API}`, { scope: SCOPE.status, what: `commit ${sha.slice(0, 12)}` }))?.value ?? [];
+      return { sha, checks: [...sts.map(statusCheck), ...latestPerPipeline(rows.filter((b) => b.sourceVersion === sha))] };
+    });
   },
 
   parseWebhook(headers, body, secret): WebhookEvent | null {

@@ -1,0 +1,23 @@
+[
+  {
+    "type": "deletion",
+    "ruleset_source_type": "Repository",
+    "ruleset_source": "acme/widgets",
+    "ruleset_id": 44
+  },
+  {
+    "type": "required_status_checks",
+    "ruleset_source_type": "Organization",
+    "ruleset_source": "acme",
+    "ruleset_id": 45,
+    "parameters": {
+      "strict_required_status_checks_policy": false,
+      "required_status_checks": [
+        {
+          "context": "test (ubuntu-latest)",
+          "integration_id": 15368
+        }
+      ]
+    }
+  }
+]

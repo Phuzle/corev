@@ -1,0 +1,21 @@
+{
+  "id": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
+  "individual_note": true,
+  "notes": [
+    {
+      "id": 3199,
+      "type": null,
+      "body": "…",
+      "author": {
+        "id": 99,
+        "username": "corev-bot",
+        "name": "Corev-Bot",
+        "web_url": "https://gitlab.com/corev-bot"
+      },
+      "system": false,
+      "noteable_type": "MergeRequest",
+      "noteable_iid": 5,
+      "resolvable": false
+    }
+  ]
+}

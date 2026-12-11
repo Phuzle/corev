@@ -266,7 +266,7 @@ function AppSidebar({ meta, ws, active, activeReview }: { meta: Meta; ws: string
                   <SidebarMenuItem key={r.id}>
                     <SidebarMenuButton asChild size="sm" isActive={activeReview === r.id}>
                       <Link to="/w/$ws/reviews/$id" params={{ ws, id: r.id }} title={r.title}>
-                        <HostIcon host={hostOf(r.refs[0] ?? "")} />
+                        <HostIcon host={r.providers?.[0] ?? hostOf(r.refs[0] ?? "")} />
                         <span className="flex-1 truncate">{r.refs.length > 1 ? `${shortRef(r.refs[0]!)} +${r.refs.length - 1}` : shortRef(r.refs[0] ?? r.title)}</span>
                         <StatusIcon r={r} />
                       </Link>

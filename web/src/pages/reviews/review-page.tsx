@@ -23,6 +23,7 @@ import {
   ScrollText,
   Send,
   SlidersHorizontal,
+  Stethoscope,
   Trash2,
   TriangleAlert,
   Workflow,
@@ -58,6 +59,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type AgentRun, ago, api, ApiError, type Finding, fmtMs, fmtTokens, fmtUsd, qk, type Review, type RunOptions, type Severity, shortRef, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { hostOf } from "@/lib/refs";
+import { CiTab, CiWaitCard } from "./ci-tab";
 import { FilesTab } from "./files-tab";
 import { FindingsTab } from "./findings-tab";
 import { defaultDraft, type Draft, laneName, mergeRuns, plural, reviewRunning, reviewTitle, runTokens, SEVERITIES, taskLabel, useAgentNames, useNow, useRunFeed, useRunFeedRecorder } from "./lib";
@@ -66,7 +68,10 @@ import { OutcomeBadge, SeverityChip, SeverityIcon } from "./parts";
 import { PostPanel } from "./post-panel";
 import { SummaryTab } from "./summary-tab";
 
-type Tab = "findings" | "files" | "summary" | "log";
+type Tab = "findings" | "files" | "summary" | "ci" | "log";
+
+/** Failed checks the change itself broke (not known-failing or flaky ones), for the CI tab's badge. */
+const ciBroken = (ci: Review["changes"][number]["ci"]) => ci?.checks.filter((x) => x.state === "failed" && x.class === "new").length ?? 0;
 
 export default function ReviewPage() {
   const { ws, id } = useParams({ from: "/w/$ws/reviews/$id" });
@@ -182,6 +187,12 @@ function ReviewScreen({ ws, review: r }: { ws: string; review: Review }) {
                 <FileText /> Summary
                 {c.description && !c.description.current_ok && <span className="size-1.5 rounded-full bg-amber-500" aria-label="PR description suggestion" />}
               </TabsTrigger>
+              {(c.ci || r.state === "waiting_ci") && (
+                <TabsTrigger value="ci">
+                  <Stethoscope /> CI
+                  {ciBroken(c.ci) > 0 && <Badge className="bg-destructive/10 text-destructive dark:bg-destructive/20">{ciBroken(c.ci)}</Badge>}
+                </TabsTrigger>
+              )}
               <TabsTrigger value="log">
                 <ScrollText /> Agent log
               </TabsTrigger>
@@ -206,6 +217,9 @@ function ReviewScreen({ ws, review: r }: { ws: string; review: Review }) {
           </TabsContent>
           <TabsContent value="summary" className="pt-4">
             <SummaryTab ws={ws} review={r} change={change} openFile={openFile} />
+          </TabsContent>
+          <TabsContent value="ci" className="pt-4">
+            <CiTab ws={ws} review={r} change={change} openFile={openFile} />
           </TabsContent>
           <TabsContent value="log" className="pt-4">
             <LogTab ws={ws} review={r} />
@@ -621,6 +635,8 @@ const barColor = (run: AgentRun) =>
       ? "bg-muted-foreground/30"
       : run.task === "verify"
         ? "bg-violet-500"
+        : run.task === "ci"
+          ? "bg-rose-500"
         : run.task === "plan" || run.task === "summarize" || run.task === "router"
           ? "bg-foreground/70 dark:bg-foreground/50"
           : "bg-sky-500";
@@ -631,6 +647,7 @@ function AgentTimeline({ ws, review: r }: { ws: string; review: Review }) {
   const running = reviewRunning(r.state);
   const now = useNow(running);
   const runs = mergeRuns(r.runs, feed);
+  if (r.state === "waiting_ci") return <CiWaitCard review={r} />;
   if (!runs.length)
     return running ? (
       <Card>
@@ -725,6 +742,11 @@ function AgentTimeline({ ws, review: r }: { ws: string; review: Review }) {
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2 rounded-sm bg-violet-500" /> Verify
           </span>
+          {runs.some((x) => x.task === "ci") && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-sm bg-rose-500" /> CI doctor
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2 rounded-sm bg-destructive" /> Failed
           </span>

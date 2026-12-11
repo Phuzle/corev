@@ -148,7 +148,7 @@ function GroupEditor({ group, groups, agents, edited }: { group: GroupDef; group
     const prev = si > 0 ? (columns[si - 1] ?? []).map((n) => n.id) : [];
     const peer = columns[si]?.[0];
     const task: Task = peer && peer.task !== "router" ? peer.task : "review";
-    const agent = task === "verify" ? "verifier" : task === "plan" || task === "summarize" ? "lead" : "correctness";
+    const agent = task === "verify" ? "verifier" : task === "plan" || task === "summarize" ? "lead" : task === "ci" ? "ci-doctor" : "correctness";
     const id = freeNodeId(agent, draft.nodes);
     setNodes((ns) => [...ns, { id, task, agent, after: prev }]);
     select(id);
@@ -767,6 +767,7 @@ const legend: { task: Task; text: string }[] = [
   { task: "router", text: "Groups changed files by language and runs one language agent per language present, in parallel with the specialists." },
   { task: "verify", text: "Re-checks upstream findings against the code: drops false positives, merges duplicates, fixes anchors." },
   { task: "summarize", text: "Writes the review summary from the verified findings." },
+  { task: "ci", text: "Reads failed CI checks and suggests fixes. Shown on the CI tab and posted as its own comment, never as findings." },
 ];
 
 function Legend() {

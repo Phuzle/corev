@@ -1,7 +1,7 @@
 // Data hooks and constants shared by the agents and groups pages.
 import type { AgentStatsResponse } from "@shared/engine";
 import { useParams } from "@tanstack/react-router";
-import { FileText, ListTree, type LucideIcon, ScanSearch, ShieldCheck, Split } from "lucide-react";
+import { FileText, ListTree, type LucideIcon, ScanSearch, ShieldCheck, Split, Stethoscope } from "lucide-react";
 import { type AgentDef, type AgentsResponse, api, type Category, type ConnectorItem, type Effort, type GroupDef, type GroupNode, type Task, type ToolName, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 
 export const useWs = () => useParams({ from: "/w/$ws" }).ws;
@@ -79,6 +79,7 @@ export const taskMeta: Record<Task, { label: string; hint: string; icon: LucideI
   router: { label: "Language router", hint: "One language agent per language present", icon: Split, className: "bg-amber-500/15 text-amber-700 dark:text-amber-400" },
   verify: { label: "Verify", hint: "Drop false positives, merge duplicates, fix anchors", icon: ShieldCheck, className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" },
   summarize: { label: "Summarize", hint: "Write the summary", icon: FileText, className: "bg-muted text-muted-foreground" },
+  ci: { label: "CI doctor", hint: "Suggest fixes for failed CI checks, in their own thread", icon: Stethoscope, className: "bg-rose-500/15 text-rose-700 dark:text-rose-400" },
 };
 export const TASKS = Object.keys(taskMeta) as Task[];
 

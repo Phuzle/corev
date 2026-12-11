@@ -1,7 +1,7 @@
 // One repo's detected stack and review setup: suggestions to apply, defaults and per-repo rules.
 import type { RepoListItem, RepoSetupSettings, RepoSetupState } from "@shared/connections";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, BookOpen, Bot, Check, CircleCheck, CircleDot, FileText, FolderGit2, GitCommitHorizontal, Info, Plus, RotateCcw, Route, ScanSearch, Settings2, ShieldCheck, Store, Trash2, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BookOpen, Bot, Check, CircleCheck, CircleDot, FileText, FolderGit2, GitCommitHorizontal, Info, Plus, RotateCcw, Route, ScanSearch, Settings2, ShieldCheck, Store, Trash2, X, Zap, type LucideIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { Code, HostIcon, HostTile, hostMeta } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { type AgentsResponse, ago, api, qk, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { describeItem, hostOf, langLabel } from "./lib";
 import { EditedBadge, LangIcon, LanguageBar, TechChip, Tip } from "./parts";
+import { TriggersSection } from "./triggers";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const DEFAULT = "__default";
@@ -81,6 +82,12 @@ export function RepoSheet({ ws, repo, onClose, onRemove }: { ws: string; repo: R
   });
 
   const agents = useWsQuery<AgentsResponse>(ws, "/agents", { key: ["agents"], staleTime: 60_000 });
+  const groups = agents.data?.groups.map((g) => ({ id: g.id, name: g.name })) ?? [];
+  const triggers = (
+    <Section title="Triggers" icon={Zap} description="What starts a review of this repo without a click. All off by default except manual.">
+      <TriggersSection ws={ws} provider={repo.provider} repo={repo.name} groups={groups} />
+    </Section>
+  );
 
   return (
     <>
@@ -126,7 +133,7 @@ export function RepoSheet({ ws, repo, onClose, onRemove }: { ws: string; repo: R
           </Alert>
         </div>
       ) : !state ? (
-        <div className="flex-1 p-4">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
           <Card size="sm">
             <Empty className="p-4">
               <EmptyHeader>
@@ -135,7 +142,7 @@ export function RepoSheet({ ws, repo, onClose, onRemove }: { ws: string; repo: R
                 </EmptyMedia>
                 <EmptyTitle>Stack not detected yet</EmptyTitle>
                 <EmptyDescription>
-                  {ref ? "corev reads the base branch's manifests, lockfiles and CI files. No model runs." : "Stack detection for hosted repos needs base-branch reads, which arrive with git hosts v2 (M5)."}
+                  {ref ? "corev reads the base branch's manifests, lockfiles and CI files. No model runs." : "corev detects a hosted repo's stack from its base branch the first time it reviews one of its pull requests."}
                 </EmptyDescription>
               </EmptyHeader>
               {ref && (
@@ -147,6 +154,7 @@ export function RepoSheet({ ws, repo, onClose, onRemove }: { ws: string; repo: R
               )}
             </Empty>
           </Card>
+          {triggers}
         </div>
       ) : (
         <SetupBody
@@ -156,7 +164,8 @@ export function RepoSheet({ ws, repo, onClose, onRemove }: { ws: string; repo: R
           repo={repo}
           state={state}
           readOnly={!ref}
-          groups={agents.data?.groups.map((g) => ({ id: g.id, name: g.name })) ?? []}
+          groups={groups}
+          triggers={triggers}
           agentNames={Object.fromEntries((agents.data?.agents ?? []).map((a) => [a.id, a.name]))}
           detecting={detect.isPending}
           onDetect={() => detect.mutate()}
@@ -181,6 +190,7 @@ function SetupBody({
   onState,
   onClose,
   onRemove,
+  triggers,
 }: {
   ws: string;
   repo: RepoListItem;
@@ -193,6 +203,7 @@ function SetupBody({
   onState: (s: RepoSetupState) => void;
   onClose: () => void;
   onRemove?: () => void;
+  triggers: ReactNode;
 }) {
   const [draft, setDraft] = useState<RepoSetupSettings>(state.setup);
   const dirty = !sameSetup(draft, state.setup);
@@ -321,7 +332,7 @@ function SetupBody({
         {readOnly && (
           <Alert>
             <Info />
-            <AlertDescription>Editing a hosted repo's setup arrives with git hosts v2 (M5).</AlertDescription>
+            <AlertDescription>A hosted repo's setup can't be edited here yet. Its triggers are below.</AlertDescription>
           </Alert>
         )}
 
@@ -555,6 +566,10 @@ function SetupBody({
             </form>
           )}
         </Section>
+
+        <Separator />
+
+        {triggers}
 
         {onRemove && (
           <>

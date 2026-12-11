@@ -1,0 +1,22 @@
+{
+  "total_count": 2,
+  "repository_selection": "selected",
+  "repositories": [
+    {
+      "id": 1,
+      "full_name": "acme/widgets",
+      "private": true,
+      "html_url": "https://github.com/acme/widgets",
+      "default_branch": "main",
+      "pushed_at": "2026-12-10T09:30:00Z"
+    },
+    {
+      "id": 2,
+      "full_name": "acme/api",
+      "private": false,
+      "html_url": "https://github.com/acme/api",
+      "default_branch": "trunk",
+      "pushed_at": "2026-12-08T09:30:00Z"
+    }
+  ]
+}

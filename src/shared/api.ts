@@ -10,9 +10,9 @@ export type Category = "bug" | "security" | "performance" | "reliability" | "mai
 export type Side = "RIGHT" | "LEFT";
 export type ProviderId = "github" | "gitlab" | "gitea" | "bitbucket" | "azure" | "local";
 export type ToolName = "list_changed_files" | "get_diff" | "read_file" | "search" | "read_skill";
-export type Task = "plan" | "review" | "router" | "verify" | "summarize";
+export type Task = "plan" | "review" | "router" | "verify" | "summarize" | "ci";
 export type NodeState = "queued" | "running" | "done" | "failed" | "skipped";
-export type ReviewState = "queued" | "fetching" | "reviewing" | "done" | "error" | "cancelled";
+export type ReviewState = "queued" | "fetching" | "waiting_ci" | "reviewing" | "done" | "error" | "cancelled";
 
 export interface Usage {
   input_tokens: number;
@@ -104,6 +104,8 @@ export interface RunOptions {
   skills?: string[];
   fresh?: boolean;
   describe?: boolean;
+  ci_wait?: boolean;
+  trigger?: string;
 }
 
 export interface SnippetLine {
@@ -204,6 +206,8 @@ export interface ReviewChange {
   body?: string;
   posted?: { url: string | null; at: number; inline: number; failed: number; by: string };
   description?: DescriptionSuggestion;
+  /** CI on the head commit and the CI doctor's suggestions (types in ./ci.ts, also import-free). */
+  ci?: import("./ci").CiReport;
 }
 
 export interface Review {
@@ -252,6 +256,8 @@ export interface ReviewSummary {
   group: string | null;
   findings: number;
   refs: string[];
+  /** One per ref: which host each change is on. */
+  providers?: ProviderId[];
   posted: number;
   tokens: number;
 }

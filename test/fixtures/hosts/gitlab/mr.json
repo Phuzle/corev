@@ -1,0 +1,32 @@
+{
+  "id": 91001,
+  "iid": 5,
+  "project_id": 4321,
+  "title": "Reject non-positive cart quantities",
+  "description": "Closes #41",
+  "state": "opened",
+  "author": {
+    "id": 11,
+    "username": "alice",
+    "name": "Alice",
+    "web_url": "https://gitlab.com/alice"
+  },
+  "source_branch": "fix-qty",
+  "target_branch": "main",
+  "sha": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+  "draft": false,
+  "labels": [
+    "backend",
+    "corev"
+  ],
+  "web_url": "https://gitlab.com/acme/shop/api/-/merge_requests/5",
+  "references": {
+    "full": "acme/shop/api!5"
+  },
+  "updated_at": "2026-12-10T09:30:00.000Z",
+  "diff_refs": {
+    "base_sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3",
+    "head_sha": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+    "start_sha": "f0e1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d"
+  }
+}

@@ -44,6 +44,9 @@ export interface ChangePreview {
 export interface Identity {
   github: { login: string; via: string } | null;
   gitlab: { login: string; via: string } | null;
+  gitea?: { login: string; via: string } | null;
+  bitbucket?: { login: string; via: string } | null;
+  azure?: { login: string; via: string } | null;
 }
 
 /** One resolved setting from GET /api/w/:ws/policy. `locked_by` names the layer that locked it. */

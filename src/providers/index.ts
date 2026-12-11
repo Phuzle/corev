@@ -1,12 +1,13 @@
 import { checkScope, type Workspace } from "../config";
 import { HttpError } from "../exec";
+import { HOSTS, hostProviderFor, isV2Kind, resolveHostRef, resolveHostRepo } from "../hosts";
 import { github, parseGitHubRef } from "./github";
 import { gitlab, parseGitLabRef } from "./gitlab";
 import { local, parseLocalRef, repoRoot } from "./local";
 import { realpathSync } from "node:fs";
 import type { ChangeComment, CheckRun, OpenChange, Provider, ProviderId, WebhookEvent } from "./types";
 
-/** The v1 providers (workspace-configured). v2 hosts (host.ts) join them in M5. */
+/** The v1 providers (workspace-configured). v2 hosts (host.ts) are per account: see providerFor. */
 export const providers: Record<Extract<ProviderId, "github" | "gitlab" | "local">, Provider> = { github, gitlab, local };
 
 /** Works out which provider a typed or pasted reference belongs to. */
@@ -16,12 +17,21 @@ export function resolveRef(w: Workspace, input: string): { provider: Provider; o
     if (!parseLocalRef(s)) throw new HttpError(400, "use an absolute path to a git repository");
     return { provider: local, owner: "" };
   }
+  // Gitea / Forgejo, Bitbucket and Azure DevOps first: their links are unambiguous, and their
+  // short forms (host/owner/repo#n) only match known hosts or a saved account's host.
+  const v2 = resolveHostRef(s);
+  if (v2) return { provider: v2.provider, owner: v2.ref.owner };
   const gl = parseGitLabRef(s, w.gitlab.host);
   // A bare host/path!n or owner/repo#n: GitLab uses "!", GitHub uses "#".
   if (gl && (s.includes("/-/merge_requests/") || s.includes("!"))) return { provider: gitlab, owner: gl.project };
   const gh = parseGitHubRef(s, w.github.host);
   if (gh) return { provider: github, owner: gh.owner };
-  throw new HttpError(400, "paste a PR or MR link, owner/repo#123 (GitHub), group/project!123 (GitLab), or a local repo path");
+  throw new HttpError(400, "paste a PR or MR link (GitHub, GitLab, Gitea/Forgejo, Bitbucket, Azure DevOps), owner/repo#123 (GitHub), group/project!123 (GitLab), or a local repo path");
+}
+
+/** The provider that posts for a stored change: v1 by id, a v2 host bound to the account for the change's host. */
+export function providerFor(id: ProviderId, ref: string): Provider | undefined {
+  return isV2Kind(id) ? hostProviderFor(id, ref) : v1(id);
 }
 
 /** Fetches a change after checking the workspace may touch it. */
@@ -56,13 +66,20 @@ function v1(id: ProviderId): Provider | undefined {
   return (providers as Record<string, Provider>)[id];
 }
 
+/** A v2 repo is named with its host ("codeberg.org/acme/widgets"); the workspace's org scope applies to its owner. */
+function v2Repo(w: Workspace, kind: "gitea" | "bitbucket" | "azure", repo: string): Provider {
+  const { ref, provider } = resolveHostRepo(kind, repo);
+  checkScope(w, ref.owner);
+  return provider;
+}
+
 function unsupported(id: string, what: string): never {
   throw new HttpError(501, `${id} can't ${what} yet`);
 }
 
 /** Open PRs/MRs of a repo ("owner/repo"), for polling. */
 export async function openChanges(w: Workspace, provider: ProviderId, repo: string, opts?: { etag?: string }): Promise<{ items: OpenChange[]; etag?: string; notModified?: boolean }> {
-  const p = v1(provider);
+  const p = isV2Kind(provider) ? v2Repo(w, provider, repo) : v1(provider);
   return p?.open ? p.open(w, repo, opts) : unsupported(provider, "list open changes");
 }
 
@@ -92,12 +109,12 @@ export async function checkLog(w: Workspace, ref: string, checkId: string, maxBy
 
 /** Check results on a branch's latest commits, newest first. */
 export async function branchChecks(w: Workspace, provider: ProviderId, repo: string, branch: string, commits: number): Promise<{ sha: string; checks: CheckRun[] }[]> {
-  const p = v1(provider);
+  const p = isV2Kind(provider) ? v2Repo(w, provider, repo) : v1(provider);
   return p?.branchChecks ? p.branchChecks(w, repo, branch, commits) : unsupported(provider, "read branch CI history");
 }
 
 /** Verifies and maps a webhook delivery for a provider; throws on a bad signature. */
 export function parseWebhook(provider: ProviderId, headers: Record<string, string>, body: string, secret: string): WebhookEvent | null {
-  const p = v1(provider);
+  const p = isV2Kind(provider) ? HOSTS[provider] : v1(provider);
   return p?.parseWebhook ? p.parseWebhook(headers, body, secret) : unsupported(provider, "receive webhooks");
 }

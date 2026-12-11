@@ -1,0 +1,62 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    {
+      "id": 30433642,
+      "head_sha": "9c1e4b7a2f3d5e6c8b0a1d2e3f4a5b6c7d8e9f0a",
+      "name": "test (ubuntu-latest)",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-12-10T09:31:02Z",
+      "completed_at": "2026-12-10T09:33:40Z",
+      "html_url": "https://github.com/acme/widgets/actions/runs/7001/job/30433642",
+      "details_url": "https://github.com/acme/widgets/actions/runs/7001/job/30433642",
+      "app": {
+        "id": 15368,
+        "slug": "github-actions",
+        "name": "GitHub Actions"
+      },
+      "output": {
+        "title": null,
+        "summary": null,
+        "text": null
+      }
+    },
+    {
+      "id": 30433643,
+      "head_sha": "9c1e4b7a2f3d5e6c8b0a1d2e3f4a5b6c7d8e9f0a",
+      "name": "lint",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-10T09:31:01Z",
+      "completed_at": "2026-12-10T09:31:50Z",
+      "html_url": "https://github.com/acme/widgets/actions/runs/7001/job/30433643",
+      "app": {
+        "id": 15368,
+        "slug": "github-actions",
+        "name": "GitHub Actions"
+      },
+      "output": {}
+    },
+    {
+      "id": 30433999,
+      "head_sha": "9c1e4b7a2f3d5e6c8b0a1d2e3f4a5b6c7d8e9f0a",
+      "name": "Vercel Preview",
+      "status": "in_progress",
+      "conclusion": null,
+      "started_at": "2026-12-10T09:31:05Z",
+      "completed_at": null,
+      "html_url": null,
+      "details_url": "https://vercel.com/acme/widgets/abc",
+      "app": {
+        "id": 8329,
+        "slug": "vercel",
+        "name": "Vercel"
+      },
+      "output": {
+        "title": "Building",
+        "summary": "Deployment is building"
+      }
+    }
+  ]
+}

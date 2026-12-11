@@ -13,7 +13,8 @@ import { hostOf } from "@/lib/refs";
 /** PR/MR links and local refs found in pasted text. */
 export function findRefs(text: string): string[] {
   const urls = text.match(/https?:\/\/[^\s<>"')]+\/(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/\d+/gi) ?? [];
-  const short = text.match(/\b[\w.-]+\/[\w.-]+#\d+\b/g) ?? [];
+  // Short forms, with the host when given; not inside a URL (the lookbehind skips path segments).
+  const short = text.match(/(?<![\w/.:-])[\w.-]+(?::\d+)?(?:\/[\w.-]+)+[#!]\d+\b/g) ?? [];
   return [...new Set([...urls, ...short])].slice(0, 6);
 }
 
@@ -68,7 +69,7 @@ export function CommandPalette({ ws, meta, open, onOpenChange }: { ws: string; m
           <CommandGroup heading="Recent reviews">
             {reviews.data.slice(0, 8).map((r) => (
               <CommandItem key={r.id} value={`${r.title} ${r.refs.join(" ")} ${r.id}`} onSelect={() => run(() => void navigate({ to: "/w/$ws/reviews/$id", params: { ws, id: r.id } }))}>
-                <HostIcon host={hostOf(r.refs[0] ?? "")} />
+                <HostIcon host={r.providers?.[0] ?? hostOf(r.refs[0] ?? "")} />
                 <span className="flex-1 truncate">{r.title}</span>
                 <span className="text-xs text-muted-foreground">{r.findings} findings</span>
               </CommandItem>

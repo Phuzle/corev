@@ -1,0 +1,11 @@
+{
+  "token": "ghs_installation_token_4501",
+  "expires_at": "2026-12-11T11:00:00Z",
+  "permissions": {
+    "pull_requests": "write",
+    "contents": "read",
+    "metadata": "read",
+    "checks": "read"
+  },
+  "repository_selection": "selected"
+}

@@ -1,3 +1,5 @@
+import { type DoctorCheck, runDoctor } from "../ci/doctor";
+import type { CiSuggestion } from "../shared/ci";
 import { addUsage, type ChatMessage, chatJson, ConnectorError, type Effort, emptyUsage, toolLoop, type Usage } from "../connectors";
 import { annotateDiff } from "../diff";
 import { HttpError } from "../exec";
@@ -55,6 +57,8 @@ export interface EngineInput {
   /** The fetch model calls use: the outbound URL guard in a worker. */
   fetch?: typeof fetch;
   emit?(e: RunEvent): void;
+  /** CI on the head commits (plan §4a): a section for the review agents and the failed checks for the CI doctor. */
+  ci?: { block: string; doctor: DoctorCheck[] };
 }
 
 export interface EngineResult {
@@ -73,6 +77,8 @@ export interface EngineResult {
   notes: string[];
   stopped?: "budget" | "cancelled";
   redactions: number;
+  /** The CI doctor's output, when the group has a `ci` node and it ran. */
+  ci?: { summary: string; suggestions: (CiSuggestion & { change: number })[]; model: string };
 }
 
 const total = (u: Usage) => u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens;
@@ -192,7 +198,8 @@ export function forecast(input: Pick<EngineInput, "changes" | "options" | "polic
     if (n.task === "review" && a) reviewer(n.id, a);
     else if (n.task === "router") {
       for (const la of input.agents.values()) if (la.id.startsWith("lang-") && !blocked.has(la.id)) reviewer(`${n.id}/${la.id}`, la);
-    } else if (a) runs.push({ node: n.id, agent: a.id, task: n.task, ...all, effort: n.task === "verify" ? effortOf(a) : "low" });
+    } else if (a && n.task !== "ci") runs.push({ node: n.id, agent: a.id, task: n.task, ...all, effort: n.task === "verify" ? effortOf(a) : "low" });
+    // The CI doctor runs only when checks failed, which isn't known before the run.
   }
   const effort = clampEffort(input.options.effort ?? group.effort ?? policyValue<Effort>(p, "review.effort", "high"), min, max);
   return { group: group.id, effort, files: all.files, lines: all.lines, runs };
@@ -427,6 +434,7 @@ async function runReviewer(ctx: Ctx, nodeId: string, agent: AgentDef, files: Wor
       const { defs, handlers } = toolHandlers(env, agent.tools);
       const user = [
         changes,
+        ctx.input.ci?.block ?? "",
         `Your files:\n${fileList}`,
         diff.text ? `Annotated diffs of your files:\n\n${diff.text}` : "",
         diff.left.length ? `Diffs not included above (read them with get_diff): ${diff.left.join(", ")}` : "",
@@ -460,7 +468,7 @@ async function runReviewer(ctx: Ctx, nodeId: string, agent: AgentDef, files: Wor
     } else {
       const diff = diffFor(ctx, files, PACKED_DIFF_CHARS);
       if (diff.left.length) run.note = `${diff.left.length} file(s) too large for one prompt were left out`;
-      const user = [changes, `Your files:\n${fileList}`, `Annotated diffs:\n\n${diff.text}`, "Review your files. Reply with the findings as JSON."].join("\n\n");
+      const user = [changes, ctx.input.ci?.block ?? "", `Your files:\n${fileList}`, `Annotated diffs:\n\n${diff.text}`, "Review your files. Reply with the findings as JSON."].filter(Boolean).join("\n\n");
       const { value, result } = await chatJson<{ findings: any[] }>(
         choice.cfg,
         { model: choice.model, system, messages: [{ role: "user", content: user }], output_schema: FINDINGS_SCHEMA, output_name: "review", effort },
@@ -675,6 +683,53 @@ async function runSummary(ctx: Ctx, node: GroupNode, agent: AgentDef, findings: 
   }
 }
 
+/** The CI doctor (task `ci`): suggestions for failed checks, kept apart from the findings. */
+async function runCi(ctx: Ctx, node: GroupNode, agent: AgentDef): Promise<EngineResult["ci"]> {
+  const checks = ctx.input.ci?.doctor ?? [];
+  const run = newRun(ctx, node.id, agent.id, "ci", checks.length, effortFor(ctx, agent));
+  const skip = !agent.enabled ? "turned off" : !ctx.input.ci ? "no CI results for this change" : !checks.length ? "no failed checks" : ctx.abort.signal.aborted ? (ctx.stopped === "budget" ? "budget reached" : "cancelled") : "";
+  if (skip) {
+    run.state = "skipped";
+    run.note = skip;
+    emitRun(ctx, run);
+    return undefined;
+  }
+  try {
+    const choice = model(ctx, agent);
+    run.model = choice.ref;
+    run.state = "running";
+    run.started = Date.now();
+    ctx.models.add(choice.ref);
+    emitRun(ctx, run);
+    const skills = routeSkills(ctx.input.skills, { files: [], agentId: agent.id, include: agent.skills, exclude: ctx.input.disabledSkills });
+    const out = await runDoctor(
+      choice.cfg,
+      {
+        headers: ctx.prepared.map((c) => changeHeader(ctx, c)),
+        diffs: ctx.prepared.map((c) => c.annotated.text),
+        checks,
+        instructions: agent.instructions,
+        org: ctx.org,
+        skills: skills.length ? packSkills(skills, { budgetTokens: 3_000 }).text : "",
+      },
+      { model: choice.model, effort: effortFor(ctx, agent), signal: ctx.abort.signal, fetch: ctx.input.fetch },
+    );
+    run.usage = out.usage;
+    addTokens(ctx, out.usage);
+    run.state = "done";
+    run.note = `${out.suggestions.length} suggestion${out.suggestions.length === 1 ? "" : "s"} for ${checks.length} failed check${checks.length === 1 ? "" : "s"}`;
+    run.finished = Date.now();
+    emitRun(ctx, run);
+    return { summary: out.summary, suggestions: out.suggestions, model: choice.ref };
+  } catch (e) {
+    run.state = isAbort(e) ? "skipped" : "failed";
+    run.error = isAbort(e) ? undefined : (e as Error).message;
+    run.finished = Date.now();
+    emitRun(ctx, run);
+    return undefined;
+  }
+}
+
 /** Redaction settings from resolved policy values. */
 export function redactFromPolicy(p: Record<string, unknown>): RedactOptions {
   return {
@@ -739,6 +794,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
   const verified: Finding[][] = [];
   const dropped: EngineResult["dropped"] = [];
   let summary = { summary: "", changes: prepared.map(() => "") };
+  let ci: EngineResult["ci"];
   const done = new Map<string, Promise<void>>();
   const agentOf = (n: GroupNode) => {
     const a = n.agent ? input.agents.get(n.agent) : undefined;
@@ -789,6 +845,9 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
           summary = await runSummary(ctx, n, agentOf(n), final);
           break;
         }
+        case "ci":
+          ci = await runCi(ctx, n, agentOf(n));
+          break;
       }
     })();
     done.set(n.id, p);
@@ -830,6 +889,7 @@ export async function runEngine(input: EngineInput): Promise<EngineResult> {
     notes: ctx.notes,
     stopped: ctx.stopped,
     redactions: ctx.redactions,
+    ci,
   };
 }
 

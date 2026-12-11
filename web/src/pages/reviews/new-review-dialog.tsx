@@ -30,6 +30,7 @@ import {
   Workflow,
   X,
   Zap,
+  Hourglass,
 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import type { ChangePreview, ListItem, ResolvedPolicy } from "@shared/reviews";
@@ -385,6 +386,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const [skills, setSkills] = useState<string[]>(was?.skills ?? []);
   const [fresh, setFresh] = useState(!!was?.fresh);
   const [describe, setDescribe] = useState<boolean | undefined>(was?.describe);
+  const [ciWait, setCiWait] = useState<boolean | undefined>(was?.ci_wait);
   const [filesOpen, setFilesOpen] = useState(!!(was?.include?.length || was?.exclude?.length));
   const [start, setStart] = useState<{ busy: boolean; error?: ApiError | Error }>({ busy: false });
 
@@ -425,6 +427,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const allowedConnectors = val<string[]>("models.allowed_connectors", []);
   const modelLock = pol["models.default"]?.locked_by ? pol["models.default"] : undefined;
   const describeLock = pol["review.describe"]?.locked_by ? pol["review.describe"] : undefined;
+  const ciLock = pol["ci.wait"]?.locked_by ? pol["ci.wait"] : undefined;
   const budgetCap = val<number | null>("limits.run_budget_tokens", null);
   const maxBundle = val<number>("limits.max_bundle", 6);
   const neverSend = val<string[]>("guardrails.never_send_paths", []);
@@ -442,6 +445,9 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const effMode: Mode = wantMode === "autopost" && !autopostAllowed ? "approve" : wantMode;
   const effModel = modelLock ? String(modelLock.value) : model === DEFAULT_MODEL ? "" : model;
   const effDescribe = describeLock ? !!describeLock.value : (describe ?? val<boolean>("review.describe", true));
+  // Manual runs don't wait for CI unless asked; a lock on ci.wait decides for every run.
+  const hasCi = refs.some((r) => !r.startsWith("local:"));
+  const effCiWait = ciLock ? ciLock.value === "wait" : (ciWait ?? false);
   const budgetTokens = Number(budgetK) > 0 ? Math.round(Number(budgetK) * 1000) : undefined;
   const effBudget = budgetCap && (!budgetTokens || budgetTokens > budgetCap) ? budgetCap : budgetTokens;
   const effAgents = agentTab === "custom" ? [...new Set([...required, ...picked])].filter((a) => !blocked.includes(a)) : undefined;
@@ -468,6 +474,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
     ...(skills.length ? { skills } : {}),
     ...(fresh ? { fresh: true } : {}),
     describe: effDescribe,
+    ...(hasCi ? { ci_wait: effCiWait } : {}),
   };
 
   // "Changed" badges compare with the run being repeated.
@@ -487,6 +494,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
       skills: sameSet(was.skills, skills) ? undefined : was.skills?.join(", ") || "none",
       fresh: !!was.fresh !== fresh ? (was.fresh ? "on" : "off") : undefined,
       describe: was.describe !== undefined && was.describe !== effDescribe ? (was.describe ? "on" : "off") : undefined,
+      ciWait: was.ci_wait !== undefined && hasCi && was.ci_wait !== effCiWait ? (was.ci_wait ? "on" : "off") : undefined,
     };
   })();
 
@@ -512,7 +520,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const title = fromId ? "Rerun with edits" : "New review";
   const specialists = (agentsQ.data?.agents ?? []).filter((a) => a.enabled && a.id !== "lead" && a.id !== "verifier" && !a.id.startsWith("lang-"));
   const languageAgents = (agentsQ.data?.agents ?? []).filter((a) => a.enabled && a.id.startsWith("lang-"));
-  const ids = { agents: useId(), effort: useId(), mode: useId(), model: useId(), group: useId(), notes: useId(), budget: useId(), describe: useId(), fresh: useId(), ref: useId() };
+  const ids = { agents: useId(), effort: useId(), mode: useId(), model: useId(), group: useId(), notes: useId(), budget: useId(), describe: useId(), ciWait: useId(), fresh: useId(), ref: useId() };
   const limitError = start.error instanceof ApiError && start.error.status === 429;
 
   return (
@@ -843,6 +851,25 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
               <Switch id={ids.describe} checked={effDescribe} onCheckedChange={setDescribe} />
             )}
           </Field>
+          {hasCi && (
+            <Field orientation="horizontal" className="rounded-lg border p-3" data-disabled={ciLock ? true : undefined}>
+              <FieldContent>
+                <FieldLabel htmlFor={ids.ciWait} className="gap-1.5">
+                  <Hourglass className="size-3.5 text-muted-foreground" /> Wait for CI <ChangedBadge from={fromName} was={changed.ciWait} />
+                </FieldLabel>
+                <FieldDescription className="text-xs">
+                  Start when the head commit's checks finish (at most {val<number>("ci.wait_timeout_min", 30)} min), so the agents see the results. Checks already failing on the base branch aren't waited for. Failed checks get CI suggestions either way.
+                </FieldDescription>
+              </FieldContent>
+              {ciLock ? (
+                <Locked layer={lockLayer(ciLock)}>
+                  <Switch id={ids.ciWait} checked={effCiWait} disabled />
+                </Locked>
+              ) : (
+                <Switch id={ids.ciWait} checked={effCiWait} onCheckedChange={setCiWait} />
+              )}
+            </Field>
+          )}
         </FieldSet>
 
         {/* Notes + skills */}

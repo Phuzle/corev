@@ -1,0 +1,52 @@
+{
+  "sha": "1f2e3d4c5b6a79880716253443526170899aabbc",
+  "url": "https://api.github.com/repos/acme/widgets/git/trees/1f2e3d4c5b6a79880716253443526170899aabbc",
+  "tree": [
+    {
+      "path": ".corev",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a1"
+    },
+    {
+      "path": ".corev/memory",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a2"
+    },
+    {
+      "path": ".corev/memory/cart.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b1",
+      "size": 412
+    },
+    {
+      "path": "package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b2",
+      "size": 845
+    },
+    {
+      "path": "src",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a3"
+    },
+    {
+      "path": "src/cart.ts",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b3",
+      "size": 2210
+    },
+    {
+      "path": "vendor/lib",
+      "mode": "160000",
+      "type": "commit",
+      "sha": "c1"
+    }
+  ],
+  "truncated": true
+}

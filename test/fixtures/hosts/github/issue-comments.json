@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1001,
+    "body": "@corev review deep",
+    "user": {
+      "login": "alice",
+      "id": 101,
+      "type": "User",
+      "html_url": "https://github.com/alice"
+    },
+    "created_at": "2026-12-10T09:40:00Z",
+    "updated_at": "2026-12-10T09:40:00Z"
+  },
+  {
+    "id": 990,
+    "body": "old comment, edited later",
+    "user": {
+      "login": "bob",
+      "id": 102,
+      "type": "User",
+      "html_url": "https://github.com/bob"
+    },
+    "created_at": "2026-12-01T09:00:00Z",
+    "updated_at": "2026-12-10T09:45:00Z"
+  }
+]

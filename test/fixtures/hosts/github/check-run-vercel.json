@@ -1,0 +1,14 @@
+{
+  "id": 30433999,
+  "name": "Vercel Preview",
+  "status": "completed",
+  "conclusion": "failure",
+  "app": {
+    "slug": "vercel"
+  },
+  "output": {
+    "title": "Build failed",
+    "summary": "`next build` exited with 1",
+    "text": "Error: Cannot find module './cart'\n    at src/pages/index.tsx:3"
+  }
+}

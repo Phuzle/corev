@@ -1,0 +1,23 @@
+[
+  {
+    "id": "a1",
+    "name": ".corev",
+    "type": "tree",
+    "path": ".corev",
+    "mode": "040000"
+  },
+  {
+    "id": "b1",
+    "name": "cart.md",
+    "type": "blob",
+    "path": ".corev/memory/cart.md",
+    "mode": "100644"
+  },
+  {
+    "id": "b2",
+    "name": "package.json",
+    "type": "blob",
+    "path": "package.json",
+    "mode": "100644"
+  }
+]

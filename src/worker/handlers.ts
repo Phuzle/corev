@@ -4,7 +4,8 @@ import { HttpError } from "../exec";
 import { SETTINGS } from "../policy/registry";
 import { checkWrite, type Layer, resolveAll } from "../policy/resolve";
 import { fetchChange, providers } from "../providers";
-import { appManifest, finishAppManifest } from "../providers/github";
+import { bindAccount, tenantAccounts, V2_KINDS } from "../hosts";
+import { githubHandlers } from "../providers/github-app";
 import { expandPath, repoRoot } from "../providers/local";
 import { listModels, listPresets, probe, testConnection } from "../connectors";
 import { IS_DEV } from "../edition";
@@ -51,18 +52,47 @@ export function handlers(): Record<string, Handler> {
     identity: async () => {
       const w = getWorkspace(ws());
       const [github, gitlab] = await Promise.all([providers.github.whoami(w), providers.gitlab.whoami(w)]);
-      return { github, gitlab };
+      // Gitea, Bitbucket, Azure DevOps: the first account of each kind that answers.
+      const accounts = tenantAccounts();
+      const v2 = await Promise.all(
+        V2_KINDS.map(async (k) => {
+          for (const acc of accounts.filter((a) => a.kind === k)) {
+            try {
+              return [k, await bindAccount(acc, accounts).whoami(w)] as const;
+            } catch {}
+          }
+          return [k, null] as const;
+        }),
+      );
+      return { github, gitlab, ...Object.fromEntries(v2) };
     },
 
     lists: () => {
       const w = getWorkspace(ws());
-      return (["github", "gitlab", "local"] as const).flatMap((p) => providers[p].lists(w).map((l) => ({ provider: p, ...l })));
+      const v1 = (["github", "gitlab", "local"] as const).flatMap((p) => providers[p].lists(w).map((l) => ({ provider: p, ...l })));
+      // v2 hosts: one set of lists per account; the id carries the account ("<account>:<list>").
+      const accounts = tenantAccounts();
+      const v2 = accounts.flatMap((acc) => {
+        const several = accounts.filter((a) => a.kind === acc.kind).length > 1;
+        return bindAccount(acc, accounts)
+          .lists(w)
+          .map((l) => ({ provider: acc.kind, id: `${acc.id}:${l.id}`, label: several ? `${l.label} · ${acc.label || acc.host}` : l.label }));
+      });
+      return [...v1, ...v2];
     },
 
     list: (p) => {
+      const list = str(p.list);
+      if ((V2_KINDS as readonly string[]).includes(str(p.provider))) {
+        const colon = list.indexOf(":");
+        const accounts = tenantAccounts();
+        const acc = accounts.find((a) => a.kind === p.provider && a.id === list.slice(0, colon));
+        if (colon < 0 || !acc) throw new HttpError(404, "no such account");
+        return bindAccount(acc, accounts).list(getWorkspace(ws()), list.slice(colon + 1));
+      }
       const prov = providers[p.provider as keyof typeof providers];
       if (!prov) throw new HttpError(404, "unknown provider");
-      return prov.list(getWorkspace(ws()), str(p.list));
+      return prov.list(getWorkspace(ws()), list);
     },
 
     preview: async (p) => {
@@ -227,13 +257,7 @@ export function handlers(): Record<string, Handler> {
       return posted;
     },
 
-    "github.manifest": (p) => appManifest(getWorkspace(ws()), str(p.origin), str(p.org).trim()),
-    "github.finish": (p) => finishAppManifest(str(p.code), str(p.state)),
-    "github.remove": () =>
-      publicWorkspace(updateWorkspace(ws(), (w) => {
-        w.github.app = undefined;
-        if (w.github.actor === "app") w.github.actor = "gh";
-      })),
+    ...githubHandlers(),
 
     /** Every setting, resolved for this tenant (and repo), with where each value came from. */
     "policy.resolved": async (p) => resolveAll(await policyLayers(p.repo ? str(p.repo) : undefined)),

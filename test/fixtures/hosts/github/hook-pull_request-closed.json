@@ -1,0 +1,16 @@
+{
+  "action": "closed",
+  "number": 12,
+  "pull_request": {
+    "number": 12
+  },
+  "repository": {
+    "id": 1,
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "html_url": "https://github.com/acme/widgets",
+    "owner": {
+      "login": "acme"
+    }
+  }
+}

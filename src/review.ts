@@ -5,10 +5,10 @@ import { costOf, DEFAULT_PRICES, estimate, type Estimate, type Price } from "./e
 import { outboundFetch, pickModel } from "./engine/models";
 import { languagesOf } from "./engine/languages";
 import { forecast, redactFromPolicy, runEngine, safeDiff } from "./engine/run";
-import { acceptPending, catalog, editSetup, ensureSetup, repoKey, type RepoState, repoState, setupForRun } from "./engine/setup";
+import { acceptPending, catalog, editSetup, ensureSetup, repoExtras, repoKey, type RepoState, repoState, setupForRun } from "./engine/setup";
 import type { RepoSetup } from "./engine/stack";
 import { mergeFollowup, planFollowup, type PreviousRun } from "./engine/thread";
-import type { Skill } from "./engine/skills";
+import { mergeSkills, type Skill } from "./engine/skills";
 import { checkApply, type DescribeSuggestion, runDescribe, suggestionComment } from "./engine/describe";
 import { proposeFromRejections, selectMemory } from "./memory";
 import { librarySkills } from "./skills/store";
@@ -17,9 +17,12 @@ import { HttpError } from "./exec";
 import { checkPost, orgInstruction } from "./policy/guardrails";
 import { addUsage } from "./connectors";
 import { resolveAll } from "./policy/resolve";
-import { fetchChange, providers, resolveRef } from "./providers";
+import { fetchChange, providerFor, resolveRef } from "./providers";
 import type { Change, PostComment } from "./providers/types";
 import { assertTenant, policy, policyLayers, tenant } from "./worker/context";
+import { type CiGathered, CiHistory, ciSettings, gatherCi, hostFor, waitForCi, wakeWaiting } from "./ci";
+import { postCi } from "./ci/post";
+import type { CiReport } from "./shared/ci";
 
 export { CATEGORIES, SEVERITIES } from "./engine/types";
 export type { Finding } from "./engine/types";
@@ -46,16 +49,19 @@ export interface JobChange {
   summary: string;
   /** body of the PR when fetched (already redacted), for the description diff. */
   body?: string;
-  posted?: { url: string | null; at: number; inline: number; failed: number; by: string };
+  /** `ids`: finding id → the host's id of its inline comment, for "looks fixed" replies (M5). */
+  posted?: { url: string | null; at: number; inline: number; failed: number; by: string; ids?: Record<string, string>; auto?: boolean };
   /** The describe task's suggestion for this change's title and description. */
   description?: DescribeSuggestion & { model: string; posted?: { url: string | null; at: number; by: string }; applied?: { at: number; by: string } };
+  /** CI on the head commit (§4a): checks, their class, the wait, and the CI doctor's suggestions. */
+  ci?: CiReport;
 }
 
 export interface Job {
   id: string;
   ws: string;
   title: string;
-  state: "queued" | "fetching" | "reviewing" | "done" | "error" | "cancelled";
+  state: "queued" | "fetching" | "waiting_ci" | "reviewing" | "done" | "error" | "cancelled";
   created: number;
   finished?: number;
   progress: number;
@@ -145,6 +151,7 @@ function summaryOf(j: Job) {
     group: j.group ?? null,
     findings: j.findings?.length ?? 0,
     refs: j.changes.map((c) => c.ref),
+    providers: j.changes.map((c) => c.provider),
     posted: j.changes.filter((c) => c.posted).length,
     tokens: j.usage ? j.usage.input_tokens + j.usage.output_tokens : 0,
   };
@@ -214,6 +221,8 @@ function cleanOptions(o: any): RunOptions {
     notes: typeof o?.notes === "string" ? o.notes.slice(0, 4000) : undefined,
     skills: arr(o?.skills),
     fresh: o?.fresh === true ? true : undefined,
+    ci_wait: typeof o?.ci_wait === "boolean" ? o.ci_wait : undefined,
+    trigger: typeof o?.trigger === "string" && o.trigger ? o.trigger.slice(0, 40) : undefined,
   };
 }
 
@@ -283,7 +292,11 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   picker(w, pv)([options.model ?? "", (pv["models.default"] as string) ?? ""]);
   if (options.mode === "autopost" && !(await policy<boolean>("posting.autopost_allowed"))) throw new HttpError(403, "auto-post isn't allowed by policy");
   for (const { job: j } of running.values()) {
-    if (j.ws === ws && j.changes.length === uniq.length && uniq.every((r) => j.changes.some((c) => c.ref === r))) return j;
+    if (j.ws === ws && j.changes.length === uniq.length && uniq.every((r) => j.changes.some((c) => c.ref === r))) {
+      // Started again while waiting for CI (a new push, say): look at the head again now.
+      if (j.state === "waiting_ci") for (const c of j.changes) wakeWaiting(ws, c.ref);
+      return j;
+    }
   }
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const job: Job = {
@@ -305,26 +318,84 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   running.set(job.id, { job, abort });
   tenant().setBusy(running.size);
   save(job);
-  const go = () => {
+  const go = (pre?: Change[]) => {
     active++;
-    runJob(w, job, uniq, abort).finally(() => {
+    runJob(w, job, uniq, abort, pre).finally(() => {
       active--;
       tenant().setBusy(running.size);
       queue.shift()?.();
     });
   };
-  if (active < maxParallel) go();
-  else queue.push(go);
+  // Waiting for CI holds no review slot: the run queues for one once the checks finish.
+  const enqueue = (pre?: Change[]) => (active < maxParallel || abort.signal.aborted ? go(pre) : void queue.push(() => go(pre)));
+  void ciWaitFirst(w, job, uniq, abort).then(enqueue, () => enqueue());
   return job;
 }
 
-async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortController) {
+/**
+ * CI-aware reviews (§4a): fetches the changes and, when this run waits for CI, waits for
+ * each PR's head checks (live as "waiting_ci", cancellable, restarted by a push, ended
+ * early by a CI webhook, bounded by ci.wait_timeout_min). Returns the changes as fetched
+ * at the end, or undefined to let the run fetch them itself.
+ */
+async function ciWaitFirst(w: Workspace, job: Job, refs: string[], abort: AbortController): Promise<Change[] | undefined> {
+  if (job.options?.ci_wait === false && !job.options.trigger) return undefined;
+  let fetched: Change[];
+  try {
+    job.state = "fetching";
+    tenant().emit("review", summaryOf(job));
+    fetched = await Promise.all(refs.map((r) => fetchChange(w, r)));
+  } catch {
+    return undefined;
+  }
+  const prs = fetched.filter((c) => c.provider !== "local" && c.number !== null);
+  if (!prs.length || abort.signal.aborted) return fetched;
+  const layers = resolveAll(await policyLayers(fetched[0].repo));
+  const values = Object.fromEntries(Object.entries(layers).map(([k, v]) => [k, v.value]));
+  const settings = ciSettings(values, { option: job.options?.ci_wait, triggered: !!job.options?.trigger, locked: !!layers["ci.wait"]?.locked_by });
+  if (!settings.wait) return fetched;
+  fetched.forEach((c, i) => {
+    job.changes[i] = { ...job.changes[i], ref: c.ref, provider: c.provider, repo: c.repo, number: c.number, title: c.title, url: c.url, author: c.author, base_label: c.base_label, head_label: c.head_label, head_sha: c.head_sha, base_sha: c.base_sha, can_post: c.can_post };
+  });
+  job.title = fetched.length === 1 ? fetched[0].title : fetched.map((c) => c.title).join(" + ");
+  job.state = "waiting_ci";
+  save(job);
+  const latest = new Map<string, Change>();
+  const host = { ...hostFor(w), head: async (ref: string) => {
+    const c = await fetchChange(w, ref);
+    latest.set(ref, c);
+    return c.head_sha || null;
+  } };
+  const r = await waitForCi(fetched, {
+    ws: job.ws,
+    host,
+    history: new CiHistory(tenant().store.db),
+    settings,
+    signal: abort.signal,
+    onUpdate: (i, wait) => {
+      const c = job.changes[i];
+      c.ci = { ...(c.ci ?? { checks: [], suggestions: [], summary: "" }), sha: wait.sha, status: "ok", wait };
+      if (wait.sha !== c.head_sha) c.head_sha = wait.sha;
+      save(job);
+    },
+  });
+  const timedOut = r.waits.filter((x) => x?.outcome === "timeout").length;
+  if (timedOut) job.notes.push(`CI didn't finish within ${settings.timeoutMin} minutes, so the review started with the checks that had finished.`);
+  const moved = r.waits.reduce((n, x) => n + (x?.restarts ?? 0), 0);
+  if (moved) job.notes.push(`New commits arrived while waiting for CI; the wait restarted on the latest head.`);
+  job.state = "queued";
+  save(job);
+  return fetched.map((c, i) => (r.heads[i] !== c.head_sha ? (latest.get(c.ref) ?? c) : c));
+}
+
+async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortController, prefetched?: Change[]) {
   const t = tenant();
   try {
     if (abort.signal.aborted) throw new ConnectorError("aborted", "cancelled before it started");
     job.state = "fetching";
     t.emit("review", summaryOf(job));
-    const fetched = await Promise.all(refs.map((r) => fetchChange(w, r)));
+    const fetched = prefetched ?? (await Promise.all(refs.map((r) => fetchChange(w, r))));
+    const ciWaits = job.changes.map((c) => c.ci?.wait);
     fetched.forEach((c, i) => {
       if (!c.diff.trim()) throw new HttpError(422, `${c.ref} has no changes to review`);
       job.changes[i] = {
@@ -367,24 +438,43 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     const plan = prev && planFollowup(prev, { head_sha: fetched[0].head_sha, base_sha: fetched[0].base_sha, diff: job.diffs[0] }, { mode: values["review.followup"] === "full" ? "full" : "incremental", notes: options.notes });
     if (plan?.include?.length && !options.include?.length) options.include = plan.include;
 
-    // Memory (§5d): workspace and repo notes that match the changed files.
+    // Memory (§5d): workspace and repo notes that match the changed files. The repo's own
+    // `.corev/memory/*.md` and skills come from the base branch only (M5), never the PR's head.
     const memory = t.store.memory(redactFromPolicy(values));
+    const extras = await repoExtras(fetched[0], redactFromPolicy(values)).catch((e) => ({ memoryScope: "", memory: [], skills: [] as Skill[], notes: [`Couldn't read repo memory and skills from the base branch: ${(e as Error).message}`] }));
+    job.notes.push(...extras.notes);
     const memoryScopes = [
       { scope: "tenant", budget: Number(values["memory.budget_tokens"] ?? 1500) },
       ...(fetched[0].provider !== "local" ? [{ scope: `repo:${fetched[0].provider}:${repo}`, budget: Number(values["memory.budget_tokens"] ?? 1500) }] : []),
+      ...(fetched[0].provider === "local" && extras.memory.length ? [{ scope: extras.memoryScope, budget: Number(values["memory.budget_tokens"] ?? 1500) }] : []),
     ];
     const changedPaths = fetched.flatMap((c) => annotateDiff(safeDiff(c.diff, values)).files.map((f) => f.path));
     const selected = values["memory.enabled"] === false
       ? { text: "", used: [] }
       : selectMemory({
-          scopes: memoryScopes.map((m) => ({ scope: m.scope, entries: memory.entries({ scope: m.scope }), budgetTokens: m.budget })),
+          scopes: memoryScopes.map((m) => ({ scope: m.scope, entries: [...memory.entries({ scope: m.scope }), ...(m.scope === extras.memoryScope ? extras.memory : [])], budgetTokens: m.budget })),
           changedPaths,
           languages: languagesOf(changedPaths),
         });
 
+    // CI (§4a): the head commits' checks, classified, with redacted log tails for the agents and the CI doctor.
+    let ci: CiGathered | undefined;
+    if (fetched.some((c) => c.provider !== "local" && c.number !== null)) {
+      try {
+        const settings = ciSettings(values, { option: options.ci_wait, triggered: !!options.trigger, locked: false });
+        ci = await gatherCi(fetched, { host: hostFor(w), history: new CiHistory(t.store.db), settings, redact: redactFromPolicy(values), waits: ciWaits });
+        ci.reports.forEach((r, i) => {
+          if (r) job.changes[i].ci = r;
+        });
+      } catch (e) {
+        job.notes.push(`CI results couldn't be read: ${(e as Error).message}`);
+      }
+    }
+
     job.state = "reviewing";
     t.emit("review", summaryOf(job));
     const res = await runEngine({
+      ci: ci?.reports.some((r) => r?.status === "ok") ? { block: ci.block, doctor: ci.doctor } : undefined,
       review: job.id,
       memory: selected.text,
       followup: plan?.memory ?? "",
@@ -393,7 +483,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       policy: values,
       agents,
       groups: agentStore.groups(),
-      skills: tenantSkills(),
+      skills: extras.skills.length ? mergeSkills(tenantSkills(), extras.skills).skills : tenantSkills(),
       disabledSkills: tuned.disabledSkills,
       pick: picker(w, values),
       signal: abort.signal,
@@ -471,9 +561,13 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       );
       job.usage = usage;
     }
+    // The CI doctor's suggestions: their own thread, never findings.
+    for (const { change, ...s } of res.ci?.suggestions ?? []) job.changes[change]?.ci?.suggestions.push(s);
+    for (const c of job.changes) if (c.ci?.suggestions.length && res.ci) Object.assign(c.ci, { summary: res.ci.summary, model: res.ci.model });
     job.state = res.stopped === "cancelled" ? "cancelled" : "done";
     job.finished = Date.now();
-    if (res.redactions) t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.id, detail: { count: res.redactions } });
+    const redactions = res.redactions + (ci?.redactions ?? 0);
+    if (redactions) t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.id, detail: { count: redactions } });
     const kept = new Map<string, number>();
     for (const f of res.findings) for (const a of f.agents) kept.set(a, (kept.get(a) ?? 0) + 1);
     t.store.history.record(job.id, repo, res.runs, new Map([...agents.values()].map((a) => [a.id, a.version])), kept);
@@ -565,7 +659,7 @@ export function buildPost(job: Job, req: PostRequest, by: string) {
     // Never post a masked secret placeholder as code.
     const f = { ...orig, body: String(sel.body ?? orig.body).trim(), suggestion: suggestion.includes("«redacted:") ? "" : suggestion };
     const a = findAnchor(anchors, f.path, f.side, f.line, f.start_line);
-    if (a.ok && !sel.summaryOnly) inline.push({ path: f.path, old_path: f.old_path, side: f.side, line: f.line, start_line: a.start_line, line_pair: a.line_pair, body: commentBody(f) });
+    if (a.ok && !sel.summaryOnly) inline.push({ path: f.path, old_path: f.old_path, side: f.side, line: f.line, start_line: a.start_line, line_pair: a.line_pair, body: commentBody(f), key: f.id });
     else loose.push(f);
   }
   let body = agentLine(job.model || "unknown model", by);
@@ -579,18 +673,19 @@ export function buildPost(job: Job, req: PostRequest, by: string) {
 /** Changes with a post in flight, so two clicks can't post twice. One worker per tenant, so memory is enough. */
 const posting = new Set<string>();
 
-export async function postReview(ws: string, id: string, req: PostRequest) {
+/** `auto`: an auto-post after a triggered run, with no person approving: policy must allow it (checkPost). */
+export async function postReview(ws: string, id: string, req: PostRequest, opts: { auto?: boolean } = {}) {
   const key = `${ws}/${id}/${req.change}`;
   if (posting.has(key)) throw new HttpError(409, "already posting this change");
   posting.add(key);
   try {
-    return await postOnce(ws, id, req);
+    return await postOnce(ws, id, req, opts.auto === true);
   } finally {
     posting.delete(key);
   }
 }
 
-async function postOnce(ws: string, id: string, req: PostRequest) {
+async function postOnce(ws: string, id: string, req: PostRequest, auto = false) {
   const w = getWorkspace(ws);
   const job = getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
@@ -598,14 +693,14 @@ async function postOnce(ws: string, id: string, req: PostRequest) {
   if (!c) throw new HttpError(400, "no such change in this review");
   if (!c.can_post) throw new HttpError(400, "local changes can't be posted: copy the review as Markdown instead");
   if (c.posted) throw new HttpError(409, `already posted: ${c.posted.url}`);
-  const provider = providers[c.provider as keyof typeof providers];
+  const provider = providerFor(c.provider, c.ref);
   if (!provider?.post) throw new HttpError(400, `posting to ${c.provider} isn't supported yet`);
   const who = await provider.whoami(w);
   if (!who) throw new HttpError(401, `not signed in to ${c.provider} in this workspace`);
   // Posting guardrails: the person clicking Post is the approval; policy may still block or trim.
   const values = await policyValues(c.repo);
   const selected = req.findings.map((sel) => job.findings.find((f) => f.id === sel.id && f.change === req.change)).filter((f): f is Finding => !!f);
-  const check = checkPost({ repo: c.repo, approved: true, findings: selected.map((f) => ({ id: f.id, severity: f.severity, suggestion: f.suggestion, inline: f.inline })), policy: values });
+  const check = checkPost({ repo: c.repo, approved: !auto, findings: selected.map((f) => ({ id: f.id, severity: f.severity, suggestion: f.suggestion, inline: f.inline })), policy: auto ? { ...values, "review.mode": job.options?.mode } : values });
   if (!check.allowed) {
     tenant().store.audit({ actor: "system", action: "guardrail.post_blocked", target: job.id, detail: { by: check.blocked_by } });
     throw new HttpError(403, `posting blocked by policy (${check.blocked_by}): ${check.dropped[0]?.detail ?? ""}`.trim());
@@ -618,10 +713,29 @@ async function postOnce(ws: string, id: string, req: PostRequest) {
   const res = await provider.post!(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body, comments: inline });
   // Re-read: the review may have been edited while the host was answering.
   const latest = getJob(ws, id);
-  const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login };
-  tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length } });
+  const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login, ...(res.ids && Object.keys(res.ids).length ? { ids: res.ids } : {}), ...(auto ? { auto: true } : {}) };
+  tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length, ...(auto ? { auto: true } : {}) } });
   latest.changes[req.change].posted = posted;
   save(latest);
+  // CI suggestions (§4a) go with the review by default, as their own comment. A failure
+  // here leaves them on the CI tab to post by hand; the review is already posted.
+  const ci = latest.changes[req.change].ci;
+  if (values["ci.post_suggestions"] === "with_review" && ci?.suggestions.length && !ci.posted) await postCiSuggestions(ws, id, req.change).catch(() => {});
+  return posted;
+}
+
+/** Post the CI doctor's suggestions as their own PR comment, apart from the review. Once per change. */
+export async function postCiSuggestions(ws: string, id: string, change: number) {
+  const w = getWorkspace(ws);
+  const job = getJob(ws, id);
+  if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
+  const c = job.changes[change];
+  const posted = await postCi(w, `${ws}/${id}/${change}`, c, c && providerFor(c.provider, c.ref), await policyValues(c?.repo));
+  // Re-read: the review may have changed while the host was answering.
+  const latest = getJob(ws, id);
+  latest.changes[change].ci!.posted = posted;
+  save(latest);
+  tenant().store.audit({ actor: posted.by, action: "review.ci_posted", target: id, detail: { change, suggestions: latest.changes[change].ci!.suggestions.length } });
   return posted;
 }
 
@@ -665,7 +779,7 @@ async function describedChange(ws: string, id: string, change: number) {
   if (!c) throw new HttpError(400, "no such change in this review");
   if (!c.description || c.description.current_ok) throw new HttpError(409, "there is no suggested description for this change");
   if (!c.can_post) throw new HttpError(400, "local changes can't be updated: copy the suggestion instead");
-  const provider = providers[c.provider as keyof typeof providers];
+  const provider = providerFor(c.provider, c.ref)!;
   const who = await provider?.whoami(w);
   if (!who) throw new HttpError(401, `not signed in to ${c.provider} in this workspace`);
   return { w, job, c, provider, who };
@@ -724,7 +838,7 @@ export function toMarkdown(job: Job) {
 export async function repoSetup(ws: string, ref: string, detect: boolean) {
   const c = await fetchChange(getWorkspace(ws), ref);
   const state = detect ? await detectRepo(ws, c, true) : (repoState(tenant().store, repoKey(c)) ?? (await detectRepo(ws, c)));
-  if (!state && c.provider !== "local") throw new HttpError(501, `stack detection for ${c.provider} repos needs base-branch reads, which arrive with git hosts v2`);
+  if (!state && c.provider !== "local") throw new HttpError(501, `stack detection needs the base branch's file list, which ${c.provider} can't give corev yet`);
   return state;
 }
 

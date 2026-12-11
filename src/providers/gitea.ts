@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import type { Fetch, HostAccount, HostProvider, HostRef, WebhookEvent } from "./host";
-import type { Change, DescriptionUpdate, ListItem, PostComment, PostInput, PostResult } from "./types";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, repoIdOf, type WebhookEvent } from "./host";
+import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
  * Gitea and Forgejo (Codeberg included) over their REST API (`/api/v1`).
@@ -19,6 +19,11 @@ const MAX_JSON = 10 << 20;
 const MAX_DIFF = 20 << 20;
 /** readHead/readBase answer null past this: guideline files are small. */
 const MAX_FILE = 1 << 20;
+const AI_TAG = "🤖 _AI agent comment (corev)_";
+/** Open PRs read per poll: 5 pages of 50. */
+const OPEN_PAGES = 5;
+/** Pages of 1,000 entries read for a base tree. */
+const TREE_PAGES = 60;
 /** Public hosts corev recognises in short refs even before an account exists. */
 const KNOWN_HOSTS = ["codeberg.org"];
 const SCOPE = {
@@ -98,6 +103,9 @@ interface Req {
   scope: string;
   /** Named in a 404 message. */
   what: string;
+  headers?: Record<string, string>;
+  /** Hand a 304 back instead of failing (conditional GETs). */
+  notModified?: boolean;
 }
 
 /** At most `max` bytes of the body; null when it's longer. */
@@ -145,6 +153,7 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
     "User-Agent": "corev",
   };
   if (o.body !== undefined) headers["Content-Type"] = "application/json";
+  Object.assign(headers, o.headers);
   let url = `${giteaApiBase(acc)}${path}`;
   let res: Response;
   for (let hop = 0; ; hop++) {
@@ -169,7 +178,7 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
     }
     url = next.toString();
   }
-  if (res.ok) return res;
+  if (res.ok || (res.status === 304 && o.notModified)) return res;
   const why = await reason(res);
   const tail = why ? `: ${why}` : "";
   if (res.status === 401) throw new HttpError(401, `${NAME} (${acc.host}) rejected the token (401): check it's right and hasn't expired or been revoked${tail}`);
@@ -180,7 +189,10 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
 }
 
 async function call(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<any> {
-  const res = await send(acc, f, path, o);
+  return body(await send(acc, f, path, o), path, o);
+}
+
+async function body(res: Response, path: string, o: Req): Promise<any> {
   const max = o.raw ? MAX_DIFF : MAX_JSON;
   const bytes = await readCapped(res, max);
   const p = path.split("?")[0];
@@ -233,6 +245,98 @@ function hookRef(p: any, number: number): string | null {
   return mkRef(root, owner, name, String(number))?.ref ?? null;
 }
 
+/** A PR ref of this account's host, or a 400. */
+function prRef(acc: HostAccount, ref: string): HostRef {
+  const r = parseGiteaRef(ref, [acc]);
+  if (!r) throw new HttpError(400, `not a Gitea pull request reference: ${ref}`);
+  return r;
+}
+
+/** A repo id ("codeberg.org/acme/widgets") of this account's host, or a 400. */
+function repoRef(acc: HostAccount, repo: string): HostRef {
+  const r = parseGiteaRef(`${repo}#1`, [acc]);
+  if (!r) throw new HttpError(400, `not a Gitea repo: ${repo} (use host/owner/repo)`);
+  return r;
+}
+
+const repoApi = (r: HostRef) => `/repos/${enc(r.owner)}/${enc(r.repo)}`;
+const tagged = (body: string) => (body.startsWith("🤖") ? body : `${AI_TAG}\n\n${body}`);
+
+/** Gitea commit status → CheckRun. Gitea Actions report here too ("workflow / job (event)"). */
+function checkOf(s: any): CheckRun {
+  const state: CheckRun["state"] =
+    ({ success: "passed", failure: "failed", error: "failed", warning: "neutral", skipped: "skipped", pending: "running" } as Record<string, CheckRun["state"]>)[String(s.status ?? s.state ?? "").toLowerCase()] ?? "queued";
+  const done = state !== "running" && state !== "queued";
+  return {
+    id: String(s.id ?? s.context ?? ""),
+    name: s.context ?? "",
+    state,
+    url: s.target_url || null,
+    ...(s.created_at ? { started: s.created_at } : {}),
+    ...(done && (s.updated_at || s.created_at) ? { finished: s.updated_at || s.created_at } : {}),
+  };
+}
+
+async function statuses(acc: HostAccount, f: Fetch, r: HostRef, sha: string): Promise<CheckRun[]> {
+  const combined = await call(acc, f, `${repoApi(r)}/commits/${enc(sha)}/status?limit=100`, { scope: SCOPE.read, what: `commit ${sha.slice(0, 12)}` });
+  return ((combined?.statuses ?? []) as any[]).map(checkOf);
+}
+
+/** Every file on a commit, from the recursive tree (paged by Gitea). */
+async function tree(acc: HostAccount, f: Fetch, r: HostRef, sha: string): Promise<BaseTree | null> {
+  if (!sha) return null;
+  const files: string[] = [];
+  const sizes: Record<string, number> = {};
+  let truncated = false;
+  for (let page = 1; ; page++) {
+    const t = await call(acc, f, `${repoApi(r)}/git/trees/${enc(sha)}?recursive=true&per_page=1000&page=${page}`, { scope: SCOPE.read, what: `the tree of ${sha.slice(0, 12)}` });
+    const entries: any[] = t?.tree ?? [];
+    for (const e of entries) {
+      if (e.type !== "blob" || !e.path) continue;
+      if (files.length >= MAX_TREE_FILES) {
+        truncated = true;
+        break;
+      }
+      files.push(e.path);
+      if (typeof e.size === "number") sizes[e.path] = e.size;
+    }
+    if (t?.truncated) truncated = true;
+    const seen = (page - 1) * 1000 + entries.length;
+    if (truncated || !entries.length || seen >= Number(t?.total_count ?? 0)) break;
+    if (page >= TREE_PAGES) {
+      truncated = true;
+      break;
+    }
+  }
+  return { files, sizes, ...(truncated ? { truncated } : {}) };
+}
+
+/** Review comments as Gitea stores them, to map posted comments to ids and to find where to reply. */
+async function reviewComments(acc: HostAccount, f: Fetch, r: HostRef, reviewId: string): Promise<any[]> {
+  return (await call(acc, f, `${repoApi(r)}/pulls/${r.number}/reviews/${enc(reviewId)}/comments`, { scope: SCOPE.read, what: `review ${reviewId}` })) ?? [];
+}
+
+/** PostComment.key → "<review id>/<comment id>", matched by path and body (Gitea answers in its own order). */
+async function idsFor(acc: HostAccount, f: Fetch, r: HostRef, reviewId: unknown, sent: PostComment[]): Promise<Record<string, string> | undefined> {
+  if (!reviewId || !sent.some((c) => c.key)) return undefined;
+  let got: any[];
+  try {
+    got = await reviewComments(acc, f, r, String(reviewId));
+  } catch {
+    return undefined;
+  }
+  const used = new Set<number>();
+  const ids: Record<string, string> = {};
+  for (const c of sent) {
+    if (!c.key) continue;
+    const i = got.findIndex((g, k) => !used.has(k) && g.path === c.path && String(g.body ?? "").trim() === c.body.trim());
+    if (i < 0) continue;
+    used.add(i);
+    ids[c.key] = `${reviewId}/${got[i].id}`;
+  }
+  return ids;
+}
+
 // ---------------------------------------------------------------- provider
 
 export const gitea: HostProvider = {
@@ -261,10 +365,11 @@ export const gitea: HostProvider = {
     return rows.map((x): ListItem => {
       const full: string = x.repository?.full_name ?? "";
       const [owner, repo] = full.split("/");
+      const ref = giteaRef(host, owner, repo, x.number);
       return {
-        ref: giteaRef(host, owner, repo, x.number),
+        ref,
         provider: "gitea",
-        repo: full,
+        repo: repoIdOf(ref),
         number: x.number,
         title: x.title ?? "",
         author: x.user?.login ?? "",
@@ -298,7 +403,7 @@ export const gitea: HostProvider = {
       ref: r.ref,
       provider: "gitea",
       owner: r.owner,
-      repo: r.repo,
+      repo: repoIdOf(r.ref),
       number: r.number,
       title: pr.title ?? "",
       body: pr.body ?? "",
@@ -313,6 +418,7 @@ export const gitea: HostProvider = {
       readHead: read(head),
       // Guidelines come from the base branch as it is now, not the merge base.
       readBase: read(pr.base?.sha || base),
+      baseTree: () => tree(acc, f, r, pr.base?.sha || base),
     } satisfies Change;
   },
 
@@ -331,7 +437,8 @@ export const gitea: HostProvider = {
         scope: SCOPE.write,
         what,
       });
-      return { url: res?.html_url || prUrl, inline: comments.length, failed: 0 };
+      const ids = await idsFor(acc, f, r, res?.id, input.comments);
+      return { url: res?.html_url || prUrl, inline: comments.length, failed: 0, ...(ids ? { ids } : {}) };
     } catch (e) {
       if (!comments.length || !(e instanceof HttpError) || [401, 403, 404, 429, 504].includes(e.status)) throw e;
     }
@@ -353,6 +460,85 @@ export const gitea: HostProvider = {
     const body = update.title === undefined ? { body: update.body } : { title: update.title, body: update.body };
     const pr = await call(acc, f, `/repos/${enc(r.owner)}/${enc(r.repo)}/pulls/${r.number}`, { method: "PATCH", body, scope: SCOPE.write, what: `pull request ${r.ref}` });
     return { url: pr?.html_url || `https://${r.host}/${r.owner}/${r.repo}/pulls/${r.number}` };
+  },
+
+  async open(acc, repo, f, opts) {
+    const r = repoRef(acc, repo);
+    const items: OpenChange[] = [];
+    let etag: string | undefined;
+    for (let page = 1; page <= OPEN_PAGES; page++) {
+      const path = `${repoApi(r)}/pulls?state=open&sort=recentupdate&limit=50&page=${page}`;
+      const o: Req = { scope: SCOPE.read, what: `repo ${repo}`, ...(page === 1 && opts?.etag ? { headers: { "If-None-Match": opts.etag }, notModified: true } : {}) };
+      const res = await send(acc, f, path, o);
+      if (res.status === 304) {
+        await res.body?.cancel().catch(() => {});
+        return { items: [], etag: opts?.etag, notModified: true };
+      }
+      if (page === 1) etag = res.headers.get("etag") ?? undefined;
+      const rows: any[] = (await body(res, path, o)) ?? [];
+      for (const x of rows) {
+        items.push({
+          ref: giteaRef(r.host, r.owner, r.repo, x.number),
+          number: x.number,
+          title: x.title ?? "",
+          author: x.user?.login ?? "",
+          head_sha: x.head?.sha ?? "",
+          labels: (x.labels ?? []).map((l: any) => l?.name).filter(Boolean),
+          draft: isDraft(x),
+          updated: x.updated_at ?? "",
+        });
+      }
+      if (rows.length < 50) break;
+    }
+    return { items, ...(etag ? { etag } : {}) };
+  },
+
+  /** Conversation comments created after `since`, oldest first (edits of older ones don't count). */
+  async comments(acc, ref, since, f) {
+    const r = prRef(acc, ref);
+    const rows: any[] = (await call(acc, f, `${repoApi(r)}/issues/${r.number}/comments?since=${enc(since)}`, { scope: SCOPE.issue, what: `pull request ${r.ref}` })) ?? [];
+    const after = Date.parse(since);
+    return rows
+      .filter((c) => !(Date.parse(c.created_at) <= after))
+      .map((c): ChangeComment => ({ id: String(c.id), body: c.body ?? "", author: c.user?.login ?? "", at: c.created_at ?? "" }))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  },
+
+  /**
+   * Gitea's API has no "reply to a review comment": corev posts a COMMENT review with one
+   * comment on the same file, line and commit, which Gitea shows in the same conversation.
+   * `commentId` is "<review id>/<comment id>" as PostResult.ids gives it.
+   */
+  async reply(acc, ref, commentId, text, f) {
+    const r = prRef(acc, ref);
+    const m = commentId.match(/^(\d+)\/(\d+)$/);
+    if (!m) throw new HttpError(400, `a Gitea comment id is "<review id>/<comment id>", not ${commentId}`);
+    const c = (await reviewComments(acc, f, r, m[1])).find((x) => String(x.id) === m[2]);
+    if (!c) throw new HttpError(404, `Gitea (${acc.host}): comment ${commentId} wasn't found on ${r.ref}`);
+    const res = await call(acc, f, `${repoApi(r)}/pulls/${r.number}/reviews`, {
+      method: "POST",
+      body: { event: "COMMENT", body: "", commit_id: c.commit_id, comments: [{ path: c.path, body: tagged(text), new_position: c.position ?? 0, old_position: c.original_position ?? 0 }] },
+      scope: SCOPE.write,
+      what: `pull request ${r.ref}`,
+    });
+    return { url: res?.html_url || c.html_url || null };
+  },
+
+  async checks(acc, ref, sha, f) {
+    return statuses(acc, f, prRef(acc, ref), sha);
+  },
+
+  /** Gitea and Forgejo have no API that maps a commit status to its job log: corev reads none. */
+  async checkLog() {
+    return null;
+  },
+
+  async branchChecks(acc, repo, branch, commits, f) {
+    const r = repoRef(acc, repo);
+    const n = Math.max(1, Math.min(commits, 20));
+    const rows: any[] = (await call(acc, f, `${repoApi(r)}/commits?sha=${enc(branch)}&limit=${n}&stat=false&verification=false&files=false`, { scope: SCOPE.read, what: `branch ${branch} of ${repo}` })) ?? [];
+    const shas = rows.map((c) => String(c.sha ?? "")).filter(Boolean).slice(0, n);
+    return pool(shas, 4, async (sha) => ({ sha, checks: await statuses(acc, f, r, sha) }));
   },
 
   parseWebhook(headers, body, secret): WebhookEvent | null {

@@ -1,0 +1,20 @@
+[
+  {
+    "id": 5002,
+    "pull_request_review_id": 80,
+    "path": "src/cart.ts",
+    "line": null,
+    "original_line": 14,
+    "side": "LEFT",
+    "body": "\ud83e\udd16 **Nit \u00b7 style: dropped else branch**\n\nThe new braces change how this reads; keep both branches braced."
+  },
+  {
+    "id": 5001,
+    "pull_request_review_id": 80,
+    "path": "src/cart.ts",
+    "line": 13,
+    "original_line": 13,
+    "side": "RIGHT",
+    "body": "\ud83e\udd16 **Minor \u00b7 bug: NaN slips through**\n\n`Number.isInteger(NaN)` is false, so this is fine; but `Infinity` should be rejected too."
+  }
+]

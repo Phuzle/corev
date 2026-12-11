@@ -1,0 +1,24 @@
+{
+  "object_kind": "pipeline",
+  "user": {
+    "id": 11,
+    "name": "Alice",
+    "username": "alice"
+  },
+  "project": {
+    "id": 4321,
+    "name": "api",
+    "web_url": "https://gitlab.com/acme/shop/api",
+    "path_with_namespace": "acme/shop/api"
+  },
+  "object_attributes": {
+    "id": 7712,
+    "status": "failed",
+    "sha": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f",
+    "ref": "refs/merge-requests/5/head"
+  },
+  "merge_request": {
+    "iid": 5,
+    "source_branch": "fix-qty"
+  }
+}
