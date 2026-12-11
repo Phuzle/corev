@@ -18,7 +18,7 @@ export function markOf(mark?: string): BrandId | undefined {
   return mark && registered.has(mark) ? (mark as BrandId) : undefined;
 }
 
-/** Simple Icons ids used here that BrandIcon doesn't register yet. Playwright has no Simple Icons mark. */
+/** Brand ids used here that BrandIcon doesn't register yet. */
 export const pendingMarks: string[] = [];
 
 // ───────────────────────── detected stack ─────────────────────────
@@ -89,7 +89,7 @@ export const tech: Record<string, Tech> = {
   zod: t("zod", "Zod", Package, ["apps/api/package.json", "packages/api/package.json"], { version: "4.1", note: "zod ^4.1.12" }),
   radixui: t("radixui", "Radix UI", Package, ["packages/ui/package.json"], { version: "1.4", note: "radix-ui ^1.4.3" }),
   vitest: t("vitest", "Vitest", FlaskConical, ["apps/web/vitest.config.ts", "packages/ui/package.json"], { version: "3.2", note: "312 test files" }),
-  playwright: t("playwright", "Playwright", FlaskConical, ["apps/web/playwright.config.ts"], { mark: undefined, version: "1.56", note: "apps/web/e2e, 41 specs" }),
+  playwright: t("playwright", "Playwright", FlaskConical, ["apps/web/playwright.config.ts"], { mark: "playwright", version: "1.56", note: "apps/web/e2e, 41 specs" }),
   buntest: t("bun", "bun test", FlaskConical, ["apps/api/package.json (scripts.test)"], { id: "buntest", note: "apps/api, 88 test files" }),
   testinglibrary: t("testinglibrary", "Testing Library", FlaskConical, ["apps/web/package.json", "packages/ui/package.json"], { version: "16.3" }),
   turborepo: t("turborepo", "Turborepo", Hammer, ["turbo.json"], { version: "2.5", note: "build, test, lint pipelines" }),

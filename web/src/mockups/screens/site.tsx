@@ -20,7 +20,6 @@ import {
   MessageSquare,
   Package,
   ScanSearch,
-  Server,
   ShieldCheck,
   SlidersHorizontal,
   SquareTerminal,
@@ -59,7 +58,6 @@ const hosts: Product[] = [
   { name: "Local git", brand: "git" },
 ];
 
-// llama.cpp and vLLM have no official mark (guessBrand would wrongly say Meta for llama.cpp): lucide Server.
 const models: Product[] = [
   { name: "Anthropic", brand: "anthropic" },
   { name: "OpenAI", brand: "openai" },
@@ -70,8 +68,8 @@ const models: Product[] = [
   { name: "Groq", brand: "groq" },
   { name: "Ollama", brand: "ollama" },
   { name: "LM Studio", brand: "lmstudio" },
-  { name: "llama.cpp", fallback: Server },
-  { name: "vLLM", fallback: Server },
+  { name: "llama.cpp", brand: "llamacpp" },
+  { name: "vLLM", brand: "vllm" },
 ];
 
 const languages: Product[] = [

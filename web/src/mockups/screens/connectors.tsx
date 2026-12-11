@@ -81,6 +81,10 @@ const presetBrand: Record<string, BrandId> = {
   Cerebras: "cerebras",
   Ollama: "ollama",
   "LM Studio": "lmstudio",
+  "llama.cpp server": "llamacpp",
+  vLLM: "vllm",
+  LocalAI: "localai",
+  Jan: "jan",
   TGI: "huggingface",
 };
 

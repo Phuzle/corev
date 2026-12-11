@@ -384,10 +384,17 @@ const rules: [RegExp, BrandId][] = [
   [/bedrock/i, "bedrock"],
   [/mistral|codestral/i, "mistralai"],
   [/deepseek/i, "deepseek"],
+  // The model before its host: "ollama/qwen3-coder:30b" is Qwen, as "anthropic/claude-…" is Claude.
+  [/qwen/i, "qwen"],
   [/ollama/i, "ollama"],
+  // llama.cpp (a runtime) before Meta's Llama models.
+  [/llama\.cpp|llamacpp|ggml/i, "llamacpp"],
   // Meta's Llama models, not llama.cpp (a runtime): "meta-llama/…", "llama-4", "Llama 3.3".
   [/meta-llama|\bllama[-\s]?\d/i, "meta"],
   [/lm ?studio/i, "lmstudio"],
+  [/vllm/i, "vllm"],
+  [/localai/i, "localai"],
+  [/^jan$|jan\.ai/i, "jan"],
   [/openrouter/i, "openrouter"],
   [/hugging ?face/i, "huggingface"],
   [/groq/i, "groq"],
@@ -501,11 +508,12 @@ const rules: [RegExp, BrandId][] = [
   [/deno/i, "deno"],
   [/tailscale/i, "tailscale"],
   [/^x$|twitter/i, "x"],
+  [/playwright/i, "playwright"],
 ];
 
 /** Best-guess brand for a product name or id; undefined when it isn't a known product. */
-// Products with no brand of their own (runtimes, generic tools): show a lucide icon instead.
-const noBrand = /llama\.cpp|vllm|localai|\bjan\b|openai-compatible|\bsmtp\b|webhook/i;
+// Generic protocols and tools with no brand of their own: show a lucide icon instead.
+const noBrand = /openai-compatible|\bsmtp\b|webhook/i;
 
 export function guessBrand(name: string | undefined | null): BrandId | undefined {
   if (!name || noBrand.test(name)) return undefined;
