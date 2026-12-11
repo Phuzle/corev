@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { newWorkspace } from "../../src/config";
 import { cancelGhLogin, ghLoginState, ghLogout, parseGhOutput, startGhLogin } from "../../src/providers/github-cli";
 import { rejection } from "./replay";
@@ -35,7 +35,7 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "corev-fake-gh-"));
   writeFileSync(join(dir, "gh"), FAKE_GH);
   chmodSync(join(dir, "gh"), 0o755);
-  process.env.PATH = `${dir}:${saved.PATH}`;
+  process.env.PATH = `${dir}${delimiter}${saved.PATH}`;
   process.env.FAKE_GH_DIR = dir;
   process.env.FAKE_GH_HOST = "github.com";
   delete process.env.COREV_HOST_CREDENTIALS;
@@ -66,7 +66,11 @@ async function settle(state: string, ms = 5000) {
   return ghLoginState();
 }
 
-describe("gh login in the workspace's sandbox", () => {
+// The fake gh is a POSIX shell script, which Windows can't run from PATH. The flow is the
+// same there (Bun spawns gh.exe); parseGhOutput below still runs on every platform.
+const posixOnly = describe.skipIf(process.platform === "win32");
+
+posixOnly("gh login in the workspace's sandbox", () => {
   test("shows the device code and URL, then the account once approved", async () => {
     const s = await startGhLogin(ws());
     expect(s).toMatchObject({ state: "waiting", host: "github.com", code: "ABCD-1234", url: "https://github.com/login/device" });
@@ -119,7 +123,7 @@ describe("gh login in the workspace's sandbox", () => {
   });
 });
 
-describe("gh logout", () => {
+posixOnly("gh logout", () => {
   test("logs out of the workspace's host (and account, when one is named)", async () => {
     const w = ws();
     w.github.gh_user = "octocat";
