@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
+import { AREAS } from "./api";
 import { assets } from "./assets.gen";
 import { type Capacity, CAPACITY_KINDS, type CapacityKind } from "./capacity";
 import { ANTHROPIC_MODELS, EFFORTS } from "./config";
@@ -360,6 +361,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.delete("/api/w/:ws/github/app", async (c) => c.json(withControl(tenantOf(c), await call(c, "github.remove"))));
 
   // ---------------------------------------------------------------- the page
+
+  for (const area of AREAS) area.routes(app, call);
 
   app.get("*", async (c) => {
     const path = new URL(c.req.url).pathname;

@@ -10,6 +10,7 @@ import { listModels, listPresets, probe, testConnection } from "../connectors";
 import { IS_DEV } from "../edition";
 import type { AgentDef, GroupDef } from "../engine/types";
 import { outboundFetch } from "../engine/models";
+import { AREAS } from "../api";
 import { staleEntries } from "../memory";
 import { redactFromPolicy } from "../engine/run";
 import { acceptRepoSetup, applyDescription, cancelJob, usageNow, editRepoSetup, repoSetup, deleteJob, estimateReview, getJob, listJobs, postDescription, postReview, publicJob, setFindingState, startReview, toMarkdown } from "../review";
@@ -41,7 +42,9 @@ async function guardedFor() {
 
 export function handlers(): Record<string, Handler> {
   const ws = () => tenant().id;
+  const areas = Object.assign({}, ...AREAS.map((a) => a.handlers())) as Record<string, Handler>;
   return {
+    ...areas,
     "settings.get": () => publicWorkspace(getWorkspace(ws())),
     "settings.patch": (p) => publicWorkspace(updateWorkspace(ws(), (w) => applyPatch(w, p.patch ?? {}))),
 

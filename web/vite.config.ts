@@ -5,7 +5,12 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
+  resolve: {
+    alias: {
+      '@shared': path.resolve(import.meta.dirname, '../src/shared'),
+      '@': path.resolve(import.meta.dirname, './src'),
+    },
+  },
   server: {
     // `bun run dev` proxies the API to the `corev serve` it starts (port 4995 by default).
     proxy: {
