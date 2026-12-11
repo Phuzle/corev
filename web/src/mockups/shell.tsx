@@ -1,20 +1,32 @@
 import {
+  Ban,
   Bell,
   Blocks,
-  Bot,
   BookOpen,
+  Bot,
+  Brain,
+  ChartColumn,
+  Check,
   ChevronsUpDown,
+  CircleCheck,
+  CircleX,
+  Eye,
   FileClock,
   FolderGit2,
+  GitBranch,
   Inbox,
   KeyRound,
+  Loader,
   Lock,
+  LogIn,
   LogOut,
   Mail,
   Moon,
   Plug,
   Plus,
   Search,
+  Send,
+  Server,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -23,16 +35,6 @@ import {
   Users,
   UsersRound,
   Workflow,
-  ChartColumn,
-  LogIn,
-  Check,
-  Ban,
-  Brain,
-  CircleCheck,
-  CircleX,
-  Eye,
-  Loader,
-  Send,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Fragment, type ReactNode, useState } from "react";
@@ -82,7 +84,8 @@ const engine: NavItem[] = [
   { id: "memory", label: "Memory", icon: Brain },
 ];
 const connect: NavItem[] = [
-  { id: "connectors", label: "Connectors", icon: Plug },
+  { id: "connectors", label: "Models", icon: Plug },
+  { id: "git-hosts", label: "Git hosts", icon: GitBranch },
   { id: "repos", label: "Repositories", icon: FolderGit2 },
   { id: "integrations", label: "Integrations", icon: Blocks },
 ];
@@ -302,6 +305,14 @@ function AppSidebar({ active }: { active?: string }) {
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild isActive={active === "system"} tooltip="System">
+              <a href={href("system")}>
+                <Server />
+                <span>System</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton asChild isActive={active === "settings"} tooltip="Settings">
               <a href={href("settings")}>

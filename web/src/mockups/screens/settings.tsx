@@ -746,7 +746,7 @@ function ExportDialog({ scope }: { scope: string }) {
 // ───────────────────────── Workers ─────────────────────────
 
 function Workers() {
-  const { edition } = useNav();
+  const { edition, go } = useNav();
   const rows = workers[edition];
   const { busy, run } = useBusy();
   const stateClass = {
@@ -814,7 +814,17 @@ function Workers() {
         </Table>
       </Card>
 
-      <Section title="Capacity" icon={<Gauge />} description="Applies live. A value set by a flag or environment variable wins and shows as locked here." footer={<SaveButton what="Capacity" />}>
+      <Section
+        title="Capacity"
+        icon={<Gauge />}
+        description="Applies live. A value set by a flag or environment variable wins and shows as locked here."
+        action={
+          <Button variant="ghost" size="sm" onClick={() => go("system")}>
+            <Server data-icon="inline-start" /> System
+          </Button>
+        }
+        footer={<SaveButton what="Capacity" />}
+      >
         <FieldGroup>
           {capacity.map((c) => (
             <Field key={c.label} orientation="responsive">

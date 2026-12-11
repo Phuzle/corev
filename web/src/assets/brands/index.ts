@@ -12,6 +12,7 @@ import csharpSvg from "./csharp.svg";
 import entraSvg from "./entra.svg";
 import fireworksSvg from "./fireworks.svg";
 import groqSvg from "./groq.svg";
+import kedaSvg from "./keda.svg";
 import janSvg from "./jan.svg";
 import llamacppSvg from "./llamacpp.svg";
 import localaiSvg from "./localai.svg";
@@ -50,11 +51,15 @@ export type OfficialBrandId =
   | "jan"
   | "llamacpp"
   | "playwright"
+  | "keda"
+  | "postmark"
+  | "sendgrid"
+  | "mailjet"
   | "csharp"
   | "vscode";
 
 /** What the product is; picks the lucide fallback while a mark is missing. */
-export type BrandKind = "model" | "cloud" | "chat" | "identity" | "devops" | "language" | "editor";
+export type BrandKind = "model" | "cloud" | "chat" | "identity" | "devops" | "language" | "editor" | "email";
 
 export interface OfficialMark {
   title: string;
@@ -90,6 +95,11 @@ export const officialBrands: Record<OfficialBrandId, OfficialMark> = {
   jan: { title: "Jan", kind: "model", src: janSvg },
   llamacpp: { title: "llama.cpp", kind: "model", src: llamacppSvg, mono: true },
   playwright: { title: "Playwright", kind: "devops", src: playwrightSvg },
+  keda: { title: "KEDA", kind: "devops", src: kedaSvg },
+  // No SVG yet: waiting for the user's Brandfetch downloads (see SOURCES.md).
+  postmark: { title: "Postmark", kind: "email" },
+  sendgrid: { title: "SendGrid", kind: "email" },
+  mailjet: { title: "Mailjet", kind: "email" },
   csharp: { title: "C#", kind: "language", src: csharpSvg },
   vscode: { title: "Visual Studio Code", kind: "editor", src: vscodeSvg },
 };

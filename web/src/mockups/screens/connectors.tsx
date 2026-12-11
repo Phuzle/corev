@@ -1,4 +1,4 @@
-import { Ban, Check, CheckCircle2, ChevronLeft, CircleDashed, CircleX, Cloud, Copy, Cpu, ExternalLink, FolderGit2, GitBranch, Globe, HardDrive, KeyRound, List, ListChecks, Lock, LogIn, MoreHorizontal, Pencil, Plug, Plus, Replace, Server, ShieldCheck, SlidersHorizontal, Star, Trash2, X, Zap } from "lucide-react";
+import { Ban, Building2, Check, CheckCircle2, ChevronLeft, CircleDashed, CircleX, Cloud, Copy, Cpu, ExternalLink, FolderGit2, GitBranch, Globe, HardDrive, KeyRound, List, ListChecks, Lock, LogIn, MoreHorizontal, Pencil, Plug, Plus, Replace, Server, Settings2, ShieldCheck, SlidersHorizontal, Star, Trash2, User, X, Zap } from "lucide-react";
 import { type ComponentProps, type ReactElement, type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -21,7 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { allowedByPolicy, appInstallations, type GitConnector, gitConnectors, gitErrors, type HostOption, hostOptions, installationRepos, type MethodKind, type ModelConnector, modelConnectors, modelPresets, policies, presetUrls, probeFor, runLocks } from "../data";
-import { Code, HostIcon, HostTile, Kv, LockBadge, PageHeader } from "../kit";
+import { Code, HostIcon, HostTile, Kv, LockBadge, Monogram, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
 // ───────────────────────── small helpers ─────────────────────────
@@ -680,36 +681,7 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
         </FieldGroup>
       );
     case "oauth":
-      return (
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="gl-url">GitLab URL</FieldLabel>
-            <Input id="gl-url" className="font-mono text-xs" defaultValue="https://gitlab.com" />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="gl-app">Application ID</FieldLabel>
-            <Input id="gl-app" className="font-mono text-xs" placeholder="Paste the application ID" />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="gl-secret">Secret</FieldLabel>
-            <Input id="gl-secret" type="password" autoComplete="off" placeholder="Paste the secret" />
-            <FieldDescription>Stored encrypted. You can replace it later, but never view it.</FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="gl-cb">Redirect URI</FieldLabel>
-            <InputGroup>
-              <InputGroupInput id="gl-cb" readOnly className="font-mono text-xs" value="https://corev.acme.dev/api/auth/gitlab/callback" />
-              <InputGroupAddon align="inline-end">
-                <Tip label="Copy redirect URI">
-                  <Button variant="ghost" size="icon-xs" aria-label="Copy redirect URI" onClick={() => copy("https://corev.acme.dev/api/auth/gitlab/callback")}>
-                    <Copy />
-                  </Button>
-                </Tip>
-              </InputGroupAddon>
-            </InputGroup>
-          </Field>
-        </FieldGroup>
-      );
+      return <GitLabOAuth />;
     case "folders":
       return (
         <div className="space-y-2">
@@ -743,11 +715,102 @@ function MethodFields({ kind, host, defaultUrl }: { kind: MethodKind; host: Host
   }
 }
 
-function AddGitHostDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+const glScopes = [
+  { id: "api", why: "read merge requests and post comments as the member" },
+  { id: "read_user", why: "match the member to their corev account" },
+  { id: "openid", why: "sign-in" },
+  { id: "profile", why: "name and avatar" },
+  { id: "email", why: "verified email for org policies" },
+];
+
+/** GitLab OAuth application: members sign in with GitLab and post as themselves. Tokens stay for the bot. */
+function GitLabOAuth() {
+  const [authorized, setAuthorized] = useState(false);
+  const callback = "https://corev.acme.dev/api/auth/gitlab/callback";
+  return (
+    <ol className="space-y-6">
+      <li className="space-y-3">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full border text-xs tabular-nums">1</span> Create the application in GitLab
+        </p>
+        <p className="text-sm text-muted-foreground">
+          Instance-wide: Admin area → Applications. For one group: the group's Settings → Applications. Tick Confidential; tick Trusted (admins only) to skip the consent screen.
+        </p>
+        <Field>
+          <FieldLabel htmlFor="gl-cb">Redirect URI</FieldLabel>
+          <InputGroup>
+            <InputGroupInput id="gl-cb" readOnly className="font-mono text-xs" value={callback} />
+            <InputGroupAddon align="inline-end">
+              <Tip label="Copy redirect URI">
+                <Button variant="ghost" size="icon-xs" aria-label="Copy redirect URI" onClick={() => copy(callback)}>
+                  <Copy />
+                </Button>
+              </Tip>
+            </InputGroupAddon>
+          </InputGroup>
+        </Field>
+        <div className="space-y-1.5">
+          <p className="text-sm">Scopes</p>
+          <ul className="divide-y rounded-lg border">
+            {glScopes.map((sc) => (
+              <li key={sc.id} className="flex flex-wrap items-baseline gap-x-2 px-3 py-1.5">
+                <Code>{sc.id}</Code>
+                <span className="text-xs text-muted-foreground">{sc.why}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => toast.info("Opens Admin area → Applications on gitlab.acme.dev")}>
+          <BrandIcon brand="gitlab" /> Open GitLab applications <ExternalLink data-icon="inline-end" />
+        </Button>
+      </li>
+      <li className="space-y-3">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full border text-xs tabular-nums">2</span> Paste what GitLab shows
+        </p>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="gl-url">GitLab URL</FieldLabel>
+            <Input id="gl-url" className="font-mono text-xs" defaultValue="https://gitlab.acme.dev" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="gl-app">Application ID</FieldLabel>
+            <Input id="gl-app" className="font-mono text-xs" placeholder="Paste the application ID" />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="gl-secret">Secret</FieldLabel>
+            <Input id="gl-secret" type="password" autoComplete="off" placeholder="Paste the secret" />
+            <FieldDescription>Stored encrypted. You can replace it later, but never view it.</FieldDescription>
+          </Field>
+        </FieldGroup>
+      </li>
+      <li className="space-y-3">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full border text-xs tabular-nums">3</span> Try it with your account
+        </p>
+        {authorized ? (
+          <p className="flex items-start gap-2 text-sm">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              Signed in as <span className="font-mono text-xs">@maya.chen</span> on gitlab.acme.dev. Members can now sign in with GitLab and post reviews as themselves.
+            </span>
+          </p>
+        ) : (
+          <BusyButton size="sm" ms={1400} icon={<BrandIcon brand="gitlab" />} onDone={() => setAuthorized(true)}>
+            Authorize with GitLab <ExternalLink data-icon="inline-end" />
+          </BusyButton>
+        )}
+        <p className="text-xs text-muted-foreground">A group or project token can stay next to it for the corev bot, polling and members who haven't signed in.</p>
+      </li>
+    </ol>
+  );
+}
+
+export function AddGitHostDialog({ open, onOpenChange, initialHost, initialMethod }: { open: boolean; onOpenChange: (o: boolean) => void; initialHost?: string; initialMethod?: string }) {
   const { edition } = useNav();
-  const [host, setHost] = useState<HostOption | null>(null);
-  const [method, setMethod] = useState("");
   const options = hostOptions.filter((h) => h.editions.includes(edition));
+  const [host, setHost] = useState<HostOption | null>(() => options.find((h) => h.id === initialHost) ?? null);
+  const [method, setMethod] = useState(initialMethod ?? "");
   const methods = host ? host.methods.filter((m) => m.editions.includes(edition)) : [];
   const current = methods.find((m) => m.id === method) ?? methods[0];
 
@@ -907,9 +970,94 @@ function ManageReposDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   );
 }
 
+interface AppInstall {
+  account: string;
+  kind: "Organization" | "User";
+  repos: string;
+}
+
+const appInstalls: Record<string, AppInstall[]> = {
+  g1: [
+    { account: "acme", kind: "Organization", repos: "12 selected repos" },
+    { account: "acme-labs", kind: "Organization", repos: "All repos (31)" },
+    { account: "maya-chen", kind: "User", repos: "2 selected repos" },
+  ],
+};
+
+/** Where a GitHub App is installed, and installing it on one more user or org account. */
+function AppInstalls({ g }: { g: GitConnector }) {
+  const { edition } = useNav();
+  const [list, setList] = useState(appInstalls[g.id] ?? []);
+  const [open, setOpen] = useState(false);
+  const app = g.name.split(" · ")[1] ?? "corev";
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium text-muted-foreground">Installed on</p>
+      <ul className="divide-y rounded-lg border">
+        {list.map((a) => (
+          <li key={a.account} className="flex items-center gap-2 px-2.5 py-2">
+            <Monogram text={a.account.slice(0, 2).toUpperCase()} size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-1.5 truncate text-sm">
+                {a.account}
+                {a.kind === "Organization" ? <Building2 className="size-3.5 shrink-0 text-muted-foreground" aria-label="Organization" /> : <User className="size-3.5 shrink-0 text-muted-foreground" aria-label="User account" />}
+              </p>
+              <p className="truncate text-xs text-muted-foreground">{a.repos}</p>
+            </div>
+            <Tip label={`Change ${a.account}'s installation on GitHub`}>
+              <Button variant="ghost" size="icon-sm" aria-label={`Configure the installation on ${a.account}`} onClick={() => toast.info(`Opens github.com/${a.kind === "User" ? "settings" : `organizations/${a.account}/settings`}/installations`)}>
+                <Settings2 />
+              </Button>
+            </Tip>
+          </li>
+        ))}
+      </ul>
+      <Button variant="outline" size="sm" className="w-full" onClick={() => setOpen(true)}>
+        <Plus data-icon="inline-start" /> Install on another account
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <BrandIcon brand="github" /> Install {app} on another account
+            </DialogTitle>
+            <DialogDescription>GitHub opens the app's install page. Pick a user or organization, then its repos. GitHub sends you back here and the account shows up in the list.</DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-1.5 text-sm text-muted-foreground">
+            <li className="flex gap-2">
+              <Building2 className="mt-0.5 size-4 shrink-0" /> Only an owner can install it on an organization. Members can ask; GitHub sends the owner a request.
+            </li>
+            <li className="flex gap-2">
+              <Lock className="mt-0.5 size-4 shrink-0" /> The app is private to this {edition === "personal" ? "workspace" : "organization"}. Other people's accounts need their own corev.
+            </li>
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <BusyButton
+              ms={1500}
+              icon={<BrandIcon brand="github" tone="mono" />}
+              onDone={() => {
+                setOpen(false);
+                setList([...list, { account: "globex", kind: "Organization", repos: "3 selected repos" }]);
+                toast.success(`Installed ${app} on globex`, { description: "3 repos. They appear in Repositories with default settings." });
+              }}
+            >
+              Continue on github.com <ExternalLink data-icon="inline-end" />
+            </BusyButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
 function GitHostCard({ g }: { g: GitConnector }) {
   const { edition } = useNav();
   const [manage, setManage] = useState(false);
+  const [oauth, setOauth] = useState(false);
+  const glOauth = g.host === "gitlab" && edition === "enterprise";
   const [login, setLogin] = useState(false);
   const [status, setStatus] = useState(g.status);
   const [tested, setTested] = useState(g.lastTested);
@@ -949,9 +1097,21 @@ function GitHostCard({ g }: { g: GitConnector }) {
       <CardContent className="flex flex-1 flex-col gap-3">
         <div className="divide-y">
           <Kv k="Auth">{g.auth}</Kv>
-          <Kv k="Account">{g.account}</Kv>
+          {!appInstalls[g.id] && <Kv k="Account">{g.account}</Kv>}
           <Kv k="Repos">{g.repos}</Kv>
         </div>
+        {appInstalls[g.id] && <AppInstalls g={g} />}
+        {glOauth && (
+          <div className="flex items-start justify-between gap-3 rounded-lg border p-2.5">
+            <div className="min-w-0">
+              <p className="text-sm">OAuth application</p>
+              <p className="text-xs text-muted-foreground">Not set up. Lets members sign in with GitLab and post reviews as themselves.</p>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setOauth(true)}>
+              <Plus data-icon="inline-start" /> Set up
+            </Button>
+          </div>
+        )}
         <div className="flex flex-wrap gap-1">
           {g.capabilities.map((c) => (
             <Badge key={c} variant="secondary">{c}</Badge>
@@ -999,6 +1159,7 @@ function GitHostCard({ g }: { g: GitConnector }) {
         )}
       </CardFooter>
       {g.auth === "GitHub App" && <ManageReposDialog open={manage} onOpenChange={setManage} />}
+      {glOauth && <AddGitHostDialog open={oauth} onOpenChange={setOauth} initialHost="gitlab" initialMethod="oauth" />}
       {g.id === "g2" && (
         <Dialog open={login} onOpenChange={setLogin}>
           <DialogContent className="sm:max-w-md">
@@ -1016,13 +1177,43 @@ function GitHostCard({ g }: { g: GitConnector }) {
   );
 }
 
+/** No git host yet: one button per host, each opening the connect dialog on that host. */
+export function ConnectHostEmpty({ onPick }: { onPick: (id: string) => void }) {
+  const { edition } = useNav();
+  const options = hostOptions.filter((h) => h.editions.includes(edition));
+  return (
+    <Empty className="border border-dashed">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <GitBranch />
+        </EmptyMedia>
+        <EmptyTitle>Connect a git host</EmptyTitle>
+        <EmptyDescription>corev needs one to read pull requests and post its comments. You can add more later.</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="max-w-xl">
+        <div className="grid w-full gap-2 sm:grid-cols-2">
+          {options.map((h) => (
+            <Button key={h.id} variant="outline" className="h-auto justify-start py-2" onClick={() => onPick(h.id)}>
+              <HostIcon host={h.host} tone="color" />
+              <span className="truncate">{h.name}</span>
+            </Button>
+          ))}
+        </div>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
 // ───────────────────────── page ─────────────────────────
 
 export default function Screen() {
-  const { edition, go } = useNav();
-  const [tab, setTab] = useState("models");
+  const { edition, go, screen } = useNav();
+  // Models and Git hosts are separate sidebar entries; the tab follows the screen.
+  const tab = screen === "git-hosts" || screen === "git-hosts-empty" ? "git" : "models";
+  const setTab = (v: string) => go(v === "git" ? "git-hosts" : "connectors");
   const [addModel, setAddModel] = useState(false);
   const [addHost, setAddHost] = useState(false);
+  const [pickHost, setPickHost] = useState<string | undefined>();
   const [list, setList] = useState(modelConnectors);
   const [defaultId, setDefaultId] = useState(modelConnectors.find((c) => c.isDefault)?.id ?? "anthropic");
   const [live, setLive] = useState<Record<string, LiveStatus>>(() => Object.fromEntries(modelConnectors.map((c) => [c.id, { status: c.status, latency: c.latency, lastTested: c.lastTested }])));
@@ -1032,7 +1223,11 @@ export default function Screen() {
   const localEntry = policies.find((p) => p.id === "local-only")?.entries.find((e) => e.layer === layer);
   const lock = runLocks[edition].models;
   const allowed = allowedByPolicy[edition];
-  const hosts = gitConnectors.filter((g) => g.editions.includes(edition));
+  const hosts = screen === "git-hosts-empty" ? [] : gitConnectors.filter((g) => g.editions.includes(edition));
+  const openHost = (id?: string) => {
+    setPickHost(id);
+    setAddHost(true);
+  };
 
   const remove = (c: ModelConnector) => {
     const before = list;
@@ -1043,22 +1238,22 @@ export default function Screen() {
   return (
     <>
       <PageHeader
-        title="Connectors"
-        description="Model providers that run the agents, and git hosts that supply pull requests and receive comments."
+        title={tab === "git" ? "Git hosts" : "Models"}
+        description={tab === "git" ? "Where your pull requests live: GitHub, GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps and local folders. corev reads diffs there and posts comments." : "Model providers that run the agents. Git hosts are on their own tab."}
         actions={
           tab === "models" ? (
             <Button onClick={() => setAddModel(true)}>
               <Plus data-icon="inline-start" /> Add connector
             </Button>
           ) : (
-            <Button onClick={() => setAddHost(true)}>
+            <Button onClick={() => openHost()}>
               <Plus data-icon="inline-start" /> Add git host
             </Button>
           )
         }
       />
 
-      <Card size="sm" className="mb-6">
+      <Card size="sm" className={tab === "git" ? "hidden" : "mb-6"}>
         <CardContent className="flex flex-col gap-3 text-sm lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-6">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />
@@ -1111,11 +1306,15 @@ export default function Screen() {
         </TabsContent>
 
         <TabsContent value="git" className="space-y-6">
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {hosts.map((g) => (
-              <GitHostCard key={g.id} g={g} />
-            ))}
-          </div>
+          {hosts.length === 0 ? (
+            <ConnectHostEmpty onPick={openHost} />
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {hosts.map((g) => (
+                <GitHostCard key={g.id} g={g} />
+              ))}
+            </div>
+          )}
           <Card size="sm" className="bg-muted/30">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -1135,7 +1334,7 @@ export default function Screen() {
       </Tabs>
 
       <AddConnectorDialog open={addModel} onOpenChange={setAddModel} />
-      <AddGitHostDialog open={addHost} onOpenChange={setAddHost} />
+      <AddGitHostDialog key={pickHost ?? "any"} open={addHost} onOpenChange={setAddHost} initialHost={pickHost} />
     </>
   );
 }

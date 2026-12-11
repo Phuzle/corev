@@ -1,4 +1,4 @@
-import { Blocks, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, CircleDot, CircleX, Copy, ExternalLink, FileCode2, Hash, KeyRound, Lock, LockOpen, type LucideIcon, Mail, MessageSquare, OctagonAlert, Plug, Plus, RefreshCw, ScrollText, Send, Settings2, ShieldCheck, SquareTerminal, Trash2, TriangleAlert, Webhook, Workflow, Wrench, X, Zap } from "lucide-react";
+import { Blocks, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, CircleDot, CircleX, Copy, ExternalLink, FileCode2, Hash, KeyRound, type LucideIcon, Mail, MessageSquare, OctagonAlert, Plug, Plus, RefreshCw, ScrollText, Settings2, SquareTerminal, Trash2, TriangleAlert, Webhook, Workflow, X, Zap } from "lucide-react";
 import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { type BrandId, BrandIcon } from "@/components/brand-icon";
@@ -19,7 +19,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { agentGroups, categories, ciSnippets, currentUser, deliveries, type Integration, integrations, jiraRules, mcpTools, serverUrl, slackAllowlist, slackChannels, slackManifest, testResults, webhookEndpoints } from "../data";
+import { agentGroups, categories, ciSnippets, deliveries, type Integration, integrations, jiraRules, slackAllowlist, slackChannels, slackManifest, testResults, webhookEndpoints } from "../data";
 import { Code, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
@@ -502,75 +502,6 @@ function JiraConfig() {
   );
 }
 
-function SmtpConfig() {
-  const { edition } = useNav();
-  const [tls, setTls] = useState("starttls");
-  return (
-    <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">{edition === "enterprise" ? "Used for sign-in links and codes, invites and alert emails." : "Used for alert emails."}</p>
-      <FieldGroup>
-        <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
-          <Field>
-            <FieldLabel htmlFor="smtp-host">Host</FieldLabel>
-            <Input id="smtp-host" className="font-mono text-xs" defaultValue="smtp.acme.dev" />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="smtp-port">Port</FieldLabel>
-            <Input id="smtp-port" type="number" defaultValue={587} />
-          </Field>
-        </div>
-        <Field>
-          <FieldLabel>TLS</FieldLabel>
-          <Select value={tls} onValueChange={setTls}>
-            <SelectTrigger className="w-full sm:w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="starttls">
-                <Lock /> STARTTLS
-              </SelectItem>
-              <SelectItem value="tls">
-                <ShieldCheck /> TLS (implicit)
-              </SelectItem>
-              <SelectItem value="none">
-                <LockOpen /> None
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          {tls === "none" && (
-            <FieldDescription className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
-              <TriangleAlert className="size-4 shrink-0" /> Mail and passwords are sent in plain text.
-            </FieldDescription>
-          )}
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="smtp-user">Username</FieldLabel>
-          <Input id="smtp-user" defaultValue="corev@acme.dev" />
-        </Field>
-      </FieldGroup>
-      <SecretRow label="Password" masked="••••••••••••" />
-      <Field>
-        <FieldLabel htmlFor="smtp-from">From</FieldLabel>
-        <Input id="smtp-from" defaultValue="corev <corev@acme.dev>" />
-      </Field>
-      <Separator />
-      <Section title="Send a test email">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input aria-label="Test recipient" defaultValue={edition === "enterprise" ? currentUser.email : "you@example.com"} />
-          <BusyButton
-            variant="outline"
-            icon={<Send data-icon="inline-start" />}
-            ms={1200}
-            onDone={() => toast.success("Test email sent", { description: "Accepted by smtp.acme.dev in 640 ms" })}
-          >
-            Send test email
-          </BusyButton>
-        </div>
-      </Section>
-    </div>
-  );
-}
-
 function WebhooksConfig() {
   const { go } = useNav();
   const [endpoints, setEndpoints] = useState(webhookEndpoints);
@@ -696,36 +627,6 @@ function CiConfig() {
   );
 }
 
-function McpConfig() {
-  const { edition } = useNav();
-  const cmd = `claude mcp add --transport http corev ${serverUrl(edition)}/mcp \\\n  --header "Authorization: Bearer $COREV_TOKEN"`;
-  return (
-    <div className="space-y-6">
-      <Section title="Add to Claude Code" icon={<BrandIcon brand="claude" />}>
-        <CodeBlock code={cmd} label="command" />
-        <p className="text-xs text-muted-foreground">Any MCP client that speaks streamable HTTP works. {edition === "enterprise" ? "API tokens and roles apply." : "Uses a workspace token."}</p>
-      </Section>
-      <Separator />
-      <Section title="Tools" icon={<BrandIcon brand="mcp" tone="mono" />}>
-        <div className="divide-y rounded-lg border">
-          {mcpTools.map((t) => (
-            <div key={t.name} className="flex items-start gap-3 p-3">
-              <Wrench className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0 space-y-1">
-                <p className="break-all font-mono text-xs">
-                  <span className="font-medium">{t.name}</span>
-                  <span className="text-muted-foreground">({t.args})</span>
-                </p>
-                <p className="text-xs text-muted-foreground">{t.description}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </Section>
-    </div>
-  );
-}
-
 function GenericConfig({ i }: { i: Integration }) {
   switch (i.id) {
     case "teams":
@@ -839,14 +740,10 @@ function ConfigBody({ i }: { i: Integration }) {
       return <SlackConfig />;
     case "jira":
       return <JiraConfig />;
-    case "smtp":
-      return <SmtpConfig />;
     case "webhooks":
       return <WebhooksConfig />;
     case "ci":
       return <CiConfig />;
-    case "mcp":
-      return <McpConfig />;
     default:
       return <GenericConfig i={i} />;
   }
@@ -855,12 +752,14 @@ function ConfigBody({ i }: { i: Integration }) {
 // ───────────────────────── page ─────────────────────────
 
 export default function Screen() {
-  const { edition } = useNav();
+  const { edition, go } = useNav();
   const [statuses, setStatuses] = useState<Record<string, Status>>(() => Object.fromEntries(integrations.map((i) => [i.id, i.status])));
   const [current, setCurrent] = useState<Integration | null>(null);
   const [open, setOpen] = useState(false);
 
   const openConfig = (i: Integration) => {
+    // Email and MCP have their own pages.
+    if (i.id === "smtp" || i.id === "mcp") return go(i.id === "smtp" ? "email" : "mcp");
     setCurrent(i);
     setOpen(true);
   };

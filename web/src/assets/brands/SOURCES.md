@@ -50,8 +50,9 @@ The user picked these sources. Each open set's licence covers its own files, not
 | Jan | `jan.svg` | jan.ai's own site logo: https://www.jan.ai/_next/static/media/logo-jan.db83c5f0.svg | Jan's own file | No published logo rules found; use only to refer to Jan. |
 | llama.cpp | `llamacpp.svg` (mono) | ggml-org's official brand repo: https://github.com/ggml-org/llama-brand/blob/9e91eb167731ae69a3f2108b3b577b6baf32dede/logo/svg/icon/icon-light.svg | CC BY-NC 4.0, plus ggml-org's grant in `BRAND-USAGE.md` | ggml-org lets anyone, commercially too, reproduce the mark to identify or refer to llama.cpp, rendered in one colour if needed. Don't reshape or redraw it, combine it with other marks, put it on merchandise, or imply endorsement. Attribution: this row names the source repo, as the grant requires. |
 | Playwright | `playwright.svg` | Pasted by the user from Streamline's "Svg Logos" set (https://streamlinehq.com) | Streamline's free-icon terms | Playwright is a Microsoft project; Microsoft's Trademark and Brand Guidelines apply. Use only to refer to Playwright. |
+| KEDA | `keda.svg` | CNCF's official artwork repo: https://github.com/cncf/artwork/blob/2ccc6e6ad8d78c6c7bd10cd49dc64565c5d31995/projects/keda/icon/color/keda-icon-color.svg | Linux Foundation trademark usage guidelines (the repo's `LICENSE.md`) | Use the mark only to refer to KEDA accurately, without implying that the Linux Foundation or KEDA sponsors or endorses corev. |
 
-Changes: the Qwen and vLLM files lost Lobe Icons' `width`, `height` and `style="flex:none;line-height:1"`, Jan's and llama.cpp's their root `width`/`height`, and Playwright its `id`, `width`, `height` and Streamline `<desc>`. LocalAI is unchanged.
+Changes: the Qwen and vLLM files lost Lobe Icons' `width`, `height` and `style="flex:none;line-height:1"`, Jan's and llama.cpp's their root `width`/`height`, and Playwright its `id`, `width`, `height` and Streamline `<desc>`. KEDA lost its root `id="Warstwa_1"` and `data-name`. LocalAI is unchanged.
 
 ## Rendering notes
 
@@ -61,12 +62,15 @@ Changes: the Qwen and vLLM files lost Lobe Icons' `width`, `height` and `style="
 - **Fireworks AI**: purple `#6720FF` in both themes, about 2:1 wide.
 - **llama.cpp**: single colour (`#111111`; the brand ships a `#FAFAFA` copy for dark grounds), so it is `mono` and follows `currentColor`, as `BRAND-USAGE.md` allows.
 - **Jan**: jan.ai's logo is a 1024 px PNG wrapped in an SVG, so the file is 110 KB and isn't a vector.
+- **KEDA**: a vector mark with one small embedded PNG (`data:` URI, no external link) for the highlight; 25 KB.
 - **LocalAI**: the navy triangle behind the llama is faint on dark backgrounds; the llama stays visible.
 - **Cerebras**: the inner "c" of the C logo is black and the press kit has no dark-background SVG (only EPS and PNG), so the inner "c" disappears on dark backgrounds; the orange arcs stay visible.
 
 ## Gaps
 
-None: every id in `index.ts` has a `src`. Three marks are licensed for diagrams and docs only: Amazon Bedrock, Azure DevOps and Microsoft Entra ID.
+- **Postmark**, **SendGrid** and **Mailjet** are registered with no file yet; Simple Icons 16.40 doesn't have them. They render the lucide `Mail` icon until the user downloads them by hand.
+- **Amazon SES** and **Microsoft 365** use the AWS and Microsoft marks.
+- Three marks are licensed for diagrams and docs only: Amazon Bedrock, Azure DevOps and Microsoft Entra ID.
 
 Alternatives checked on 2026-12-11 and not used:
 - az-icons.com's Azure DevOps icon has the same paths as `azuredevops.svg`. Both come from Microsoft's Azure Architecture Icons set.
