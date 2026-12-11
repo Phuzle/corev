@@ -28,6 +28,57 @@ const MIGRATIONS = [
      actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT, detail TEXT, ip TEXT
    );
    CREATE INDEX audit_at ON audit(at DESC);`,
+  // 2: Enterprise (M6). People and how they sign in, org memberships, teams, invites,
+  // API tokens and one-time sign-in codes. Tokens, sessions, invites and codes are
+  // stored as SHA-256 hashes only. Instance secrets (OAuth client secrets, SMTP) are
+  // sealed with the master key. Personal leaves these tables empty.
+  `CREATE TABLE users (
+     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL DEFAULT '',
+     avatar TEXT, instance_admin INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL, last_seen INTEGER, data TEXT NOT NULL DEFAULT '{}'
+   );
+   CREATE TABLE identities (
+     provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     email TEXT, login TEXT, created_at INTEGER NOT NULL, last_used INTEGER, data TEXT NOT NULL DEFAULT '{}',
+     PRIMARY KEY (provider, subject)
+   );
+   CREATE INDEX identities_user ON identities(user_id);
+   CREATE TABLE sessions (
+     hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+     ip TEXT, user_agent TEXT, method TEXT, data TEXT NOT NULL DEFAULT '{}'
+   );
+   CREATE INDEX sessions_user ON sessions(user_id);
+   CREATE TABLE memberships (
+     tenant TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     role TEXT NOT NULL, created_at INTEGER NOT NULL, invited_by TEXT, data TEXT NOT NULL DEFAULT '{}',
+     PRIMARY KEY (tenant, user_id)
+   );
+   CREATE INDEX memberships_user ON memberships(user_id);
+   CREATE TABLE teams (
+     id TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, name TEXT NOT NULL,
+     created_at INTEGER NOT NULL, data TEXT NOT NULL DEFAULT '{}', UNIQUE (tenant, name)
+   );
+   CREATE TABLE team_members (
+     team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     role TEXT NOT NULL DEFAULT 'member', PRIMARY KEY (team_id, user_id)
+   );
+   CREATE TABLE invites (
+     hash TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, email TEXT, role TEXT NOT NULL,
+     teams TEXT NOT NULL DEFAULT '[]', created_by TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+     max_uses INTEGER NOT NULL DEFAULT 1, uses INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER
+   );
+   CREATE TABLE api_tokens (
+     id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, tenant TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+     user_id TEXT REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, scopes TEXT NOT NULL DEFAULT '[]',
+     created_at INTEGER NOT NULL, last_used INTEGER, expires_at INTEGER, revoked_at INTEGER
+   );
+   CREATE TABLE signin_codes (
+     hash TEXT PRIMARY KEY, email TEXT NOT NULL COLLATE NOCASE, purpose TEXT NOT NULL, created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL, used_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL DEFAULT '{}'
+   );
+   CREATE TABLE instance_secrets (name TEXT PRIMARY KEY, sealed TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE org_settings (tenant TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at INTEGER NOT NULL);`,
 ];
 
 export interface TenantRow {

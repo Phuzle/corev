@@ -1,0 +1,45 @@
+import type { Perm } from "./rbac";
+
+// Every tenant worker method and what calling it takes. The main process checks this
+// before each call (src/server.ts `call`), so a route can't forget its check; methods
+// missing here are refused in Enterprise (test/auth/methods.test.ts keeps it complete).
+//   "member":  any member of the tenant (read-only setup data the UI needs)
+//   "webhook": only the /hooks route, never a person
+// Repo-scoped checks (review.run on this repo) happen in the worker, with `can(who, …, repo)`.
+
+export type MethodRule = Perm | "member" | "webhook";
+
+const of = (rule: MethodRule, names: string[]) => Object.fromEntries(names.map((n) => [n, rule]));
+
+export const METHOD_PERMS: Record<string, MethodRule> = {
+  ...of("member", [
+    "identity", "lists", "list", "settings.get", "agents.list", "agents.history", "agents.stats", "connectors.list", "connectors.models",
+    "skills.list", "skills.get", "skills.route", "repos.list", "policy.resolved", "policy.layer", "governance.registry", "governance.scopes",
+    "usage.now", "governance.usage.history", "governance.alerts.catalog", "hosts.list", "hosts.resolve", "triggers.list", "triggers.events",
+    "github.installations", "github.login.state", "governance.guardrails.try",
+  ]),
+  ...of("review.view", ["reviews.list", "reviews.get", "reviews.diff", "reviews.cost", "reviews.markdown", "governance.guardrails.events"]),
+  ...of("review.run", ["reviews.start", "reviews.cancel", "reviews.estimate", "reviews.finding", "preview"]),
+  ...of("review.post", ["reviews.post", "reviews.description.post", "ci.post"]),
+  ...of("review.edit_description", ["reviews.description.apply"]),
+  ...of("repos.manage", ["reviews.delete", "repos.setup", "repos.setup.accept", "repos.setup.edit", "local.add", "triggers.save", "triggers.remove", "triggers.secret", "triggers.allow", "triggers.poll"]),
+  ...of("agents.manage", ["agents.save", "agents.delete", "groups.save", "groups.delete"]),
+  ...of("skills.manage", ["skills.save", "skills.delete", "skills.enable", "skills.import.preview"]),
+  ...of("memory.view", ["memory.list", "memory.export"]),
+  ...of("memory.manage", ["memory.entry.create", "memory.entry.update", "memory.entry.delete", "memory.tab.create", "memory.tab.delete", "memory.tab.rename", "memory.tab.reorder", "memory.import", "memory.import.preview"]),
+  ...of("memory.approve", ["memory.proposal.approve", "memory.proposal.dismiss"]),
+  ...of("connectors.manage", [
+    "settings.patch", "connectors.save", "connectors.delete", "connectors.test", "connectors.probe", "prices.set",
+    "hosts.add", "hosts.update", "hosts.remove", "hosts.test",
+    "github.finish", "github.manifest", "github.pick", "github.remove", "github.login.start", "github.login.cancel", "github.logout",
+  ]),
+  ...of("policy.manage", ["policy.set"]),
+  ...of("integrations.manage", [
+    "governance.alerts.channels", "governance.alerts.channel.create", "governance.alerts.channel.update", "governance.alerts.channel.delete", "governance.alerts.channel.test",
+    "governance.alerts.subscriptions", "governance.alerts.subscription.create", "governance.alerts.subscription.update", "governance.alerts.subscription.delete",
+    "governance.alerts.delivery", "governance.alerts.log", "governance.alerts.retry",
+    "integrations.email.get", "integrations.email.save", "integrations.email.remove", "integrations.email.verify", "integrations.email.test", "integrations.email.sender", "integrations.email.log",
+  ]),
+  ...of("audit.view", ["audit.list"]),
+  ...of("webhook", ["triggers.webhook"]),
+};

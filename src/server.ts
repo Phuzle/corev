@@ -4,6 +4,11 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { AREAS } from "./api";
+import { METHOD_PERMS } from "./auth/methods";
+import { type Actor, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
+import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/request";
+import { enterpriseAuth, userTenants } from "./enterprise/auth";
+import { ENTERPRISE_ROUTES } from "./enterprise/routes";
 import { assets } from "./assets.gen";
 import { type Capacity, CAPACITY_KINDS, type CapacityKind } from "./capacity";
 import { ANTHROPIC_MODELS, EFFORTS } from "./config";
@@ -48,6 +53,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   const { control, vault, sup, capacity } = d;
   const hosts = allowedHosts(o);
   const app = new Hono();
+  const ent = EDITION === "enterprise" ? enterpriseAuth(control) : null;
 
   // Personal edition with a passphrase: unlocking gives the browser a session.
   const sessions = new Map<string, number>();
@@ -76,7 +82,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   };
 
   const audit = (c: Context, action: string, target?: string, detail?: unknown, tenant?: string) =>
-    control.audit({ tenant, actor: "user", action, target, detail, ip: c.req.header("x-forwarded-for") ?? null });
+    control.audit({ tenant, actor: requestActor(c)?.name ?? "user", action, target, detail, ip: c.req.header("x-forwarded-for") ?? null });
 
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status as any);
@@ -101,30 +107,66 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     await next();
   });
 
-  // Everything under /api needs an unlocked vault, and a session when a passphrase is set.
+  // Everything under /api needs an unlocked vault and an actor: in Personal, the person at
+  // this computer (after the passphrase, when one is set); in Enterprise, a signed-in member
+  // or an API token. Sign-in routes (/api/auth/*) are open.
   const open = new Set(["/api/meta", "/api/vault/unlock"]);
   app.use("/api/*", async (c, next) => {
     const path = new URL(c.req.url).pathname;
+    if (ent) {
+      const a = ent.actorOf(c);
+      if (a) setActor(c, a);
+      if (open.has(path) || path.startsWith("/api/auth/") || path === "/api/github/app/callback") return next();
+      if (vault.locked) throw new HttpError(423, "corev is locked");
+      if (!a) throw new HttpError(401, "sign in first");
+      // Instance settings are for instance admins only.
+      if (path.startsWith("/api/instance/") && !a.instance_admin) throw new HttpError(403, "only instance admins can change the instance");
+      return next();
+    }
+    setActor(c, PERSONAL_ACTOR);
     if (open.has(path) || path === "/api/github/app/callback") return next();
     if (vault.hasPassphrase && !sessionOk(c)) throw new HttpError(401, "unlock corev first");
     if (vault.locked) throw new HttpError(423, "corev is locked: unlock it with your passphrase");
     return next();
   });
 
+  // A workspace route needs membership of that workspace (org). Non-members get 404, so
+  // org ids can't be probed.
+  app.use("/api/w/:ws/*", async (c, next) => {
+    setTenantActor(c, scopedActor(c));
+    return next();
+  });
+  app.use("/api/w/:ws", async (c, next) => {
+    setTenantActor(c, scopedActor(c));
+    return next();
+  });
+  function scopedActor(c: Context): Actor {
+    const id = c.req.param("ws") ?? "";
+    if (!ent) return PERSONAL_ACTOR;
+    const a = requestActor(c);
+    const s = a && control.tenant(id) ? ent.inTenant(a, id) : null;
+    if (!s) throw new HttpError(404, `no ${TENANT_WORD} "${id}"`);
+    return s;
+  }
+
   // ---------------------------------------------------------------- instance
 
   app.get("/api/meta", (c) => {
-    const signedIn = !vault.hasPassphrase || sessionOk(c);
+    const me = requestActor(c);
+    const signedIn = ent ? !!me : !vault.hasPassphrase || sessionOk(c);
+    // Enterprise: only the orgs this person belongs to.
+    const mine = ent && me ? new Set(me.kind === "user" ? userTenants(control, me.id) : (me.teams ?? []).map((t) => t.replace(/^tenant:/, ""))) : null;
     return c.json({
       version: VERSION,
       edition: EDITION,
       copyright: COPYRIGHT,
       tenant_word: TENANT_WORD,
-      config_dir: signedIn ? paths.dir : null,
+      config_dir: signedIn && (!ent || me?.instance_admin) ? paths.dir : null,
+      me: ent && me ? { id: me.id, name: me.name, email: me.email ?? null, kind: me.kind, instance_admin: !!me.instance_admin } : null,
       vault: { mode: vault.mode, locked: vault.locked, passphrase: vault.hasPassphrase, signed_in: signedIn },
       anthropic_models: ANTHROPIC_MODELS,
       efforts: EFFORTS,
-      workspaces: signedIn && !vault.locked ? control.tenants().map((t) => ({ id: t.id, name: t.name, host_credentials: t.host_credentials })) : [],
+      workspaces: signedIn && !vault.locked ? control.tenants().filter((t) => !mine || mine.has(t.id)).map((t) => ({ id: t.id, name: t.name, host_credentials: t.host_credentials })) : [],
     });
   });
 
@@ -205,8 +247,22 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     if (!control.tenant(id)) throw new HttpError(404, `no ${TENANT_WORD} "${id}"`);
     return id;
   };
-  const call = <T = unknown>(c: Context, method: string, params: Record<string, unknown> = {}, timeoutMs?: number) =>
-    sup.call<T>(tenantOf(c), method, { ...params, actor: "user" }, timeoutMs);
+  /**
+   * Calls the tenant worker as the request's actor. The method's rule (src/auth/methods.ts) is
+   * checked here; the worker gets the actor as `who` for repo-scoped checks.
+   */
+  const call = <T = unknown>(c: Context, method: string, params: Record<string, unknown> = {}, timeoutMs?: number) => {
+    const id = tenantOf(c);
+    const who = tenantActor(c) ?? scopedActor(c);
+    const rule = METHOD_PERMS[method];
+    if (ent) {
+      if (!rule || rule === "webhook") throw new HttpError(403, "not allowed");
+      if (rule !== "member") requirePerm(who, rule);
+    }
+    return sup.call<T>(id, method, { ...params, actor: who.kind === "personal" ? "user" : who.name, who }, timeoutMs);
+  };
+  /** For main-process routes that act on a workspace without a worker call. */
+  const need = (c: Context, perm: Parameters<typeof requirePerm>[1]) => requirePerm(tenantActor(c) ?? scopedActor(c), perm);
   const withControl = (id: string, w: any) => {
     const t = control.tenant(id)!;
     return { ...w, name: t.name, host_credentials: t.host_credentials };
@@ -226,7 +282,11 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     return c.json({ outcome: r.outcome }, (r.status ?? 202) as 200 | 202);
   });
 
+  // Enterprise-only routes (sign-in, members, teams, invites, tokens): src/enterprise/routes.ts.
+  if (ent) for (const r of ENTERPRISE_ROUTES) r(app, { control, vault, sup, auth: ent, audit, need });
+
   app.post("/api/workspaces", async (c) => {
+    if (ent && !requestActor(c)?.instance_admin) throw new HttpError(403, "only instance admins can create organizations");
     const { name } = await c.req.json<{ name?: string }>();
     const id = createTenant(control, vault, String(name ?? ""));
     audit(c, "tenant.created", id, undefined, id);
@@ -237,6 +297,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   app.patch("/api/w/:ws", async (c) => {
     const id = tenantOf(c);
+    need(c, "org.manage");
     const b = await c.req.json<any>();
     if (typeof b.name === "string" && b.name.trim()) control.updateTenant(id, { name: b.name.trim().slice(0, 40) });
     if (typeof b.host_credentials === "boolean") {
@@ -250,6 +311,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   app.delete("/api/w/:ws", async (c) => {
     const id = tenantOf(c);
+    need(c, "org.manage");
     if (EDITION === "personal" && control.tenants().length < 2) throw new HttpError(400, "keep at least one workspace");
     await sup.stop(id);
     deleteTenant(control, id);
@@ -274,6 +336,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   /** Live updates for one tenant: review progress, worker restarts. */
   app.get("/api/w/:ws/events", (c) => {
     const id = tenantOf(c);
+    need(c, "review.view");
     return streamSSE(c, async (stream) => {
       const onEvent = (e: { tenant: string; name: string; data: unknown }) => {
         if (e.tenant === id) void stream.writeSSE({ event: e.name, data: JSON.stringify(e.data) });
