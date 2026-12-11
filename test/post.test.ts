@@ -18,9 +18,11 @@ test("two clicks on Post make one post", async () => {
   const vault = new Vault(control);
   const id = seed(control, vault);
   const store = new TenantStore(id, vault.tenantKey(id));
-  // No main process here: answer every call from the worker side with an error.
+  // No main process here: no instance policy layer, and every other call fails.
   const main: Endpoint = new Endpoint((m) => {
-    if (m.t === "req") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: false, error: { status: 503, message: "no main in this test" } }));
+    if (m.t !== "req") return;
+    if (m.method === "policy.upper") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: [] }));
+    else queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: false, error: { status: 503, message: "no main in this test" } }));
   }, id);
   setTenant({ id, store, hostCredentials: false, main, emit() {}, setBusy() {} });
 

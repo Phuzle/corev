@@ -10,6 +10,7 @@
 //   `mock-invalid` (first report_finding call has invalid input), `mock-error-<code>` (throws
 //   a ConnectorError with that code, e.g. `mock-error-rate_limit`).
 
+import { describeReply } from "./mock-describe";
 import { defaultCapabilities, presetFor } from "./presets";
 import {
   ConnectorError,
@@ -156,7 +157,7 @@ function hinted(key: string, s: S, ctx: Ctx): unknown {
     if (seed) {
       if (["path", "file", "file_path", "filepath", "filename"].includes(k)) return fitString(s, seed.line.path);
       if (k === "side") return "RIGHT";
-      if (k === "title" || k === "summary" || k === "name") return fitString(s, `Mock finding ${seed.index + 1}`);
+      if (k === "title" || k === "summary" || k === "name") return fitString(s, `Mock finding ${String(seed.index + 1).padStart(3, "0")}`);
       if (["body", "message", "description", "comment", "explanation", "details", "rationale"].includes(k)) {
         return fitString(s, `Deterministic mock finding on ${seed.line.path}:${seed.line.line}: \`${seed.line.text.trim().slice(0, 80)}\``);
       }
@@ -308,6 +309,12 @@ async function chat(cfg: ConnectorConfig, req: ChatRequest, opts: ChatOptions): 
     const partial = req.output_schema ? JSON.stringify(fromSchema(req.output_schema, { ...ctx, root: req.output_schema })).slice(0, 24) : "Mock reply cut off mid-";
     emitText(partial, opts);
     return result(req, partial, [], "max_tokens", model);
+  }
+
+  const described = describeReply(req);
+  if (described !== null) {
+    emitText(described, opts);
+    return result(req, described, [], "end", model);
   }
 
   const tools = new Map((req.tools ?? []).map((t): [string, ToolDef] => [t.name, t]));

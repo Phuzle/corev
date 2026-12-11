@@ -1,0 +1,55 @@
+# A Cargo workspace: a library, an Axum server on sqlx, and a CLI.
+README.md
+Cargo.lock
+rustfmt.toml
+clippy.toml
+.github/workflows/ci.yml
+crates/core/src/lib.rs
+crates/core/src/model.rs
+crates/core/src/error.rs
+crates/server/src/main.rs
+crates/server/src/routes.rs
+crates/server/src/db.rs
+crates/server/tests/api.rs
+crates/server/migrations/20240101000000_init.sql
+crates/cli/src/main.rs
+crates/cli/src/commands.rs
+=== Cargo.toml
+[workspace]
+resolver = "2"
+members = [
+  "crates/*",
+]
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] } # shared
+tokio = { version = "1.40", features = ["full"] }
+=== crates/core/Cargo.toml
+[package]
+name = "orders-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde.workspace = true
+thiserror = "1.0"
+
+[dev-dependencies.proptest]
+version = "1.5"
+=== crates/server/Cargo.toml
+[package]
+name = "orders-server"
+version = "0.1.0"
+
+[dependencies]
+orders-core = { path = "../core" }
+axum = "0.7"
+tokio = { workspace = true }
+sqlx = { version = "0.8", features = ["postgres", "runtime-tokio"] }
+=== crates/cli/Cargo.toml
+[package]
+name = "orders-cli"
+version = "0.1.0"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }

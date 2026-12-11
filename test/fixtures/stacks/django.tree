@@ -1,0 +1,85 @@
+# A Django app: requirements split under requirements/, pytest, Ruff, Postgres.
+README.md
+manage.py
+setup.cfg
+conftest.py
+.gitignore
+.editorconfig
+.pre-commit-config.yaml
+.cursorrules
+config/__init__.py
+config/settings/__init__.py
+config/settings/base.py
+config/settings/production.py
+config/local_settings.py
+config/urls.py
+config/wsgi.py
+config/asgi.py
+config/celery.py
+shop/__init__.py
+shop/admin.py
+shop/apps.py
+shop/models.py
+shop/views.py
+shop/urls.py
+shop/serializers.py
+shop/tasks.py
+shop/migrations/__init__.py
+shop/migrations/0001_initial.py
+shop/migrations/0002_order_status.py
+shop/tests/__init__.py
+shop/tests/test_models.py
+shop/tests/test_views.py
+accounts/__init__.py
+accounts/models.py
+accounts/views.py
+accounts/forms.py
+accounts/migrations/__init__.py
+accounts/migrations/0001_initial.py
+accounts/tests/test_forms.py
+templates/base.html
+templates/shop/product_list.html
+templates/shop/product_detail.html
+templates/accounts/login.html
+static/css/site.css
+static/js/cart.js
+docs/deploy.md
+docs/architecture.md
+.github/workflows/test.yml
+Dockerfile
+docker-compose.yml
+=== requirements/base.txt
+# Core
+Django>=5.0,<5.1
+djangorestframework==3.15.1
+psycopg[binary]==3.1.18
+celery[redis]==5.3.6
+redis==5.0.4
+gunicorn==22.0.0
+=== requirements/dev.txt
+-r base.txt
+pytest==8.2.0
+pytest-django==4.8.0
+ruff==0.4.4
+=== pyproject.toml
+[project]
+name = "shop"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.base"
+python_files = ["test_*.py"]
+=== Dockerfile
+FROM python:3.12-slim AS base
+RUN pip install -r requirements/base.txt
+=== docker-compose.yml
+services:
+  web:
+    build: .
+  db:
+    image: postgres:16-alpine
+  cache:
+    image: "redis:7"

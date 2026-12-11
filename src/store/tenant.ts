@@ -1,6 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { open, seal } from "../crypto";
+import { AgentStore } from "../engine/agents";
+import { HistoryStore } from "../engine/history";
+import { ConnectorStore } from "../engine/models";
+import { MEMORY_MIGRATION, MemoryStore } from "../memory";
+import type { RedactOptions } from "../policy/redact";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
 import { openDb } from "./sqlite";
@@ -27,6 +32,24 @@ const MIGRATIONS = [
      actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT, detail TEXT, ip TEXT
    );
    CREATE INDEX audit_at ON audit(at DESC);`,
+  // 2: the review engine (M3): agents, groups, model connectors, agent run history, review threads.
+  `CREATE TABLE agents (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE agent_groups (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE connectors (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE agent_runs (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, review_id TEXT NOT NULL, at INTEGER NOT NULL,
+     node TEXT NOT NULL, agent TEXT NOT NULL, agent_version INTEGER NOT NULL, task TEXT NOT NULL, state TEXT NOT NULL,
+     model TEXT NOT NULL, effort TEXT NOT NULL, repo TEXT NOT NULL, languages TEXT NOT NULL,
+     files INTEGER NOT NULL, changed_lines INTEGER NOT NULL,
+     input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL,
+     ms INTEGER NOT NULL, tool_calls INTEGER NOT NULL, findings INTEGER NOT NULL, kept INTEGER NOT NULL
+   );
+   CREATE INDEX agent_runs_agent ON agent_runs(agent, at DESC);
+   CREATE INDEX agent_runs_review ON agent_runs(review_id);
+   ALTER TABLE reviews ADD COLUMN thread TEXT;
+   CREATE INDEX reviews_thread ON reviews(thread, created_at DESC);`,
+  // 3: memory tabs, entries and proposals (plan §5d).
+  MEMORY_MIGRATION,
 ];
 
 export const tenantDbFile = (id: string) => join(paths.tenant(id), "tenant.db");
@@ -46,6 +69,24 @@ export class TenantStore {
 
   close() {
     this.db.close();
+  }
+
+  /** Agents and groups: built-ins plus this tenant's copies. */
+  get agents() {
+    return new AgentStore(this.db);
+  }
+
+  get connectors() {
+    return new ConnectorStore(this.db, this);
+  }
+
+  get history() {
+    return new HistoryStore(this.db);
+  }
+
+  /** Memory, with every change in this tenant's audit log. Pass the policy's redaction so saved notes are masked. */
+  memory(redact?: RedactOptions) {
+    return new MemoryStore(this.db, { redact, onAudit: (e) => this.audit({ actor: e.actor, action: e.action, target: e.target, detail: { scope: e.scope, ...e.detail } }) });
   }
 
   // ---- key/value settings (never secrets)
@@ -83,10 +124,15 @@ export class TenantStore {
 
   // ---- reviews (the whole job as JSON for now; split into tables with the M3 engine)
 
-  saveReview(job: { id: string; created: number; state: string; title: string }) {
+  saveReview(job: { id: string; created: number; state: string; title: string; thread?: string | null }) {
     this.db
-      .query("INSERT INTO reviews (id, created_at, state, title, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state, title = excluded.title, data = excluded.data")
-      .run(job.id, job.created, job.state, job.title, JSON.stringify(job));
+      .query("INSERT INTO reviews (id, created_at, state, title, data, thread) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state, title = excluded.title, data = excluded.data, thread = excluded.thread")
+      .run(job.id, job.created, job.state, job.title, JSON.stringify(job), job.thread ?? null);
+  }
+
+  /** Earlier reviews of the same PR, newest first. */
+  thread<T>(thread: string, limit = 20): T[] {
+    return (this.db.query("SELECT data FROM reviews WHERE thread = ? ORDER BY created_at DESC LIMIT ?").all(thread, limit) as { data: string }[]).map((r) => JSON.parse(r.data));
   }
 
   review<T>(id: string): T | undefined {

@@ -71,6 +71,13 @@ export interface PostResult {
   failed: number;
 }
 
+/** "Apply to PR" for a suggested description: the only edit corev makes to a PR. */
+export interface DescriptionUpdate {
+  /** Left as it is when omitted. */
+  title?: string;
+  body: string;
+}
+
 export interface Provider {
   id: ProviderId;
   /** Who acts for this workspace, e.g. "shivam-lyzr" or "corev-lyzr[bot]"; null when not set up. */
@@ -80,4 +87,6 @@ export interface Provider {
   fetch(w: Workspace, ref: string): Promise<Change>;
   /** Posts a comment-only review. Never approves or requests changes. */
   post?(w: Workspace, input: PostInput): Promise<PostResult>;
+  /** Replaces the title (when given) and description. Never touches reviewers, votes, state or labels. */
+  updateDescription?(w: Workspace, ref: string, update: DescriptionUpdate): Promise<{ url: string | null }>;
 }

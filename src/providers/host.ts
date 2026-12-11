@@ -1,4 +1,4 @@
-import type { Change, ListInfo, ListItem, PostInput, PostResult } from "./types";
+import type { Change, DescriptionUpdate, ListInfo, ListItem, PostInput, PostResult } from "./types";
 
 // Git host providers, v2. A tenant can connect several accounts on several hosts
 // (e.g. Codeberg and a self-hosted Forgejo). Each provider gets the account it
@@ -6,7 +6,8 @@ import type { Change, ListInfo, ListItem, PostInput, PostResult } from "./types"
 // that replays recorded responses; workers pass one with timeouts).
 //
 // Posting rules every provider keeps:
-//   - comments only: never approve, request changes, vote or merge;
+//   - comments only: never approve, request changes, vote or merge (the one edit is
+//     `updateDescription`, which sends only the title and description);
 //   - the body it is given starts with the AI-agent line; keep it first;
 //   - inline comments that the host refuses are counted in `failed`, never dropped silently.
 
@@ -58,6 +59,8 @@ export interface HostProvider {
   list(acc: HostAccount, list: string, f: Fetch): Promise<ListItem[]>;
   fetch(acc: HostAccount, ref: HostRef, f: Fetch): Promise<Change>;
   post(acc: HostAccount, input: PostInput, f: Fetch): Promise<PostResult>;
+  /** Replaces the title (when given) and description. Never touches reviewers, votes, state or labels. */
+  updateDescription?(acc: HostAccount, ref: string, update: DescriptionUpdate, f: Fetch): Promise<{ url: string | null }>;
   /** Verifies the signature with `secret`, then maps the payload; null for events corev ignores. */
   parseWebhook?(headers: Record<string, string>, body: string, secret: string): WebhookEvent | null;
 }

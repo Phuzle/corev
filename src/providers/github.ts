@@ -1,7 +1,7 @@
 import { createSign, randomBytes } from "node:crypto";
 import { type GitHubApp, type Workspace, updateWorkspace } from "../config";
 import { HttpError, run } from "../exec";
-import type { Change, ListItem, PostInput, PostResult, Provider } from "./types";
+import type { Change, DescriptionUpdate, ListItem, PostInput, PostResult, Provider } from "./types";
 
 /**
  * GitHub over its REST API. The token comes from the workspace's actor:
@@ -11,6 +11,8 @@ import type { Change, ListItem, PostInput, PostResult, Provider } from "./types"
  */
 
 const API_VERSION = "2022-11-28";
+/** GitHub refuses PR bodies over 65,536 characters. */
+const MAX_BODY = 65_536;
 
 export function apiBase(host: string) {
   return host === "github.com" ? "https://api.github.com" : `https://${host}/api/v3`;
@@ -261,6 +263,16 @@ export const github: Provider = {
     const payload = { commit_id: input.head_sha, event: "COMMENT" as const, body: input.body, comments };
     const res = await api(ws, "POST", `/repos/${r.owner}/${r.repo}/pulls/${r.number}/reviews`, { owner: r.owner, repo: r.repo, body: payload });
     return { url: res.html_url ?? null, inline: comments.length, failed: 0 };
+  },
+
+  async updateDescription(w, ref, update: DescriptionUpdate) {
+    const r = parseGitHubRef(ref, w.github.host);
+    if (!r) throw new HttpError(400, "not a GitHub PR reference");
+    if (update.body.length > MAX_BODY) throw new HttpError(400, `GitHub takes PR descriptions up to ${MAX_BODY} characters; this one has ${update.body.length}`);
+    const ws = r.host === w.github.host ? w : { ...w, github: { ...w.github, host: r.host } };
+    const body = update.title === undefined ? { body: update.body } : { title: update.title, body: update.body };
+    const pr = await api(ws, "PATCH", `/repos/${r.owner}/${r.repo}/pulls/${r.number}`, { owner: r.owner, repo: r.repo, body });
+    return { url: pr?.html_url ?? null };
   },
 };
 

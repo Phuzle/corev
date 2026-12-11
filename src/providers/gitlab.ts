@@ -1,6 +1,6 @@
 import type { Workspace } from "../config";
 import { HttpError, run } from "../exec";
-import type { Change, ListItem, PostInput, PostResult, Provider } from "./types";
+import type { Change, DescriptionUpdate, ListItem, PostInput, PostResult, Provider } from "./types";
 
 /**
  * GitLab over its REST API (v4). The token is your `glab` login or a pasted
@@ -198,5 +198,14 @@ export const gitlab: Provider = {
     const body = failed.length ? `${input.body}\n\n**Comments that couldn't be placed on a line:**\n${failed.join("\n")}` : input.body;
     const note = await api(ws, "POST", `${p}/notes`, { body: { body } });
     return { url: note?.id ? `https://${r.host}/${r.project}/-/merge_requests/${r.iid}#note_${note.id}` : null, inline, failed: failed.length };
+  },
+
+  async updateDescription(w, ref, update: DescriptionUpdate) {
+    const r = parseGitLabRef(ref, w.gitlab.host);
+    if (!r) throw new HttpError(400, "not a GitLab MR reference");
+    const ws = r.host === w.gitlab.host ? w : { ...w, gitlab: { ...w.gitlab, host: r.host } };
+    const body = update.title === undefined ? { description: update.body } : { title: update.title, description: update.body };
+    const mr = await api(ws, "PUT", `/projects/${enc(r.project)}/merge_requests/${r.iid}`, { body });
+    return { url: mr?.web_url ?? null };
   },
 };

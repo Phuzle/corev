@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
 import type { Fetch, HostAccount, HostProvider, HostRef, WebhookEvent } from "./host";
-import type { Change, ListItem, PostComment, PostInput, PostResult } from "./types";
+import type { Change, DescriptionUpdate, ListItem, PostComment, PostInput, PostResult } from "./types";
 
 /**
  * Bitbucket Cloud (`api.bitbucket.org/2.0`) and Bitbucket Data Center / Server
@@ -41,6 +41,7 @@ const SCOPE = {
     read: `the "Repository read" permission (or "Project read")`,
     src: `the "Repository read" permission (or "Project read")`,
     write: `the "Repository read" permission (commenting on a pull request needs read access)`,
+    edit: `the "Repository write" permission, or to be the pull request's author`,
   },
 };
 
@@ -445,6 +446,26 @@ export const bitbucket: HostProvider = {
         : null
       : (res?.links?.html?.href ?? null);
     return { url, inline, failed: failed.length };
+  },
+
+  async updateDescription(acc, ref, update: DescriptionUpdate, f) {
+    const r = parseBitbucketRef(ref, [acc]);
+    if (!r) throw new HttpError(400, `not a Bitbucket pull request reference: ${ref}`);
+    const what = `pull request ${r.ref}`;
+    if (isDataCenter(acc)) {
+      const p = `${dcRepoPath(r.owner, r.repo)}/pull-requests/${r.number}`;
+      // The update needs the PR's current version, and a PUT without a reviewers list can drop them: send them back unchanged.
+      const pr = await call(acc, f, p, { scope: SCOPE.dc.read, what });
+      const reviewers = (pr.reviewers ?? []).map((x: any) => ({ user: { name: x.user?.name } }));
+      const body = { version: pr.version, title: update.title ?? pr.title, description: update.body, reviewers };
+      const res = await call(acc, f, p, { method: "PUT", body, scope: SCOPE.dc.edit, what });
+      return { url: res?.links?.self?.[0]?.href ?? `${dcRepoWeb(acc, r.owner, r.repo)}/pull-requests/${r.number}` };
+    }
+    const p = `/repositories/${enc(r.owner)}/${enc(r.repo)}/pullrequests/${r.number}`;
+    // Send the current title too, so the PUT can't blank it.
+    const title = update.title ?? (await call(acc, f, p, { scope: SCOPE.cloud.read, what })).title;
+    const res = await call(acc, f, p, { method: "PUT", body: { title, description: update.body }, scope: SCOPE.cloud.write, what });
+    return { url: res?.links?.html?.href ?? `https://${CLOUD_HOST}/${r.owner}/${r.repo}/pull-requests/${r.number}` };
   },
 
   parseWebhook(headers, body, secret): WebhookEvent | null {

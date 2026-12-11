@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
 import type { Fetch, HostAccount, HostProvider, HostRef, WebhookEvent } from "./host";
-import type { Change, ListItem, PostComment, PostInput, PostResult } from "./types";
+import type { Change, DescriptionUpdate, ListItem, PostComment, PostInput, PostResult } from "./types";
 
 /**
  * Azure DevOps Services (dev.azure.com, <org>.visualstudio.com) and Azure DevOps
@@ -37,6 +37,8 @@ const SCOPE = {
 /** Diff limits: files beyond these are named in the diff with a note instead of their content. */
 export const AZURE_LIMITS = { files: 300, fileBytes: 512 * 1024, diffBytes: 3 * 1024 * 1024 };
 const CHANGES_PAGE = 1000;
+/** Azure DevOps refuses pull request descriptions over 4,000 characters. */
+const MAX_DESCRIPTION = 4000;
 
 const enc = encodeURIComponent;
 const encSegs = (p: string) => p.split("/").map(enc).join("/");
@@ -726,6 +728,17 @@ export const azure: HostProvider = {
       what,
     });
     return { url: res?.id ? `${web}?_a=overview&discussionId=${res.id}` : web, inline, failed: failed.length };
+  },
+
+  /** Sends only title and description: reviewers, votes, status and auto-complete stay as they are. */
+  async updateDescription(acc, ref, update: DescriptionUpdate, f) {
+    const r = parseAzureRef(ref, [acc]);
+    if (!r) throw new HttpError(400, `not an Azure DevOps pull request reference: ${ref}`);
+    if (update.body.length > MAX_DESCRIPTION) throw new HttpError(400, `${NAME} takes pull request descriptions up to ${MAX_DESCRIPTION} characters; this one has ${update.body.length}`);
+    const { prBase, web } = prParts(acc, r);
+    const body = update.title === undefined ? { description: update.body } : { title: update.title, description: update.body };
+    await call(acc, f, `${prBase}?${API}`, { method: "PATCH", body, scope: SCOPE.write, what: `pull request ${r.ref}` });
+    return { url: web };
   },
 
   parseWebhook(headers, body, secret): WebhookEvent | null {

@@ -1,0 +1,94 @@
+# pnpm + Turborepo: a Next.js app, a NestJS API on Prisma, shared packages.
+README.md
+pnpm-lock.yaml
+turbo.json
+.prettierrc
+.github/workflows/ci.yml
+.github/CODEOWNERS
+.github/copilot-instructions.md
+apps/web/next.config.mjs
+apps/web/tailwind.config.ts
+apps/web/vitest.config.ts
+apps/web/AGENTS.md
+apps/web/app/layout.tsx
+apps/web/app/page.tsx
+apps/web/app/checkout/page.tsx
+apps/web/app/api/auth/[...nextauth]/route.ts
+apps/web/components/cart.tsx
+apps/web/components/cart.test.tsx
+apps/web/lib/checkout-machine.ts
+apps/web/styles/globals.css
+apps/api/nest-cli.json
+apps/api/Dockerfile
+apps/api/src/main.ts
+apps/api/src/app.module.ts
+apps/api/src/orders/orders.controller.ts
+apps/api/src/orders/orders.service.ts
+apps/api/src/orders/orders.service.spec.ts
+apps/api/src/payments/stripe.service.ts
+apps/api/prisma/migrations/20240101000000_init/migration.sql
+apps/api/prisma/migrations/20240301000000_orders/migration.sql
+apps/api/test/fixtures/secrets/stripe-key.txt
+packages/ui/src/button.tsx
+packages/ui/src/index.ts
+packages/eslint-config/index.js
+=== package.json
+{
+  "name": "acme",
+  "private": true,
+  "packageManager": "pnpm@9.12.0",
+  "scripts": { "build": "turbo run build", "lint": "turbo run lint" },
+  "devDependencies": { "turbo": "^2.1.0", "prettier": "^3.3.0", "typescript": "^5.6.0" }
+}
+=== pnpm-workspace.yaml
+packages:
+  - "apps/*"
+  - 'packages/*'
+=== apps/web/package.json
+{
+  "name": "@acme/web",
+  "private": true,
+  "scripts": { "dev": "next dev", "test": "vitest run" },
+  "dependencies": {
+    "next": "15.0.2",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "next-auth": "5.0.0-beta.22",
+    "@tanstack/react-query": "^5.59.0",
+    "xstate": "^5.18.0",
+    "@acme/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.14",
+    "vitest": "^2.1.0",
+    "@testing-library/react": "^16.0.0",
+    "@acme/eslint-config": "workspace:*"
+  }
+}
+=== apps/api/package.json
+{
+  "name": "@acme/api",
+  "private": true,
+  "scripts": { "start": "nest start", "test": "jest" },
+  "dependencies": {
+    "@nestjs/core": "^10.4.0",
+    "@nestjs/common": "^10.4.0",
+    "@nestjs/jwt": "^10.2.0",
+    "@prisma/client": "^5.21.0",
+    "stripe": "^17.2.0",
+    "bullmq": "^5.21.0"
+  },
+  "devDependencies": { "prisma": "^5.21.0", "jest": "^29.7.0", "@nestjs/testing": "^10.4.0" }
+}
+=== apps/api/prisma/schema.prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+=== packages/ui/package.json
+{ "name": "@acme/ui", "peerDependencies": { "react": "^19.0.0" } }
+=== packages/eslint-config/package.json
+{ "name": "@acme/eslint-config", "dependencies": { "eslint": "^9.13.0" } }
+=== apps/api/Dockerfile
+FROM node:20-alpine
+RUN corepack enable

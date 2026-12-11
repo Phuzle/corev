@@ -63,7 +63,7 @@ index aaaaaaa..bbbbbbb 100644
 `;
 
 function finding(change: number, path: string, line: number, severity: Finding["severity"], category: Finding["category"], title: string, body: string, suggestion = ""): Finding {
-  return { id: `f${change}-${path}-${line}`, change, path, old_path: path, side: "RIGHT", line, start_line: 0, severity, category, title, body, suggestion, inline: true, snippet: [] };
+  return { id: `f${change}-${path}-${line}`, change, path, old_path: path, side: "RIGHT", line, start_line: 0, severity, category, title, body, suggestion, inline: true, snippet: [], agents: ["general"] };
 }
 
 function job(id: string, created: number, title: string, changes: { ref: string; repo: string; number: number; title: string; diff: string }[], summary: string, findings: Finding[]): Job {
@@ -74,7 +74,7 @@ function job(id: string, created: number, title: string, changes: { ref: string;
     f.inline = a.ok;
   }
   return {
-    id, ws: "demo", title, state: "done", created, finished: created + 94_000, progress: 0, model: "mock", usage: { input_tokens: 21_400, output_tokens: 1_900 },
+    id, ws: "demo", title, state: "done", created, finished: created + 94_000, progress: 0, model: "mock/mock", group: "quick", usage: { input_tokens: 21_400, output_tokens: 1_900 },
     prompt_chars: ann.reduce((n, a) => n + a.text.length, 0), notes: [], error: null, summary, findings,
     changes: changes.map((c, i) => ({
       ref: c.ref, provider: "github", repo: c.repo, number: c.number, title: c.title, url: `https://github.com/${c.repo}/pull/${c.number}`, author: "dev-sam",

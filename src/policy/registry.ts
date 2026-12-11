@@ -24,7 +24,7 @@ export interface SettingDef {
   integer?: boolean;
   nullable?: boolean;
   enterprise?: boolean;
-  group: "review" | "models" | "posting" | "limits" | "guardrails" | "data" | "capacity";
+  group: "review" | "memory" | "models" | "posting" | "limits" | "guardrails" | "data" | "capacity";
 }
 
 const ALL: LayerName[] = ["instance", "tenant", "team", "repo", "run"];
@@ -41,7 +41,17 @@ const defs: SettingDef[] = [
   { key: "review.effort.max", group: "review", label: "Highest effort allowed", help: "A run can't go above this.", type: "enum", options: EFFORTS, default: "max", merge: "min", layers: ADMIN },
   { key: "review.mode", group: "review", label: "Mode", help: "Review only, post after approval, or post automatically.", type: "enum", options: ["review", "approve", "autopost"], default: "review", merge: "override", layers: ALL },
   { key: "review.exclude_paths", group: "review", label: "Files to skip", help: "Globs left out of every review.", type: "string[]", default: [], merge: "union", layers: ALL },
+  { key: "review.followup", group: "review", label: "Follow-up reviews", help: "After new commits, review only what changed since the last run (incremental) or the whole PR again (full). Earlier findings are re-checked either way.", type: "enum", options: ["incremental", "full"], default: "incremental", merge: "override", layers: ALL },
+  { key: "review.reply_when_fixed", group: "review", label: "Reply when fixed", help: "Reply \"Looks fixed\" under corev's own earlier comment when a later run finds it fixed.", type: "boolean", default: false, merge: "override", layers: ADMIN },
+  { key: "review.describe", group: "review", label: "Suggest PR descriptions", help: "Check the PR title and description against the code and suggest better ones.", type: "boolean", default: true, merge: "override", layers: ALL },
+  { key: "review.edit_description", group: "review", label: "Allow Apply to PR", help: "Let people replace a PR's description with corev's suggestion. The only edit corev makes to a PR.", type: "boolean", default: false, merge: "override", layers: ADMIN },
+  { key: "repos.auto_setup", group: "review", label: "Set up new repos", help: "When corev first sees a repo, detect its stack and apply (or suggest) agents and skills.", type: "enum", options: ["apply", "suggest", "off"], default: EDITION === "personal" ? "apply" : "suggest", merge: "override", layers: ADMIN },
   { key: "review.instructions", group: "review", label: "Extra instructions", help: "Added to every agent's instructions; each layer's text adds to the one above.", type: "string", default: "", merge: "append", layers: ADMIN },
+
+  // ---- memory
+  { key: "memory.enabled", group: "memory", label: "Use memory", help: "Give agents the workspace and repo notes that match the changed files.", type: "boolean", default: true, merge: "override", layers: ALL },
+  { key: "memory.budget_tokens", group: "memory", label: "Memory per scope (tokens)", help: "How much of each scope's notes a run may use.", type: "number", min: 0, max: 20000, integer: true, default: 1500, merge: "min", layers: ADMIN },
+  { key: "memory.auto_accept", group: "memory", label: "Accept proposals automatically", help: "Save notes corev proposes without waiting for approval.", type: "boolean", default: false, merge: "override", layers: ["instance", "tenant"] },
 
   // ---- models
   { key: "models.local_only", group: "models", label: "Local models only", help: "Code never leaves the machine: only connectors marked local may run.", type: "boolean", default: false, merge: "override", layers: ADMIN },

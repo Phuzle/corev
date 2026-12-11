@@ -274,7 +274,60 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   // ---------------------------------------------------------------- reviews
 
   app.get("/api/w/:ws/reviews", async (c) => c.json(await call(c, "reviews.list")));
-  app.post("/api/w/:ws/reviews", async (c) => c.json(await call(c, "reviews.start", { refs: (await c.req.json<any>()).refs }), 202));
+  app.post("/api/w/:ws/reviews", async (c) => {
+    const b = await c.req.json<any>();
+    return c.json(await call(c, "reviews.start", { refs: b.refs, options: b.options }), 202);
+  });
+  app.post("/api/w/:ws/reviews/estimate", async (c) => {
+    const b = await c.req.json<any>();
+    return c.json(await call(c, "reviews.estimate", { refs: b.refs, options: b.options }, 120_000));
+  });
+  app.put("/api/w/:ws/reviews/:id/findings/:finding", async (c) => {
+    const b = await c.req.json<any>();
+    return c.json(await call(c, "reviews.finding", { id: c.req.param("id"), finding: c.req.param("finding"), state: b.state, reason: b.reason }));
+  });
+  app.post("/api/w/:ws/reviews/:id/description/post", async (c) => c.json(await call(c, "reviews.description.post", { id: c.req.param("id"), ...(await c.req.json<any>()) }, 120_000)));
+  app.post("/api/w/:ws/reviews/:id/description/apply", async (c) => c.json(await call(c, "reviews.description.apply", { id: c.req.param("id"), ...(await c.req.json<any>()) }, 120_000)));
+
+  app.get("/api/w/:ws/memory", async (c) => c.json(await call(c, "memory.list", { scope: c.req.query("scope") })));
+  app.post("/api/w/:ws/memory/tabs", async (c) => c.json(await call(c, "memory.tab.create", await c.req.json<any>()), 201));
+  app.patch("/api/w/:ws/memory/tabs/:id", async (c) => c.json(await call(c, "memory.tab.rename", { id: c.req.param("id"), name: (await c.req.json<any>()).name })));
+  app.put("/api/w/:ws/memory/tabs/order", async (c) => c.json(await call(c, "memory.tab.reorder", await c.req.json<any>())));
+  app.delete("/api/w/:ws/memory/tabs/:id", async (c) => c.json(await call(c, "memory.tab.delete", { id: c.req.param("id"), withEntries: c.req.query("entries") === "1" })));
+  app.post("/api/w/:ws/memory/entries", async (c) => c.json(await call(c, "memory.entry.create", { entry: await c.req.json<any>() }), 201));
+  app.patch("/api/w/:ws/memory/entries/:id", async (c) => c.json(await call(c, "memory.entry.update", { id: c.req.param("id"), patch: await c.req.json<any>() })));
+  app.delete("/api/w/:ws/memory/entries/:id", async (c) => c.json(await call(c, "memory.entry.delete", { id: c.req.param("id") })));
+  app.post("/api/w/:ws/memory/proposals/:id/approve", async (c) => c.json(await call(c, "memory.proposal.approve", { id: c.req.param("id"), edits: await c.req.json<any>().catch(() => ({})) })));
+  app.post("/api/w/:ws/memory/proposals/:id/dismiss", async (c) => c.json(await call(c, "memory.proposal.dismiss", { id: c.req.param("id"), reason: (await c.req.json<any>().catch(() => ({}))).reason })));
+  app.get("/api/w/:ws/memory/export", async (c) => c.json(await call(c, "memory.export", { scopes: c.req.queries("scope") })));
+  app.post("/api/w/:ws/memory/import/preview", async (c) => {
+    const b = await c.req.json<any>();
+    return c.json(await call(c, "memory.import.preview", { data: b.data, overwrite: b.overwrite }));
+  });
+  app.post("/api/w/:ws/memory/import", async (c) => {
+    const b = await c.req.json<any>();
+    return c.json(await call(c, "memory.import", { data: b.data, overwrite: b.overwrite }));
+  });
+
+  app.post("/api/w/:ws/reviews/:id/cancel", async (c) => c.json(await call(c, "reviews.cancel", { id: c.req.param("id") })));
+
+  app.get("/api/w/:ws/agents", async (c) => c.json(await call(c, "agents.list")));
+  app.put("/api/w/:ws/agents/:id", async (c) => c.json(await call(c, "agents.save", { agent: { ...(await c.req.json<any>()), id: c.req.param("id") } })));
+  app.delete("/api/w/:ws/agents/:id", async (c) => c.json(await call(c, "agents.delete", { id: c.req.param("id") })));
+  app.get("/api/w/:ws/agents/:id/history", async (c) => c.json(await call(c, "agents.history", { id: c.req.param("id"), ...c.req.query() })));
+  app.put("/api/w/:ws/groups/:id", async (c) => c.json(await call(c, "groups.save", { group: { ...(await c.req.json<any>()), id: c.req.param("id") } })));
+  app.delete("/api/w/:ws/groups/:id", async (c) => c.json(await call(c, "groups.delete", { id: c.req.param("id") })));
+
+  app.get("/api/w/:ws/connectors", async (c) => c.json(await call(c, "connectors.list")));
+  app.put("/api/w/:ws/connectors/:id", async (c) => c.json(await call(c, "connectors.save", { connector: { ...(await c.req.json<any>()), id: c.req.param("id") } })));
+  app.delete("/api/w/:ws/connectors/:id", async (c) => c.json(await call(c, "connectors.delete", { id: c.req.param("id") })));
+  app.post("/api/w/:ws/connectors/:id/test", async (c) => c.json(await call(c, "connectors.test", { id: c.req.param("id") }, 60_000)));
+  app.get("/api/w/:ws/connectors/:id/models", async (c) => c.json(await call(c, "connectors.models", { id: c.req.param("id") }, 60_000)));
+  app.post("/api/w/:ws/connectors/:id/probe", async (c) => c.json(await call(c, "connectors.probe", { id: c.req.param("id"), model: (await c.req.json<any>()).model }, 60_000)));
+  app.put("/api/w/:ws/prices", async (c) => {
+    const b = await c.req.json<any>();
+    return c.json(await call(c, "prices.set", { model: b.model, price: b.price }));
+  });
   app.get("/api/w/:ws/reviews/:id", async (c) => c.json(await call(c, "reviews.get", { id: c.req.param("id") })));
   app.get("/api/w/:ws/reviews/:id/markdown", async (c) => c.text(await call<string>(c, "reviews.markdown", { id: c.req.param("id") })));
   app.delete("/api/w/:ws/reviews/:id", async (c) => c.json(await call(c, "reviews.delete", { id: c.req.param("id") })));

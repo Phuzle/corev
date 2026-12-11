@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
 import type { Fetch, HostAccount, HostProvider, HostRef, WebhookEvent } from "./host";
-import type { Change, ListItem, PostComment, PostInput, PostResult } from "./types";
+import type { Change, DescriptionUpdate, ListItem, PostComment, PostInput, PostResult } from "./types";
 
 /**
  * Gitea and Forgejo (Codeberg included) over their REST API (`/api/v1`).
@@ -344,6 +344,15 @@ export const gitea: HostProvider = {
       what,
     });
     return { url: res?.html_url || prUrl, inline: 0, failed: comments.length };
+  },
+
+  /** Gitea leaves the fields an edit doesn't send (assignees, labels, state) as they are. */
+  async updateDescription(acc, ref, update: DescriptionUpdate, f) {
+    const r = parseGiteaRef(ref, [acc]);
+    if (!r) throw new HttpError(400, `not a Gitea pull request reference: ${ref}`);
+    const body = update.title === undefined ? { body: update.body } : { title: update.title, body: update.body };
+    const pr = await call(acc, f, `/repos/${enc(r.owner)}/${enc(r.repo)}/pulls/${r.number}`, { method: "PATCH", body, scope: SCOPE.write, what: `pull request ${r.ref}` });
+    return { url: pr?.html_url || `https://${r.host}/${r.owner}/${r.repo}/pulls/${r.number}` };
   },
 
   parseWebhook(headers, body, secret): WebhookEvent | null {
