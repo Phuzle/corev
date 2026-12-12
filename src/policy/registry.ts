@@ -53,6 +53,7 @@ const defs: SettingDef[] = [
   { key: "ci.wait_timeout_min", group: "review", label: "Wait for CI at most (minutes)", help: "Then the review starts with the checks that finished.", type: "number", min: 1, max: 240, integer: true, default: 30, merge: "min", layers: ALL },
   { key: "ci.known_failing_after", group: "review", label: "Known failing after (base runs)", help: "A check that failed on this many of the base branch's latest commits is known failing.", type: "number", min: 1, max: 20, integer: true, default: 3, merge: "override", layers: ADMIN },
   { key: "ci.skip_known_failing", group: "review", label: "Skip known-failing checks", help: "Don't wait for checks that already fail on the base branch, and don't blame the PR for them.", type: "boolean", default: true, merge: "override", layers: ADMIN },
+  { key: "ci.fail_jobs", group: "review", label: "Let CI fail jobs on findings", help: "`corev review --fail-on` exits 1 on findings at or over that severity, which fails the CI job. Off: the review still runs and prints its findings, and the job passes.", type: "boolean", default: true, merge: "override", layers: ADMIN },
   { key: "ci.post_suggestions", group: "review", label: "Post CI suggestions", help: "The CI doctor's suggestions go in their own PR comment: with the review, only from the CI tab, or never.", type: "enum", options: ["with_review", "manual", "off"], default: "with_review", merge: "override", layers: ADMIN },
 
   // ---- memory

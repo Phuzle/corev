@@ -13,11 +13,15 @@ export default defineConfig({
   },
   server: {
     // `bun run dev` proxies the API to the `corev serve` it starts (port 4995 by default).
-    proxy: {
-      '/api': {
-        target: `http://127.0.0.1:${process.env.COREV_API_PORT ?? 4995}`,
-        headers: { host: `corev.localhost:${process.env.COREV_API_PORT ?? 4995}` },
-      },
-    },
+    // The API, and corev's MCP server and its OAuth endpoints (MCP clients in dev).
+    proxy: Object.fromEntries(
+      ['/api', '/mcp', '/oauth', '/.well-known/oauth-'].map((p) => [
+        p,
+        {
+          target: `http://127.0.0.1:${process.env.COREV_API_PORT ?? 4995}`,
+          headers: { host: `corev.localhost:${process.env.COREV_API_PORT ?? 4995}` },
+        },
+      ]),
+    ),
   },
 })

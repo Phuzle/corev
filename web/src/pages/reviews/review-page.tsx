@@ -28,7 +28,7 @@ import {
   TriangleAlert,
   Workflow,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useCrumb } from "@/app/crumbs";
 import { useNewReview } from "@/app/new-review-context";
@@ -118,10 +118,16 @@ export default function ReviewPage() {
   return <ReviewScreen key={r.id} ws={ws} review={r} />;
 }
 
+/** The finding a `?finding=<id>` link points at (issues corev files link back that way). */
+function linkedFinding(r: Review): Finding | undefined {
+  const fid = new URLSearchParams(window.location.search).get("finding");
+  return fid ? r.findings.find((f) => f.id === fid) : undefined;
+}
+
 function ReviewScreen({ ws, review: r }: { ws: string; review: Review }) {
   const open = useNewReview();
   const [tab, setTab] = useState<Tab>("findings");
-  const [change, setChange] = useState(0);
+  const [change, setChange] = useState(() => linkedFinding(r)?.change ?? 0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [summaries, setSummaries] = useState<Record<number, string>>({});
   const [focus, setFocusState] = useState<{ path: string; line?: number; n: number } | null>(null);
@@ -137,6 +143,14 @@ function ReviewScreen({ ws, review: r }: { ws: string; review: Review }) {
       return f ? { ...x, [fid]: { ...(x[fid] ?? defaultDraft(f)), ...d } } : x;
     });
   const setFocus = (f: { path: string; line?: number }) => setFocusState((p) => ({ ...f, n: (p?.n ?? 0) + 1 }));
+  // ?finding=<id> (the link in an issue corev filed): its change is opened above; scroll to it.
+  useEffect(() => {
+    const fid = linkedFinding(r)?.id;
+    if (!fid) return;
+    const t = setTimeout(() => document.querySelector(`[data-finding="${CSS.escape(fid)}"]`)?.scrollIntoView({ block: "center" }), 150);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r.id]);
   const openFile = (path: string, line?: number) => {
     setFocus({ path, line });
     setTab("files");

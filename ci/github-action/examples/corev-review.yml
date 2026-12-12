@@ -1,0 +1,46 @@
+# .github/workflows/corev-review.yml: review every pull request with your corev server,
+# and fail the check on critical findings (if your organization's policy allows it).
+#
+# Setup:
+#   1. In corev: Organization → API tokens → New token, scopes review.view and review.run
+#      (add review.post to post the review on the pull request).
+#   2. In GitHub: Settings → Secrets and variables → Actions:
+#        secret   COREV_TOKEN      the token
+#        variable COREV_SERVER     your corev's URL, e.g. https://corev.example.com
+#        variable COREV_WORKSPACE  the organization id (optional with a one-org token)
+#   3. Replace COREV_COMMIT_SHA below with the corev commit (40 characters) you trust.
+
+name: corev review
+
+on:
+  # Never pull_request_target: that would run with secrets on code from forks.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# corev fetches the pull request itself: the job needs no checkout and no write scopes.
+permissions:
+  contents: read
+
+concurrency:
+  group: corev-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # Forks and Dependabot get no secrets: skip instead of failing on an empty token.
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: corev review
+        id: corev
+        uses: phuzle/corev/ci/github-action@COREV_COMMIT_SHA # pin to a corev commit or release
+        with:
+          server: ${{ vars.COREV_SERVER }}
+          token: ${{ secrets.COREV_TOKEN }}
+          workspace: ${{ vars.COREV_WORKSPACE }}
+          group: standard
+          fail-on: critical
+          post: "false"
+          # corev isn't released yet: set a release tag you published, or corev-path.
+          version: v0.1.0

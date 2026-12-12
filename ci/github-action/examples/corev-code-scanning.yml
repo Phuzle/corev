@@ -1,0 +1,43 @@
+# .github/workflows/corev-code-scanning.yml: review every pull request with corev and show
+# the findings in GitHub code scanning (Security → Code scanning, and on the PR's diff).
+# Setup as in corev-review.yml. Uploading SARIF needs `security-events: write`.
+
+name: corev code scanning
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: corev-scan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: corev review
+        uses: phuzle/corev/ci/github-action@COREV_COMMIT_SHA # pin to a corev commit or release
+        with:
+          server: ${{ vars.COREV_SERVER }}
+          token: ${{ secrets.COREV_TOKEN }}
+          workspace: ${{ vars.COREV_WORKSPACE }}
+          fail-on: none
+          sarif-file: corev.sarif
+          version: v0.1.0
+
+      - name: Upload to code scanning
+        # Upload what was found even when the review step failed the job.
+        if: ${{ !cancelled() && hashFiles('corev.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: corev.sarif
+          category: corev

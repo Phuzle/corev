@@ -1,0 +1,83 @@
+# corev review for GitLab merge request pipelines.
+#
+# Include it, pinned to a corev commit or tag (never a branch), and set the variables:
+#
+#   include:
+#     - project: phuzle/corev            # or a copy in your own GitLab
+#       ref: COREV_COMMIT_SHA            # a commit or tag you trust
+#       file: ci/gitlab/corev.gitlab-ci.yml
+#     # or: - remote: https://raw.githubusercontent.com/phuzle/corev/COREV_COMMIT_SHA/ci/gitlab/corev.gitlab-ci.yml
+#
+#   variables:
+#     COREV_SERVER: https://corev.example.com
+#     COREV_WORKSPACE: acme               # optional with a one-org token
+#     COREV_VERSION: v0.1.0               # the corev release to install
+#
+# and add COREV_TOKEN under Settings → CI/CD → Variables, masked: an org API token with the
+# review.view and review.run scopes (review.post too for COREV_POST). Merge request branches
+# are usually unprotected, so a protected variable wouldn't reach them; keep this token's
+# scopes to reviews only, since anyone who can push a branch can read it.
+#
+# The job reviews the merge request on your corev server, prints the findings, and adds them
+# to the merge request's Code Quality widget. It fails on findings at or over COREV_FAIL_ON
+# (exit 1) if your organization's policy allows that, and on errors (exit 2).
+# corev isn't released yet: until it is, set COREV_VERSION to a release you published, or
+# COREV_BIN to a corev binary in your own image.
+
+variables:
+  COREV_FAIL_ON: critical # critical, major (high), minor (medium), nit (low) or none
+  COREV_POST: "false" # "true" posts the review to the merge request
+  COREV_GROUP: "" # quick, standard, deep or your own; empty: the org's policy
+  COREV_EFFORT: "" # low … max; empty: the org's policy
+  COREV_TIMEOUT: 30m
+  COREV_VERSION: ""
+  COREV_BIN: ""
+
+.corev-review:
+  stage: test
+  image: debian:12-slim
+  timeout: 40m
+  interruptible: true
+  rules:
+    # Only merge request pipelines: they carry CI_MERGE_REQUEST_IID. Drafts are skipped.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TITLE =~ /^(\[Draft\]|\(Draft\)|Draft:)/
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  before_script:
+    - |
+      set -eu
+      if [ -z "${COREV_TOKEN:-}" ]; then echo "corev: COREV_TOKEN is empty: add it under Settings → CI/CD → Variables" >&2; exit 2; fi
+      if [ -z "${COREV_SERVER:-}" ]; then echo "corev: set COREV_SERVER to your corev's URL" >&2; exit 2; fi
+      if [ -n "$COREV_BIN" ]; then
+        [ -x "$COREV_BIN" ] || { echo "corev: COREV_BIN $COREV_BIN isn't an executable file" >&2; exit 2; }
+      elif command -v corev >/dev/null 2>&1; then
+        COREV_BIN=$(command -v corev)
+      elif [ -n "$COREV_VERSION" ]; then
+        if ! command -v curl >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null; fi
+        # The install script at the release's own tag, which checks the download's checksum.
+        curl -fsSL "https://raw.githubusercontent.com/phuzle/corev/${COREV_VERSION}/install.sh" | COREV_INSTALL_DIR="$CI_PROJECT_DIR/.corev-bin" sh
+        COREV_BIN="$CI_PROJECT_DIR/.corev-bin/corev"
+      else
+        echo "corev: set COREV_VERSION to a corev release tag, or COREV_BIN to a corev binary" >&2
+        exit 2
+      fi
+  script:
+    - |
+      set -eu
+      MR_URL="${CI_MERGE_REQUEST_PROJECT_URL}/-/merge_requests/${CI_MERGE_REQUEST_IID}"
+      set -- review "$MR_URL" --fail-on "$COREV_FAIL_ON" --timeout "$COREV_TIMEOUT" --format codequality --output corev-codequality.json
+      if [ -n "$COREV_GROUP" ]; then set -- "$@" --group "$COREV_GROUP"; fi
+      if [ -n "$COREV_EFFORT" ]; then set -- "$@" --effort "$COREV_EFFORT"; fi
+      if [ "$COREV_POST" = "true" ]; then set -- "$@" --post; fi
+      # COREV_SERVER, COREV_TOKEN and COREV_WORKSPACE reach corev through the environment.
+      "$COREV_BIN" "$@"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    reports:
+      codequality: corev-codequality.json
+    paths:
+      - corev-codequality.json
+
+corev-review:
+  extends: .corev-review

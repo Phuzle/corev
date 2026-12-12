@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { Bot, Brain, Check, CircleCheck, Copy, FileDiff, History, Info, ListFilter, MoreHorizontal, Pencil, RotateCw, ShieldCheck, ThumbsUp, Undo2, X } from "lucide-react";
+import { Bot, Brain, Check, CircleCheck, Copy, FileDiff, FilePlus2, History, Info, ListFilter, MoreHorizontal, Pencil, RotateCw, ShieldCheck, ThumbsUp, Undo2, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -21,6 +21,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type Finding, type Review, type Severity, useWsMutation, wsPath } from "@/lib/client";
+import { useCan } from "@/lib/can";
+import { CreateIssueDialog, IssueBadges } from "./issue-actions";
+import { useIssueLinks } from "./issue-lib";
 import { categoryIcon, defaultDraft, type Draft, plural, SEVERITIES } from "./lib";
 import { FileTypeIcon, SeverityChip, SeverityIcon } from "./parts";
 
@@ -149,6 +152,12 @@ export function FindingCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [filing, setFiling] = useState(false);
+  const can = useCan(ws);
+  const change = review.changes[f.change];
+  const repo = change ? `${change.provider}:${change.repo}` : undefined;
+  const canFile = review.state === "done" && f.state !== "rejected" && can("review.post", repo);
+  const issues = useIssueLinks(ws, review.id).byFinding.get(f.id) ?? [];
   const d = draft ?? defaultDraft(f);
   const [body, setBody] = useState(d.body);
   const [suggestion, setSuggestion] = useState(d.suggestion);
@@ -214,6 +223,7 @@ export function FindingCard({
                   <Pencil /> Edited
                 </Badge>
               )}
+              <IssueBadges links={issues} />
               {f.carried && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -287,6 +297,11 @@ export function FindingCard({
                 >
                   <Copy /> Copy as Markdown
                 </DropdownMenuItem>
+                {canFile && (
+                  <DropdownMenuItem onSelect={() => setFiling(true)}>
+                    <FilePlus2 /> {issues.length ? "Create another issue…" : "Create issue…"}
+                  </DropdownMenuItem>
+                )}
                 {!locked && !posted && (
                   <>
                     <DropdownMenuSeparator />
@@ -388,6 +403,7 @@ export function FindingCard({
         </div>
       </CardContent>
       <RejectDialog f={f} open={rejecting} onOpenChange={setRejecting} busy={setState.isPending} onReject={(reason) => setState.mutate({ state: "rejected", reason })} />
+      {filing && <CreateIssueDialog ws={ws} review={review} findings={[f]} open={filing} onOpenChange={setFiling} />}
     </Card>
   );
 }
@@ -420,12 +436,18 @@ export function FindingsTab({
   const [showRejected, setShowRejected] = useState(true);
   const [showDropped, setShowDropped] = useState(false);
   const [sel, setSel] = useState(0);
+  const [filing, setFiling] = useState(false);
+  const can = useCan(ws);
   const running = !["done", "error", "cancelled"].includes(review.state);
   const posted = !!review.changes[change]?.posted;
   const all = review.findings.filter((f) => f.change === change);
   const shown = all.filter((f) => (sev === "all" || f.severity === sev) && (showRejected || f.state !== "rejected"));
   const dropped = (review.dropped ?? []).filter((d) => d.finding.change === change);
   const counts = Object.fromEntries(SEVERITIES.map((s) => [s, all.filter((f) => f.severity === s).length])) as Record<Severity, number>;
+  const c = review.changes[change];
+  // The bulk action files the findings ticked for posting.
+  const picked = all.filter((f) => f.state !== "rejected" && (drafts[f.id] ?? defaultDraft(f)).on);
+  const canFile = review.state === "done" && !!c && can("review.post", `${c.provider}:${c.repo}`);
 
   const keyOf = (f: Finding) => (groupBy === "severity" ? f.severity : groupBy === "category" ? f.category : groupBy === "file" ? f.path : (f.agents[0] ?? "unknown"));
   const groups = new Map<string, Finding[]>();
@@ -502,6 +524,18 @@ export function FindingsTab({
               <Switch size="sm" checked={showDropped} onCheckedChange={setShowDropped} /> Show dropped by Verify ({dropped.length})
             </Label>
           )}
+          {canFile && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={picked.length ? -1 : 0} className="inline-flex">
+                  <Button variant="outline" size="sm" disabled={!picked.length} onClick={() => setFiling(true)}>
+                    <FilePlus2 /> Create issues{picked.length ? ` (${picked.length})` : ""}
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{picked.length ? `File the ${plural(picked.length, "ticked finding")} in an issue tracker` : "Tick findings to file them as issues"}</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </div>
       <div className="hidden flex-wrap items-center gap-3 text-xs text-muted-foreground md:flex">
@@ -536,6 +570,7 @@ export function FindingsTab({
           ))}
         </section>
       ))}
+      {filing && <CreateIssueDialog ws={ws} review={review} findings={picked} open={filing} onOpenChange={setFiling} />}
       {showDropped && dropped.length > 0 && (
         <section className="space-y-2" aria-label="Dropped by Verify">
           <h3 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">

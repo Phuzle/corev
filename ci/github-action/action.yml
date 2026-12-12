@@ -1,0 +1,143 @@
+name: corev review
+description: Review a pull request with your own corev server, and fail the job on findings at or over a severity.
+author: Phuzle Labs
+branding:
+  icon: check-circle
+  color: purple
+
+# Runs `corev review <pull request URL>` against your corev server with an org API token.
+# corev fetches the pull request itself, so the job needs no checkout and no write scopes
+# (unless you upload SARIF, which needs `security-events: write`).
+#
+# corev isn't released yet: until it is, give `version` a release tag you published, or
+# `corev-path` a corev binary already on the runner (built with `bun run build`).
+
+inputs:
+  server:
+    description: Your corev server's URL, e.g. https://corev.example.com
+    required: true
+  token:
+    description: An org API token with the review.view and review.run scopes (add review.post for `post`). Pass it from a secret.
+    required: true
+  workspace:
+    description: The organization (or workspace) id. Optional when the token belongs to one org.
+    required: false
+    default: ""
+  ref:
+    description: What to review. Defaults to this pull request.
+    required: false
+    default: ${{ github.event.pull_request.html_url }}
+  group:
+    description: Agent group (quick, standard, deep or your own). Defaults to the org's policy.
+    required: false
+    default: ""
+  effort:
+    description: low, medium, high, xhigh or max. Defaults to the org's policy.
+    required: false
+    default: ""
+  fail-on:
+    description: Fail the job on findings at or over critical, major (high), minor (medium) or nit (low); none never fails. The org's policy may turn failing off.
+    required: false
+    default: critical
+  post:
+    description: Post the review to the pull request ("true" or "false"). Needs the review.post scope; posting policy still applies.
+    required: false
+    default: "false"
+  sarif-file:
+    description: Also write the findings as SARIF to this path, for github/codeql-action/upload-sarif.
+    required: false
+    default: ""
+  timeout:
+    description: Stop waiting after this long (90s, 30m, 2h). The review keeps running on the server.
+    required: false
+    default: 30m
+  version:
+    description: The corev release to install (a tag like v0.1.0). Not needed with corev-path, or when corev is already on PATH.
+    required: false
+    default: ""
+  corev-path:
+    description: Use this corev binary instead of installing one.
+    required: false
+    default: ""
+
+outputs:
+  review-id:
+    description: The review's id on the corev server.
+    value: ${{ steps.review.outputs.review-id }}
+  review-url:
+    description: The review's page on the corev server.
+    value: ${{ steps.review.outputs.review-url }}
+  findings:
+    description: How many findings the review has (rejected ones left out).
+    value: ${{ steps.review.outputs.findings }}
+  critical:
+    description: Critical findings.
+    value: ${{ steps.review.outputs.critical }}
+  major:
+    description: Major findings.
+    value: ${{ steps.review.outputs.major }}
+  minor:
+    description: Minor findings.
+    value: ${{ steps.review.outputs.minor }}
+  nit:
+    description: Nits.
+    value: ${{ steps.review.outputs.nit }}
+  failed:
+    description: '"true" when findings at or over fail-on made the job fail.'
+    value: ${{ steps.review.outputs.failed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install corev
+      id: install
+      shell: bash
+      env:
+        COREV_PATH_INPUT: ${{ inputs.corev-path }}
+        COREV_VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        if [ -n "$COREV_PATH_INPUT" ]; then
+          if [ ! -x "$COREV_PATH_INPUT" ]; then echo "::error::corev-path $COREV_PATH_INPUT isn't an executable file"; exit 2; fi
+          bin=$COREV_PATH_INPUT
+        elif [ -n "$COREV_VERSION" ]; then
+          # The install script from this action's own commit (pinned with the action), which checks the release's checksum.
+          COREV_INSTALL_DIR="$RUNNER_TEMP/corev-bin" sh "$ACTION_PATH/../../install.sh"
+          bin=$RUNNER_TEMP/corev-bin/corev
+        elif command -v corev >/dev/null; then
+          bin=$(command -v corev)
+        else
+          echo "::error::no corev to run: set version to a corev release tag, or corev-path to a corev binary"
+          exit 2
+        fi
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+    - name: Review
+      id: review
+      shell: bash
+      env:
+        COREV_BIN: ${{ steps.install.outputs.bin }}
+        COREV_SERVER: ${{ inputs.server }}
+        COREV_TOKEN: ${{ inputs.token }}
+        COREV_WORKSPACE: ${{ inputs.workspace }}
+        COREV_REF: ${{ inputs.ref }}
+        COREV_GROUP: ${{ inputs.group }}
+        COREV_EFFORT: ${{ inputs.effort }}
+        COREV_FAIL_ON: ${{ inputs.fail-on }}
+        COREV_POST: ${{ inputs.post }}
+        COREV_SARIF: ${{ inputs.sarif-file }}
+        COREV_TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        if [ -z "$COREV_TOKEN" ]; then
+          echo "::error::the corev token is empty: add it as an Actions secret (pull requests from forks and Dependabot get no secrets)"
+          exit 2
+        fi
+        if [ -z "$COREV_REF" ]; then echo "::error::nothing to review: run on pull_request, or set ref"; exit 2; fi
+        echo "::add-mask::$COREV_TOKEN"
+        args=(review "$COREV_REF" --fail-on "$COREV_FAIL_ON" --timeout "$COREV_TIMEOUT")
+        if [ -n "$COREV_GROUP" ]; then args+=(--group "$COREV_GROUP"); fi
+        if [ -n "$COREV_EFFORT" ]; then args+=(--effort "$COREV_EFFORT"); fi
+        if [ "$COREV_POST" = "true" ]; then args+=(--post); fi
+        if [ -n "$COREV_SARIF" ]; then args+=(--format sarif --output "$COREV_SARIF"); fi
+        # The server, token and workspace reach corev through the environment, never the command line.
+        "$COREV_BIN" "${args[@]}"

@@ -1,5 +1,5 @@
 // Types, constants and helpers for the memory page (no components, so fast refresh keeps working).
-import { BookOpen, FileText, type LucideIcon, ScanSearch, Sparkles, ThumbsDown, ThumbsUp, UserRound } from "lucide-react";
+import { BookOpen, FileText, type LucideIcon, Plug, ScanSearch, Sparkles, ThumbsDown, ThumbsUp, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import type { HostId } from "@/components/kit";
 import { type MemoryEntry, type MemoryProposal, type MemoryTab, useWsMutation } from "@/lib/client";
@@ -198,6 +198,7 @@ export const sourceMeta: Record<string, { icon: LucideIcon; label: string }> = {
   "proposed:accepted_findings": { icon: ThumbsUp, label: "Accepted findings" },
   "proposed:stack": { icon: ScanSearch, label: "Repo profile" },
   "proposed:cori": { icon: Sparkles, label: "Cori" },
+  "proposed:mcp": { icon: Plug, label: "An agent (MCP)" },
 };
 
 export const sourceOf = (s: string) => sourceMeta[s] ?? { icon: BookOpen, label: s };

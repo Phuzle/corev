@@ -15,6 +15,8 @@ export const MEMORY_SOURCES = [
   "proposed:accepted_findings",
   "proposed:stack",
   "proposed:cori",
+  /** An agent through corev's MCP server (`propose_memory`). */
+  "proposed:mcp",
 ] as const;
 export type MemorySource = (typeof MEMORY_SOURCES)[number];
 export type ProposalSource = Extract<MemorySource, `proposed:${string}`>;

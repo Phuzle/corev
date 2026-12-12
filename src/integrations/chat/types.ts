@@ -36,9 +36,15 @@ export interface ChatReviewCard {
   /** One line per agent while running ("Security · reading files"). */
   lanes?: { agent: string; state: string }[];
   findings?: { critical: number; high: number; medium: number; low: number; info: number };
+  /** The same counts in corev's own severities (critical, major, minor, nit); renderers prefer these. */
+  severities?: { critical: number; major: number; minor: number; nit: number };
+  /** How many changes (PRs) the review covers; more than one is a bundle. */
+  changes?: number;
   summary?: string;
   tokens?: number;
   posted?: boolean;
+  /** Why it failed or stopped, when it did. */
+  error?: string;
 }
 
 export interface ChatAction {
@@ -56,4 +62,51 @@ export interface ChatReply {
   actions?: ChatAction[];
   /** Only the asker should see it (Slack ephemeral, Discord ephemeral, a DM elsewhere). */
   private?: boolean;
+}
+
+/**
+ * What a chat app gives the runtime (src/integrations/chat/run.ts): a way to answer in a
+ * place and to edit the bot's own earlier message. One per running connection, attached
+ * with `chatRuntime().attach(record, adapter)`.
+ */
+export interface ChatAdapter {
+  /**
+   * Posts `reply` in the place's thread and returns the new message's id (for edits).
+   * A `private` reply goes only to `to` (an ephemeral message, or a DM) and may return null.
+   */
+  send(place: ChatPlace, reply: ChatReply, to: ChatUser): Promise<string | null>;
+  /** Replaces the bot's earlier message `message` in that place. */
+  edit(place: ChatPlace, message: string, reply: ChatReply): Promise<void>;
+  /**
+   * The user's email as the app vouches for it, for Enterprise email matching (Slack
+   * users:read.email). Optional: without it only linked identities match.
+   */
+  email?(user: ChatUser): Promise<{ email: string; verified: boolean } | null>;
+}
+
+/** A button press on one of the bot's messages. */
+export interface ChatActionEvent {
+  kind: "post";
+  review_id: string;
+}
+
+/**
+ * The settings every chat integration shares (`record.config`); an app may add its own.
+ *   allow:        Personal: the chat user ids that may use the bot.
+ *   match_email:  Enterprise: also match a chat user to a member by the verified email the app gives.
+ *   channels:     conversation id → default repos (for "#123") and agent group.
+ */
+export interface ChatConfig {
+  allow?: string[];
+  match_email?: boolean;
+  channels?: Record<string, ChatChannel>;
+}
+
+export interface ChatChannel {
+  /** A label for the settings page ("#payments"). */
+  name?: string;
+  /** Repos a bare "#123" (or "!7") means here, first one first: "acme/web", "gitlab.com/group/app". */
+  repos?: string[];
+  /** The agent group used when the command names none. */
+  group?: string;
 }

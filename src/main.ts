@@ -24,6 +24,8 @@ Usage:
   corev status | logs | open
   corev key [anthropic|openai] [--workspace=ID]   save an API key (typed hidden)
   corev dev seed            add a Demo workspace with finished reviews (source checkouts)
+  corev review <PR URL>…    review from CI or a terminal (corev review --help)
+  corev mcp                 corev's MCP server over stdio, for Claude Code and other agents (corev mcp --help)
   corev version
 
 Options:
@@ -264,14 +266,6 @@ async function main() {
       return openBrowser(url(o));
     case "key":
       return key(o);
-    // M7: a review on a corev server from CI or a terminal, and corev's MCP server over stdio.
-    // Both read their own flags from the raw arguments.
-    case "review":
-      process.exitCode = await (await import("./cli/review")).runReviewCli(process.argv.slice(3));
-      return;
-    case "mcp":
-      process.exitCode = await (await import("./integrations/mcp/stdio")).runMcpStdio(process.argv.slice(3));
-      return;
     case "version":
       return console.log(VERSION);
     case "--version":
@@ -286,5 +280,9 @@ async function main() {
   }
 }
 
-if (process.argv.includes("--help") || process.argv.includes("-h")) console.log(HELP);
+// `corev review` and `corev mcp` read their own flags (and their own --help).
+const sub = process.argv[2];
+if (sub === "review") process.exitCode = await (await import("./cli/review")).runReviewCli(process.argv.slice(3));
+else if (sub === "mcp") process.exitCode = await (await import("./integrations/mcp/stdio")).runMcpStdio(process.argv.slice(3));
+else if (process.argv.includes("--help") || process.argv.includes("-h")) console.log(HELP);
 else await main();

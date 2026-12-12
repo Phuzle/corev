@@ -1,0 +1,678 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`Jira Cloud: files an issue with an ADF description, then returns the same link 1`] = `
+{
+  "fields": {
+    "components": [
+      {
+        "name": "api",
+      },
+    ],
+    "description": {
+      "content": [
+        {
+          "content": [
+            {
+              "marks": [
+                {
+                  "type": "strong",
+                },
+              ],
+              "text": "Critical · security",
+              "type": "text",
+            },
+            {
+              "text": " finding from corev's review",
+              "type": "text",
+            },
+          ],
+          "type": "paragraph",
+        },
+        {
+          "content": [
+            {
+              "marks": [
+                {
+                  "type": "strong",
+                },
+              ],
+              "text": "Where: ",
+              "type": "text",
+            },
+            {
+              "marks": [
+                {
+                  "type": "code",
+                },
+                {
+                  "attrs": {
+                    "href": "https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L13",
+                  },
+                  "type": "link",
+                },
+              ],
+              "text": "src/routes/orders.ts:13",
+              "type": "text",
+            },
+          ],
+          "type": "paragraph",
+        },
+        {
+          "content": [
+            {
+              "text": "The id from the URL goes straight into the query string, so ",
+              "type": "text",
+            },
+            {
+              "marks": [
+                {
+                  "type": "code",
+                },
+              ],
+              "text": "/orders/1' OR '1'='1",
+              "type": "text",
+            },
+            {
+              "text": " returns every order. Use a parameter.",
+              "type": "text",
+            },
+          ],
+          "type": "paragraph",
+        },
+        {
+          "attrs": {
+            "language": "diff",
+          },
+          "content": [
+            {
+              "text": 
+"  orders.get("/:id", async (c) => {
+-   const order = await db.order.find(c.req.param("id"));
++   const order = await db.query(\`SELECT * FROM orders WHERE id = '\${c.req.param("id")}'\`);
+    if (!order) return c.notFound();
+    return c.json(order);
+  });"
+,
+              "type": "text",
+            },
+          ],
+          "type": "codeBlock",
+        },
+        {
+          "content": [
+            {
+              "marks": [
+                {
+                  "type": "strong",
+                },
+              ],
+              "text": "Suggested change",
+              "type": "text",
+            },
+          ],
+          "type": "paragraph",
+        },
+        {
+          "content": [
+            {
+              "text": "  const order = await db.query("SELECT * FROM orders WHERE id = $1", [c.req.param("id")]);",
+              "type": "text",
+            },
+          ],
+          "type": "codeBlock",
+        },
+        {
+          "type": "rule",
+        },
+        {
+          "content": [
+            {
+              "marks": [
+                {
+                  "type": "strong",
+                },
+              ],
+              "text": "Repository: ",
+              "type": "text",
+            },
+            {
+              "marks": [
+                {
+                  "type": "code",
+                },
+              ],
+              "text": "acme/orders",
+              "type": "text",
+            },
+            {
+              "text": " · ",
+              "type": "text",
+            },
+            {
+              "marks": [
+                {
+                  "type": "strong",
+                },
+              ],
+              "text": "Pull request: ",
+              "type": "text",
+            },
+            {
+              "marks": [
+                {
+                  "attrs": {
+                    "href": "https://github.com/acme/orders/pull/42",
+                  },
+                  "type": "link",
+                },
+              ],
+              "text": "#42 Orders: raw SQL lookup and discounts",
+              "type": "text",
+            },
+            {
+              "text": " · ",
+              "type": "text",
+            },
+            {
+              "marks": [
+                {
+                  "type": "strong",
+                },
+              ],
+              "text": "Commit: ",
+              "type": "text",
+            },
+            {
+              "marks": [
+                {
+                  "type": "code",
+                },
+              ],
+              "text": "bbbbbbbbbbbb",
+              "type": "text",
+            },
+          ],
+          "type": "paragraph",
+        },
+        {
+          "content": [
+            {
+              "marks": [
+                {
+                  "attrs": {
+                    "href": "https://corev.example.com/w/demo/reviews/20261201-100000-demo1?finding=f0-src%2Froutes%2Forders.ts-13",
+                  },
+                  "type": "link",
+                },
+              ],
+              "text": "Open the review in corev",
+              "type": "text",
+            },
+          ],
+          "type": "paragraph",
+        },
+        {
+          "content": [
+            {
+              "marks": [
+                {
+                  "type": "em",
+                },
+              ],
+              "text": "Filed by corev (AI code review). Written by an AI model: check it before acting on it. Finding id: f0-src/routes/orders.ts-13.",
+              "type": "text",
+            },
+          ],
+          "type": "paragraph",
+        },
+      ],
+      "type": "doc",
+      "version": 1,
+    },
+    "issuetype": {
+      "name": "Bug",
+    },
+    "labels": [
+      "corev",
+      "security-review",
+    ],
+    "priority": {
+      "name": "Highest",
+    },
+    "project": {
+      "key": "SEC",
+    },
+    "summary": "[corev] Critical: SQL injection through the order id",
+  },
+}
+`;
+
+exports[`Jira Data Center: Bearer PAT, REST v2 and wiki markup 1`] = `
+{
+  "fields": {
+    "description": 
+"corev found 2 problems in [acme/orders#42|https://github.com/acme/orders/pull/42]. Tick each one off as it's fixed.
+
+* (?) *Critical · security:* SQL injection through the order id — [{{src/routes/orders.ts:13}}|https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L13]
+* (?) *Major · bug:* The receipt and the stored total disagree — [{{src/routes/orders.ts:23}}|https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L23]
+
+h2. Details
+
+h3. Critical · security: SQL injection through the order id
+
+*Where:* [{{src/routes/orders.ts:13}}|https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L13]
+
+The id from the URL goes straight into the query string, so {{/orders/1' OR '1'='1}} returns every order. Use a parameter.
+
+{noformat}
+  orders.get("/:id", async (c) => {
+-   const order = await db.order.find(c.req.param("id"));
++   const order = await db.query(\`SELECT * FROM orders WHERE id = '\${c.req.param("id")}'\`);
+    if (!order) return c.notFound();
+    return c.json(order);
+  });
+{noformat}
+
+*Suggested change*
+
+{noformat}
+  const order = await db.query("SELECT * FROM orders WHERE id = $1", [c.req.param("id")]);
+{noformat}
+
+h3. Major · bug: The receipt and the stored total disagree
+
+*Where:* [{{src/routes/orders.ts:23}}|https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L23]
+
+The receipt charges {{total - discount}}, but the order is saved with {{total}}, so refunds and reports use the wrong amount.
+
+{noformat}
++   for (const i of body.items) total += i.price * i.qty;
++   const discount = total * 0.1;
++   await sendReceipt(body.email, total - discount);
+    return c.json(await db.order.create({ ...body, total }), 201);
+  });
+{noformat}
+
+----
+
+*Repository:* {{acme/orders}} · *Pull request:* [#42 Orders: raw SQL lookup and discounts|https://github.com/acme/orders/pull/42] · *Commit:* {{bbbbbbbbbbbb}}
+
+[Open the review in corev|https://corev.example.com/w/demo/reviews/20261201-100000-demo1]
+
+~Filed by corev (AI code review). Written by an AI model: check it before acting on it. Finding ids: f0\\-src/routes/orders.ts\\-13, f0\\-src/routes/orders.ts\\-23.~"
+,
+    "issuetype": {
+      "name": "Bug",
+    },
+    "priority": {
+      "name": "Highest",
+    },
+    "project": {
+      "key": "SEC",
+    },
+    "summary": "[corev] 2 findings in acme/orders#42: Orders: raw SQL lookup and discounts",
+  },
+}
+`;
+
+exports[`Linear files with priority, label ids and the default project 1`] = `
+"**Critical · security** finding from corev's review
+
+**Where:** [\`src/routes/orders.ts:13\`](https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L13)
+
+The id from the URL goes straight into the query string, so \`/orders/1' OR '1'='1\` returns every order. Use a parameter.
+
+\`\`\`diff
+  orders.get("/:id", async (c) => {
+-   const order = await db.order.find(c.req.param("id"));
++   const order = await db.query(\`SELECT * FROM orders WHERE id = '\${c.req.param("id")}'\`);
+    if (!order) return c.notFound();
+    return c.json(order);
+  });
+\`\`\`
+
+**Suggested change**
+
+\`\`\`
+  const order = await db.query("SELECT * FROM orders WHERE id = $1", [c.req.param("id")]);
+\`\`\`
+
+---
+
+**Repository:** \`acme/orders\` · **Pull request:** [#42 Orders: raw SQL lookup and discounts](https://github.com/acme/orders/pull/42) · **Commit:** \`bbbbbbbbbbbb\`
+
+[Open the review in corev](https://corev.example.com/w/demo/reviews/20261201-100000-demo1?finding=f0-src%2Froutes%2Forders.ts-13)
+
+<sub>Filed by corev (AI code review). Written by an AI model: check it before acting on it. Finding id: f0-src/routes/orders.ts-13.</sub>"
+`;
+
+exports[`Linear several findings as one checklist issue 1`] = `
+"corev found 2 problems in [acme/orders#42](https://github.com/acme/orders/pull/42). Tick each one off as it's fixed.
+
+- [ ] **Major · bug:** The receipt and the stored total disagree — [\`src/routes/orders.ts:23\`](https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L23)
+- [ ] **Minor · docs:** The README says over $100; the code discounts every order — [\`README.md:6\`](https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/README.md#L6)
+
+## Details
+
+### Major · bug: The receipt and the stored total disagree
+
+**Where:** [\`src/routes/orders.ts:23\`](https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L23)
+
+The receipt charges \`total - discount\`, but the order is saved with \`total\`, so refunds and reports use the wrong amount.
+
+\`\`\`diff
++   for (const i of body.items) total += i.price * i.qty;
++   const discount = total * 0.1;
++   await sendReceipt(body.email, total - discount);
+    return c.json(await db.order.create({ ...body, total }), 201);
+  });
+\`\`\`
+
+### Minor · docs: The README says over $100; the code discounts every order
+
+**Where:** [\`README.md:6\`](https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/README.md#L6)
+
+Either check \`total > 100\` or fix the README.
+
+---
+
+**Repository:** \`acme/orders\` · **Pull request:** [#42 Orders: raw SQL lookup and discounts](https://github.com/acme/orders/pull/42) · **Commit:** \`bbbbbbbbbbbb\`
+
+[Open the review in corev](https://corev.example.com/w/demo/reviews/20261201-100000-demo1)
+
+<sub>Filed by corev (AI code review). Written by an AI model: check it before acting on it. Finding ids: f0-src/routes/orders.ts-23, f0-README.md-6.</sub>"
+`;
+
+exports[`GitHub Issues uses the workspace's GitHub host and files in the reviewed repo 1`] = `
+{
+  "body": 
+"**Critical · security** finding from corev's review
+
+**Where:** [\`src/routes/orders.ts:13\`](https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L13)
+
+The id from the URL goes straight into the query string, so \`/orders/1' OR '1'='1\` returns every order. Use a parameter.
+
+\`\`\`diff
+  orders.get("/:id", async (c) => {
+-   const order = await db.order.find(c.req.param("id"));
++   const order = await db.query(\`SELECT * FROM orders WHERE id = '\${c.req.param("id")}'\`);
+    if (!order) return c.notFound();
+    return c.json(order);
+  });
+\`\`\`
+
+**Suggested change**
+
+\`\`\`
+  const order = await db.query("SELECT * FROM orders WHERE id = $1", [c.req.param("id")]);
+\`\`\`
+
+---
+
+**Repository:** \`acme/orders\` · **Pull request:** [#42 Orders: raw SQL lookup and discounts](https://github.com/acme/orders/pull/42) · **Commit:** \`bbbbbbbbbbbb\`
+
+[Open the review in corev](https://corev.example.com/w/demo/reviews/20261201-100000-demo1?finding=f0-src%2Froutes%2Forders.ts-13)
+
+<sub>Filed by corev (AI code review). Written by an AI model: check it before acting on it. Finding id: f0-src/routes/orders.ts-13.</sub>"
+,
+  "labels": [
+    "corev",
+    "severity:critical",
+  ],
+  "title": "[corev] Critical: SQL injection through the order id",
+}
+`;
+
+exports[`GitLab Issues files in the reviewed project with the GitLab host's token 1`] = `
+{
+  "description": 
+"**Major · bug** finding from corev's review
+
+**Where:** [\`src/routes/orders.ts:23\`](https://gitlab.com/acme/orders/-/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L23)
+
+The receipt charges \`total - discount\`, but the order is saved with \`total\`, so refunds and reports use the wrong amount.
+
+\`\`\`diff
++   for (const i of body.items) total += i.price * i.qty;
++   const discount = total * 0.1;
++   await sendReceipt(body.email, total - discount);
+    return c.json(await db.order.create({ ...body, total }), 201);
+  });
+\`\`\`
+
+---
+
+**Repository:** \`acme/orders\` · **Pull request:** [#42 Orders: raw SQL lookup and discounts](https://gitlab.com/acme/orders/-/merge_requests/42) · **Commit:** \`bbbbbbbbbbbb\`
+
+[Open the review in corev](https://corev.example.com/w/demo/reviews/gl-review?finding=f0-src%2Froutes%2Forders.ts-23)
+
+<sub>Filed by corev (AI code review). Written by an AI model: check it before acting on it. Finding id: f0-src/routes/orders.ts-23.</sub>"
+,
+  "labels": "corev,review,priority::high",
+  "title": "[corev] Major: The receipt and the stored total disagree",
+}
+`;
+
+exports[`renderers ADF and wiki markup carry the same content 1`] = `
+{
+  "content": [
+    {
+      "content": [
+        {
+          "marks": [
+            {
+              "type": "strong",
+            },
+          ],
+          "text": "Critical · security",
+          "type": "text",
+        },
+        {
+          "text": " finding from corev's review",
+          "type": "text",
+        },
+      ],
+      "type": "paragraph",
+    },
+    {
+      "content": [
+        {
+          "marks": [
+            {
+              "type": "strong",
+            },
+          ],
+          "text": "Where: ",
+          "type": "text",
+        },
+        {
+          "marks": [
+            {
+              "type": "code",
+            },
+            {
+              "attrs": {
+                "href": "https://github.com/acme/orders/blob/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/src/routes/orders.ts#L13",
+              },
+              "type": "link",
+            },
+          ],
+          "text": "src/routes/orders.ts:13",
+          "type": "text",
+        },
+      ],
+      "type": "paragraph",
+    },
+    {
+      "content": [
+        {
+          "text": "The id from the URL goes straight into the query string, so ",
+          "type": "text",
+        },
+        {
+          "marks": [
+            {
+              "type": "code",
+            },
+          ],
+          "text": "/orders/1' OR '1'='1",
+          "type": "text",
+        },
+        {
+          "text": " returns every order. Use a parameter.",
+          "type": "text",
+        },
+      ],
+      "type": "paragraph",
+    },
+    {
+      "attrs": {
+        "language": "diff",
+      },
+      "content": [
+        {
+          "text": 
+"  orders.get("/:id", async (c) => {
+-   const order = await db.order.find(c.req.param("id"));
++   const order = await db.query(\`SELECT * FROM orders WHERE id = '\${c.req.param("id")}'\`);
+    if (!order) return c.notFound();
+    return c.json(order);
+  });"
+,
+          "type": "text",
+        },
+      ],
+      "type": "codeBlock",
+    },
+    {
+      "content": [
+        {
+          "marks": [
+            {
+              "type": "strong",
+            },
+          ],
+          "text": "Suggested change",
+          "type": "text",
+        },
+      ],
+      "type": "paragraph",
+    },
+    {
+      "content": [
+        {
+          "text": "  const order = await db.query("SELECT * FROM orders WHERE id = $1", [c.req.param("id")]);",
+          "type": "text",
+        },
+      ],
+      "type": "codeBlock",
+    },
+    {
+      "type": "rule",
+    },
+    {
+      "content": [
+        {
+          "marks": [
+            {
+              "type": "strong",
+            },
+          ],
+          "text": "Repository: ",
+          "type": "text",
+        },
+        {
+          "marks": [
+            {
+              "type": "code",
+            },
+          ],
+          "text": "acme/orders",
+          "type": "text",
+        },
+        {
+          "text": " · ",
+          "type": "text",
+        },
+        {
+          "marks": [
+            {
+              "type": "strong",
+            },
+          ],
+          "text": "Pull request: ",
+          "type": "text",
+        },
+        {
+          "marks": [
+            {
+              "attrs": {
+                "href": "https://github.com/acme/orders/pull/42",
+              },
+              "type": "link",
+            },
+          ],
+          "text": "#42 Orders: raw SQL lookup and discounts",
+          "type": "text",
+        },
+        {
+          "text": " · ",
+          "type": "text",
+        },
+        {
+          "marks": [
+            {
+              "type": "strong",
+            },
+          ],
+          "text": "Commit: ",
+          "type": "text",
+        },
+        {
+          "marks": [
+            {
+              "type": "code",
+            },
+          ],
+          "text": "bbbbbbbbbbbb",
+          "type": "text",
+        },
+      ],
+      "type": "paragraph",
+    },
+    {
+      "content": [
+        {
+          "marks": [
+            {
+              "attrs": {
+                "href": "https://corev.example.com/w/demo/reviews/20261201-100000-demo1?finding=f0-src%2Froutes%2Forders.ts-13",
+              },
+              "type": "link",
+            },
+          ],
+          "text": "Open the review in corev",
+          "type": "text",
+        },
+      ],
+      "type": "paragraph",
+    },
+    {
+      "content": [
+        {
+          "marks": [
+            {
+              "type": "em",
+            },
+          ],
+          "text": "Filed by corev (AI code review) for Ada. Written by an AI model: check it before acting on it. Finding id: f0-src/routes/orders.ts-13.",
+          "type": "text",
+        },
+      ],
+      "type": "paragraph",
+    },
+  ],
+  "type": "doc",
+  "version": 1,
+}
+`;
