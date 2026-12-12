@@ -9,7 +9,10 @@ const root = join(import.meta.dir, "..");
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
 const edition = arg("edition") === "enterprise" ? "enterprise" : "personal";
 const apiPort = Number(arg("port") ?? 4995);
-const home = join(root, ".dev-data", edition);
+// --data=<name>: a separate dev data folder (.dev-data/<edition>-<name>), so two dev servers
+// (parallel sessions) don't share databases and workers.
+const data = arg("data")?.replace(/[^a-z0-9-]/gi, "");
+const home = join(root, ".dev-data", data ? `${edition}-${data}` : edition);
 mkdirSync(home, { recursive: true, mode: 0o700 });
 
 const colors = { api: "\x1b[36m", web: "\x1b[35m" };
