@@ -1,4 +1,5 @@
 import { hostMembers } from "../auth/members";
+import { chatMainHandlers } from "../integrations/chat/main";
 import type { Subprocess } from "bun";
 import { EventEmitter } from "node:events";
 import type { Capacity } from "../capacity";
@@ -18,6 +19,8 @@ import { sandboxEnv, tenantHome } from "./sandbox";
 interface WorkerHandle {
   tenant: string;
   proc: Subprocess;
+  /** Background duties the worker reported; while any, it isn't stopped for being idle. */
+  background: string[];
   ep: Endpoint;
   ready: Promise<void>;
   jobs: number;
@@ -47,6 +50,8 @@ export class Supervisor {
   constructor(private o: SupervisorOptions) {
     this.idleMs = o.idleMs ?? 15 * 60_000;
     this.sweep = setInterval(() => this.stopIdle(), Math.min(60_000, this.idleMs)).unref();
+    // After a restart: start the workers that have background duties (polling, chat bots).
+    this.reviveSoon = setTimeout(() => void this.revive(), 3_000).unref();
     this.events.setMaxListeners(1000);
     o.capacity.onChange(() => this.wake());
   }
@@ -91,13 +96,47 @@ export class Supervisor {
   }
 
   async close() {
+    this.closed = true;
     clearInterval(this.sweep);
+    clearTimeout(this.reviveSoon);
     await this.stopAll();
   }
 
   private isIdle(w: WorkerHandle) {
     return w.jobs === 0 && w.ep.inflight === 0;
   }
+
+  /**
+   * Starts the workers of tenants that had background duties (polling, chat bots) and
+   * aren't running: after a restart of corev, or after an eviction at the worker cap.
+   * Skipped while the vault is locked, and never past the cap.
+   */
+  async revive() {
+    if (this.reviving || this.closed) return;
+    this.reviving = true;
+    try {
+      for (const t of this.o.control.tenants()) {
+        if (this.workers.has(t.id) || this.starting.has(t.id)) continue;
+        const want = this.o.control.getSetting<string[]>(`background.${t.id}`);
+        if (!want?.length) continue;
+        if (this.workers.size + this.starting.size >= this.o.capacity.get("workers").value) return;
+        try {
+          await this.call(t.id, "worker.ping", { actor: "system" }, 30_000);
+        } catch {
+          // Locked vault (423) or a worker that fails to start: try again on the next sweep.
+          return;
+        }
+      }
+    } catch (e) {
+      // A closed control database (shutdown) or similar: nothing to revive now.
+      if (!this.closed) console.error("[supervisor] revive:", (e as Error).message);
+    } finally {
+      this.reviving = false;
+    }
+  }
+  private reviving = false;
+  private closed = false;
+  private reviveSoon: ReturnType<typeof setTimeout>;
 
   private wake() {
     const ws = this.waiters.splice(0);
@@ -106,7 +145,8 @@ export class Supervisor {
 
   private stopIdle() {
     const now = Date.now();
-    for (const w of this.workers.values()) if (this.isIdle(w) && now - w.lastUsed > this.idleMs) void this.stop(w.tenant);
+    for (const w of this.workers.values()) if (this.isIdle(w) && !w.background.length && now - w.lastUsed > this.idleMs) void this.stop(w.tenant);
+    void this.revive();
   }
 
   private async get(tenant: string): Promise<WorkerHandle> {
@@ -120,7 +160,8 @@ export class Supervisor {
       if (pending) return pending;
       if (this.workers.size + this.starting.size < this.o.capacity.get("workers").value) break;
       // At the cap: stop the least recently used idle worker, or wait for one to free up.
-      const idle = [...this.workers.values()].filter((w) => this.isIdle(w)).sort((a, b) => a.lastUsed - b.lastUsed)[0];
+      // Workers with background duties go last; revive() brings them back when there's room.
+      const idle = [...this.workers.values()].filter((w) => this.isIdle(w)).sort((a, b) => Number(a.background.length > 0) - Number(b.background.length > 0) || a.lastUsed - b.lastUsed)[0];
       if (idle) {
         await this.stop(idle.tenant);
         continue;
@@ -157,12 +198,15 @@ export class Supervisor {
         else if (m.t === "busy") {
           w.jobs = m.jobs;
           if (this.isIdle(w)) this.wake();
+        } else if (m.t === "bg") {
+          w.background = m.reasons;
+          this.o.control.setSetting(`background.${tenant}`, m.reasons);
         } else if (m.t === "evt") this.events.emit("event", { tenant, name: m.name, data: m.data });
         else void w.ep.receive(m);
       },
     });
     w = {
-      tenant, proc, ready, jobs: 0, lastUsed: Date.now(), startedAt: Date.now(), held: { model: 0, sandbox: 0 }, dead: false,
+      tenant, proc, ready, jobs: 0, background: [], lastUsed: Date.now(), startedAt: Date.now(), held: { model: 0, sandbox: 0 }, dead: false,
       ep: new Endpoint((m) => proc.send(m), tenant, this.mainHandlers(() => w), (req) => {
         if (req.tenant !== tenant) throw new HttpError(403, "a worker may only speak for its own tenant");
       }),
@@ -233,6 +277,8 @@ export class Supervisor {
       "policy.upper": (): Layer[] => [{ name: "instance", entries: this.o.control.policyLayer("instance") }],
       /** Enterprise: the org's members by host login, for comment commands (src/auth/hosts.ts). */
       "members.hosts": () => hostMembers(this.o.control, self().tenant),
+      // M7: chat users → members, chat account links (src/integrations/chat/main.ts).
+      ...chatMainHandlers(this.o.control, () => self().tenant),
     };
   }
 }

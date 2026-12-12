@@ -264,6 +264,14 @@ async function main() {
       return openBrowser(url(o));
     case "key":
       return key(o);
+    // M7: a review on a corev server from CI or a terminal, and corev's MCP server over stdio.
+    // Both read their own flags from the raw arguments.
+    case "review":
+      process.exitCode = await (await import("./cli/review")).runReviewCli(process.argv.slice(3));
+      return;
+    case "mcp":
+      process.exitCode = await (await import("./integrations/mcp/stdio")).runMcpStdio(process.argv.slice(3));
+      return;
     case "version":
       return console.log(VERSION);
     case "--version":

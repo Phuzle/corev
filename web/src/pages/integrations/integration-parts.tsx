@@ -1,0 +1,78 @@
+import { CheckCircle2, CircleDashed, Clock, type LucideIcon, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { BrandIcon, type BrandId } from "@/components/brand-icon";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+
+// The pieces every section of the Integrations page uses: a card with a brand tile and a
+// status, and a titled grid section.
+
+export type CardStatus = "on" | "off" | "warn" | "later";
+
+export function Tile({ brand, icon }: { brand?: BrandId; icon?: LucideIcon }) {
+  return (
+    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border bg-background">
+      <BrandIcon brand={brand} fallback={icon} className="size-5" />
+    </span>
+  );
+}
+
+export function Status({ kind }: { kind: CardStatus }) {
+  if (kind === "on")
+    return (
+      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 /> Set up
+      </Badge>
+    );
+  if (kind === "warn")
+    return (
+      <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+        <TriangleAlert /> Failing
+      </Badge>
+    );
+  if (kind === "later")
+    return (
+      <Badge variant="outline" className="text-muted-foreground">
+        <Clock /> Coming in M7
+      </Badge>
+    );
+  return (
+    <Badge variant="outline" className="text-muted-foreground">
+      <CircleDashed /> Not set up
+    </Badge>
+  );
+}
+
+export function IntegrationCard({ title, detail, brand, icon, status, children, footer }: { title: string; detail: ReactNode; brand?: BrandId; icon?: LucideIcon; status: CardStatus; children: ReactNode; footer?: ReactNode }) {
+  return (
+    <Card size="sm">
+      <CardHeader>
+        <div className="flex min-w-0 items-start gap-3">
+          <Tile brand={brand} icon={icon} />
+          <div className="min-w-0 space-y-0.5">
+            <CardTitle className="truncate">{title}</CardTitle>
+            <CardDescription className="truncate text-xs">{detail}</CardDescription>
+          </div>
+        </div>
+        <CardAction>
+          <Status kind={status} />
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex-1 text-muted-foreground">{children}</CardContent>
+      {footer && <CardFooter className="flex-wrap gap-2">{footer}</CardFooter>}
+    </Card>
+  );
+}
+
+export function Section({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <section className="space-y-3" aria-label={title}>
+      <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground [&_svg]:size-4">
+        {icon}
+        {title}
+      </h2>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{children}</div>
+    </section>
+  );
+}
+

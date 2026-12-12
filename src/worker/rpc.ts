@@ -11,7 +11,9 @@ export type Msg =
   | { t: "res"; id: number; ok: true; result: unknown }
   | { t: "res"; id: number; ok: false; error: { status: number; message: string } }
   | { t: "evt"; name: string; data: unknown }
-  | { t: "busy"; jobs: number };
+  | { t: "busy"; jobs: number }
+  /** The worker's background duties (src/worker/background.ts); empty when it has none. */
+  | { t: "bg"; reasons: string[] };
 
 export type Handler = (params: any) => Promise<unknown> | unknown;
 

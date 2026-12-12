@@ -10,6 +10,7 @@ import { skills } from "./skills";
 import { system } from "./system";
 import { triggers } from "./triggers";
 import { signInAlerts } from "../enterprise/signin/alerts-area";
+import { INTEGRATION_AREAS } from "../integrations/areas";
 import type { ApiArea } from "./types";
 
-export const AREAS: ApiArea[] = [reviews, agents, skills, connectors, repos, governance, integrations, system, triggers, hosts, ci, signInAlerts];
+export const AREAS: ApiArea[] = [reviews, agents, skills, connectors, repos, governance, integrations, system, triggers, hosts, ci, signInAlerts, ...INTEGRATION_AREAS];

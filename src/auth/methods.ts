@@ -1,4 +1,5 @@
-import type { Perm } from "./rbac";
+import { INTEGRATION_PERMS } from "../integrations/areas";
+import type { MethodRule } from "./methods-types";
 
 // Every tenant worker method and what calling it takes. The main process checks this
 // before each call (src/server.ts `call`), so a route can't forget its check; methods
@@ -7,7 +8,7 @@ import type { Perm } from "./rbac";
 //   "webhook": never a person: the /hooks route, or the main process itself (alerts.raise)
 // Repo-scoped checks (review.run on this repo) happen in the worker, with `can(who, …, repo)`.
 
-export type MethodRule = Perm | "member" | "webhook";
+export type { MethodRule };
 
 const of = (rule: MethodRule, names: string[]) => Object.fromEntries(names.map((n) => [n, rule]));
 
@@ -41,5 +42,7 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
     "integrations.email.get", "integrations.email.save", "integrations.email.remove", "integrations.email.verify", "integrations.email.test", "integrations.email.sender", "integrations.email.log",
   ]),
   ...of("audit.view", ["audit.list"]),
-  ...of("webhook", ["triggers.webhook", "alerts.raise"]),
+  ...of("webhook", ["triggers.webhook", "alerts.raise", "worker.ping"]),
+  // M7 integrations: each part lists its own methods (src/integrations/areas.ts).
+  ...INTEGRATION_PERMS,
 };

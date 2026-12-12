@@ -1,106 +1,26 @@
 import type { AlertChannelItem, AlertChannelType, AlertTestResult, EmailSettings } from "@shared/governance";
 import { Link, useParams } from "@tanstack/react-router";
-import { ArrowRight, BellRing, CheckCircle2, CircleDashed, CircleDot, Clock, type LucideIcon, Mail, MessageSquare, Plus, Send, Settings2, SquareTerminal, TriangleAlert, Webhook } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { ArrowRight, Mail, Plus, Send, Settings2, SquareTerminal, Webhook } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { BrandIcon, type BrandId, guessBrand } from "@/components/brand-icon";
+import { guessBrand } from "@/components/brand-icon";
 import { PageHeader } from "@/components/kit";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { api, useWsQuery, wsPath } from "@/lib/client";
 import { ChannelDialog } from "../governance/channels";
+import { ChatSection } from "./chat-section";
+import { CiCard } from "./ci-card";
+import { IntegrationCard, Section, Tile } from "./integration-parts";
+import { IssuesSection } from "./issues-section";
+import { McpCard } from "./mcp-card";
 
-// Integrations. Email and outgoing webhooks work now; chat bots, issue trackers,
-// CI and corev's MCP server arrive in M7, so their cards say so and offer nothing
-// to click that would pretend otherwise. Chat apps can already receive alerts
-// through their incoming webhooks, set up as alert channels.
-
-function Tile({ brand, icon }: { brand?: BrandId; icon?: LucideIcon }) {
-  return (
-    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border bg-background">
-      <BrandIcon brand={brand} fallback={icon} className="size-5" />
-    </span>
-  );
-}
-
-function Status({ kind }: { kind: "on" | "off" | "warn" | "later" }) {
-  if (kind === "on")
-    return (
-      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
-        <CheckCircle2 /> Set up
-      </Badge>
-    );
-  if (kind === "warn")
-    return (
-      <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
-        <TriangleAlert /> Failing
-      </Badge>
-    );
-  if (kind === "later")
-    return (
-      <Badge variant="outline" className="text-muted-foreground">
-        <Clock /> Coming in M7
-      </Badge>
-    );
-  return (
-    <Badge variant="outline" className="text-muted-foreground">
-      <CircleDashed /> Not set up
-    </Badge>
-  );
-}
-
-function IntegrationCard({ title, detail, brand, icon, status, children, footer }: { title: string; detail: ReactNode; brand?: BrandId; icon?: LucideIcon; status: "on" | "off" | "warn" | "later"; children: ReactNode; footer?: ReactNode }) {
-  return (
-    <Card size="sm">
-      <CardHeader>
-        <div className="flex min-w-0 items-start gap-3">
-          <Tile brand={brand} icon={icon} />
-          <div className="min-w-0 space-y-0.5">
-            <CardTitle className="truncate">{title}</CardTitle>
-            <CardDescription className="truncate text-xs">{detail}</CardDescription>
-          </div>
-        </div>
-        <CardAction>
-          <Status kind={status} />
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex-1 text-muted-foreground">{children}</CardContent>
-      {footer && <CardFooter className="flex-wrap gap-2">{footer}</CardFooter>}
-    </Card>
-  );
-}
-
-function Section({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
-  return (
-    <section className="space-y-3" aria-label={title}>
-      <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground [&_svg]:size-4">
-        {icon}
-        {title}
-      </h2>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{children}</div>
-    </section>
-  );
-}
-
-const CHAT: { type: AlertChannelType; name: string; m7: string }[] = [
-  { type: "slack", name: "Slack", m7: "@corev review in threads, live progress and a Post to PR button." },
-  { type: "teams", name: "Microsoft Teams", m7: "The same commands and replies as Slack, through a Teams bot." },
-  { type: "discord", name: "Discord", m7: "A gateway bot: no public URL needed." },
-  { type: "googlechat", name: "Google Chat", m7: "Commands and replies in spaces, as a Chat app." },
-  { type: "mattermost", name: "Mattermost", m7: "A bot account for self-hosted chat." },
-];
-
-const TRACKERS: { name: string; detail: string; m7: string }[] = [
-  { name: "Jira", detail: "Cloud and Data Center", m7: "Turn findings into tickets, by hand or with rules, linked back to the review." },
-  { name: "Linear", detail: "OAuth app", m7: "Turn findings into issues in the right team." },
-  { name: "GitHub Issues", detail: "Uses the GitHub git host", m7: "File issues in the reviewed repository." },
-  { name: "GitLab Issues", detail: "Uses the GitLab git host", m7: "File issues in the reviewed project." },
-];
+// Integrations: email and outgoing webhooks here; chat bots, issue trackers, CI and
+// corev's MCP server each in their own section file beside this one. Chat apps can
+// also receive alerts through their incoming webhooks, set up as alert channels.
 
 export default function Page() {
   const ws = useParams({ from: "/w/$ws" }).ws;
@@ -111,7 +31,6 @@ export default function Page() {
   const [testing, setTesting] = useState<string | null>(null);
 
   const hooks = (channels.data ?? []).filter((c) => c.type === "webhook");
-  const byType = (t: AlertChannelType) => (channels.data ?? []).filter((c) => c.type === t);
   const failing = (list: AlertChannelItem[]) => list.some((c) => c.last && c.last.status !== "sent");
 
   const sendTest = async (c: AlertChannelItem) => {
@@ -173,46 +92,13 @@ export default function Page() {
           </IntegrationCard>
         </Section>
 
-        <Section title="Chat" icon={<MessageSquare />}>
-          {CHAT.map((c) => {
-            const list = byType(c.type);
-            return (
-              <IntegrationCard key={c.type} title={c.name} brand={guessBrand(c.type === "teams" ? "microsoft teams" : c.type)} icon={MessageSquare} detail={list.length ? `Alerts: ${list.length} ${list.length === 1 ? "channel" : "channels"}` : "Bot · alerts by incoming webhook"} status="later"
-                footer={
-                  list.length ? (
-                    <Button variant="outline" size="sm" asChild>
-                      <Link to="/w/$ws/alerts" params={{ ws }}>
-                        <BellRing data-icon="inline-start" /> Alert settings
-                      </Link>
-                    </Button>
-                  ) : (
-                    <Button variant="outline" size="sm" onClick={() => setDialog({ open: true, type: c.type, editing: null })}>
-                      <BellRing data-icon="inline-start" /> Send alerts here
-                    </Button>
-                  )
-                }
-              >
-                {c.m7} Alerts work now, through an incoming webhook.
-              </IntegrationCard>
-            );
-          })}
-        </Section>
+        <ChatSection ws={ws} alertChannels={channels.data ?? []} onAlertChannel={(type) => setDialog({ open: true, type, editing: null })} />
 
-        <Section title="Issue trackers" icon={<CircleDot />}>
-          {TRACKERS.map((t) => (
-            <IntegrationCard key={t.name} title={t.name} brand={guessBrand(t.name)} icon={CircleDot} detail={t.detail} status="later">
-              {t.m7}
-            </IntegrationCard>
-          ))}
-        </Section>
+        <IssuesSection ws={ws} />
 
         <Section title="CI and MCP" icon={<SquareTerminal />}>
-          <IntegrationCard title="CI" icon={SquareTerminal} brand={guessBrand("github actions")} detail="GitHub Action · GitLab template · CLI" status="later">
-            Run corev from a pipeline with an API token, and fail the build on critical findings.
-          </IntegrationCard>
-          <IntegrationCard title="corev MCP server" brand={guessBrand("mcp")} detail="review_pr · get_review · list_findings" status="later">
-            Let Claude Code and other agents ask corev for reviews and read the findings.
-          </IntegrationCard>
+          <CiCard ws={ws} />
+          <McpCard ws={ws} />
         </Section>
       </div>
 

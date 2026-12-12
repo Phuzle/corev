@@ -1,4 +1,5 @@
 import { HttpError } from "../exec";
+import { holdBackground } from "../worker/background";
 import type { ChangeComment, OpenChange } from "../providers/types";
 import type { RepoTriggers, TriggerHost } from "../shared/triggers";
 import { act, decide, type StartDeps, type TriggerInput } from "./engine";
@@ -159,7 +160,10 @@ export function duePolls(store: TriggerStore, now: number) {
  */
 export function startPoller(store: TriggerStore, deps: PollDeps, tickMs = 20_000) {
   let busy = false;
+  // Repos with polling on keep this worker running (and bring it back after a restart).
+  const hold = () => holdBackground("triggers.poll", store.list().some((r) => !!r.config.poll && anyOn(r.config)));
   const tick = async () => {
+    hold();
     if (busy) return;
     busy = true;
     try {
@@ -175,6 +179,7 @@ export function startPoller(store: TriggerStore, deps: PollDeps, tickMs = 20_000
     }
   };
   const timer = setInterval(() => void tick(), tickMs);
+  setTimeout(hold, 0);
   timer.unref?.();
   return { tick, stop: () => clearInterval(timer) };
 }

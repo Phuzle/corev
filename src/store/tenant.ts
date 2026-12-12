@@ -10,6 +10,7 @@ import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
 import { SKILLS_MIGRATION } from "../skills/store";
 import { ALERTS_MIGRATION } from "../alerts/store";
+import { INTEGRATIONS_MIGRATION } from "../integrations/store";
 import { openDb } from "./sqlite";
 
 // tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
@@ -73,7 +74,9 @@ const MIGRATIONS = [
      ref TEXT, state TEXT NOT NULL, at INTEGER NOT NULL,
      PRIMARY KEY (repo, check_name, sha)
    );
-   CREATE INDEX ci_history_name ON ci_history(repo, check_name, at DESC);`
+   CREATE INDEX ci_history_name ON ci_history(repo, check_name, at DESC);`,
+  // 7: M7. Integrations (chat bots, issue trackers), chat threads, issue links, MCP call log.
+  INTEGRATIONS_MIGRATION,
 ];
 
 export const tenantDbFile = (id: string) => join(paths.tenant(id), "tenant.db");

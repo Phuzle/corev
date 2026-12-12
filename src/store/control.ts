@@ -79,6 +79,19 @@ const MIGRATIONS = [
    );
    CREATE TABLE instance_secrets (name TEXT PRIMARY KEY, sealed TEXT NOT NULL, updated_at INTEGER NOT NULL);
    CREATE TABLE org_settings (tenant TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at INTEGER NOT NULL);`,
+  // 3: M7. Linking a chat account to a member (a one-time link the bot sends; hashed), and
+  // OAuth 2.1 for corev's MCP server: registered clients, and codes and refresh tokens (hashed).
+  `CREATE TABLE chat_links (
+     hash TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+     provider TEXT NOT NULL, subject TEXT NOT NULL, display TEXT,
+     created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, user_id TEXT
+   );
+   CREATE TABLE oauth_clients (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+   CREATE TABLE oauth_grants (
+     hash TEXT PRIMARY KEY, kind TEXT NOT NULL, client_id TEXT NOT NULL, tenant TEXT NOT NULL, user_id TEXT NOT NULL,
+     scopes TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, data TEXT NOT NULL DEFAULT '{}'
+   );
+   CREATE INDEX oauth_grants_user ON oauth_grants(user_id);`,
 ];
 
 export interface TenantRow {

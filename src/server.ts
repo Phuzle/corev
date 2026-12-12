@@ -9,6 +9,7 @@ import { type Actor, can, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
 import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/request";
 import { enterpriseAuth, userTenants } from "./enterprise/auth";
 import { ENTERPRISE_ROUTES } from "./enterprise/routes";
+import { INTEGRATION_ROUTES, MACHINE_PATHS } from "./integrations/main-routes";
 import { clientIp } from "./enterprise/signin/ip";
 import { signInMeta } from "./enterprise/signin/routes";
 import { setupNeeded } from "./enterprise/signin/setup";
@@ -98,10 +99,13 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.use("*", async (c, next) => {
     // Git host webhooks come from the host's servers, on whatever public name points here.
     // They carry no X-Corev; the tenant worker verifies each one's signature instead.
-    if (c.req.method === "POST" && new URL(c.req.url).pathname.startsWith("/hooks/")) return next();
+    const pathname = new URL(c.req.url).pathname;
+    if (c.req.method === "POST" && pathname.startsWith("/hooks/")) return next();
     const host = c.req.header("host") ?? "";
     if (!hosts.has(host)) return c.json({ error: `open corev at http://corev.localhost:${o.publicPort}` }, 403);
-    if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-corev") !== "1") {
+    // MCP clients and OAuth: bearer tokens, not the page's cookie, so no X-Corev (src/integrations/main-routes.ts).
+    const machine = MACHINE_PATHS.some((p) => pathname === p || pathname.startsWith(p.endsWith("/") || p.endsWith("-") ? p : `${p}/`));
+    if (!machine && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-corev") !== "1") {
       return c.json({ error: "requests must come from the corev page" }, 403);
     }
     c.header("X-Frame-Options", "DENY");
@@ -291,6 +295,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   // Enterprise-only routes (sign-in, members, teams, invites, tokens): src/enterprise/routes.ts.
   if (ent) for (const r of ENTERPRISE_ROUTES) r(app, { control, vault, sup, auth: ent, audit, need });
+  // M7 (both editions): chat account linking, chat app webhooks, corev's MCP server.
+  for (const r of INTEGRATION_ROUTES) r(app, { control, vault, sup, auth: ent ?? null, audit, need });
 
   app.post("/api/workspaces", async (c) => {
     if (ent && !requestActor(c)?.instance_admin) throw new HttpError(403, "only instance admins can create organizations");

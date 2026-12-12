@@ -1,4 +1,5 @@
 import { HttpError } from "../exec";
+import { setBackgroundSender } from "./background";
 import { safeId } from "../paths";
 import { TenantStore } from "../store/tenant";
 import { setTenant } from "./context";
@@ -41,6 +42,7 @@ export function runWorker(tenantId: string) {
         setBusy: (jobs) => send({ t: "busy", jobs }),
       });
       ep.setHandlers(withWho(handlers()));
+      setBackgroundSender((reasons) => send({ t: "bg", reasons }));
       const n = store.failUnfinished("interrupted by a restart");
       if (n) store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
       send({ t: "ready", pid: process.pid });

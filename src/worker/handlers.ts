@@ -1,4 +1,5 @@
 import { applyPatch, getWorkspace, publicWorkspace, updateWorkspace } from "../config";
+import { backgroundReasons } from "./background";
 import { annotateDiff } from "../diff";
 import { HttpError } from "../exec";
 import { SETTINGS } from "../policy/registry";
@@ -50,6 +51,8 @@ export function handlers(): Record<string, Handler> {
   return {
     ...areas,
     "settings.get": () => publicWorkspace(getWorkspace(ws())),
+    /** Main starts a worker with background duties this way (src/worker/supervisor.ts revive). */
+    "worker.ping": () => ({ ok: true, background: backgroundReasons() }),
     "settings.patch": (p) => publicWorkspace(updateWorkspace(ws(), (w) => applyPatch(w, p.patch ?? {}))),
 
     identity: async () => {
