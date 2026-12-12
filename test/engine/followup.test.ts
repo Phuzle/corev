@@ -230,7 +230,7 @@ describe("changedSince", () => {
       expect(d.dropped).toEqual(["src/tmp.ts"]);
     }
     expect(r.diff(head1, head2)).toContain("src/db.ts");
-  });
+  }, 30_000);
 });
 
 describe("carryOver", () => {

@@ -22,6 +22,7 @@ if (isEnterprise)
   describe("Enterprise RBAC", () => {
     let home: ReturnType<typeof tempHome>;
     let control: ControlStore;
+    let store: TenantStore;
     const T = "acme";
     const audits: any[] = [];
     const member = (role: keyof typeof ROLE_PERMS, extra: Partial<Actor> = {}): Actor => ({ kind: "user", id: "u1", name: "a@b.c", role, perms: [...ROLE_PERMS[role]], ...extra });
@@ -43,7 +44,7 @@ if (isEnterprise)
         control.db.query("INSERT INTO identities (provider, subject, user_id, login, created_at) VALUES (?, ?, ?, ?, ?)").run(p, s, uid, login, now);
       }
       // A worker context good enough for the comment-command hook: main answers from this control.db.
-      const store = new TenantStore(T, randomBytes(32));
+      store = new TenantStore(T, randomBytes(32));
       (store as any).audit = (e: any) => audits.push(e);
       setTenant({
         id: T,
@@ -55,6 +56,7 @@ if (isEnterprise)
       });
     });
     afterAll(() => {
+      store.close();
       control.close();
       home.done();
     });

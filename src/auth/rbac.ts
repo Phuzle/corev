@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { HttpError } from "../exec";
 
 // Who is acting, and what they may do. One model for both editions: in Personal the
@@ -87,10 +88,32 @@ export function repoMatches(pattern: string, repo: string): boolean {
   return new RegExp(`^${esc}$`, "i").test(repo);
 }
 
+/**
+ * One spelling of a local repo key: a folder can be written several ways (on Windows:
+ * backslashes, drive-letter case, 8.3 short names), so team patterns and refs are
+ * compared as real paths with forward slashes. Hosted keys are left as they are.
+ */
+export function canonicalRepo(key: string): string {
+  if (!key.startsWith("local:")) return key;
+  let p = key.slice(6);
+  if (!/[*?]/.test(p)) {
+    try {
+      p = realpathSync.native(p);
+    } catch {
+      // Gone from disk, or not a path: compare as written.
+    }
+  }
+  p = p.replace(/\\/g, "/");
+  return `local:${process.platform === "win32" ? p.toLowerCase() : p}`;
+}
+
 /** May `a` do `perm` (on `repo`, a repo key like "github:acme/web", when given)? */
 export function can(a: Actor | null | undefined, perm: Perm, repo?: string): boolean {
   if (!a || !a.perms.includes(perm)) return false;
-  if (repo && a.repos && !a.repos.some((p) => repoMatches(p, repo))) return false;
+  if (repo && a.repos) {
+    const r = canonicalRepo(repo);
+    if (!a.repos.some((p) => repoMatches(p, repo) || repoMatches(canonicalRepo(p), r))) return false;
+  }
   return true;
 }
 

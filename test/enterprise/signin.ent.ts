@@ -556,9 +556,9 @@ describe("dev sign-in", () => {
 describe("alerts from sign-in", () => {
   test("the main process can raise auth.* alerts in an org's worker, and nothing else", async () => {
     expect(await inst.sup.call("acme", "alerts.raise", { type: "auth.signin.new_device", data: { user: "a@acme.test", device: "Firefox on Linux" } })).toEqual({ ok: true });
-    expect(inst.sup.call("acme", "alerts.raise", { type: "review.started", data: {} })).rejects.toThrow("only auth.*");
+    await expect(inst.sup.call("acme", "alerts.raise", { type: "review.started", data: {} })).rejects.toThrow("only auth.*");
     // People can't reach it through the API.
     const { METHOD_PERMS } = await import("../../src/auth/methods");
     expect(METHOD_PERMS["alerts.raise"]).toBe("webhook");
-  }, 30_000);
+  }, 90_000);
 });

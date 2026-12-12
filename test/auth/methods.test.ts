@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { METHOD_PERMS } from "../../src/auth/methods";
-import { can, PERMS, PERSONAL_ACTOR, repoMatches, requirePerm, ROLE_PERMS, type Actor } from "../../src/auth/rbac";
+import { can, canonicalRepo, PERMS, PERSONAL_ACTOR, repoMatches, requirePerm, ROLE_PERMS, type Actor } from "../../src/auth/rbac";
 import { join } from "node:path";
 import { tempHome } from "../helpers";
 
@@ -51,5 +51,30 @@ describe("rbac", () => {
     expect(repoMatches("github:acme/*", "github:acme/a/b")).toBe(false);
     expect(repoMatches("github:acme/**", "github:acme/a/b")).toBe(true);
     expect(repoMatches("github:Acme/Web", "github:acme/web")).toBe(true);
+  });
+});
+
+describe("local repo keys", () => {
+  test("a folder written another way (here, through a symlink) still matches the team's pattern", () => {
+    const { mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync } = require("node:fs") as typeof import("node:fs");
+    const { tmpdir } = require("node:os") as typeof import("node:os");
+    const { join } = require("node:path") as typeof import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "corev-canon-"));
+    const link = `${dir}-link`;
+    try {
+      symlinkSync(dir, link, "junction");
+      const a: Actor = { kind: "user", id: "u", name: "n", role: "reviewer", perms: [...ROLE_PERMS.reviewer], repos: [`local:${link}`] };
+      expect(can(a, "review.run", `local:${dir}`)).toBe(true);
+      expect(can(a, "review.run", `local:${join(tmpdir(), "corev-not-there")}`)).toBe(false);
+      expect(canonicalRepo("github:Acme/Web")).toBe("github:Acme/Web");
+    } finally {
+      // A junction on Windows is removed as a folder; a symlink elsewhere as a file. Never the target.
+      try {
+        unlinkSync(link);
+      } catch {
+        rmdirSync(link);
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
