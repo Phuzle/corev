@@ -16,8 +16,8 @@ export const useResolved = (ws: string, repo?: string) =>
   useWsQuery<Record<string, ResolvedSetting>>(ws, repo ? `/policy?repo=${encodeURIComponent(repo)}` : "/policy", { key: repo ? ["policy", "repo", repo] : ["policy"] });
 
 /** What one layer itself sets. */
-export const useLayer = (ws: string, layer: "tenant" | "repo", scope = "", enabled = true) =>
-  useWsQuery<Record<string, PolicyEntry>>(ws, layer === "repo" ? `/policy/repo?scope=${encodeURIComponent(scope)}` : "/policy/tenant", { key: ["policy", "layer", layer, scope], enabled });
+export const useLayer = (ws: string, layer: "tenant" | "team" | "repo", scope = "", enabled = true) =>
+  useWsQuery<Record<string, PolicyEntry>>(ws, layer === "tenant" ? "/policy/tenant" : `/policy/${layer}?scope=${encodeURIComponent(scope)}`, { key: ["policy", "layer", layer, scope], enabled });
 
 export function usePolicyWrite(ws: string) {
   return useWsMutation(ws, (w: PolicyWrite) => api(wsPath(ws, "/policy"), { method: "PUT", body: w }), { invalidate: [["policy"], ["usage"]], silentError: true });

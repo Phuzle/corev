@@ -1,5 +1,5 @@
 import type { PolicyEntry, ResolvedSetting, SettingGroup, SettingMeta } from "@shared/governance";
-import { ArrowDownToLine, ArrowRight, Bot, Brain, Briefcase, Check, CircleAlert, CircleDot, Cpu, Database, Eye, FolderGit2, Gauge, Info, Lock, type LucideIcon, Play, RotateCcw, Send, Server, ShieldCheck } from "lucide-react";
+import { ArrowDownToLine, ArrowRight, Bot, Brain, Briefcase, Check, CircleAlert, CircleDot, Cpu, Database, Eye, FolderGit2, Gauge, Info, Lock, type LucideIcon, Play, RotateCcw, Send, Server, ShieldCheck, UsersRound } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Locked, PageHeader } from "@/components/kit";
@@ -13,7 +13,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api, wsPath } from "@/lib/client";
 import { useQueryClient } from "@tanstack/react-query";
-import { qk } from "@/lib/client";
+import { qk, useWsQuery } from "@/lib/client";
+import { useMeta } from "@/app/meta";
+import { Need } from "@/lib/can-gate";
 import { formatValue, layerWord, plural, sameValue, useLayer, useRegistry, useResolved, useScopes, useWs } from "./hooks";
 import { LoadError, RowsSkeleton, SettingControl } from "./lib";
 
@@ -21,11 +23,12 @@ import { LoadError, RowsSkeleton, SettingControl } from "./lib";
 // (lower layers may change it) or locks a value (they can't). The instance layer
 // is set by flags and the instance settings, and is read-only here.
 
-type View = "instance" | "tenant" | "repo";
+/** "team" only in Enterprise: between the org and its repos, for the team's members. */
+type View = "instance" | "tenant" | "team" | "repo";
 type Mode = "inherit" | "default" | "lock";
 type Edit = { value: unknown; locked: boolean } | null;
 
-const viewIcon: Record<View | "run", LucideIcon> = { instance: Server, tenant: Briefcase, repo: FolderGit2, run: Play };
+const viewIcon: Record<View | "run", LucideIcon> = { instance: Server, tenant: Briefcase, team: UsersRound, repo: FolderGit2, run: Play };
 const groupIcon: Record<SettingGroup, LucideIcon> = { review: Play, memory: Brain, models: Cpu, posting: Send, limits: Gauge, guardrails: ShieldCheck, data: Database, capacity: Bot };
 
 function ViewIcon({ view, className }: { view: View | "run"; className?: string }) {
@@ -34,14 +37,15 @@ function ViewIcon({ view, className }: { view: View | "run"; className?: string 
 }
 
 /** The layers that set a value, highest first, and what each set. */
-function Trail({ def, instance, tenant, repo, resolved, showRepo }: { def: SettingMeta; instance?: PolicyEntry; tenant?: PolicyEntry; repo?: PolicyEntry; resolved?: ResolvedSetting; showRepo: boolean }) {
+function Trail({ def, instance, tenant, team, repo, resolved, showRepo }: { def: SettingMeta; instance?: PolicyEntry; tenant?: PolicyEntry; team?: PolicyEntry; repo?: PolicyEntry; resolved?: ResolvedSetting; showRepo: boolean }) {
   const lockedAt = resolved?.locked_by?.layer;
   const steps = [
     ["instance", instance],
     ["tenant", tenant],
+    ["team", team],
     ...(showRepo ? [["repo", repo] as const] : []),
   ].filter((s): s is [View, PolicyEntry] => !!s[1]);
-  const order: View[] = ["instance", "tenant", "repo"];
+  const order: View[] = ["instance", "tenant", "team", "repo"];
   const ignored = (l: View) => !!lockedAt && lockedAt !== l && order.indexOf(l) > order.indexOf(lockedAt as View) && def.merge !== "min" && def.merge !== "max";
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -160,6 +164,10 @@ export default function Page() {
   const scopes = useScopes(ws);
   const [view, setView] = useState<View>("tenant");
   const [repo, setRepo] = useState("");
+  const [team, setTeam] = useState("");
+  const enterprise = useMeta()?.edition === "enterprise";
+  const tenantWord = enterprise ? "Organization" : "Workspace";
+  const teams = useWsQuery<{ id: string; name: string }[]>(ws, "/teams", { enabled: enterprise });
   const [newRepo, setNewRepo] = useState("");
   const [previewRepo, setPreviewRepo] = useState("");
   const [edits, setEdits] = useState<Record<string, Edit>>({});
@@ -168,13 +176,14 @@ export default function Page() {
 
   const tenantLayer = useLayer(ws, "tenant");
   const repoLayer = useLayer(ws, "repo", repo, view === "repo" && !!repo);
+  const teamLayer = useLayer(ws, "team", team, view === "team" && !!team);
   const resolvedTop = useResolved(ws);
   const resolvedRepo = useResolved(ws, view === "repo" && repo ? repo : undefined);
   const preview = useResolved(ws, previewRepo || undefined);
 
   const repoOptions = useMemo(() => [...new Set([...(scopes.data?.with_entries ?? []), ...(scopes.data?.seen ?? [])])].sort(), [scopes.data]);
-  const activeRepo = view === "repo" ? repo : "";
-  const layerEntries = view === "instance" ? scopes.data?.instance : view === "tenant" ? tenantLayer.data : repoLayer.data;
+  const activeRepo = view === "repo" ? repo : view === "team" ? team : "";
+  const layerEntries = view === "instance" ? scopes.data?.instance : view === "tenant" ? tenantLayer.data : view === "team" ? teamLayer.data : repoLayer.data;
   const dirty = Object.keys(edits).length;
 
   const switchView = (v: View) => {
@@ -190,7 +199,7 @@ export default function Page() {
     let ok = 0;
     for (const [key, e] of Object.entries(edits)) {
       try {
-        await api(wsPath(ws, "/policy"), { method: "PUT", body: { layer: view === "repo" ? "repo" : "tenant", scope: activeRepo || undefined, key, value: e ? e.value : null, locked: e?.locked ?? false } });
+        await api(wsPath(ws, "/policy"), { method: "PUT", body: { layer: view === "instance" ? "tenant" : view, scope: activeRepo || undefined, key, value: e ? e.value : null, locked: e?.locked ?? false } });
         ok++;
       } catch (err) {
         failed[key] = (err as Error).message;
@@ -206,10 +215,11 @@ export default function Page() {
   };
 
   const settings = registry.data?.settings ?? [];
-  const forView = (d: SettingMeta) => !d.enterprise && (view === "instance" ? true : d.layers.includes(view));
+  const forView = (d: SettingMeta) => (enterprise || !d.enterprise) && (view === "instance" ? true : d.layers.includes(view));
 
-  const loading = registry.isLoading || scopes.isLoading || resolvedTop.isLoading || (view === "tenant" && tenantLayer.isLoading) || (view === "repo" && !!repo && (repoLayer.isLoading || resolvedRepo.isLoading));
-  const loadError = registry.error ?? scopes.error ?? resolvedTop.error ?? tenantLayer.error ?? repoLayer.error;
+  const loading =
+    registry.isLoading || scopes.isLoading || resolvedTop.isLoading || (view === "tenant" && tenantLayer.isLoading) || (view === "team" && !!team && teamLayer.isLoading) || (view === "repo" && !!repo && (repoLayer.isLoading || resolvedRepo.isLoading));
+  const loadError = registry.error ?? scopes.error ?? resolvedTop.error ?? tenantLayer.error ?? teamLayer.error ?? repoLayer.error;
 
   return (
     <>
@@ -222,9 +232,11 @@ export default function Page() {
               <Button variant="outline" disabled={!dirty || saving} onClick={() => (setEdits({}), setErrors({}))}>
                 <RotateCcw data-icon="inline-start" /> Discard
               </Button>
-              <Button disabled={!dirty || saving} onClick={save}>
-                {saving ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />} Save{dirty ? ` ${plural(dirty, "change")}` : ""}
-              </Button>
+              <Need ws={ws} perm="policy.manage">
+                <Button disabled={!dirty || saving} onClick={save}>
+                  {saving ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />} Save{dirty ? ` ${plural(dirty, "change")}` : ""}
+                </Button>
+              </Need>
             </>
           )
         }
@@ -237,12 +249,31 @@ export default function Page() {
               <Server /> Instance
             </ToggleGroupItem>
             <ToggleGroupItem value="tenant">
-              <Briefcase /> Workspace
+              <Briefcase /> {tenantWord}
             </ToggleGroupItem>
+            {enterprise && (
+              <ToggleGroupItem value="team">
+                <UsersRound /> Team
+              </ToggleGroupItem>
+            )}
             <ToggleGroupItem value="repo">
               <FolderGit2 /> Repository
             </ToggleGroupItem>
           </ToggleGroup>
+          {view === "team" && (
+            <Select value={team} onValueChange={(v) => (dirty && !confirm(`Discard ${plural(dirty, "unsaved change")}?`) ? null : (setEdits({}), setErrors({}), setTeam(v)))}>
+              <SelectTrigger size="sm" className="w-full sm:w-60" aria-label="Team">
+                <SelectValue placeholder={teams.data?.length ? "Pick a team…" : "No teams yet"} />
+              </SelectTrigger>
+              <SelectContent>
+                {(teams.data ?? []).map((t) => (
+                  <SelectItem key={t.id} value={t.id}>
+                    <UsersRound /> {t.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           {view === "repo" && (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Select value={repo} onValueChange={(v) => (dirty && !confirm(`Discard ${plural(dirty, "unsaved change")}?`) ? null : (setEdits({}), setErrors({}), setRepo(v)))}>
@@ -281,11 +312,11 @@ export default function Page() {
           <CardContent className="space-y-2.5">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <Info className="mr-1 size-4 text-muted-foreground" aria-hidden />
-              {(["instance", "tenant", "repo", "run"] as const).map((l, i) => (
+              {(enterprise ? (["instance", "tenant", "team", "repo", "run"] as const) : (["instance", "tenant", "repo", "run"] as const)).map((l, i) => (
                 <Fragment key={l}>
                   {i > 0 && <ArrowRight className="size-3 text-muted-foreground" aria-hidden />}
                   <Badge variant={l === view ? "default" : "outline"}>
-                    <ViewIcon view={l} /> {l === "run" ? "This run" : l === "tenant" ? "Workspace" : l === "repo" ? "Repository" : "Instance"}
+                    <ViewIcon view={l} /> {l === "run" ? "This run" : l === "tenant" ? tenantWord : l === "team" ? "Team" : l === "repo" ? "Repository" : "Instance"}
                   </Badge>
                 </Fragment>
               ))}
@@ -294,6 +325,7 @@ export default function Page() {
               A run is resolved from left to right. A <span className="font-medium text-foreground">default</span> can be changed by any layer after it. A <span className="font-medium text-foreground">lock</span> can't: later layers and the run dialog
               see the value greyed out, with where it was locked.
               {view === "instance" && " The instance layer comes from flags and instance settings; it's read-only here."}
+              {view === "team" && " A team's layer applies to runs its members start. Someone in several teams gets them in name order."}
             </p>
           </CardContent>
         </Card>
@@ -303,7 +335,16 @@ export default function Page() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-4">
-          {view === "repo" && !repo ? (
+          {view === "team" && !team ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <UsersRound className="size-4 text-muted-foreground" aria-hidden /> Pick a team
+                </CardTitle>
+                <CardDescription>Team policies apply to reviews its members run, on top of the organization's and under each repository's. A lock here wins over the repository's value.</CardDescription>
+              </CardHeader>
+            </Card>
+          ) : view === "repo" && !repo ? (
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -329,9 +370,29 @@ export default function Page() {
                   <CardContent className="divide-y px-0">
                     {items.map((def) => {
                       const r = resolved?.[def.key];
-                      const lockedAbove = view === "instance" ? undefined : view === "tenant" ? (r?.locked_by?.layer === "instance" ? r.locked_by : undefined) : r?.locked_by && r.locked_by.layer !== "repo" ? r.locked_by : undefined;
+                      const lockedAbove =
+                        view === "instance"
+                          ? undefined
+                          : view === "tenant"
+                            ? r?.locked_by?.layer === "instance"
+                              ? r.locked_by
+                              : undefined
+                            : view === "team"
+                              ? r?.locked_by && (r.locked_by.layer === "instance" || r.locked_by.layer === "tenant")
+                                ? r.locked_by
+                                : undefined
+                              : r?.locked_by && r.locked_by.layer !== "repo"
+                                ? r.locked_by
+                                : undefined;
                       // What this layer inherits: the value with this layer's own entry left out.
-                      const parentValue = view === "repo" ? resolvedTop.data?.[def.key]?.value : view === "tenant" ? (scopes.data?.instance[def.key]?.value ?? def.default) : def.default;
+                      const parentValue =
+                        view === "repo"
+                          ? resolvedTop.data?.[def.key]?.value
+                          : view === "team"
+                            ? (tenantLayer.data?.[def.key]?.value ?? scopes.data?.instance[def.key]?.value ?? def.default)
+                            : view === "tenant"
+                              ? (scopes.data?.instance[def.key]?.value ?? def.default)
+                              : def.default;
                       return (
                         <PolicyRow
                           key={def.key}
@@ -352,7 +413,7 @@ export default function Page() {
                               return next;
                             });
                           }}
-                          trail={<Trail def={def} instance={scopes.data?.instance[def.key]} tenant={tenantLayer.data?.[def.key]} repo={repoLayer.data?.[def.key]} resolved={r} showRepo={view === "repo"} />}
+                          trail={<Trail def={def} instance={scopes.data?.instance[def.key]} tenant={tenantLayer.data?.[def.key]} team={view === "team" ? teamLayer.data?.[def.key] : undefined} repo={repoLayer.data?.[def.key]} resolved={r} showRepo={view === "repo"} />}
                         />
                       );
                     })}

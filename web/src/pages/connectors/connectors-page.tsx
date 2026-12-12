@@ -25,6 +25,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api, fmtTokens, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { usePolicy, useSetPolicy, useWs } from "./hooks";
 import { CardsSkeleton, LoadError, Section, StatusIcon, Tip, Yes } from "./parts";
+import { Need } from "@/lib/can-gate";
 
 // ───────────────────────── helpers ─────────────────────────
 
@@ -470,9 +471,11 @@ function AddConnectorDialog({ ws, open, onOpenChange, presets, taken, personal }
                   <Button type="button" variant="outline" onClick={() => setStep(1)}>
                     <ChevronLeft data-icon="inline-start" /> Back
                   </Button>
-                  <Button type="submit" disabled={save.isPending || !idOk || !form?.name.trim()}>
-                    {save.isPending ? <Spinner data-icon="inline-start" /> : <Zap data-icon="inline-start" />} Save & test
-                  </Button>
+                  <Need ws={ws} perm="connectors.manage">
+                    <Button type="submit" disabled={save.isPending || !idOk || !form?.name.trim()}>
+                      {save.isPending ? <Spinner data-icon="inline-start" /> : <Zap data-icon="inline-start" />} Save & test
+                    </Button>
+                  </Need>
                 </>
               ) : (
                 <>
@@ -530,9 +533,11 @@ function EditConnectorDialog({ ws, c, preset, open, onOpenChange, personal }: { 
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={save.isPending || !form.name.trim()}>
-              {save.isPending ? <Spinner data-icon="inline-start" /> : <Save data-icon="inline-start" />} Save
-            </Button>
+            <Need ws={ws} perm="connectors.manage">
+              <Button type="submit" disabled={save.isPending || !form.name.trim()}>
+                {save.isPending ? <Spinner data-icon="inline-start" /> : <Save data-icon="inline-start" />} Save
+              </Button>
+            </Need>
           </DialogFooter>
         </form>
       </DialogContent>

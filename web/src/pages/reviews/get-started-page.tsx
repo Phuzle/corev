@@ -1,4 +1,5 @@
 // First run: the setup checklist (also shown on the queue until a review has run).
+import { Need } from "@/lib/can-gate";
 import { Link, useParams } from "@tanstack/react-router";
 import { cn } from "cn";
 import { Check, Cpu, FolderGit2, GitBranch, Inbox, Play, Rocket } from "lucide-react";
@@ -61,9 +62,11 @@ export function SetupChecklist({ ws }: { ws: string }) {
       icon: <Play />,
       done: s.ran,
       action: !s.ran && (
-        <Button size="sm" onClick={() => open()}>
-          <Play data-icon="inline-start" /> New review
-        </Button>
+        <Need ws={ws} perm="review.run">
+          <Button size="sm" onClick={() => open()}>
+            <Play data-icon="inline-start" /> New review
+          </Button>
+        </Need>
       ),
     },
   ];
@@ -126,9 +129,11 @@ export function QueueEmpty({ ws }: { ws: string }) {
         <EmptyDescription>Pull requests show up here once a git host is connected. Paste a link or pick a local repo to start one now.</EmptyDescription>
       </EmptyHeader>
       <EmptyContent className="flex-row flex-wrap justify-center">
-        <Button onClick={() => open()}>
-          <Play data-icon="inline-start" /> New review
-        </Button>
+        <Need ws={ws} perm="review.run">
+          <Button onClick={() => open()}>
+            <Play data-icon="inline-start" /> New review
+          </Button>
+        </Need>
         <Button variant="outline" asChild>
           <Link to="/w/$ws/git-hosts" params={{ ws }}>
             <HostIcon host="github" /> Connect a git host

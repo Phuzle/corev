@@ -2,6 +2,7 @@ import { HttpError } from "../exec";
 import { safeId } from "../paths";
 import { TenantStore } from "../store/tenant";
 import { setTenant } from "./context";
+import { withWho } from "../auth/worker";
 import { handlers } from "./handlers";
 import { Endpoint, type Msg } from "./rpc";
 
@@ -39,7 +40,7 @@ export function runWorker(tenantId: string) {
         emit: (name, data) => send({ t: "evt", name, data }),
         setBusy: (jobs) => send({ t: "busy", jobs }),
       });
-      ep.setHandlers(handlers());
+      ep.setHandlers(withWho(handlers()));
       const n = store.failUnfinished("interrupted by a restart");
       if (n) store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
       send({ t: "ready", pid: process.pid });

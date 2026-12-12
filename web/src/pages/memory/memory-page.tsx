@@ -51,6 +51,7 @@ import { ImportDialog } from "./import-dialog";
 import { fmtBytes, type MemoryExport, type MemoryList, parseScope, plural, type ScopeSize, scopeName, scopeOfRef, TENANT, useMemoryMutation } from "./lib";
 import { ScopeIcon } from "./parts";
 import { ProposalsSection } from "./proposals";
+import { Need } from "@/lib/can-gate";
 
 type Show = "all" | "stale";
 const DAY = 24 * 60 * 60 * 1000;
@@ -177,9 +178,11 @@ export default function MemoryPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button variant="outline" onClick={() => setImportOpen(true)}>
-              <Upload /> Import
-            </Button>
+            <Need ws={ws} perm="memory.manage">
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload /> Import
+              </Button>
+            </Need>
             <AddEntryButton full={full} busy={createNotes.isPending} disabled={!data} onClick={() => void startNew()} />
           </>
         }

@@ -8,14 +8,17 @@ import { bindAccount, tenantAccounts, V2_KINDS } from "../hosts";
 import { githubHandlers } from "../providers/github-app";
 import { expandPath, repoRoot } from "../providers/local";
 import { listModels, listPresets, probe, testConnection } from "../connectors";
-import { IS_DEV } from "../edition";
+import { EDITION, IS_DEV } from "../edition";
 import type { AgentDef, GroupDef } from "../engine/types";
 import { outboundFetch } from "../engine/models";
 import { AREAS } from "../api";
+import { currentWho } from "../auth/worker";
 import { staleEntries } from "../memory";
 import { redactFromPolicy } from "../engine/run";
 import { acceptRepoSetup, applyDescription, cancelJob, usageNow, editRepoSetup, repoSetup, deleteJob, estimateReview, getJob, listJobs, postDescription, postReview, publicJob, setFindingState, startReview, toMarkdown } from "../review";
 import { policyLayers, tenant } from "./context";
+import { requireOn } from "../auth/worker";
+import { refRepoKey } from "../auth/repo";
 import type { Handler } from "./rpc";
 
 // What a tenant worker answers. Every handler works on this worker's tenant only;
@@ -96,6 +99,7 @@ export function handlers(): Record<string, Handler> {
     },
 
     preview: async (p) => {
+      requireOn("review.run", refRepoKey(getWorkspace(ws()), str(p.ref)));
       const ch = await fetchChange(getWorkspace(ws()), str(p.ref));
       const files = annotateDiff(ch.diff).files;
       return {
@@ -199,14 +203,14 @@ export function handlers(): Record<string, Handler> {
       return { ok: true };
     },
     "agents.history": (p) =>
-      tenant().store.history.forAgent(str(p.id), {
+      visibleRuns(tenant().store.history.forAgent(str(p.id), {
         repo: p.repo ? str(p.repo) : undefined,
         model: p.model ? str(p.model) : undefined,
         effort: p.effort ? str(p.effort) : undefined,
         language: p.language ? str(p.language) : undefined,
         since: Number(p.since) || undefined,
         limit: Number(p.limit) || undefined,
-      }),
+      })),
 
     // ---- model connectors (keys are never returned)
     "connectors.list": () => ({ connectors: tenant().store.connectors.list(), presets: listPresets({ dev: IS_DEV }), prices: tenant().store.get("prices") ?? {} }),
@@ -261,15 +265,20 @@ export function handlers(): Record<string, Handler> {
 
     /** Every setting, resolved for this tenant (and repo), with where each value came from. */
     "policy.resolved": async (p) => resolveAll(await policyLayers(p.repo ? str(p.repo) : undefined)),
-    "policy.layer": (p) => tenant().store.policyLayer(p.layer === "repo" ? "repo" : "tenant", p.layer === "repo" ? str(p.scope) : ""),
+    "policy.layer": (p) => {
+      const layer = p.layer === "repo" || p.layer === "team" ? p.layer : "tenant";
+      return tenant().store.policyLayer(layer, layer === "tenant" ? "" : str(p.scope));
+    },
     "policy.set": async (p) => {
-      const layer = p.layer === "repo" ? "repo" : "tenant";
-      const scope = layer === "repo" ? str(p.scope) : "";
+      // Teams sit between the org and its repos (Enterprise); scope is the team id.
+      const layer = p.layer === "repo" || p.layer === "team" ? p.layer : "tenant";
+      const scope = layer === "tenant" ? "" : str(p.scope);
       if (layer === "repo" && !scope) throw new HttpError(400, "name the repo");
+      if (layer === "team" && (!scope || EDITION !== "enterprise")) throw new HttpError(400, EDITION === "enterprise" ? "name the team" : "teams are an Enterprise feature");
       const key = str(p.key);
       if (!SETTINGS[key]) throw new HttpError(400, `unknown setting ${key}`);
       // Layers above the one being written: instance (from main), then tenant for a repo write.
-      const higher: Layer[] = (await policyLayers()).filter((l) => l.name === "instance" || (layer === "repo" && l.name === "tenant"));
+      const higher: Layer[] = (await policyLayers()).filter((l) => l.name === "instance" || (layer !== "tenant" && l.name === "tenant"));
       if (p.value === null) tenant().store.setPolicy(layer, scope, key, null);
       else tenant().store.setPolicy(layer, scope, key, { value: checkWrite(higher, layer, key, p.value), locked: !!p.locked }, str(p.actor) || undefined);
       tenant().store.audit({ actor: str(p.actor) || "user", action: "policy.set", target: `${layer}${scope ? `:${scope}` : ""}:${key}`, detail: { value: p.value, locked: !!p.locked } });
@@ -278,4 +287,27 @@ export function handlers(): Record<string, Handler> {
 
     "audit.list": (p) => tenant().store.auditLog(Math.min(Number(p.limit) || 200, 1000)),
   };
+}
+
+/**
+ * Agent runs of reviews the member can't see (repos outside their teams) are left out,
+ * names included. History keeps only a short repo name, so this goes by the review.
+ */
+function visibleRuns<T extends { review_id: string }>(rows: T[]): T[] {
+  const who = currentWho();
+  if (!who?.repos) return rows;
+  const seen = new Map<string, boolean>();
+  return rows.filter((r) => {
+    let ok = seen.get(r.review_id);
+    if (ok === undefined) {
+      try {
+        getJob(tenant().id, r.review_id);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+      seen.set(r.review_id, ok);
+    }
+    return ok;
+  });
 }

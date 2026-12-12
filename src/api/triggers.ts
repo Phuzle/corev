@@ -5,6 +5,7 @@ import type { TriggerEventsResponse, TriggersResponse, WebhookSecretResponse } f
 import { handleWebhook, pollRepo, triggerStore, wireTriggers, workerDeps } from "../triggers";
 import { checkRepo, cleanConfig, webhookPath } from "../triggers/store";
 import { tenant } from "../worker/context";
+import { requireOn, visible } from "../auth/worker";
 import { actorOf, type ApiArea, str } from "./types";
 
 // M5 triggers: per-repo trigger settings, polling, webhooks (POST /hooks/:ws/:provider in
@@ -13,7 +14,7 @@ import { actorOf, type ApiArea, str } from "./types";
 function list(): TriggersResponse {
   const s = triggerStore();
   const ws = tenant().id;
-  return { repos: s.list().map((r) => s.view(ws, r)), allow: s.allow(), edition: EDITION };
+  return { repos: s.list().filter((r) => visible(r.key)).map((r) => s.view(ws, r)), allow: s.allow(), edition: EDITION };
 }
 
 export const triggers: ApiArea = {
@@ -36,6 +37,7 @@ export const triggers: ApiArea = {
       /** Creates or replaces a repo's triggers. Turning webhooks on makes a secret if there is none. */
       "triggers.save": (p) => {
         const { provider, repo, key } = checkRepo(p.provider, p.repo);
+        requireOn("repos.manage", key);
         const s = triggerStore();
         const config = cleanConfig(p.config);
         const before = s.get(key);
@@ -55,6 +57,7 @@ export const triggers: ApiArea = {
 
       "triggers.remove": (p) => {
         const { key } = checkRepo(p.provider, p.repo);
+        requireOn("repos.manage", key);
         if (!triggerStore().remove(key)) throw new HttpError(404, "this repo has no triggers");
         tenant().store.audit({ actor: actorOf(p), action: "triggers.delete", target: key });
         return { ok: true };
@@ -63,6 +66,7 @@ export const triggers: ApiArea = {
       /** A new webhook secret, returned this once. The old one stops working. */
       "triggers.secret": (p): WebhookSecretResponse => {
         const { provider, key } = checkRepo(p.provider, p.repo);
+        requireOn("repos.manage", key);
         const s = triggerStore();
         if (!s.get(key)) throw new HttpError(404, "save the repo's triggers first");
         const secret = s.rotateSecret(key);
@@ -79,6 +83,7 @@ export const triggers: ApiArea = {
       /** Poll one repo now ("Check now"), whatever its interval. */
       "triggers.poll": async (p) => {
         const { provider, repo, key } = checkRepo(p.provider, p.repo);
+        requireOn("repos.manage", key);
         const s = triggerStore();
         const config = s.get(key);
         if (!config) throw new HttpError(404, "this repo has no triggers");
@@ -88,7 +93,8 @@ export const triggers: ApiArea = {
 
       "triggers.events": (p): TriggerEventsResponse => {
         const repo = p.provider || p.repo ? checkRepo(p.provider, p.repo).key : undefined;
-        return { events: triggerStore().events({ repo, limit: Number(p.limit) || 100 }) };
+        if (repo && !visible(repo)) return { events: [] };
+        return { events: triggerStore().events({ repo, limit: Number(p.limit) || 100 }).filter((e) => !e.repo || visible(e.repo)) };
       },
 
       /** A webhook delivery from POST /hooks/:ws/:provider. Never throws: the host gets a status and a short outcome. */

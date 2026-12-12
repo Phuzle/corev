@@ -100,7 +100,8 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
 
   const self = event.kind === "pr.comment" ? await deps.self(provider, event.ref).catch(() => null) : null;
   const ev = { kind: event.kind, ref: event.ref, label: event.label, comment: event.comment };
-  const d = decide(match.config, ev, { provider, allow: deps.allow(), self });
+  if (ev.kind === "pr.comment") await deps.refresh?.().catch(() => {});
+  const d = decide(match.config, ev, { provider, allow: deps.allow(), self, repo: match.key });
   if (!d) return { status: 202, outcome: "ignored" };
   const out = await act(store, deps, match.key, ev, d, "webhook");
   return { status: 202, outcome: out.outcome === "started" ? `started review ${out.review_id}` : `${out.outcome}: ${out.detail}` };

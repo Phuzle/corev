@@ -1,6 +1,7 @@
+import { EDITION } from "../edition";
 import { HttpError } from "../exec";
 import type { RepoTriggers, TriggerHost, TriggerOutcome, TriggerSource } from "../shared/triggers";
-import { canRun, parseCommand } from "./command";
+import { canRun, type HostUser, parseCommand } from "./command";
 import type { TriggerStore } from "./store";
 
 // One decision per host event, the same for polling and webhooks: start a review,
@@ -23,6 +24,8 @@ export interface RunChoice {
   mode: "review" | "approve" | "autopost";
   /** What started the run (RunOptions.trigger): poll, webhook, comment or label. CI waits read it. */
   trigger?: TriggerSource;
+  /** A comment command's author: in Enterprise the run is theirs (their teams' grants and budgets). */
+  by?: HostUser;
 }
 
 export type Decision =
@@ -33,7 +36,7 @@ export type Decision =
  * Pure: what to do with one event. Null when it isn't a decision at all (a comment
  * without a command, a label nobody asked for, corev's own comment).
  */
-export function decide(cfg: RepoTriggers, ev: TriggerInput, ctx: { provider: TriggerHost; allow: string[]; self: string | null }): Decision | null {
+export function decide(cfg: RepoTriggers, ev: TriggerInput, ctx: { provider: TriggerHost; allow: string[]; self: string | null; repo?: string }): Decision | null {
   const run: RunChoice = { ...(cfg.run.group ? { group: cfg.run.group } : {}), ...(cfg.run.effort ? { effort: cfg.run.effort } : {}), mode: cfg.run.mode };
   const actor = ev.comment?.author ?? ev.author ?? null;
   switch (ev.kind) {
@@ -52,8 +55,9 @@ export function decide(cfg: RepoTriggers, ev: TriggerInput, ctx: { provider: Tri
       const author = ev.comment.author;
       if (ctx.self && author.toLowerCase() === ctx.self.toLowerCase()) return null;
       if (!cfg.comment) return { start: false, source: "comment", actor: author, outcome: "skipped", detail: "@corev review, but comment commands are off for this repo" };
-      if (!canRun({ provider: ctx.provider, login: author }, ctx.allow)) return { start: false, source: "comment", actor: author, outcome: "denied", detail: `${author} isn't allowed to run reviews (add ${ctx.provider}:${author} to the allowlist)` };
-      return { start: true, source: "comment", actor: author, options: cmd.group ? { ...run, group: cmd.group } : run, detail: `@corev review${cmd.group ? ` ${cmd.group}` : ""}` };
+      if (!canRun({ provider: ctx.provider, login: author }, ctx.allow, ctx.repo)) return { start: false, source: "comment", actor: author, outcome: "denied", detail: `${author} isn't allowed to run reviews (${EDITION === "enterprise" ? `link their ${ctx.provider} account to a member who may review this repo` : `add ${ctx.provider}:${author} to the allowlist`})` };
+      const by = EDITION === "enterprise" ? { by: { provider: ctx.provider, login: author } } : {};
+      return { start: true, source: "comment", actor: author, options: { ...run, ...(cmd.group ? { group: cmd.group } : {}), ...by }, detail: `@corev review${cmd.group ? ` ${cmd.group}` : ""}` };
     }
     case "pr.labeled": {
       if (!cfg.label || !ev.label || ev.label.toLowerCase() !== cfg.label.toLowerCase()) return null;
@@ -67,6 +71,8 @@ export interface StartDeps {
   /** Starts a review; `fresh` is false when one of this PR was already running. */
   start(ref: string, options: RunChoice): Promise<{ id: string; fresh: boolean }>;
   now(): number;
+  /** Enterprise: reloads who may run comment commands before deciding. */
+  refresh?(): Promise<void>;
 }
 
 /**

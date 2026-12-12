@@ -30,6 +30,7 @@ const GROUP_LABELS: Record<SettingGroup, string> = {
 
 /** Events corev raises today (the rest of the catalogue arrives with Enterprise sign-in, members and the supervisor). */
 const RAISED = new Set([
+  "auth.signin.new_device",
   "review.finished",
   "review.failed",
   "review.critical_finding",

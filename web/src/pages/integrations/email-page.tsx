@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ago, api, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { cn } from "@/lib/utils";
+import { Need } from "@/lib/can-gate";
 
 // Integrations → Email: the workspace's SMTP sender, used for alert emails.
 // Presets fill in each provider's documented host, port, TLS mode and username;
@@ -231,9 +232,11 @@ function ConnectionCard({ ws, form, setForm, settings }: { ws: string; form: For
               {remove.isPending ? <Spinner data-icon="inline-start" /> : <Trash2 data-icon="inline-start" />} Remove
             </Button>
           )}
-          <Button size="sm" className="ml-auto" type="submit" form="email-form" disabled={save.isPending || !dirty}>
-            {save.isPending ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />} Save
-          </Button>
+          <Need ws={ws} perm="integrations.manage">
+            <Button size="sm" className="ml-auto" type="submit" form="email-form" disabled={save.isPending || !dirty}>
+              {save.isPending ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />} Save
+            </Button>
+          </Need>
         </>
       }
     >

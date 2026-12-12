@@ -67,6 +67,7 @@ import { LogTab } from "./log-tab";
 import { OutcomeBadge, SeverityChip, SeverityIcon } from "./parts";
 import { PostPanel } from "./post-panel";
 import { SummaryTab } from "./summary-tab";
+import { Need } from "@/lib/can-gate";
 
 type Tab = "findings" | "files" | "summary" | "ci" | "log";
 
@@ -356,9 +357,11 @@ function ReviewHeader({ ws, review: r, change, onRerun, onPost, selectedFiles }:
               </Button>
             )}
             {onPost && (
-              <Button size="sm" onClick={onPost} className="2xl:hidden">
-                <Send /> Post
-              </Button>
+              <Need ws={ws} perm="review.post">
+                <Button size="sm" onClick={onPost} className="2xl:hidden">
+                  <Send /> Post
+                </Button>
+              </Need>
             )}
             <DropdownMenu>
               <Tooltip>

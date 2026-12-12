@@ -1,4 +1,4 @@
-import { Bell, BookOpen, Bot, Brain, ChartColumn, FolderGit2, GitBranch, Inbox, type LucideIcon, Blocks, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, Workflow } from "lucide-react";
+import { Bell, BookOpen, Bot, Brain, Building2, ChartColumn, FileClock, FolderGit2, GitBranch, Inbox, KeyRound, LogIn, type LucideIcon, Blocks, Mail, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, UserCog, Users, UsersRound, Workflow } from "lucide-react";
 
 export interface NavItem {
   id: string;
@@ -7,6 +7,8 @@ export interface NavItem {
   /** Path under /w/$ws. */
   to: string;
   keywords?: string;
+  /** Enterprise: shown only to members with this permission. */
+  perm?: string;
 }
 
 export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
@@ -42,6 +44,24 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
 export const FOOTER_NAV: NavItem[] = [
   { id: "system", label: "System", icon: Server, to: "/w/$ws/system", keywords: "capacity workers" },
   { id: "settings", label: "Settings", icon: Settings, to: "/w/$ws/settings", keywords: "workspace theme accent passphrase" },
+];
+
+/** Enterprise: the organization. Entries with `perm` show only to members who have it. */
+export const ORG_NAV: NavItem[] = [
+  { id: "members", label: "Members", icon: Users, to: "/w/$ws/members", keywords: "people roles suspend" },
+  { id: "teams", label: "Teams", icon: UsersRound, to: "/w/$ws/teams", keywords: "repos grants budgets" },
+  { id: "roles", label: "Roles", icon: UserCog, to: "/w/$ws/roles", keywords: "permissions matrix" },
+  { id: "invites", label: "Invites", icon: Mail, to: "/w/$ws/invites", perm: "members.manage", keywords: "invite link" },
+  { id: "tokens", label: "API tokens", icon: KeyRound, to: "/w/$ws/tokens", keywords: "ci cli automation" },
+  { id: "audit", label: "Audit log", icon: FileClock, to: "/w/$ws/audit", perm: "audit.view", keywords: "history who" },
+  { id: "signin", label: "Sign-in", icon: LogIn, to: "/w/$ws/signin", perm: "org.manage", keywords: "sso required provider domains" },
+];
+
+/** Enterprise: the instance, for instance admins only. */
+export const INSTANCE_NAV: NavItem[] = [
+  { id: "orgs", label: "Organizations", icon: Building2, to: "/w/$ws/instance/orgs", keywords: "tenants" },
+  { id: "instance-signin", label: "Sign-in providers", icon: LogIn, to: "/w/$ws/instance/signin", keywords: "oauth oidc github gitlab slack email smtp" },
+  { id: "instance-email", label: "Instance email", icon: Mail, to: "/w/$ws/instance/email", keywords: "smtp email instance" },
 ];
 
 export const QUEUE: NavItem = { id: "queue", label: "Queue", icon: Inbox, to: "/w/$ws" };

@@ -62,8 +62,20 @@ export interface Actor {
   perms: Perm[];
   /** Repo patterns this actor may touch in that tenant ("github:acme/*"); absent = every repo. */
   repos?: string[];
-  /** Team ids in that tenant. */
+  /** Team ids in that tenant, in the order their policy layers apply. */
   teams?: string[];
+  /** What the member's teams allow beyond repos: agent groups and connectors (absent = any). */
+  grants?: { groups?: string[]; connectors?: string[] };
+  /** Team and member budgets that apply to this member's runs. */
+  budgets?: {
+    scope: "team" | "member";
+    id: string;
+    name: string;
+    daily_tokens?: number | null;
+    monthly_cost_usd?: number | null;
+    reviews_per_day?: number | null;
+    members: string[];
+  }[];
 }
 
 /** The person at this computer, in the Personal edition. */

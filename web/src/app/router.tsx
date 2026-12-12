@@ -9,10 +9,12 @@ import { routes as repos } from "@/pages/repos/routes";
 import { routes as integrations } from "@/pages/integrations/routes";
 import { routes as governance } from "@/pages/governance/routes";
 import { routes as settings } from "@/pages/settings/routes";
+import { inviteRoute, routes as org } from "@/enterprise/org/routes";
+import { routes as signin } from "@/enterprise/signin/routes";
 import { indexRoute, rootRoute, wsRoute } from "./root";
 
 // Each area owns its routes in src/pages/<area>/routes.tsx.
-const routeTree = rootRoute.addChildren([indexRoute, wsRoute.addChildren([...reviews, ...agents, ...skills, ...memory, ...connectors, ...repos, ...integrations, ...governance, ...settings])]);
+const routeTree = rootRoute.addChildren([indexRoute, inviteRoute, wsRoute.addChildren([...reviews, ...agents, ...skills, ...memory, ...connectors, ...repos, ...integrations, ...governance, ...settings, ...org, ...signin])]);
 
 export const makeRouter = (qc: QueryClient) =>
   createRouter({ routeTree, context: { qc }, defaultPreload: "intent", defaultPreloadStaleTime: 0, scrollRestoration: true });

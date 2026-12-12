@@ -181,7 +181,7 @@ export class TenantStore {
 
   // ---- policies (tenant layer: scope ""; repo layer: scope = repo key)
 
-  policyLayer(layer: "tenant" | "repo", scope = ""): Record<string, PolicyEntry> {
+  policyLayer(layer: "tenant" | "team" | "repo", scope = ""): Record<string, PolicyEntry> {
     const out: Record<string, PolicyEntry> = {};
     for (const r of this.db.query("SELECT key, value, locked, updated_by FROM policies WHERE layer = ? AND scope = ?").all(layer, scope) as any[]) {
       out[r.key] = { value: JSON.parse(r.value), locked: !!r.locked, by: r.updated_by ?? undefined };
@@ -193,7 +193,7 @@ export class TenantStore {
     return (this.db.query("SELECT DISTINCT scope FROM policies WHERE layer = ? ORDER BY scope").all(layer) as { scope: string }[]).map((r) => r.scope);
   }
 
-  setPolicy(layer: "tenant" | "repo", scope: string, key: string, entry: PolicyEntry | null, by?: string) {
+  setPolicy(layer: "tenant" | "team" | "repo", scope: string, key: string, entry: PolicyEntry | null, by?: string) {
     if (!entry) this.db.query("DELETE FROM policies WHERE layer = ? AND scope = ? AND key = ?").run(layer, scope, key);
     else
       this.db

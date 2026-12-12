@@ -23,6 +23,7 @@ import { type AgentsResponse, ago, api, qk, useWsMutation, useWsQuery, wsPath } 
 import { describeItem, hostOf, langLabel } from "./lib";
 import { EditedBadge, LangIcon, LanguageBar, TechChip, Tip } from "./parts";
 import { TriggersSection } from "./triggers";
+import { Need } from "@/lib/can-gate";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const DEFAULT = "__default";
@@ -594,9 +595,11 @@ function SetupBody({
           )}
         </Button>
         {!readOnly && (
-          <Button disabled={!dirty || save.isPending} onClick={() => save.mutate({ setup: draft, edited: changedKeys(state.setup, draft) })}>
-            {save.isPending ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />} Save
-          </Button>
+          <Need ws={ws} perm="repos.manage">
+            <Button disabled={!dirty || save.isPending} onClick={() => save.mutate({ setup: draft, edited: changedKeys(state.setup, draft) })}>
+              {save.isPending ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />} Save
+            </Button>
+          </Need>
         )}
       </SheetFooter>
     </>

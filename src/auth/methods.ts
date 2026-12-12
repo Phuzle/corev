@@ -4,7 +4,7 @@ import type { Perm } from "./rbac";
 // before each call (src/server.ts `call`), so a route can't forget its check; methods
 // missing here are refused in Enterprise (test/auth/methods.test.ts keeps it complete).
 //   "member":  any member of the tenant (read-only setup data the UI needs)
-//   "webhook": only the /hooks route, never a person
+//   "webhook": never a person: the /hooks route, or the main process itself (alerts.raise)
 // Repo-scoped checks (review.run on this repo) happen in the worker, with `can(who, …, repo)`.
 
 export type MethodRule = Perm | "member" | "webhook";
@@ -41,5 +41,5 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
     "integrations.email.get", "integrations.email.save", "integrations.email.remove", "integrations.email.verify", "integrations.email.test", "integrations.email.sender", "integrations.email.log",
   ]),
   ...of("audit.view", ["audit.list"]),
-  ...of("webhook", ["triggers.webhook"]),
+  ...of("webhook", ["triggers.webhook", "alerts.raise"]),
 };

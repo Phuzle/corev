@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ago, api, ApiError, type Review, type ReviewChange, shortRef, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { Markdown } from "./findings-tab";
 import { lineDiff, plural } from "./lib";
+import { Need } from "@/lib/can-gate";
 
 function DiffBlock({ label, before, after }: { label: string; before: string; after: string }) {
   const rows = useMemo(() => lineDiff(before, after), [before, after]);
@@ -305,9 +306,11 @@ function DescriptionCard({ ws, review, change, openFile }: { ws: string; review:
               <TooltipContent>{postBlock.text}</TooltipContent>
             </Tooltip>
           ) : (
-            <Button variant="outline" disabled={!!s.posted || busy} onClick={() => setConfirm({ open: true, kind: "comment" })}>
-              <MessageSquarePlus /> {s.posted ? "Posted" : "Post as comment"}
-            </Button>
+            <Need ws={ws} perm="review.post">
+              <Button variant="outline" disabled={!!s.posted || busy} onClick={() => setConfirm({ open: true, kind: "comment" })}>
+                <MessageSquarePlus /> {s.posted ? "Posted" : "Post as comment"}
+              </Button>
+            </Need>
           )}
           {applyBlock ? (
             <Tooltip>
@@ -321,9 +324,11 @@ function DescriptionCard({ ws, review, change, openFile }: { ws: string; review:
               <TooltipContent>{applyBlock.text}</TooltipContent>
             </Tooltip>
           ) : (
-            <Button disabled={!!s.applied || busy || policy.isPending} onClick={() => setConfirm({ open: true, kind: "apply" })}>
-              <FilePen /> {s.applied ? "Applied" : "Apply to PR"}
-            </Button>
+            <Need ws={ws} perm="review.edit_description">
+              <Button disabled={!!s.applied || busy || policy.isPending} onClick={() => setConfirm({ open: true, kind: "apply" })}>
+                <FilePen /> {s.applied ? "Applied" : "Apply to PR"}
+              </Button>
+            </Need>
           )}
         </div>
         {(applyBlock ?? postBlock) && (

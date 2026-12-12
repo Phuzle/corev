@@ -24,6 +24,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type AgentDef, type Effort, fmtMs, fmtTokens, fmtUsd, type GroupDef, useWsQuery } from "@/lib/client";
 import { CATEGORIES, EFFORTS, effortHint, freeId, LANGUAGES, languageName, TOOLS, useConnectors, useDeleteAgent, useSaveAgent, useWs } from "./lib";
+import { Need } from "@/lib/can-gate";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -273,9 +274,11 @@ export function AgentEditor({ agent, agents, groups, edited, stats, days, onHist
           <Button type="button" variant="outline" onClick={duplicate} disabled={save.isPending}>
             <Copy /> Duplicate
           </Button>
-          <Button type="submit" disabled={!dirty || save.isPending || !draft.name.trim()}>
-            {save.isPending && save.variables?.id === agent.id ? <Spinner /> : <Save />} Save
-          </Button>
+          <Need ws={ws} perm="agents.manage">
+            <Button type="submit" disabled={!dirty || save.isPending || !draft.name.trim()}>
+              {save.isPending && save.variables?.id === agent.id ? <Spinner /> : <Save />} Save
+            </Button>
+          </Need>
         </div>
       </div>
 

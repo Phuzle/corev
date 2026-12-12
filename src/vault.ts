@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { checkVerifier, deriveKey, makeVerifier, newKey, unwrapKey, wrapKey } from "./crypto";
+import { checkVerifier, deriveKey, makeVerifier, newKey, openText, seal, unwrapKey, wrapKey } from "./crypto";
 import { EDITION, IS_DEV } from "./edition";
 import { HttpError } from "./exec";
 import { paths } from "./paths";
@@ -122,6 +122,15 @@ export class Vault {
   newTenantKey(tenant: string): { key: Buffer; wrapped: string } {
     const key = newKey();
     return { key, wrapped: wrapKey(this.need(), key, tenant) };
+  }
+
+  /** Instance-wide secrets (Enterprise sign-in client secrets, instance SMTP), sealed with the master key and bound to their name. */
+  sealInstance(name: string, plain: string): string {
+    return seal(this.need(), plain, `instance:${name}`);
+  }
+
+  openInstance(name: string, sealed: string): string {
+    return openText(this.need(), sealed, `instance:${name}`);
   }
 
   tenantKey(tenant: string): Buffer {

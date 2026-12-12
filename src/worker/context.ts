@@ -4,6 +4,7 @@ import { gates } from "../gates";
 import { type Layer, resolve } from "../policy/resolve";
 import type { TenantStore } from "../store/tenant";
 import type { Endpoint } from "./rpc";
+import { currentWho } from "../auth/worker";
 
 // The one tenant this worker process serves. Code that needs tenant data asks
 // for it here; in the main process (or any other) there is none, so tenant
@@ -35,15 +36,22 @@ export function assertTenant(id: string) {
   }
 }
 
-/** Policy layers from the instance (asked of main) and this tenant (and repo). */
+/**
+ * Policy layers from the instance (asked of main), this tenant, the acting member's teams
+ * (Enterprise, in the order main gives them) and the repo.
+ */
 export async function policyLayers(repo?: string, run: Layer["entries"] = {}): Promise<Layer[]> {
   const c = tenant();
   const upper = await c.main.call<Layer[]>("policy.upper", {});
   const layers: Layer[] = [...upper, { name: "tenant", entries: c.store.policyLayer("tenant") }];
+  for (const team of teamLayers()) layers.push({ name: "team", scope: team, entries: c.store.policyLayer("team", team) });
   if (repo) layers.push({ name: "repo", scope: repo, entries: c.store.policyLayer("repo", repo) });
   layers.push({ name: "run", entries: run });
   return layers;
 }
+
+/** The acting member's team ids (a token's "tenant:<id>" marker isn't a team). */
+const teamLayers = () => (currentWho()?.teams ?? []).filter((t) => !t.startsWith("tenant:"));
 
 export async function policy<T>(key: string, repo?: string): Promise<T> {
   return resolve<T>(await policyLayers(repo), key).value;

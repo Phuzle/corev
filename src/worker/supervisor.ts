@@ -1,3 +1,4 @@
+import { hostMembers } from "../auth/members";
 import type { Subprocess } from "bun";
 import { EventEmitter } from "node:events";
 import type { Capacity } from "../capacity";
@@ -230,6 +231,8 @@ export class Supervisor {
         return { ok: true };
       },
       "policy.upper": (): Layer[] => [{ name: "instance", entries: this.o.control.policyLayer("instance") }],
+      /** Enterprise: the org's members by host login, for comment commands (src/auth/hosts.ts). */
+      "members.hosts": () => hostMembers(this.o.control, self().tenant),
     };
   }
 }

@@ -23,6 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { type AgentDef, api, type Effort, type Estimate, fmtMs, fmtTokens, fmtUsd, type GroupDef, type GroupNode, type Task, useWsMutation, wsPath } from "@/lib/client";
 import { downstreamOf, EFFORTS, freeNodeId, kindOf, plural, slugify, stagesOf, TASKS, taskMeta, useAgents, useAgentStats, useDeleteGroup, useSaveGroup, useWs } from "./lib";
 import { LoadError, TaskBadge } from "./parts";
+import { Need } from "@/lib/can-gate";
 
 type Box = { x: number; y: number; w: number; h: number };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -249,9 +250,11 @@ function GroupEditor({ group, groups, agents, edited }: { group: GroupDef; group
                     <Copy /> Duplicate
                   </Button>
                 )}
-                <Button type="submit" disabled={(!dirty && !group.builtin) || save.isPending || problems.some((p) => !p.includes("turned off"))}>
-                  {save.isPending ? <Spinner /> : <Save />} {group.builtin ? "Save as copy" : "Save"}
-                </Button>
+                <Need ws={ws} perm="agents.manage">
+                  <Button type="submit" disabled={(!dirty && !group.builtin) || save.isPending || problems.some((p) => !p.includes("turned off"))}>
+                    {save.isPending ? <Spinner /> : <Save />} {group.builtin ? "Save as copy" : "Save"}
+                  </Button>
+                </Need>
               </div>
             </div>
           </CardContent>

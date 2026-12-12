@@ -45,6 +45,7 @@ import { Marketplace } from "./market";
 import { useEnable, useExport } from "./hooks";
 import { DeleteSkillDialog, Facets, PublishDialog, SourceBadge } from "./parts";
 import { type SkillsFilter, skillsRoute, type SkillsTab } from "./routes";
+import { Need } from "@/lib/can-gate";
 
 const filters: { id: SkillsFilter; label: string; icon: typeof Package; match: (s: SkillItem) => boolean }[] = [
   { id: "all", label: "All", icon: Layers, match: () => true },
@@ -68,9 +69,11 @@ export default function SkillsPage() {
         description="Checklists review agents follow. A review attaches the skills whose languages or paths match the change; agents read the full text only when they need it."
         actions={
           <>
-            <Button variant="outline" onClick={() => setImportOpen(true)}>
-              <Upload /> Import
-            </Button>
+            <Need ws={ws} perm="skills.manage">
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload /> Import
+              </Button>
+            </Need>
             <Button asChild>
               <Link to="/w/$ws/skills/new" params={{ ws }}>
                 <Plus /> New skill

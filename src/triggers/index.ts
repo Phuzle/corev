@@ -6,6 +6,9 @@ import type { ProviderId } from "../providers/types";
 import { type Job, postReview, startReview } from "../review";
 import type { TriggerHost } from "../shared/triggers";
 import { inWorker, policyLayers, tenant } from "../worker/context";
+import { hostMember, installHostHook, refreshHostMembers } from "../auth/hosts";
+import { runAs, SYSTEM_ACTOR } from "../auth/worker";
+import { HttpError } from "../exec";
 import { replyWhenFixed } from "./fixed";
 import { type PollDeps, startPoller } from "./poller";
 import { TriggerStore } from "./store";
@@ -33,9 +36,14 @@ export function workerDeps(): PollDeps & WebhookDeps {
   const w = () => getWorkspace(ws);
   return {
     now: () => Date.now(),
+    refresh: () => refreshHostMembers(),
     async start(ref, options) {
       const before = Date.now();
-      const job = await startReview(ws, [ref], { ...options });
+      // Triggered runs are corev's (an admin set the trigger up); a comment command's run is its author's.
+      const { by, ...opts } = options;
+      const who = by ? hostMember(by) : SYSTEM_ACTOR;
+      if (!who) throw new HttpError(403, `${by!.login} isn't a member any more`);
+      const job = await runAs(who, () => startReview(ws, [ref], { ...opts }));
       const fresh = job.created >= before;
       if (fresh && options.mode === "autopost") autopost.add(job.id);
       return { id: job.id, fresh };
@@ -80,6 +88,7 @@ let wired = false;
 export function wireTriggers() {
   if (wired || !inWorker()) return;
   wired = true;
+  installHostHook();
   const c = tenant();
   const done = new Set<string>();
   const emit = c.emit;

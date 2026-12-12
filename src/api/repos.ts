@@ -4,6 +4,7 @@ import type { RepoState } from "../engine/setup";
 import { localRef } from "../providers/local";
 import type { RepoListItem, ReposResponse } from "../shared/connections";
 import { tenant } from "../worker/context";
+import { visible } from "../auth/worker";
 import type { ApiArea } from "./types";
 
 // repos: the repo list for the Repositories page. The setup routes themselves
@@ -66,7 +67,8 @@ function listRepos(): ReposResponse {
       out.push({ key, provider, name: rest, path: null, ref: null, listed: false, state: slim(s) });
     }
   }
-  return { repos: out };
+  // Enterprise: only the repos the member's teams grant.
+  return { repos: out.filter((r) => visible(r.key)) };
 }
 
 export const repos: ApiArea = {

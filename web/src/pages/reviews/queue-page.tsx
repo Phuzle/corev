@@ -1,4 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { Need } from "@/lib/can-gate";
 import { Link, useParams } from "@tanstack/react-router";
 import { cn } from "cn";
 import { Bot, CircleCheck, CircleDashed, CircleStop, Clock, ExternalLink, GitBranch, Layers, ListChecks, LoaderCircle, Play, Plus, RefreshCw, RotateCw, Workflow } from "lucide-react";
@@ -50,9 +51,11 @@ export default function QueuePage() {
             <Button variant="outline" onClick={() => void refresh()} disabled={refreshing}>
               <RefreshCw className={cn(refreshing && "motion-safe:animate-spin")} /> Refresh
             </Button>
-            <Button onClick={() => open()}>
-              <Plus /> New review
-            </Button>
+            <Need ws={ws} perm="review.run">
+              <Button onClick={() => open()}>
+                <Plus /> New review
+              </Button>
+            </Need>
           </>
         }
       />
@@ -321,13 +324,17 @@ function Waiting({ ws, reviews }: { ws: string; reviews: ReviewSummary[] }) {
                       </Button>
                     )}
                     {last && !busy ? (
-                      <Button size="sm" variant="outline" onClick={() => void rerun(q.ref, last.id)} aria-label={`Rerun ${shortRef(q.ref)}`}>
-                        <RotateCw /> Rerun
-                      </Button>
+                      <Need ws={ws} perm="review.run">
+                        <Button size="sm" variant="outline" onClick={() => void rerun(q.ref, last.id)} aria-label={`Rerun ${shortRef(q.ref)}`}>
+                          <RotateCw /> Rerun
+                        </Button>
+                      </Need>
                     ) : (
-                      <Button size="sm" disabled={busy || q.draft} onClick={() => open({ refs: [q.ref] })} aria-label={`Review ${shortRef(q.ref)}`}>
-                        <Play /> Review
-                      </Button>
+                      <Need ws={ws} perm="review.run">
+                        <Button size="sm" disabled={busy || q.draft} onClick={() => open({ refs: [q.ref] })} aria-label={`Review ${shortRef(q.ref)}`}>
+                          <Play /> Review
+                        </Button>
+                      </Need>
                     )}
                   </div>
                 </li>

@@ -1,0 +1,420 @@
+import type { Context, Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { Actor } from "../../auth/rbac";
+import { requestActor } from "../../auth/request";
+import { randomToken } from "../../crypto";
+import { IS_DEV } from "../../edition";
+import { HttpError } from "../../exec";
+import type { BlockedOrg, EmailProvider, ProviderKind, SignInOptions } from "../../shared/signin";
+import type { ControlStore } from "../../store/control";
+import { instanceMailReady } from "../instance/email";
+import { callbackUrl, clientSecretName, enabledProvider, instanceBaseUrl, instanceSecret, provider as providerById, signInSettings } from "../instance/settings";
+import { sendInstanceMail } from "../mail";
+import { userTenants } from "../auth";
+import type { EnterpriseDeps } from "../routes";
+import { type FlowExtras, issueCodes, pruneCodes, REASONS, redeemCode, redeemLink, signInEmail } from "./email";
+import { ProviderError } from "./http";
+import { clientIp } from "./ip";
+import { TokenError } from "./jwt";
+import { orgSignInPolicy } from "./policy";
+import { authorizeUrl, finish, isRedirect, newPending, type Pending } from "./providers";
+import { limits } from "./ratelimit";
+import { deviceName, endSession, listSessions, pruneSessions, revokeOtherSessions, revokeSession, secureCookies, sessionHashOf, sessionMethod, sha256, startSession } from "./session";
+import { checkSetupToken, consumeSetupToken, issueSetupToken, setupNeeded } from "./setup";
+import { applyAutoJoin, maySignUp, normalEmail, orgBlock, type Profile, upsertUser, userById, validEmail } from "./users";
+
+// /api/auth/*: sign-in with a provider or an email link or code, sign-out, my sessions, the
+// first-run setup and (source checkouts only) "Sign in as…". These routes are open: the
+// /api guard lets them through without an actor, so each checks what it needs itself.
+
+const FLOW_COOKIE = "corev_flow";
+const FLOW_MS = 10 * 60_000;
+/** Why the last provider sign-in failed, for the sign-in screen to show once. A cookie, not
+ * a query parameter, so a link from elsewhere can't put its own words on the sign-in page. */
+export const ERROR_COOKIE = "corev_signin_error";
+const DEVICE_COOKIE = "corev_device";
+
+interface Flow {
+  pending: Pending;
+  extras: FlowExtras;
+  /** SHA-256 of the corev_flow cookie: the callback must come back to the browser that started. */
+  binding: string;
+  created: number;
+}
+
+const flows = new Map<string, Flow>();
+
+const BRANDS: Record<string, string> = { google: "google", okta: "okta", entra: "microsoft", keycloak: "keycloak", authentik: "authentik", custom: "" };
+
+/** A relative path inside corev, or undefined. Never another origin. */
+export function safeReturn(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > 300) return undefined;
+  if (!v.startsWith("/") || v.startsWith("//") || v.includes("\\") || /[\r\n\t]/.test(v) || v.startsWith("/api/")) return undefined;
+  return v;
+}
+
+function extrasOf(b: Record<string, unknown>): FlowExtras {
+  const out: FlowExtras = {};
+  if (typeof b.setup === "string" && b.setup.length <= 100) out.setup = b.setup;
+  if (typeof b.invite === "string" && b.invite.length <= 200) out.invite = b.invite;
+  const r = safeReturn(b.return_to);
+  if (r) out.return_to = r;
+  return out;
+}
+
+const body = async (c: Context) => (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>;
+
+/** Instance name for emails and the sign-in screen: the public host, or "corev". */
+const instanceName = (control: ControlStore) => {
+  const u = signInSettings(control).public_url;
+  return u ? new URL(u).host : "corev";
+};
+
+export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
+  const { control, vault } = deps;
+
+  const log = (c: Context, action: string, actor: string, detail?: Record<string, unknown>, target?: string, tenant?: string) =>
+    control.audit({ tenant, actor, action, target, detail, ip: clientIp(c) });
+
+  /** Records a refused sign-in and counts it against the IP. */
+  const failed = (c: Context, method: string, reason: string, email?: string) => {
+    limits.ipFail.hit(`ip:${clientIp(c) ?? "?"}`);
+    log(c, "auth.signin_failed", email ?? "unknown", { method, reason }, email);
+  };
+
+  const ipGate = (c: Context) => {
+    const ip = clientIp(c) ?? "?";
+    if (limits.ipFail.count(`ip:${ip}`) >= 20) throw new HttpError(429, "too many failed sign-ins from your network: wait a few minutes");
+    limits.ip.take(`ip:${ip}`);
+  };
+
+  /** Signs the person in once a method has verified them. */
+  async function complete(c: Context, profile: Profile, extras: FlowExtras): Promise<{ return_to: string; admin: boolean }> {
+    const method = profile.provider;
+    const setup = checkSetupToken(control, extras.setup);
+    const { user, created, linked } = upsertUser(control, profile, { setup, invite: extras.invite });
+    const admin = setup && consumeSetupToken(control, extras.setup, user.id);
+    const ip = clientIp(c);
+    for (const j of applyAutoJoin(control, user.id, user.email, method)) log(c, "member.auto_joined", user.email, { role: j.role, via: "auto_join" }, user.id, j.tenant);
+
+    // A browser this person hasn't signed in from before: tell them.
+    let device = getCookie(c, DEVICE_COOKIE);
+    if (!device || device.length > 100) device = randomToken(16);
+    setCookie(c, DEVICE_COOKIE, device, { httpOnly: true, sameSite: "Lax", path: "/", secure: secureCookies(c, control), maxAge: 400 * 86_400 });
+    const dh = sha256(`device:${device}`).slice(0, 32);
+    const data = parseData(user.data);
+    const known: string[] = Array.isArray(data.devices) ? data.devices : [];
+    const isNew = !known.includes(dh);
+    if (isNew) {
+      data.devices = [dh, ...known].slice(0, 20);
+      control.db.query("UPDATE users SET data = ? WHERE id = ?").run(JSON.stringify(data), user.id);
+    }
+
+    startSession(c, control, user.id, method, ip);
+    log(c, "auth.signin", user.email, { method, ...(created ? { created: true } : {}), ...(linked ? { linked: true } : {}), ...(admin ? { instance_admin: true } : {}) }, user.id);
+    if (admin) log(c, "instance.admin_claimed", user.email, { via: "setup link" }, user.id);
+    if (isNew && !created) {
+      const what = deviceName(c.req.header("user-agent") ?? null);
+      log(c, "auth.signin.new_device", user.email, { method, device: what }, user.id);
+      // The alert goes to each of their orgs' alert subscriptions (src/enterprise/signin/alerts-area.ts).
+      for (const t of userTenants(control, user.id))
+        void deps.sup.call(t, "alerts.raise", { type: "auth.signin.new_device", data: { user: user.email, ...(ip ? { ip } : {}), device: what, method } }).catch((e) => console.error("[signin] new-device alert:", (e as Error).message));
+      if (instanceMailReady(control))
+        void sendInstanceMail(control, vault, newDeviceMail(instanceName(control), instanceBaseUrl(control, c), what, ip, method, user.email)).catch((e) =>
+          console.error("[signin] new-device email:", (e as Error).message),
+        );
+    }
+    limits.emailFail.reset(`email:${user.email}`);
+    return { return_to: extras.return_to ?? "/", admin };
+  }
+
+  // ---- what the sign-in screen shows
+
+  app.get("/api/auth/providers", (c) => {
+    const s = signInSettings(control);
+    const out: SignInOptions = {
+      instance: instanceName(control),
+      buttons: s.providers
+        .filter((p) => p.enabled && isRedirect(p))
+        .map((p) => ({ id: p.id, kind: p.kind as Exclude<ProviderKind, "email">, name: p.name, brand: p.kind === "oidc" ? (BRANDS[p.preset] ?? "") : p.kind })),
+      email: null,
+      setup_needed: setupNeeded(control),
+    };
+    const email = s.providers.find((p): p is EmailProvider => p.kind === "email" && p.enabled);
+    if (email && instanceMailReady(control)) out.email = { mode: email.mode, expires_min: email.expires_min };
+    if (IS_DEV) out.dev_users = devUsers(control);
+    return c.json(out);
+  });
+
+  // ---- provider redirects
+
+  app.post("/api/auth/start", async (c) => {
+    ipGate(c);
+    const b = await body(c);
+    const p = enabledProvider(control, String(b.provider ?? ""));
+    if (!p || !isRedirect(p)) throw new HttpError(404, "that sign-in method isn't turned on");
+    const extras = extrasOf(b);
+    if (extras.setup && !checkSetupToken(control, extras.setup)) throw new HttpError(403, "this setup link has expired or was already used");
+    const base = instanceBaseUrl(control, c);
+    const state = randomToken(24);
+    const binding = randomToken(24);
+    const pending = newPending(p.id, callbackUrl(base, p.id));
+    let url: string;
+    try {
+      url = await authorizeUrl(p, state, pending);
+    } catch (e) {
+      if (e instanceof ProviderError) throw new HttpError(502, e.message);
+      throw e;
+    }
+    sweepFlows();
+    flows.set(state, { pending, extras, binding: sha256(binding), created: Date.now() });
+    setCookie(c, FLOW_COOKIE, binding, { httpOnly: true, sameSite: "Lax", path: "/api/auth", secure: secureCookies(c, control), maxAge: FLOW_MS / 1000 });
+    return c.json({ url });
+  });
+
+  // GET because the provider sends the browser here. It changes state only with a one-time
+  // `state` that this browser's flow cookie matches.
+  app.get("/api/auth/:provider/callback", async (c) => {
+    const pid = c.req.param("provider");
+    const back = (msg: string) => {
+      setCookie(c, ERROR_COOKIE, msg.slice(0, 300), { sameSite: "Lax", path: "/", secure: secureCookies(c, control), maxAge: 300 });
+      return c.redirect("/signin?failed=1");
+    };
+    try {
+      ipGate(c);
+    } catch (e) {
+      return back((e as Error).message);
+    }
+    const state = c.req.query("state") ?? "";
+    const flow = state ? flows.get(state) : undefined;
+    if (flow) flows.delete(state); // one use, whatever happens next
+    const binding = getCookie(c, FLOW_COOKIE);
+    deleteCookie(c, FLOW_COOKIE, { path: "/api/auth" });
+    if (!flow || Date.now() - flow.created > FLOW_MS || flow.pending.provider !== pid || !binding || sha256(binding) !== flow.binding) {
+      failed(c, pid, "bad state");
+      return back("this sign-in expired or started in another browser: try again");
+    }
+    const err = c.req.query("error");
+    if (err) {
+      failed(c, pid, `provider: ${err.slice(0, 60)}`);
+      return back(err === "access_denied" ? "you cancelled the sign-in" : `the provider refused the sign-in (${err.slice(0, 60)})`);
+    }
+    const p = enabledProvider(control, pid);
+    const code = c.req.query("code") ?? "";
+    if (!p || !isRedirect(p) || !code) {
+      failed(c, pid, "provider off or no code");
+      return back("that sign-in method isn't turned on");
+    }
+    let profile: Profile;
+    try {
+      const secret = instanceSecret(control, vault, clientSecretName(p.id));
+      if (!secret) throw new ProviderError(`${p.name} has no client secret: an instance admin needs to add it`);
+      profile = await finish(p, secret, code, flow.pending);
+    } catch (e) {
+      if (!(e instanceof ProviderError || e instanceof TokenError)) throw e;
+      failed(c, pid, e.message);
+      return back(e.message);
+    }
+    try {
+      const r = await complete(c, profile, flow.extras);
+      return c.redirect(r.return_to);
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      failed(c, pid, e.message, profile.email ? normalEmail(profile.email) : undefined);
+      return back(e.message);
+    }
+  });
+
+  // ---- email link or code
+
+  app.post("/api/auth/email/start", async (c) => {
+    ipGate(c);
+    const b = await body(c);
+    const p = enabledProvider(control, "email") as EmailProvider | undefined;
+    if (!p || !instanceMailReady(control)) throw new HttpError(404, "email sign-in isn't turned on");
+    const email = normalEmail(String(b.email ?? ""));
+    if (!validEmail(email)) throw new HttpError(400, "enter your email address");
+    limits.emailSend.take(`email:${email}`, "we sent several emails to this address already: wait a few minutes");
+    const extras = extrasOf(b);
+    if (extras.setup && !checkSetupToken(control, extras.setup)) throw new HttpError(403, "this setup link has expired or was already used");
+    const out = { sent: true, mode: p.mode, expires_min: p.expires_min };
+    // Only people who could sign in get an email; the answer is the same either way.
+    const existing = control.db.query("SELECT disabled FROM users WHERE email = ?").get(email) as { disabled: number } | null;
+    if (existing?.disabled || (!existing && !maySignUp(control, email, "email", { setup: !!extras.setup, invite: extras.invite }))) {
+      log(c, "auth.signin_refused", email, { method: "email", reason: existing ? "account off" : "no account" }, email);
+      return c.json(out);
+    }
+    const issued = issueCodes(control, p, email, instanceBaseUrl(control, c), extras);
+    const mail = signInEmail(instanceName(control), issued);
+    await sendInstanceMail(control, vault, { to: email, subject: mail.subject, text: mail.text, html: mail.html });
+    log(c, "auth.email_sent", email, { mode: p.mode }, email);
+    return c.json(out);
+  });
+
+  const redeemed = async (c: Context, r: ReturnType<typeof redeemCode>, email: string | undefined) => {
+    if (!r.ok) {
+      if (email) limits.emailFail.hit(`email:${email}`);
+      failed(c, "email", r.reason, email);
+      throw new HttpError(r.reason === "wrong" ? 400 : 410, REASONS[r.reason]);
+    }
+    const p = enabledProvider(control, "email");
+    if (!p) throw new HttpError(404, "email sign-in isn't turned on");
+    try {
+      return await complete(c, { provider: "email", subject: r.email, email: r.email, email_verified: true }, r.extras);
+    } catch (e) {
+      if (e instanceof HttpError) failed(c, "email", e.message, r.email);
+      throw e;
+    }
+  };
+
+  app.post("/api/auth/email/code", async (c) => {
+    ipGate(c);
+    const b = await body(c);
+    const email = normalEmail(String(b.email ?? ""));
+    if (!validEmail(email)) throw new HttpError(400, "enter your email address");
+    if (limits.emailFail.count(`email:${email}`) >= 10) throw new HttpError(429, "too many wrong codes for this address: wait a few minutes");
+    return c.json(await redeemed(c, redeemCode(control, email, String(b.code ?? "").trim()), email));
+  });
+
+  app.post("/api/auth/email/link", async (c) => {
+    ipGate(c);
+    const b = await body(c);
+    return c.json(await redeemed(c, redeemLink(control, String(b.token ?? "")), undefined));
+  });
+
+  // ---- signed in: sign out, my sessions
+
+  const me = (c: Context): Actor => {
+    const a = requestActor(c);
+    if (!a || a.kind !== "user") throw new HttpError(401, "sign in first");
+    return a;
+  };
+
+  app.post("/api/auth/signout", (c) => {
+    const a = requestActor(c);
+    const uid = endSession(c, control);
+    if (uid) log(c, "auth.signout", a?.email ?? uid, undefined, uid);
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/auth/sessions", (c) => {
+    const a = me(c);
+    return c.json(listSessions(control, a.id, sessionHashOf(c)));
+  });
+
+  app.delete("/api/auth/sessions/:id", (c) => {
+    const a = me(c);
+    const id = c.req.param("id");
+    const cur = sessionHashOf(c);
+    if (cur && cur.startsWith(id)) throw new HttpError(400, "to end this session, sign out");
+    if (!revokeSession(control, a.id, id)) throw new HttpError(404, "no such session");
+    log(c, "auth.session_revoked", a.email ?? a.id, { session: id }, a.id);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/auth/sessions/revoke-others", (c) => {
+    const a = me(c);
+    const n = revokeOtherSessions(control, a.id, sessionHashOf(c));
+    log(c, "auth.session_revoked", a.email ?? a.id, { others: n }, a.id);
+    return c.json({ revoked: n });
+  });
+
+  // ---- first run
+
+  app.get("/api/auth/setup", (c) => c.json({ needed: setupNeeded(control), valid: checkSetupToken(control, c.req.query("token")) }));
+
+  // ---- source checkouts: sign in as a seeded person, without a provider
+
+  if (IS_DEV) {
+    app.post("/api/auth/dev/signin", async (c) => {
+      const b = await body(c);
+      const u = userById(control, String(b.user_id ?? ""));
+      if (!u || parseData(u.data).seeded !== true) throw new HttpError(404, "only people from `corev dev seed` can be signed in as");
+      if (u.disabled) throw new HttpError(403, "this account is turned off");
+      startSession(c, control, u.id, "dev", clientIp(c));
+      log(c, "auth.signin", u.email, { method: "dev" }, u.id);
+      return c.json({ ok: true });
+    });
+  }
+
+  // ---- housekeeping and the first-run link
+
+  const prune = () => {
+    pruneSessions(control);
+    pruneCodes(control);
+    sweepFlows();
+  };
+  prune();
+  setInterval(prune, 3_600_000).unref();
+
+  const token = issueSetupToken(control);
+  if (token && process.env.NODE_ENV !== "test") {
+    const base = signInSettings(control).public_url || `http://corev.localhost:${process.env.COREV_PORT || portArg() || 4985}`;
+    console.log(`\ncorev: no instance admin yet. Open this one-time setup link to set up sign-in and become the admin:\n  ${base}/setup/${token}\n`);
+  }
+}
+
+const portArg = () => process.argv.find((a) => a.startsWith("--port="))?.split("=")[1];
+
+function sweepFlows() {
+  const now = Date.now();
+  for (const [k, f] of flows) if (now - f.created > FLOW_MS) flows.delete(k);
+  // A flood of starts can't grow memory without bound.
+  if (flows.size > 10_000) for (const k of [...flows.keys()].slice(0, flows.size - 10_000)) flows.delete(k);
+}
+
+function parseData(s: string): Record<string, any> {
+  try {
+    const d = JSON.parse(s);
+    return d && typeof d === "object" ? d : {};
+  } catch {
+    return {};
+  }
+}
+
+function devUsers(control: ControlStore): NonNullable<SignInOptions["dev_users"]> {
+  const rows = control.db.query("SELECT id, email, name, instance_admin, data FROM users WHERE disabled = 0 ORDER BY instance_admin DESC, email").all() as { id: string; email: string; name: string; instance_admin: number; data: string }[];
+  return rows
+    .filter((u) => parseData(u.data).seeded === true)
+    .map((u) => {
+      const roles = (control.db.query("SELECT m.role, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ? ORDER BY t.position").all(u.id) as { role: string; name: string }[])
+        .map((m) => `${m.role} in ${m.name}`)
+        .join(", ");
+      return { id: u.id, name: u.name || u.email, email: u.email, summary: [u.instance_admin ? "instance admin" : "", roles].filter(Boolean).join(" · ") || "no orgs" };
+    });
+}
+
+function newDeviceMail(instance: string, base: string, device: string, ip: string | null, method: string, email: string) {
+  const when = new Date().toUTCString();
+  const text = [
+    `New sign-in to ${instance}`,
+    "",
+    `${email} signed in from a browser corev hasn't seen before:`,
+    `  ${device}${ip ? ` · ${ip}` : ""} · with ${method} · ${when}`,
+    "",
+    "If this was you, there's nothing to do.",
+    `If it wasn't, end that session in corev (${base}, your menu → My sessions) and tell your admin.`,
+    "",
+  ].join("\n");
+  return { to: email, subject: `New sign-in to ${instance}`, text };
+}
+
+// ---- for /api/meta
+
+/** The /api/meta fields for a signed-in person: how they signed in, and orgs this session can't open. */
+export function signInMeta(control: ControlStore, c: Context, me: Actor | undefined): { method: string | null; blocked_orgs: BlockedOrg[] } {
+  if (!me) return { method: null, blocked_orgs: [] };
+  const method = sessionMethod(me) ?? null;
+  const ip = clientIp(c);
+  const blocked: BlockedOrg[] = [];
+  if (me.kind === "user") {
+    for (const r of control.db.query("SELECT m.tenant, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ?").all(me.id) as { tenant: string; name: string }[]) {
+      const why = orgBlock(control, r.tenant, method ?? undefined, ip);
+      if (!why) continue;
+      const req = orgSignInPolicy(control, r.tenant).required_provider;
+      const p = why === "provider" && req ? providerById(control, req) : undefined;
+      blocked.push({ id: r.tenant, name: r.name, reason: why, ...(p ? { provider: { id: p.id, name: p.name, kind: p.kind } } : req ? { provider: { id: req, name: req, kind: "oidc" as const } } : {}) });
+    }
+  }
+  return { method, blocked_orgs: blocked };
+}

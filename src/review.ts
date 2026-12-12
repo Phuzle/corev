@@ -20,6 +20,8 @@ import { resolveAll } from "./policy/resolve";
 import { fetchChange, providerFor, resolveRef } from "./providers";
 import type { Change, PostComment } from "./providers/types";
 import { assertTenant, policy, policyLayers, tenant } from "./worker/context";
+import { attribution, budgetsOf, checkCustomAgents, checkModel, currentWho, grantedConnectors, grantedGroup, grantsOf, requireOn, runAs, visible } from "./auth/worker";
+import { refRepoKey } from "./auth/repo";
 import { type CiGathered, CiHistory, ciSettings, gatherCi, hostFor, waitForCi, wakeWaiting } from "./ci";
 import { postCi } from "./ci/post";
 import type { CiReport } from "./shared/ci";
@@ -84,6 +86,8 @@ export interface Job {
   stopped?: "budget" | "cancelled";
   /** `provider:repo#number` for a single PR; null for bundles and local diffs. */
   thread?: string | null;
+  /** Enterprise: the member (or token, or corev itself) who started it; usage counts against their budgets. */
+  by?: { id: string; name: string; kind: string };
   /** Server-only: where comments may go. Stripped before the job reaches the UI. */
   anchors?: Anchors[];
   /** Server-only: each change's diff after never-send and redaction, for the next follow-up run. */
@@ -108,12 +112,24 @@ function save(job: Job) {
 
 export function getJob(ws: string, id: string): Job {
   assertTenant(ws);
-  const live = running.get(id);
-  if (live) return live.job;
-  const j = tenant().store.review<Job>(id);
-  if (!j) throw new HttpError(404, "no such review");
+  const j = running.get(id)?.job ?? tenant().store.review<Job>(id);
+  // A review of a repo outside the member's teams is "not there" for them.
+  if (!j || !jobVisible(j)) throw new HttpError(404, "no such review");
   return j;
 }
+
+/** The repo key of a job's change: from the fetched change, or from its ref while queued. */
+function changeKey(c: Pick<JobChange, "provider" | "repo" | "ref">): string {
+  if (c.repo) return repoKey(c);
+  try {
+    return refRepoKey(getWorkspace(tenant().id), c.ref);
+  } catch {
+    return `?:${c.ref}`;
+  }
+}
+
+/** May the current actor see every repo of this job? */
+const jobVisible = (j: Job) => j.changes.every((c) => visible(changeKey(c)));
 
 export function publicJob(job: Job) {
   const { anchors: _a, diffs: _d, ...rest } = job;
@@ -122,14 +138,14 @@ export function publicJob(job: Job) {
 
 export function listJobs(ws: string) {
   assertTenant(ws);
-  const out = [...running.values()].map((r) => summaryOf(r.job));
-  const seen = new Set(out.map((j) => j.id));
-  for (const j of tenant().store.reviews<Job>(200)) if (!seen.has(j.id)) out.push(summaryOf(j));
+  const out = [...running.values()].filter((r) => jobVisible(r.job)).map((r) => summaryOf(r.job));
+  const seen = new Set(running.keys());
+  for (const j of tenant().store.reviews<Job>(200)) if (!seen.has(j.id) && jobVisible(j)) out.push(summaryOf(j));
   return out.sort((a, b) => b.created - a.created);
 }
 
 export function deleteJob(ws: string, id: string) {
-  assertTenant(ws);
+  getJob(ws, id); // 404 for a review the member can't see
   if (running.has(id)) throw new HttpError(409, "this review is still running");
   if (!tenant().store.deleteReview(id)) throw new HttpError(404, "no such review");
 }
@@ -138,6 +154,7 @@ export function cancelJob(ws: string, id: string) {
   assertTenant(ws);
   const r = running.get(id);
   if (!r) throw new HttpError(409, "this review isn't running");
+  for (const c of r.job.changes) requireOn("review.run", changeKey(c));
   r.abort.abort();
 }
 
@@ -152,6 +169,8 @@ function summaryOf(j: Job) {
     findings: j.findings?.length ?? 0,
     refs: j.changes.map((c) => c.ref),
     providers: j.changes.map((c) => c.provider),
+    /** Repo keys ("github:acme/web"): live updates reach only members who may see them. */
+    repos: j.changes.map(changeKey),
     posted: j.changes.filter((c) => c.posted).length,
     tokens: j.usage ? j.usage.input_tokens + j.usage.output_tokens : 0,
   };
@@ -202,7 +221,7 @@ function picker(w: Workspace, values: Record<string, unknown>) {
     pickModel(w, store, t.hostCredentials, {
       refs,
       localOnly: !!values["models.local_only"],
-      allowed: (values["models.allowed_connectors"] as string[] | undefined) ?? [],
+      allowed: grantedConnectors((values["models.allowed_connectors"] as string[] | undefined) ?? []),
     });
 }
 
@@ -224,6 +243,20 @@ function cleanOptions(o: any): RunOptions {
     ci_wait: typeof o?.ci_wait === "boolean" ? o.ci_wait : undefined,
     trigger: typeof o?.trigger === "string" && o.trigger ? o.trigger.slice(0, 40) : undefined,
   };
+}
+
+/** Team grants on the asked-for run options: groups, custom agents and the model. */
+function checkGrants(options: RunOptions, defaultGroup: string) {
+  const g = grantedGroup(options.group, defaultGroup);
+  if (g) options.group = g;
+  checkCustomAgents(options.agents);
+  checkModel(options.model);
+}
+
+/** A repo's setup may pick a group the member's teams don't allow: use an allowed one. */
+function fitGroup(options: RunOptions, values: Record<string, unknown>) {
+  const g = grantsOf().groups;
+  if (g?.length && !g.includes(options.group ?? String(values["review.group"]))) options.group = g[0];
 }
 
 function priceOf(ref: string): Price | null {
@@ -254,6 +287,8 @@ export async function usageNow(ws: string) {
     tokens_today: { used: tokensToday, limit: limit("limits.daily_tokens") },
     reviews_today: { used: reviewsToday, limit: limit("limits.reviews_per_day") },
     cost_month_usd: { used: Math.round(costMonth * 100) / 100, limit: limit("limits.monthly_cost_usd"), unpriced: [...unpriced] },
+    /** Enterprise: the signed-in member's own and their teams' budgets. */
+    budgets: budgetUsage(),
     by_model: month.map((m) => {
       const p = priceOf(m.model);
       return { ...m, cost_usd: p ? Math.round(costOf(m, p) * 10000) / 10000 : null };
@@ -261,9 +296,55 @@ export async function usageNow(ws: string) {
   };
 }
 
+/** Tokens, cost and reviews of the runs some members started since a time (Enterprise budgets). */
+function membersUsage(members: string[], since: number) {
+  const who = new Set(members);
+  const out = { tokens: 0, cost: 0, reviews: 0 };
+  for (const j of tenant().store.reviews<Job>(1000)) {
+    if (j.created < since || !j.by || !who.has(j.by.id)) continue;
+    out.reviews++;
+    out.tokens += j.usage ? j.usage.input_tokens + j.usage.output_tokens : 0;
+    for (const r of j.runs ?? []) {
+      const p = r.model ? priceOf(r.model) : null;
+      if (p) out.cost += costOf({ input: r.usage.input_tokens, output: r.usage.output_tokens, cache_read: r.usage.cache_read_tokens, cache_write: r.usage.cache_write_tokens }, p);
+    }
+  }
+  return out;
+}
+
+/** The current member's team and member budgets, with what they've used. Empty in Personal. */
+export function budgetUsage() {
+  return budgetsOf().map((b) => {
+    const day = membersUsage(b.members, startOfDay());
+    const month = membersUsage(b.members, startOfMonth());
+    const lim = (v: unknown) => (typeof v === "number" ? v : null);
+    return {
+      scope: b.scope,
+      id: b.id,
+      name: b.name,
+      tokens_today: { used: day.tokens, limit: lim(b.daily_tokens) },
+      reviews_today: { used: day.reviews, limit: lim(b.reviews_per_day) },
+      cost_month_usd: { used: Math.round(month.cost * 100) / 100, limit: lim(b.monthly_cost_usd) },
+    };
+  });
+}
+
 /** Refuses a run over a hard limit and warns at 80%. Returns the tokens left for today, or null with no daily limit. */
 async function checkLimits(ws: string): Promise<number | null> {
   const u = await usageNow(ws);
+  let left: number | null = null;
+  // Enterprise: the member's own budget and each of their teams' budgets, beside the org's.
+  for (const b of budgetUsage()) {
+    const whose = b.scope === "member" ? "you" : `the ${b.name} team`;
+    const over = (x: { used: number; limit: number | null }) => x.limit !== null && x.used >= x.limit;
+    if (over(b.reviews_today)) throw new HttpError(429, `${whose} reached the limit of ${b.reviews_today.limit} reviews today`);
+    if (over(b.tokens_today)) throw new HttpError(429, `${whose} used all ${b.tokens_today.limit} tokens allowed today`);
+    if (over(b.cost_month_usd)) throw new HttpError(429, `${whose} reached the monthly budget of ${b.cost_month_usd.limit} USD`);
+    for (const [k, x] of [["reviews_per_day", b.reviews_today], ["daily_tokens", b.tokens_today], ["monthly_cost_usd", b.cost_month_usd]] as const) {
+      if (x.limit && x.used >= x.limit * 0.8) tenant().emit("limit.warning", { key: `${b.scope}.${k}`, scope: b.scope, id: b.id, used: x.used, limit: x.limit });
+    }
+    if (b.tokens_today.limit !== null) left = Math.min(left ?? Infinity, b.tokens_today.limit - b.tokens_today.used);
+  }
   const over = (x: { used: number; limit: number | null }) => x.limit !== null && x.used >= x.limit;
   if (over(u.reviews_today)) throw new HttpError(429, `this workspace reached its limit of ${u.reviews_today.limit} reviews today (limits.reviews_per_day)`);
   if (over(u.tokens_today)) throw new HttpError(429, `this workspace used all ${u.tokens_today.limit} tokens it may use today (limits.daily_tokens)`);
@@ -272,7 +353,8 @@ async function checkLimits(ws: string): Promise<number | null> {
   for (const [k, x] of checks) {
     if (x.limit && x.used >= x.limit * 0.8) tenant().emit("limit.warning", { key: k, used: x.used, limit: x.limit });
   }
-  return u.tokens_today.limit === null ? null : u.tokens_today.limit - u.tokens_today.used;
+  const org = u.tokens_today.limit === null ? null : u.tokens_today.limit - u.tokens_today.used;
+  return org === null ? left : left === null ? org : Math.min(org, left);
 }
 
 export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}): Promise<Job> {
@@ -284,6 +366,13 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   if (uniq.length > maxBundle) throw new HttpError(400, `a bundle can hold at most ${maxBundle} changes`);
   const maxParallel = await policy<number>("limits.concurrent_reviews");
   for (const r of uniq) resolveRef(w, r); // fail fast on bad refs
+  // Enterprise: every repo must be in the member's teams, and auto-post needs its own permission.
+  const keys = uniq.map((r) => refRepoKey(w, r));
+  for (const k of keys) {
+    requireOn("review.run", k);
+    if (options.mode === "autopost") requireOn("review.autopost", k);
+  }
+  checkGrants(options, String(await policy<string>("review.group")));
   const tokensLeft = await checkLimits(ws);
   // A run may not spend past today's token limit.
   if (tokensLeft !== null) options.budget_tokens = Math.max(1000, Math.min(options.budget_tokens ?? Number.MAX_SAFE_INTEGER, tokensLeft));
@@ -313,14 +402,17 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
     summary: "",
     findings: [],
     options,
+    ...(attribution() ? { by: attribution() } : {}),
   };
   const abort = new AbortController();
   running.set(job.id, { job, abort });
   tenant().setBusy(running.size);
   save(job);
+  // A queued run starts from another run's finish: it keeps running as whoever started it.
+  const who = currentWho();
   const go = (pre?: Change[]) => {
     active++;
-    runJob(w, job, uniq, abort, pre).finally(() => {
+    runAs(who, () => runJob(w, job, uniq, abort, pre)).finally(() => {
       active--;
       tenant().setBusy(running.size);
       queue.shift()?.();
@@ -422,6 +514,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     const tuned = setupForRun(setup?.setup, { ...(job.options ?? {}) }, await policyValues(repo), t.store.get<string[]>("skills.disabled") ?? []);
     const values = tuned.values;
     const options: RunOptions = tuned.options;
+    fitGroup(options, values);
     job.diffs = fetched.map((c) => safeDiff(c.diff, values));
 
     // Follow-up (§5a): build on the last finished run of this PR.
@@ -497,7 +590,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
           const finished = runs.filter((r) => r.state !== "queued" && r.state !== "running").length;
           job.progress = runs.length ? finished / runs.length : 0;
         }
-        t.emit("review.run", e);
+        t.emit("review.run", { ...e, repos: job.changes.map(changeKey) });
       },
     });
     job.changes.forEach((c, i) => {
@@ -599,10 +692,13 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
   const options = cleanOptions(rawOptions);
   const uniq = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
   if (!uniq.length) throw new HttpError(400, "nothing to estimate");
+  for (const r of uniq) requireOn("review.run", refRepoKey(w, r));
+  checkGrants(options, String(await policy<string>("review.group")));
   const changes = await Promise.all(uniq.map((r) => fetchChange(w, r)));
   const t = tenant();
   const tuned = setupForRun(repoState(t.store, repoKey(changes[0]))?.setup, options, await policyValues(changes[0].repo), []);
   const values = tuned.values;
+  fitGroup(tuned.options, values);
   const agentStore = t.store.agents;
   const agents = agentStore.agentMap();
   const f = forecast({ changes, options: tuned.options, policy: values, agents, groups: agentStore.groups() });
@@ -693,6 +789,7 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   if (!c) throw new HttpError(400, "no such change in this review");
   if (!c.can_post) throw new HttpError(400, "local changes can't be posted: copy the review as Markdown instead");
   if (c.posted) throw new HttpError(409, `already posted: ${c.posted.url}`);
+  requireOn(auto ? "review.autopost" : "review.post", repoKey(c));
   const provider = providerFor(c.provider, c.ref);
   if (!provider?.post) throw new HttpError(400, `posting to ${c.provider} isn't supported yet`);
   const who = await provider.whoami(w);
@@ -730,6 +827,7 @@ export async function postCiSuggestions(ws: string, id: string, change: number) 
   const job = getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const c = job.changes[change];
+  if (c) requireOn("review.post", repoKey(c));
   const posted = await postCi(w, `${ws}/${id}/${change}`, c, c && providerFor(c.provider, c.ref), await policyValues(c?.repo));
   // Re-read: the review may have changed while the host was answering.
   const latest = getJob(ws, id);
@@ -750,6 +848,7 @@ export async function setFindingState(ws: string, id: string, findingId: string,
   if (running.has(id)) throw new HttpError(409, "this review is still running");
   const f = job.findings.find((x) => x.id === findingId);
   if (!f) throw new HttpError(404, "no such finding");
+  if (job.changes[f.change]) requireOn("review.run", repoKey(job.changes[f.change]));
   if (!["open", "accepted", "rejected"].includes(state)) throw new HttpError(400, "state is open, accepted or rejected");
   f.state = state;
   f.reason = state === "rejected" ? reason.trim().slice(0, 1000) || undefined : undefined;
@@ -772,11 +871,12 @@ export async function setFindingState(ws: string, id: string, findingId: string,
   return f;
 }
 
-async function describedChange(ws: string, id: string, change: number) {
+async function describedChange(ws: string, id: string, change: number, perm: "review.post" | "review.edit_description") {
   const w = getWorkspace(ws);
   const job = getJob(ws, id);
   const c = job.changes[change];
   if (!c) throw new HttpError(400, "no such change in this review");
+  requireOn(perm, repoKey(c));
   if (!c.description || c.description.current_ok) throw new HttpError(409, "there is no suggested description for this change");
   if (!c.can_post) throw new HttpError(400, "local changes can't be updated: copy the suggestion instead");
   const provider = providerFor(c.provider, c.ref)!;
@@ -787,7 +887,7 @@ async function describedChange(ws: string, id: string, change: number) {
 
 /** Post the suggested title and description as a comment on the PR. */
 export async function postDescription(ws: string, id: string, change: number, edited?: { title?: string; description?: string }) {
-  const { w, job, c, provider, who } = await describedChange(ws, id, change);
+  const { w, job, c, provider, who } = await describedChange(ws, id, change, "review.post");
   if (c.description!.posted) throw new HttpError(409, `already posted: ${c.description!.posted.url}`);
   if (!provider.post) throw new HttpError(400, `posting to ${c.provider} isn't supported yet`);
   if ((await policyValues(c.repo))["posting.enabled"] === false) throw new HttpError(403, "posting is turned off by policy (posting.enabled)");
@@ -802,7 +902,7 @@ export async function postDescription(ws: string, id: string, change: number, ed
 
 /** Replace the PR's title and description: the one edit corev makes to a PR, off unless policy allows it. */
 export async function applyDescription(ws: string, id: string, change: number, edited: { title?: string; description?: string }) {
-  const { w, job, c, provider, who } = await describedChange(ws, id, change);
+  const { w, job, c, provider, who } = await describedChange(ws, id, change, "review.edit_description");
   const values = await policyValues(c.repo);
   const title = edited.title ?? c.description!.title;
   const body = edited.description ?? c.description!.description;
@@ -836,6 +936,7 @@ export function toMarkdown(job: Job) {
 
 /** The repo's detected stack and setup; detects it first when asked or when it's new. */
 export async function repoSetup(ws: string, ref: string, detect: boolean) {
+  requireOn("repos.manage", refRepoKey(getWorkspace(ws), ref));
   const c = await fetchChange(getWorkspace(ws), ref);
   const state = detect ? await detectRepo(ws, c, true) : (repoState(tenant().store, repoKey(c)) ?? (await detectRepo(ws, c)));
   if (!state && c.provider !== "local") throw new HttpError(501, `stack detection needs the base branch's file list, which ${c.provider} can't give corev yet`);
@@ -843,6 +944,7 @@ export async function repoSetup(ws: string, ref: string, detect: boolean) {
 }
 
 export async function acceptRepoSetup(ws: string, ref: string, keys: string[], actor: string) {
+  requireOn("repos.manage", refRepoKey(getWorkspace(ws), ref));
   const c = await fetchChange(getWorkspace(ws), ref);
   try {
     const s = acceptPending(tenant().store, repoKey(c), keys, await lockedSetupKeys(c.repo));
@@ -854,6 +956,7 @@ export async function acceptRepoSetup(ws: string, ref: string, keys: string[], a
 }
 
 export async function editRepoSetup(ws: string, ref: string, setup: RepoSetup, edited: string[], actor: string) {
+  requireOn("repos.manage", refRepoKey(getWorkspace(ws), ref));
   const c = await fetchChange(getWorkspace(ws), ref);
   try {
     const s = editSetup(tenant().store, repoKey(c), setup, edited);

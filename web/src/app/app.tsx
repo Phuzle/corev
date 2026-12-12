@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AccentSync } from "@/lib/appearance";
 import { ApiError } from "@/lib/client";
+import { EnterpriseSignIn, enterpriseMode, leaveSignInUrls } from "@/enterprise/signin/gate";
 import { metaQuery } from "./meta";
 import { makeRouter } from "./router";
 import { UnlockScreen } from "./unlock";
@@ -34,6 +35,11 @@ function Gate() {
         {meta.error ? `corev isn't answering: ${meta.error.message}` : <Spinner aria-label="Loading" />}
       </main>
     );
+  }
+  if (meta.data.edition === "enterprise") {
+    const mode = enterpriseMode(meta.data);
+    if (mode) return <EnterpriseSignIn mode={mode} />;
+    leaveSignInUrls(meta.data);
   }
   if (meta.data.vault.passphrase && (!meta.data.vault.signed_in || meta.data.vault.locked)) return <UnlockScreen meta={meta.data} />;
   return <RouterProvider router={router} />;

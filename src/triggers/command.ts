@@ -40,17 +40,17 @@ export interface HostUser {
 }
 
 /**
- * Enterprise (M6) sets this: map the host login to a member and answer
- * `can(member, "review.run")`. Until then, and always in Personal, the
- * workspace's allowlist decides.
+ * Enterprise sets this (src/auth/hosts.ts): map the host login to a member through
+ * their sign-in identities and answer `can(member, "review.run", repo)`. In Personal
+ * the workspace's allowlist decides.
  */
-export let canRunHook: ((who: HostUser) => boolean) | null = null;
+export let canRunHook: ((who: HostUser, repo?: string) => boolean) | null = null;
 export const setCanRunHook = (fn: typeof canRunHook) => {
   canRunHook = fn;
 };
 
 /** May this host user start a review with a comment command? */
-export function canRun(who: HostUser, allow: string[]): boolean {
-  if (EDITION === "enterprise" && canRunHook) return canRunHook(who);
+export function canRun(who: HostUser, allow: string[], repo?: string): boolean {
+  if (EDITION === "enterprise" && canRunHook) return canRunHook(who, repo);
   return allow.includes(`${who.provider}:${who.login.toLowerCase().replace(/^@/, "")}`);
 }

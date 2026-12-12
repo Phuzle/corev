@@ -25,6 +25,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ago, api, type PostRequest, type Review, type Severity, shortRef, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { hostOf } from "@/lib/refs";
 import { defaultDraft, type Draft, plural, SEVERITIES } from "./lib";
+import { Need } from "@/lib/can-gate";
 
 const sevRank = (s: Severity) => SEVERITIES.length - SEVERITIES.indexOf(s);
 
@@ -174,9 +175,11 @@ export function PostPanel({ ws, review, change, drafts, summary, setSummary, bar
             </Link>
           </p>
         ) : (
-          <Button className="w-full" disabled={!done || post.isPending || (!postable.length && !summary.trim())} onClick={() => (setError(null), setConfirm(true))}>
-            {post.isPending ? <Spinner /> : <Send />} Post {postable.length ? plural(postable.length, "finding") : "the summary"}
-          </Button>
+          <Need ws={ws} perm="review.post">
+            <Button className="w-full" disabled={!done || post.isPending || (!postable.length && !summary.trim())} onClick={() => (setError(null), setConfirm(true))}>
+              {post.isPending ? <Spinner /> : <Send />} Post {postable.length ? plural(postable.length, "finding") : "the summary"}
+            </Button>
+          </Need>
         )}
         {!done && <p className="text-xs text-muted-foreground">You can post once the run finishes.</p>}
       </div>

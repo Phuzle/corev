@@ -5,10 +5,13 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { AREAS } from "./api";
 import { METHOD_PERMS } from "./auth/methods";
-import { type Actor, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
+import { type Actor, can, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
 import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/request";
 import { enterpriseAuth, userTenants } from "./enterprise/auth";
 import { ENTERPRISE_ROUTES } from "./enterprise/routes";
+import { clientIp } from "./enterprise/signin/ip";
+import { signInMeta } from "./enterprise/signin/routes";
+import { setupNeeded } from "./enterprise/signin/setup";
 import { assets } from "./assets.gen";
 import { type Capacity, CAPACITY_KINDS, type CapacityKind } from "./capacity";
 import { ANTHROPIC_MODELS, EFFORTS } from "./config";
@@ -119,8 +122,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       if (open.has(path) || path.startsWith("/api/auth/") || path === "/api/github/app/callback") return next();
       if (vault.locked) throw new HttpError(423, "corev is locked");
       if (!a) throw new HttpError(401, "sign in first");
-      // Instance settings are for instance admins only.
-      if (path.startsWith("/api/instance/") && !a.instance_admin) throw new HttpError(403, "only instance admins can change the instance");
+      // Instance settings, and the vault's lock and passphrase, are for instance admins only.
+      if ((path.startsWith("/api/instance/") || path.startsWith("/api/vault/")) && !a.instance_admin) throw new HttpError(403, "only instance admins can change the instance");
       return next();
     }
     setActor(c, PERSONAL_ACTOR);
@@ -144,7 +147,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     const id = c.req.param("ws") ?? "";
     if (!ent) return PERSONAL_ACTOR;
     const a = requestActor(c);
-    const s = a && control.tenant(id) ? ent.inTenant(a, id) : null;
+    const s = a && control.tenant(id) ? ent.inTenant(a, id, { ip: clientIp(c) }) : null;
     if (!s) throw new HttpError(404, `no ${TENANT_WORD} "${id}"`);
     return s;
   }
@@ -156,13 +159,17 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     const signedIn = ent ? !!me : !vault.hasPassphrase || sessionOk(c);
     // Enterprise: only the orgs this person belongs to.
     const mine = ent && me ? new Set(me.kind === "user" ? userTenants(control, me.id) : (me.teams ?? []).map((t) => t.replace(/^tenant:/, ""))) : null;
+    // Orgs whose IP allowlist or required provider keeps this session out are listed apart (src/enterprise/signin/routes.ts).
+    const signin = ent && me ? signInMeta(control, c, me) : null;
+    for (const b of signin?.blocked_orgs ?? []) mine?.delete(b.id);
     return c.json({
       version: VERSION,
       edition: EDITION,
       copyright: COPYRIGHT,
       tenant_word: TENANT_WORD,
       config_dir: signedIn && (!ent || me?.instance_admin) ? paths.dir : null,
-      me: ent && me ? { id: me.id, name: me.name, email: me.email ?? null, kind: me.kind, instance_admin: !!me.instance_admin } : null,
+      me: ent && me ? { id: me.id, name: me.name, email: me.email ?? null, kind: me.kind, instance_admin: !!me.instance_admin, ...signin } : null,
+      setup_needed: ent ? setupNeeded(control) : false,
       vault: { mode: vault.mode, locked: vault.locked, passphrase: vault.hasPassphrase, signed_in: signedIn },
       anthropic_models: ANTHROPIC_MODELS,
       efforts: EFFORTS,
@@ -337,9 +344,14 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.get("/api/w/:ws/events", (c) => {
     const id = tenantOf(c);
     need(c, "review.view");
+    const who = tenantActor(c) ?? scopedActor(c);
     return streamSSE(c, async (stream) => {
       const onEvent = (e: { tenant: string; name: string; data: unknown }) => {
-        if (e.tenant === id) void stream.writeSSE({ event: e.name, data: JSON.stringify(e.data) });
+        if (e.tenant !== id) return;
+        // Reviews of repos outside the member's teams don't reach them: review events name their repos (src/review.ts).
+        const repos = (e.data as { repos?: unknown } | null)?.repos;
+        if (ent && who.repos && Array.isArray(repos) && !repos.every((r) => can(who, "review.view", String(r)))) return;
+        void stream.writeSSE({ event: e.name, data: JSON.stringify(e.data) });
       };
       sup.events.on("event", onEvent);
       stream.onAbort(() => {
@@ -434,7 +446,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     if (!control.tenant(id)) throw new HttpError(400, "this GitHub App setup link expired: start again from Settings");
     if (vault.locked) throw new HttpError(423, "unlock corev, then start the GitHub App setup again");
     const { ws, install_url } = await sup.call<{ ws: string; install_url: string }>(id, "github.finish", { code: c.req.query("code") ?? "", state });
-    control.audit({ tenant: id, actor: "user", action: "github_app.created" });
+    control.audit({ tenant: id, actor: requestActor(c)?.name ?? "user", action: "github_app.created" });
     return c.redirect(install_url || `/w/${encodeURIComponent(ws)}/git-hosts?app=created`);
   });
 

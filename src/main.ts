@@ -242,7 +242,9 @@ async function main() {
       const { control, vault } = openStores();
       if (vault.locked && !vault.unlock(await readHidden("corev passphrase: "))) die("wrong passphrase");
       const { seed } = await import("./dev/seed");
-      console.log(`seeded workspace "${seed(control, vault)}" with demo reviews`);
+      const demo = seed(control, vault);
+      console.log(`seeded workspace "${demo}" with demo reviews`);
+      if (EDITION === "enterprise") console.log((await import("./enterprise/signin/seed")).seedEnterprise(control, vault, demo));
       return;
     }
     case "down":

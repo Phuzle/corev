@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useMatches, useNavigate, useParams } from "@tanstack/react-router";
-import { Ban, Check, ChevronsUpDown, CircleCheck, CircleX, Eye, Loader, Lock, LockOpen, Moon, Plus, Search, Send, Sun, WifiOff } from "lucide-react";
+import { Ban, Check, ChevronsUpDown, CircleCheck, CircleX, Eye, KeyRound, Loader, Lock, LockOpen, LogOut, MonitorSmartphone, Moon, Plus, Search, Send, Sun, WifiOff } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Fragment, type FormEvent, Suspense, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { LogoMark } from "@/components/logo";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
@@ -35,12 +35,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type ReviewSummary, shortRef, useWsQuery } from "@/lib/client";
+import { useAccess, useCan } from "@/lib/can";
+import { Need } from "@/lib/can-gate";
 import { useEventStream } from "@/lib/events";
 import { hostOf, isRunning } from "@/lib/refs";
 import { CommandPalette } from "./command-palette";
 import { usePageCrumb } from "./crumbs";
 import { initials, type Meta, rememberWorkspace, useMeta } from "./meta";
-import { FOOTER_NAV, NAV_GROUPS, type NavItem, QUEUE } from "./nav";
+import { FOOTER_NAV, INSTANCE_NAV, NAV_GROUPS, type NavItem, ORG_NAV, QUEUE } from "./nav";
 import { NewReviewProvider } from "./new-review";
 import { useNewReview } from "./new-review-context";
 
@@ -57,7 +59,7 @@ function NavLink({ item, active, ws }: { item: NavItem; active?: string; ws: str
   );
 }
 
-function NewWorkspaceDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+function NewWorkspaceDialog({ open, onOpenChange, enterprise }: { open: boolean; onOpenChange: (o: boolean) => void; enterprise?: boolean }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
@@ -82,12 +84,14 @@ function NewWorkspaceDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>New workspace</DialogTitle>
-            <DialogDescription>A workspace keeps its own keys, repos, agents and reviews, fully apart from the others.</DialogDescription>
+            <DialogTitle>{enterprise ? "New organization" : "New workspace"}</DialogTitle>
+            <DialogDescription>
+              {enterprise ? "An organization keeps its own members, keys, repos, agents and reviews, fully apart from the others. You can add its owners next." : "A workspace keeps its own keys, repos, agents and reviews, fully apart from the others."}
+            </DialogDescription>
           </DialogHeader>
           <Field>
             <FieldLabel htmlFor="ws-name">Name</FieldLabel>
-            <Input id="ws-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Work" autoFocus />
+            <Input id="ws-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={enterprise ? "e.g. Acme" : "e.g. Work"} autoFocus />
           </Field>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -107,7 +111,10 @@ function WorkspaceSwitcher({ meta, ws }: { meta: Meta; ws: string }) {
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const current = meta.workspaces.find((w) => w.id === ws);
-  const noun = meta.edition === "enterprise" ? "Organization" : "Workspace";
+  const enterprise = meta.edition === "enterprise";
+  const noun = enterprise ? "Organization" : "Workspace";
+  // Enterprise: only instance admins make organizations.
+  const canCreate = !enterprise || !!meta.me?.instance_admin;
 
   // ⌘1…⌘9 switch workspaces.
   useEffect(() => {
@@ -151,13 +158,27 @@ function WorkspaceSwitcher({ meta, ws }: { meta: Meta; ws: string }) {
                 {i < 9 && <DropdownMenuShortcut>⌘{i + 1}</DropdownMenuShortcut>}
               </DropdownMenuItem>
             ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setCreating(true)}>
-              <Plus /> New {noun.toLowerCase()}
-            </DropdownMenuItem>
+            {/* Orgs that need another sign-in method or network: a full page load shows why. */}
+            {meta.me?.blocked_orgs?.map((o) => (
+              <DropdownMenuItem key={o.id} asChild>
+                <a href={`/w/${encodeURIComponent(o.id)}`} title={o.reason === "ip" ? "Not open from this network" : `Needs sign-in with ${o.provider?.name ?? "another method"}`}>
+                  <Monogram text={initials(o.name)} size="sm" />
+                  <span className="flex-1 truncate text-muted-foreground">{o.name}</span>
+                  <Lock />
+                </a>
+              </DropdownMenuItem>
+            ))}
+            {canCreate && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setCreating(true)}>
+                  <Plus /> New {noun.toLowerCase()}
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <NewWorkspaceDialog open={creating} onOpenChange={setCreating} />
+        {canCreate && <NewWorkspaceDialog open={creating} onOpenChange={setCreating} enterprise={enterprise} />}
       </SidebarMenuItem>
     </SidebarMenu>
   );
@@ -209,6 +230,93 @@ function VaultButton({ meta }: { meta: Meta }) {
   );
 }
 
+/** Enterprise: who is signed in, their role here, their sessions and tokens, and signing out. */
+function UserMenu({ meta, ws }: { meta: Meta; ws: string }) {
+  const { access } = useAccess(ws);
+  const me = meta.me;
+  if (!me) return null;
+  const role = access?.role ? access.role[0]!.toUpperCase() + access.role.slice(1) : me.instance_admin ? "Instance admin" : "";
+  const signOut = async () => {
+    try {
+      await api("/api/auth/signout", { body: {} });
+    } catch {
+      // Already signed out: the sign-in screen takes over either way.
+    }
+    // A full load: drops every cached answer and the live-update stream along with the session,
+    // so nothing of the signed-in person stays in memory.
+    window.location.assign("/");
+  };
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent" tooltip={`${me.name}${me.email ? ` · ${me.email}` : ""}`}>
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background text-xs font-semibold">{initials(me.name || me.email || "?")}</span>
+              <span className="grid flex-1 text-left leading-tight">
+                <span className="truncate font-medium">{me.name}</span>
+                <span className="truncate text-xs text-muted-foreground">{[role, me.email].filter(Boolean).join(" · ")}</span>
+              </span>
+              <ChevronsUpDown className="ml-auto" />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-56" side="top" align="start">
+            <DropdownMenuLabel className="grid font-normal">
+              <span className="truncate font-medium">{me.name}</span>
+              {me.email && <span className="truncate text-xs text-muted-foreground">{me.email}</span>}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuItem asChild>
+                <Link to={"/w/$ws/account/sessions" as string} params={{ ws }}>
+                  <MonitorSmartphone /> My sessions
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to={"/w/$ws/tokens" as string} params={{ ws }}>
+                  <KeyRound /> My API tokens
+                </Link>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void signOut()}>
+              <LogOut /> Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
+/** Enterprise: the Organization group (each entry by permission) and, for instance admins, the Instance group. */
+function EnterpriseNav({ meta, ws, active }: { meta: Meta; ws: string; active?: string }) {
+  const can = useCan(ws);
+  const org = ORG_NAV.filter((it) => !it.perm || can(it.perm));
+  const instance = meta.me?.instance_admin ? INSTANCE_NAV : [];
+  return (
+    <>
+      {[
+        { label: "Organization", items: org },
+        { label: "Instance", items: instance },
+      ]
+        .filter((g) => g.items.length)
+        .map((g) => (
+          <SidebarGroup key={g.label}>
+            <SidebarGroupLabel>{g.label}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {g.items.map((it) => (
+                  <NavLink key={it.id} item={it} active={active} ws={ws} />
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
+    </>
+  );
+}
+
 function StatusIcon({ r }: { r: ReviewSummary }) {
   if (isRunning(r)) return <Loader className="size-3.5 animate-spin text-amber-600 [animation-duration:2.5s] dark:text-amber-400" aria-label="Running" />;
   if (r.state === "error") return <CircleX className="size-3.5 text-destructive" aria-label="Failed" />;
@@ -221,6 +329,8 @@ function StatusIcon({ r }: { r: ReviewSummary }) {
 function AppSidebar({ meta, ws, active, activeReview }: { meta: Meta; ws: string; active?: string; activeReview?: string }) {
   const reviews = useWsQuery<ReviewSummary[]>(ws, "/reviews");
   const open = useNewReview();
+  const can = useCan(ws);
+  const enterprise = meta.edition === "enterprise";
   const running = reviews.data?.filter(isRunning).length ?? 0;
   return (
     <Sidebar collapsible="icon">
@@ -247,13 +357,15 @@ function AppSidebar({ meta, ws, active, activeReview }: { meta: Meta; ws: string
                 </SidebarMenuButton>
                 {running > 0 && <SidebarMenuBadge>{running} running</SidebarMenuBadge>}
               </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton tooltip="New review" onClick={() => open()}>
-                  <Plus />
-                  <span>New review</span>
-                </SidebarMenuButton>
-                <SidebarMenuBadge>N</SidebarMenuBadge>
-              </SidebarMenuItem>
+              {can("review.run") && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton tooltip="New review" onClick={() => open()}>
+                    <Plus />
+                    <span>New review</span>
+                  </SidebarMenuButton>
+                  <SidebarMenuBadge>N</SidebarMenuBadge>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -289,14 +401,16 @@ function AppSidebar({ meta, ws, active, activeReview }: { meta: Meta; ws: string
             </SidebarGroupContent>
           </SidebarGroup>
         ))}
+        {enterprise && <EnterpriseNav meta={meta} ws={ws} active={active} />}
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
-          {FOOTER_NAV.map((it) => (
+          {/* Enterprise: System is the instance's, for instance admins. */}
+          {FOOTER_NAV.filter((it) => !enterprise || it.id !== "system" || meta.me?.instance_admin).map((it) => (
             <NavLink key={it.id} item={it} active={active} ws={ws} />
           ))}
         </SidebarMenu>
-        <VaultButton meta={meta} />
+        {enterprise ? <UserMenu meta={meta} ws={ws} /> : <VaultButton meta={meta} />}
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
@@ -364,6 +478,7 @@ function Header({ meta, ws }: { meta: Meta; ws: string }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const open = useNewReview();
   const stream = useEventStream(ws);
+  const mayRun = useCan(ws)("review.run");
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -372,14 +487,14 @@ function Header({ meta, ws }: { meta: Meta; ws: string }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((o) => !o);
-      } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n" && !document.querySelector("[role=dialog]")) {
+      } else if (mayRun && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n" && !document.querySelector("[role=dialog]")) {
         e.preventDefault();
         open();
       }
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, [open]);
+  }, [open, mayRun]);
 
   return (
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur sm:px-4">
@@ -405,9 +520,11 @@ function Header({ meta, ws }: { meta: Meta; ws: string }) {
         <Search />
       </Button>
       <ThemeButton />
-      <Button className="hidden sm:inline-flex" onClick={() => open()}>
-        <Plus /> New review
-      </Button>
+      <Need ws={ws} perm="review.run" hide>
+        <Button className="hidden sm:inline-flex" onClick={() => open()}>
+          <Plus /> New review
+        </Button>
+      </Need>
       <CommandPalette ws={ws} meta={meta} open={paletteOpen} onOpenChange={setPaletteOpen} />
     </header>
   );

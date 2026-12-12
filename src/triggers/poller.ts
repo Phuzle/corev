@@ -72,6 +72,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     return { started: 0 };
   }
 
+  if (r.config.comment) await deps.refresh?.().catch(() => {});
   const allow = deps.allow();
   let self: string | null | undefined;
   let started = 0;
@@ -104,7 +105,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     }
 
     // Over the cap: leave this PR as it was, so the next poll sees the same change again.
-    const wouldStart = events.some((ev) => decide(r.config, ev, { provider: r.provider, allow, self: self ?? null })?.start);
+    const wouldStart = events.some((ev) => decide(r.config, ev, { provider: r.provider, allow, self: self ?? null, repo: r.key })?.start);
     if (wouldStart && started >= MAX_STARTS_PER_POLL) {
       if (prev) prs[it.ref] = prev;
       continue;
@@ -112,7 +113,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
 
     let startedHere = false;
     for (const ev of events) {
-      const d = decide(r.config, ev, { provider: r.provider, allow, self: self ?? null });
+      const d = decide(r.config, ev, { provider: r.provider, allow, self: self ?? null, repo: r.key });
       if (!d) continue;
       if (d.start && startedHere) {
         store.log({ repo: r.key, source: d.source === "poll" ? "poll" : d.source, kind: ev.kind, ref: ev.ref, actor: d.actor, outcome: "skipped", detail: `${d.detail}: a review of this PR just started` });

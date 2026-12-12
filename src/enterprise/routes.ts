@@ -4,6 +4,9 @@ import type { ControlStore } from "../store/control";
 import type { Vault } from "../vault";
 import type { Supervisor } from "../worker/supervisor";
 import type { EnterpriseAuth } from "./auth";
+import { registerInstance } from "./instance/routes";
+import { registerOrgs } from "./org-routes";
+import { registerSignIn } from "./signin/routes";
 
 // Main-process routes that exist only in Enterprise. Each area adds its register function
 // to ENTERPRISE_ROUTES; server.ts calls them after the /api guards, so every route already
@@ -22,4 +25,4 @@ export interface EnterpriseDeps {
 
 export type EnterpriseRoutes = (app: Hono, deps: EnterpriseDeps) => void;
 
-export const ENTERPRISE_ROUTES: EnterpriseRoutes[] = [];
+export const ENTERPRISE_ROUTES: EnterpriseRoutes[] = [registerSignIn, registerInstance, registerOrgs];

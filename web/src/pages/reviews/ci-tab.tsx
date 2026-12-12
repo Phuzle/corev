@@ -25,6 +25,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ago, api, fmtMs, type Review, type ReviewChange, shortRef, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { Markdown } from "./findings-tab";
 import { plural, useNow } from "./lib";
+import { Need } from "@/lib/can-gate";
 
 const classMeta: Record<CheckClass, { label: string; icon: LucideIcon; className: string; hint: string }> = {
   new: { label: "Broken here", icon: CircleX, className: "bg-destructive/10 text-destructive dark:bg-destructive/20", hint: "This change broke it" },
@@ -210,9 +211,11 @@ function Suggestions({ ws, review, change, openFile }: { ws: string; review: Rev
                 )}
               </Button>
             ) : (
-              <Button size="sm" disabled={!!block || post.isPending || policy.isPending} title={block ?? undefined} onClick={() => setConfirm(true)}>
-                {post.isPending ? <Spinner /> : block ? <Lock /> : <Send />} Post
-              </Button>
+              <Need ws={ws} perm="review.post">
+                <Button size="sm" disabled={!!block || post.isPending || policy.isPending} title={block ?? undefined} onClick={() => setConfirm(true)}>
+                  {post.isPending ? <Spinner /> : block ? <Lock /> : <Send />} Post
+                </Button>
+              </Need>
             )}
           </CardAction>
         )}

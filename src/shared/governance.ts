@@ -45,7 +45,8 @@ export interface PolicyEntry {
 
 /** PUT /policy. `value: null` removes the layer's entry (back to inherit). */
 export interface PolicyWrite {
-  layer: "tenant" | "repo";
+  /** "team" (Enterprise): scope is the team id. */
+  layer: "tenant" | "team" | "repo";
   scope?: string;
   key: string;
   value: unknown;
