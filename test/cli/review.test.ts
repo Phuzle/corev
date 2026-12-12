@@ -152,7 +152,21 @@ describe("corev review on corev Personal", () => {
     other.stop(true);
     expect(r.err.at(-1)).toBe(`corev review: http://localhost:${op} didn't answer like a corev server (HTTP 200)`);
 
-    r = await run([ref, "--group", "quick", "--timeout", "1ms"]);
+    // A review that is still running at the deadline. The mock can finish within the first poll,
+    // so a proxy in front of the server keeps reporting it as reviewing.
+    const slow = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const u = new URL(req.url);
+        const headers = new Headers(req.headers);
+        headers.delete("host");
+        const res = await fetch(s.base + u.pathname + u.search, { method: req.method, headers, body: req.body, redirect: "manual" });
+        if (req.method !== "GET" || !/^\/api\/w\/[^/]+\/reviews\/[^/]+$/.test(u.pathname) || !res.ok) return res;
+        return Response.json({ ...((await res.json()) as object), state: "reviewing" });
+      },
+    });
+    r = await run([ref, "--server", `http://localhost:${slow.port}`, "--group", "quick", "--timeout", "1ms"]);
+    slow.stop(true);
     expect(r.code).toBe(EXIT.error);
     expect(r.err.at(-1)).toContain("gave up waiting after 0 s; the review keeps running on the server");
   }, 60_000);
