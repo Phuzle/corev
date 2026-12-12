@@ -34,7 +34,8 @@ describe("API tokens", () => {
     expect(r.body.status).toBe("active");
     expect(r.body.expires_at - Date.now()).toBeGreaterThan(29 * 86_400_000);
     const row = e.inst.control.db.query("SELECT * FROM api_tokens WHERE id = ?").get(r.body.id) as any;
-    expect(JSON.stringify(row)).not.toContain(r.body.token.split("_").pop());
+    // The secret may itself contain "_": everything after the prefix.
+    expect(JSON.stringify(row)).not.toContain(r.body.token.slice(r.body.prefix.length + 1));
     expect(row.hash).toHaveLength(64);
     const list = (await e.req("GET", `/api/w/${ws}/tokens`, { as: admin })).body as any[];
     expect(list[0]).toMatchObject({ id: r.body.id, prefix: r.body.prefix, name: "GitHub Actions · acme/web", created_by: { email: "ada@acme.dev" } });
