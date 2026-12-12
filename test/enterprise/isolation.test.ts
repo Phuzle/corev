@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { HOST, tempHome, testInstance } from "../helpers";
 import { enterpriseOnly, isEnterprise, seedMember, seedTeam, seedToken, seedUser } from "./enterprise";
 
+/** Paths compared with forward slashes: Windows refs are stored that way. */
+const slash = (p: string) => p.replace(/\\\\/g, "/").replace(/\\/g, "/");
+
 // Isolation in the Enterprise edition, end to end through the HTTP API and real tenant
 // workers: orgs can't see each other, roles limit writes, team repo scopes limit
 // reviews, tokens stay within their scopes, instance routes need an instance admin,
@@ -83,8 +86,9 @@ if (isEnterprise)
       seedMember(c, A, u.rita.id, "reviewer");
       seedMember(c, B, u.bob.id, "owner");
 
-      shop = gitRepo("shop", "pay.ts", "export const pay = (c: number) => c;\n", `const KEY = "${SECRET}";\nexport const pay = (c: number) => c * 2;\n`);
-      vault = gitRepo("vault", "keys.ts", "export const k = 1;\n", "export const k = 2;\n");
+      // Real paths, as corev stores them (on Windows the temp folder is an 8.3 short name).
+      shop = realpathSync.native(gitRepo("shop", "pay.ts", "export const pay = (c: number) => c;\n", `const KEY = "${SECRET}";\nexport const pay = (c: number) => c * 2;\n`));
+      vault = realpathSync.native(gitRepo("vault", "keys.ts", "export const k = 1;\n", "export const k = 2;\n"));
       teamId = "team_web";
       seedTeam(c, A, teamId, "Web", { repos: [`local:${shop}`], groups: ["quick"], budget: { reviews_per_day: 1 } }, [u.rita.id]);
       tokenRO = seedToken(c, A, u.alice.id, ["review.view"]);
@@ -143,10 +147,10 @@ if (isEnterprise)
     test("a reviewer sees and runs only their team's repos", async () => {
       const list = (await req("rita", "GET", `/api/w/${A}/reviews`)).json as any[];
       expect(list.length).toBe(1);
-      expect(list[0].refs[0]).toContain(shop);
+      expect(slash(list[0].refs[0])).toContain(slash(shop));
       const all = (await req("alice", "GET", `/api/w/${A}/reviews`)).json as any[];
       expect(all.length).toBe(2);
-      const hidden = all.find((r: any) => r.refs[0].includes(vault));
+      const hidden = all.find((r: any) => slash(r.refs[0]).includes(slash(vault)));
       expect((await req("rita", "GET", `/api/w/${A}/reviews/${hidden.id}`)).status).toBe(404);
       expect((await req("rita", "GET", `/api/w/${A}/reviews/${hidden.id}/markdown`)).status).toBe(404);
 
@@ -162,7 +166,7 @@ if (isEnterprise)
         expect(r.json.error).toContain("teams' repos");
       }
       const repos = (await req("rita", "GET", `/api/w/${A}/repos`)).json.repos.map((r: any) => r.key);
-      expect(repos).toEqual([`local:${shop}`]);
+      expect(repos.map(slash)).toEqual([slash(`local:${shop}`)]);
       expect((await req("rita", "POST", `/api/w/${A}/preview`, { ref: `local:${shop}::uncommitted` })).status).toBe(200);
 
       // Agent run history leaves out runs (and names) of repos outside her teams.
@@ -283,7 +287,7 @@ if (isEnterprise)
       const text = (s: { got: string[] }) => s.got.join("");
       expect(text(alice)).toContain(r.json.id);
       expect(text(rita)).not.toContain(r.json.id);
-      expect(text(rita)).not.toContain(vault);
+      expect(slash(text(rita))).not.toContain(slash(vault));
       expect(text(bob)).not.toContain(r.json.id);
     }, 60_000);
 
