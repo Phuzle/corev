@@ -2,7 +2,7 @@
 //   bun run dev                       Personal edition
 //   bun run dev --edition=enterprise  Enterprise edition
 // Data lives in .dev-data/<edition>, never in your real ~/.config/corev.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, watch } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -38,13 +38,37 @@ function start(name: keyof typeof colors, cmd: string[], cwd: string, env: Recor
   return p;
 }
 
-const api = start("api", ["bun", "--watch", "src/main.ts", "serve", `--port=${apiPort}`], root, {
-  COREV_HOME: home,
-  COREV_DEV: "1",
-  COREV_BUILD_EDITION: edition,
-});
+const startApi = () =>
+  start("api", ["bun", "--watch", "src/main.ts", "serve", `--port=${apiPort}`], root, {
+    COREV_HOME: home,
+    COREV_DEV: "1",
+    COREV_BUILD_EDITION: edition,
+  });
+let api = startApi();
 // --bypass-lock: another Vite (a second checkout, the mockups) may already run for this folder.
 const web = start("web", ["bunx", "vite", `--port=${arg("web-port") ?? 5173}`, "--bypass-lock"], join(root, "web"), { COREV_API_PORT: String(apiPort) });
+
+// `bun --watch` only watches files it loaded. If the API failed to start (an import of a file
+// that didn't exist yet, say while several sessions edit at once), creating that file doesn't
+// wake it. So: after any change under src/, if the API doesn't answer, start it again.
+let restarting = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
+const healthy = () =>
+  fetch(`http://127.0.0.1:${apiPort}/healthz`, { signal: AbortSignal.timeout(1500) })
+    .then((r) => r.ok)
+    .catch(() => false);
+watch(join(root, "src"), { recursive: true }, () => {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    if (restarting || (await healthy())) return;
+    restarting = true;
+    console.log(`${colors.api}api\x1b[0m │ not answering after a change under src/: starting it again`);
+    api.kill();
+    await api.exited;
+    api = startApi();
+    restarting = false;
+  }, 2000);
+});
 
 const stop = () => {
   api.kill();
@@ -53,5 +77,5 @@ const stop = () => {
 };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
-await Promise.race([api.exited, web.exited]);
+await web.exited;
 stop();
