@@ -29,7 +29,7 @@ function start(name: keyof typeof colors, cmd: string[], cwd: string, env: Recor
         for (const l of lines) {
           console.log(`${colors[name]}${name}\x1b[0m │ ${l}`);
           // Vite picks the next free port when 5173 is taken; say where the page really is.
-          const m = name === "web" && l.replace(/\x1b\[[0-9;]*m/g, "").match(/Local:\s+http:\/\/localhost:(\d+)/);
+          const m = name === "web" && l.replace(/\x1b\[[0-9;]*m/g, "").match(/Local:\s+http:\/\/(?:localhost|127\.0\.0\.1):(\d+)/);
           if (m) console.log(`\ncorev dev (${edition}): open http://corev.localhost:${m[1]}   ·   data: ${home}\n`);
         }
       }
@@ -46,7 +46,7 @@ const startApi = () =>
   });
 let api = startApi();
 // --bypass-lock: another Vite (a second checkout, the mockups) may already run for this folder.
-const web = start("web", ["bunx", "vite", `--port=${arg("web-port") ?? 5173}`, "--bypass-lock"], join(root, "web"), { COREV_API_PORT: String(apiPort) });
+const web = start("web", ["bunx", "vite", `--port=${arg("web-port") ?? 5173}`, "--host=127.0.0.1", "--bypass-lock"], join(root, "web"), { COREV_API_PORT: String(apiPort) });
 
 // `bun --watch` only watches files it loaded. If the API failed to start (an import of a file
 // that didn't exist yet, say while several sessions edit at once), creating that file doesn't
