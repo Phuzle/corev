@@ -842,31 +842,35 @@ function ChannelsCard({ ws, spec, record }: { ws: string; spec: AppSpec; record:
     >
       <div className="space-y-3">
         {channels.length ? (
-          <div className="overflow-hidden rounded-lg border">
-            <Table>
+          <div className="@container overflow-hidden rounded-lg border">
+            {/* Fixed layout: long names and repo lists truncate instead of pushing the table wider than its card.
+                The Group column shows by the card's width (it sits in a narrow column on wide screens). */}
+            <Table className="table-fixed">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead>{word}</TableHead>
-                  <TableHead>Repos</TableHead>
-                  <TableHead className="hidden sm:table-cell">Group</TableHead>
-                  <TableHead className="w-8" />
+                  <TableHead className="w-[42%] @md:w-[36%]">Repos</TableHead>
+                  <TableHead className="hidden w-32 @md:table-cell">Group</TableHead>
+                  <TableHead className="w-11" />
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {channels.map(([id, c]) => (
                   <TableRow key={id}>
-                    <TableCell className="max-w-[10rem] font-medium">
-                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <TableCell className="font-medium">
+                      <span className="flex min-w-0 items-center gap-1.5">
                         <Hash className="size-4 shrink-0 text-muted-foreground" />
                         <span className="truncate">{c.name ?? <span className="font-mono text-xs">{id}</span>}</span>
                       </span>
                       {c.name && <span className="block truncate font-mono text-xs text-muted-foreground">{id}</span>}
                     </TableCell>
-                    <TableCell className="max-w-[9rem] truncate font-mono text-xs sm:max-w-[14rem]">{c.repos?.join(", ") || <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell className="hidden sm:table-cell">
+                    <TableCell className="truncate font-mono text-xs" title={c.repos?.join(", ")}>
+                      {c.repos?.join(", ") || <span className="text-muted-foreground">—</span>}
+                    </TableCell>
+                    <TableCell className="hidden @md:table-cell">
                       {c.group ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <Workflow className="size-4 text-muted-foreground" /> {groupName(c.group)}
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Workflow className="size-4 shrink-0 text-muted-foreground" /> <span className="truncate">{groupName(c.group)}</span>
                         </span>
                       ) : (
                         <span className="text-muted-foreground">Default</span>
