@@ -1,0 +1,100 @@
+import { Database } from "bun:sqlite";
+import type { SQL } from "bun";
+import { drizzle as pgDrizzle } from "drizzle-orm/bun-sql";
+import { drizzle as sqliteDrizzle, type SQLiteBunDatabase } from "drizzle-orm/bun-sqlite";
+import * as pgControl from "./schema/pg/control";
+import * as pgTenant from "./schema/pg/tenant";
+import * as sqliteControl from "./schema/sqlite/control";
+import * as sqliteTenant from "./schema/sqlite/tenant";
+
+// The handle store modules use, the same for SQLite and Postgres. Store code is
+// written once, against the SQLite table types (the Postgres schema has the same
+// tables, columns and TS types; test/store/schema.test.ts keeps them in step), and
+// only uses what both drivers run: `await` on a query builder, .returning(),
+// onConflictDoUpdate/DoNothing, and tx(). Never the SQLite-only sync .get()/.all()/.run().
+
+export type ControlTables = typeof sqliteControl;
+export type TenantTables = typeof sqliteTenant;
+export type OrmDb = SQLiteBunDatabase;
+export type Dialect = "sqlite" | "postgres";
+
+export interface Orm<T> {
+  readonly dialect: Dialect;
+  readonly db: OrmDb;
+  readonly t: T;
+  /** Runs fn in one transaction. */
+  tx<R>(fn: (db: OrmDb) => Promise<R>): Promise<R>;
+}
+
+/**
+ * bun:sqlite transactions are synchronous, so an async one is BEGIN … COMMIT on the
+ * connection, one at a time per database. Inside a synchronous transaction already
+ * (an older caller), fn joins it.
+ */
+function sqliteOrm<T>(raw: Database, t: T): Orm<T> {
+  const db = sqliteDrizzle({ client: raw });
+  let chain: Promise<unknown> = Promise.resolve();
+  return {
+    dialect: "sqlite",
+    db,
+    t,
+    tx(fn) {
+      if (raw.inTransaction) return fn(db);
+      const run = chain.then(async () => {
+        raw.exec("BEGIN IMMEDIATE");
+        try {
+          const out = await fn(db);
+          raw.exec("COMMIT");
+          return out;
+        } catch (e) {
+          if (raw.inTransaction) raw.exec("ROLLBACK");
+          throw e;
+        }
+      });
+      chain = run.catch(() => {});
+      return run;
+    },
+  };
+}
+
+function pgOrm<T>(sql: SQL, t: unknown): Orm<T> {
+  const db = pgDrizzle({ client: sql }) as unknown as OrmDb;
+  return {
+    dialect: "postgres",
+    db,
+    t: t as T,
+    tx: (fn) => (db as unknown as { transaction<R>(f: (tx: OrmDb) => Promise<R>): Promise<R> }).transaction((tx) => fn(tx)),
+  };
+}
+
+const sqliteCache = new WeakMap<Database, Orm<unknown>>();
+
+/** A tenant database's handle: from an open tenant.db, or a Postgres client on the tenant's schema. */
+export function tenantOrm(src: Database | SQL | Orm<TenantTables>): Orm<TenantTables> {
+  if ("tx" in src && "t" in src) return src;
+  if (isSqlite(src)) {
+    let o = sqliteCache.get(src);
+    if (!o) sqliteCache.set(src, (o = sqliteOrm(src, sqliteTenant)));
+    return o as Orm<TenantTables>;
+  }
+  return pgOrm(src as SQL, pgTenant);
+}
+
+/** The control database's handle. */
+export function controlOrm(src: Database | SQL | Orm<ControlTables>): Orm<ControlTables> {
+  if ("tx" in src && "t" in src) return src;
+  if (isSqlite(src)) {
+    let o = sqliteCache.get(src);
+    if (!o) sqliteCache.set(src, (o = sqliteOrm(src, sqliteControl)));
+    return o as Orm<ControlTables>;
+  }
+  return pgOrm(src as SQL, pgControl);
+}
+
+const isSqlite = (x: unknown): x is Database => x instanceof Database;
+
+/** Tables of a schema module, for code that walks all of them (backup, copy, check). */
+export const SCHEMAS = {
+  sqlite: { control: sqliteControl, tenant: sqliteTenant },
+  pg: { control: pgControl, tenant: pgTenant },
+} as const;

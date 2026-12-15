@@ -1,6 +1,7 @@
 import { HttpError } from "../exec";
 import { setBackgroundSender } from "./background";
 import { safeId } from "../paths";
+import { useDbConfig } from "../store/config";
 import { TenantStore } from "../store/tenant";
 import { setTenant } from "./context";
 import { withWho } from "../auth/worker";
@@ -26,6 +27,7 @@ export function runWorker(tenantId: string) {
   process.on("message", (m: Msg) => {
     if (m.t === "init") {
       if (ep || m.tenant !== tenantId) process.exit(3);
+      useDbConfig(m.db ?? null);
       const store = new TenantStore(tenantId, Buffer.from(m.key, "base64"));
       ep = new Endpoint(send, tenantId, {}, (req) => {
         if (req.tenant !== tenantId) {

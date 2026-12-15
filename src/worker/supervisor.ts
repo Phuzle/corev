@@ -8,6 +8,7 @@ import { HttpError } from "../exec";
 import { safeId } from "../paths";
 import type { Layer } from "../policy/resolve";
 import { selfCommand, userHome } from "../self";
+import { workerDbConfig } from "../store/config";
 import type { ControlStore } from "../store/control";
 import type { Vault } from "../vault";
 import { Endpoint, type Msg } from "./rpc";
@@ -294,7 +295,7 @@ export class Supervisor {
       this.cleanup(w, `the ${tenant} worker exited`);
     });
     this.o.metrics?.workerStarts.inc();
-    proc.send({ t: "init", tenant, key: key.toString("base64"), host_credentials: t.host_credentials } satisfies Msg);
+    proc.send({ t: "init", tenant, key: key.toString("base64"), host_credentials: t.host_credentials, db: workerDbConfig(tenant) } satisfies Msg);
     key.fill(0);
     const timer = setTimeout(() => onFail(new HttpError(503, `the ${tenant} worker didn't start`)), 20_000);
     try {

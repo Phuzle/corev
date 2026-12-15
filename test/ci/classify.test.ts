@@ -59,26 +59,26 @@ describe("ci_history", () => {
     return d;
   };
 
-  test("records finished checks only, and a flip on one commit becomes flaky", () => {
+  test("records finished checks only, and a flip on one commit becomes flaky", async () => {
     const h = new CiHistory(db());
-    h.record("github:acme/web", "abc", [run("test", "failed"), run("lint", "running")], { branch: "feature" });
-    expect([...h.commit("github:acme/web", "abc")]).toEqual([["test", "failed"]]);
-    h.record("github:acme/web", "abc", [run("test", "failed")]);
-    expect(h.commit("github:acme/web", "abc").get("test")).toBe("failed");
-    h.record("github:acme/web", "abc", [run("test", "passed")]);
-    expect(h.commit("github:acme/web", "abc").get("test")).toBe("flaky");
+    await h.record("github:acme/web", "abc", [run("test", "failed"), run("lint", "running")], { branch: "feature" });
+    expect([...(await h.commit("github:acme/web", "abc"))]).toEqual([["test", "failed"]]);
+    await h.record("github:acme/web", "abc", [run("test", "failed")]);
+    expect((await h.commit("github:acme/web", "abc")).get("test")).toBe("failed");
+    await h.record("github:acme/web", "abc", [run("test", "passed")]);
+    expect((await h.commit("github:acme/web", "abc")).get("test")).toBe("flaky");
     // Cancelled doesn't turn a result into a flip.
-    h.record("github:acme/web", "abc", [run("lint", "passed")]);
-    h.record("github:acme/web", "abc", [run("lint", "cancelled")]);
-    expect(h.commit("github:acme/web", "abc").get("lint")).toBe("passed");
+    await h.record("github:acme/web", "abc", [run("lint", "passed")]);
+    await h.record("github:acme/web", "abc", [run("lint", "cancelled")]);
+    expect((await h.commit("github:acme/web", "abc")).get("lint")).toBe("passed");
   });
 
-  test("a branch's commits come back newest first", () => {
+  test("a branch's commits come back newest first", async () => {
     const h = new CiHistory(db());
-    h.record("r", "old", [run("t", "passed")], { branch: "main", at: 1 });
-    h.record("r", "new", [run("t", "failed")], { branch: "main", at: 3 });
-    h.record("r", "pr", [run("t", "failed")], { branch: "feature", at: 5 });
-    expect(h.branch("r", "main", 10).map((b) => b.sha)).toEqual(["new", "old"]);
+    await h.record("r", "old", [run("t", "passed")], { branch: "main", at: 1 });
+    await h.record("r", "new", [run("t", "failed")], { branch: "main", at: 3 });
+    await h.record("r", "pr", [run("t", "failed")], { branch: "feature", at: 5 });
+    expect((await h.branch("r", "main", 10)).map((b) => b.sha)).toEqual(["new", "old"]);
   });
 
   test("same-named runs fold to one state", () => {

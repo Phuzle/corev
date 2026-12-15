@@ -1,7 +1,11 @@
 import type { Database } from "bun:sqlite";
+import type { SQL } from "bun";
+import { and, desc, eq, lt, max, sql } from "drizzle-orm";
 import type { CheckRun } from "../providers/types";
+import { type Orm, type TenantTables, tenantOrm } from "../store/orm";
 
-// Each check's results per repo and commit (the `ci_history` table, tenant migration 6).
+// Each check's results per repo and commit (the `ci_history` table). Async, through
+// Drizzle, so it runs on SQLite and Postgres alike.
 // One row per (repo, check, commit): a check that passed and failed on the same commit
 // is stored as "flaky", so a re-run that changes the outcome is remembered.
 
@@ -30,45 +34,64 @@ export function foldRuns(runs: Pick<CheckRun, "name" | "state">[]): Map<string, 
 }
 
 export class CiHistory {
-  constructor(private db: Database) {}
+  private o: Orm<TenantTables>;
+  /** A tenant.db, a Postgres client on the tenant's schema, or a handle from tenantOrm(). */
+  constructor(db: Database | SQL | Orm<TenantTables>) {
+    this.o = tenantOrm(db);
+  }
 
   /** Records the finished checks of one commit. Queued and running checks aren't kept. */
-  record(repo: string, sha: string, runs: Pick<CheckRun, "name" | "state">[], meta: { branch?: string | null; ref?: string | null; at?: number } = {}) {
+  async record(repo: string, sha: string, runs: Pick<CheckRun, "name" | "state">[], meta: { branch?: string | null; ref?: string | null; at?: number } = {}) {
     if (!repo || !sha) return;
-    const q = this.db.query(
-      `INSERT INTO ci_history (repo, check_name, sha, branch, ref, state, at) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(repo, check_name, sha) DO UPDATE SET
-         state = CASE
-           WHEN ci_history.state = excluded.state THEN excluded.state
-           WHEN excluded.state = 'cancelled' THEN ci_history.state
-           WHEN ci_history.state = 'cancelled' THEN excluded.state
-           ELSE 'flaky' END,
-         branch = COALESCE(excluded.branch, ci_history.branch),
-         ref = COALESCE(excluded.ref, ci_history.ref),
-         at = MAX(ci_history.at, excluded.at)`,
-    );
+    const h = this.o.t.ci_history;
     const at = meta.at ?? Date.now();
-    this.db.transaction(() => {
-      for (const [name, state] of foldRuns(runs)) q.run(repo, name.slice(0, 300), sha, meta.branch ?? null, meta.ref ?? null, state, at);
-    })();
+    const folded = [...foldRuns(runs)];
+    if (!folded.length) return;
+    await this.o.tx(async (db) => {
+      for (const [name, state] of folded) {
+        await db
+          .insert(h)
+          .values({ repo, check_name: name.slice(0, 300), sha, branch: meta.branch ?? null, ref: meta.ref ?? null, state, at })
+          .onConflictDoUpdate({
+            target: [h.repo, h.check_name, h.sha],
+            set: {
+              state: sql`CASE
+                WHEN ${h.state} = excluded.state THEN excluded.state
+                WHEN excluded.state = 'cancelled' THEN ${h.state}
+                WHEN ${h.state} = 'cancelled' THEN excluded.state
+                ELSE 'flaky' END`,
+              branch: sql`COALESCE(excluded.branch, ${h.branch})`,
+              ref: sql`COALESCE(excluded.ref, ${h.ref})`,
+              at: sql`CASE WHEN excluded.at > ${h.at} THEN excluded.at ELSE ${h.at} END`,
+            },
+          });
+      }
+    });
   }
 
   /** States recorded for one commit. */
-  commit(repo: string, sha: string): Map<string, HistoryState> {
-    const rows = this.db.query("SELECT check_name, state FROM ci_history WHERE repo = ? AND sha = ?").all(repo, sha) as { check_name: string; state: HistoryState }[];
-    return new Map(rows.map((r) => [r.check_name, r.state]));
+  async commit(repo: string, sha: string): Promise<Map<string, HistoryState>> {
+    const h = this.o.t.ci_history;
+    const rows = await this.o.db.select({ check_name: h.check_name, state: h.state }).from(h).where(and(eq(h.repo, repo), eq(h.sha, sha)));
+    return new Map(rows.map((r) => [r.check_name, r.state as HistoryState]));
   }
 
   /** The latest commits of a branch with recorded results, newest first. */
-  branch(repo: string, branch: string, commits: number): BaseRun[] {
-    const shas = this.db
-      .query("SELECT sha, MAX(at) AS at FROM ci_history WHERE repo = ? AND branch = ? GROUP BY sha ORDER BY at DESC LIMIT ?")
-      .all(repo, branch, commits) as { sha: string; at: number }[];
-    return shas.map((s) => ({ sha: s.sha, at: s.at, checks: this.commit(repo, s.sha) }));
+  async branch(repo: string, branch: string, commits: number): Promise<BaseRun[]> {
+    const h = this.o.t.ci_history;
+    const shas = await this.o.db
+      .select({ sha: h.sha, at: max(h.at) })
+      .from(h)
+      .where(and(eq(h.repo, repo), eq(h.branch, branch)))
+      .groupBy(h.sha)
+      .orderBy(desc(max(h.at)))
+      .limit(commits);
+    return Promise.all(shas.map(async (s) => ({ sha: s.sha, at: Number(s.at), checks: await this.commit(repo, s.sha) })));
   }
 
   /** Drops rows older than `days`. */
-  prune(days = 90) {
-    this.db.query("DELETE FROM ci_history WHERE at < ?").run(Date.now() - days * 86_400_000);
+  async prune(days = 90) {
+    const h = this.o.t.ci_history;
+    await this.o.db.delete(h).where(lt(h.at, Date.now() - days * 86_400_000));
   }
 }

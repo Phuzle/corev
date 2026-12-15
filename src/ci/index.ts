@@ -136,7 +136,7 @@ export async function baseRuns(host: CiHost, history: CiHistory, c: CiChange, co
     const runs = await host.branch(c.provider, c.repo, c.base_label, commits);
     // The host lists newest first: give newer commits later times, so history keeps the branch's order.
     const now = Date.now();
-    runs.forEach((r, i) => history.record(historyKey(c), r.sha, r.checks, { branch: c.base_label, at: now - i }));
+    await Promise.all(runs.map((r, i) => history.record(historyKey(c), r.sha, r.checks, { branch: c.base_label, at: now - i })));
   } catch {
     // Not supported or not reachable: history alone tells what it can.
   }
@@ -225,9 +225,9 @@ export async function gatherCi(changes: CiChange[], o: { host: CiHost; history: 
         return { sha: c.head_sha, status: "unavailable", checks: [], suggestions: [], summary: "", wait, note: unsupported(e) ? `${c.provider} can't report CI checks yet` : `CI checks couldn't be read: ${(e as Error).message}` };
       }
       const key = historyKey(c);
-      o.history.record(key, c.head_sha, runs, { branch: c.head_label || null, ref: c.ref });
+      await o.history.record(key, c.head_sha, runs, { branch: c.head_label || null, ref: c.ref });
       const base = await baseRuns(o.host, o.history, c);
-      const checks = classify(runs, { base, baseBranch: c.base_label, after: o.settings.after, skipKnownFailing: o.settings.skipKnownFailing, headHistory: o.history.commit(key, c.head_sha) });
+      const checks = classify(runs, { base, baseBranch: c.base_label, after: o.settings.after, skipKnownFailing: o.settings.skipKnownFailing, headHistory: await o.history.commit(key, c.head_sha) });
       const order = { new: 0, flaky: 1, known_failing: 2 } as const;
       const failed = checks.filter((x) => x.state === "failed").sort((a, b) => order[a.class ?? "new"] - order[b.class ?? "new"]).slice(0, MAX_LOGS);
       await Promise.all(

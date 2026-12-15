@@ -1,11 +1,14 @@
 import { HttpError } from "../exec";
+import type { DbConfig } from "../store/config";
 
 // Messages between the main process and a tenant worker, over Bun's IPC channel.
 // Both sides can call the other: main calls handlers in the worker; the worker
 // asks main for capacity slots. Each side keeps its own request ids.
 
 export type Msg =
-  | { t: "init"; tenant: string; key: string; host_credentials: boolean }
+  // db: the tenant's database (its Postgres schema), or null for its SQLite file. Database
+  // credentials come only this way, never in the worker's environment, which its git and gh inherit.
+  | { t: "init"; tenant: string; key: string; host_credentials: boolean; db?: DbConfig | null }
   | { t: "ready"; pid: number }
   | { t: "req"; id: number; tenant: string; method: string; params: unknown }
   | { t: "res"; id: number; ok: true; result: unknown }
