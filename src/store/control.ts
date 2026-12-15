@@ -1,13 +1,16 @@
 import type { Database } from "bun:sqlite";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
-import { openDb } from "./sqlite";
+import { openStoreDb } from "./sqlite";
 
 // control.db belongs to the main process: the tenant list (with each tenant's
 // wrapped data key), instance settings and policies, and the instance audit log.
 // It never holds a tenant's secrets in the clear or any review data.
 
-const MIGRATIONS = [
+// The hand-written migrations from before Drizzle, frozen: their end state is the Drizzle
+// baseline (src/store/schema), and they only upgrade a file made before it. Change the
+// schema in src/store/schema/{sqlite,pg}/control.ts and run `bun run db:generate` instead.
+export const LEGACY_MIGRATIONS = [
   `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
    CREATE TABLE tenants (
      id TEXT PRIMARY KEY,
@@ -117,7 +120,7 @@ const row = (r: any): TenantRow => ({ ...r, host_credentials: !!r.host_credentia
 export class ControlStore {
   readonly db: Database;
   constructor(file = paths.control) {
-    this.db = openDb(file, MIGRATIONS);
+    this.db = openStoreDb(file, "control", LEGACY_MIGRATIONS);
   }
 
   close() {

@@ -11,12 +11,15 @@ import type { PolicyEntry } from "../policy/resolve";
 import { SKILLS_MIGRATION } from "../skills/store";
 import { ALERTS_MIGRATION } from "../alerts/store";
 import { INTEGRATIONS_MIGRATION } from "../integrations/store";
-import { openDb } from "./sqlite";
+import { openStoreDb } from "./sqlite";
 
 // tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
 // sealed with the tenant's data key, bound to the tenant id and secret name.
 
-const MIGRATIONS = [
+// The hand-written migrations from before Drizzle, frozen: their end state is the Drizzle
+// baseline (src/store/schema), and they only upgrade a file made before it. Change the
+// schema in src/store/schema/{sqlite,pg}/tenant.ts and run `bun run db:generate` instead.
+export const LEGACY_MIGRATIONS = [
   `CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
    CREATE TABLE secrets (name TEXT PRIMARY KEY, sealed TEXT NOT NULL, updated_at INTEGER NOT NULL);
    CREATE TABLE reviews (
@@ -91,7 +94,7 @@ export interface StoredReview {
 export class TenantStore {
   readonly db: Database;
   constructor(readonly id: string, private key: Buffer, file = tenantDbFile(id)) {
-    this.db = openDb(file, MIGRATIONS);
+    this.db = openStoreDb(file, "tenant", LEGACY_MIGRATIONS);
   }
 
   close() {

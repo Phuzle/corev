@@ -1,0 +1,361 @@
+import { sql } from "drizzle-orm";
+import { bigint, check, index, primaryKey, pgTable as table, text, unique } from "drizzle-orm/pg-core";
+
+/** INTEGER in SQLite: 64-bit, read as a JS number. */
+const int = () => bigint({ mode: "number" });
+
+// a tenant (PostgreSQL: its own <prefix>_t_<id> schema). Keep in step with ../sqlite/tenant.ts: test/store/schema.test.ts
+// fails when they differ. The baseline migration equals the hand-written tenant
+// migrations 1-7 that shipped before Drizzle.
+
+const keyed = (name: string) =>
+  table(name, {
+    id: text().primaryKey(),
+    data: text().notNull(),
+    updated_at: int().notNull(),
+  });
+
+export const kv = table("kv", {
+  key: text().primaryKey(),
+  value: text().notNull(),
+  updated_at: int().notNull(),
+});
+
+export const secrets = table("secrets", {
+  name: text().primaryKey(),
+  sealed: text().notNull(),
+  updated_at: int().notNull(),
+});
+
+export const reviews = table(
+  "reviews",
+  {
+    id: text().primaryKey(),
+    created_at: int().notNull(),
+    state: text().notNull(),
+    title: text().notNull(),
+    data: text().notNull(),
+    thread: text(),
+  },
+  (t) => [index("reviews_created").on(t.created_at.desc()), index("reviews_thread").on(t.thread, t.created_at.desc())],
+);
+
+export const policies = table(
+  "policies",
+  {
+    layer: text().notNull(),
+    scope: text().notNull(),
+    key: text().notNull(),
+    value: text().notNull(),
+    locked: int().notNull().default(0),
+    updated_at: int().notNull(),
+    updated_by: text(),
+  },
+  (t) => [primaryKey({ columns: [t.layer, t.scope, t.key] })],
+);
+
+export const audit = table(
+  "audit",
+  {
+    id: int().primaryKey().generatedByDefaultAsIdentity(),
+    at: int().notNull(),
+    actor: text().notNull(),
+    action: text().notNull(),
+    target: text(),
+    detail: text(),
+    ip: text(),
+  },
+  (t) => [index("audit_at").on(t.at.desc())],
+);
+
+// 2: the review engine (M3).
+export const agents = keyed("agents");
+export const agent_groups = keyed("agent_groups");
+export const connectors = keyed("connectors");
+
+export const agent_runs = table(
+  "agent_runs",
+  {
+    id: int().primaryKey().generatedByDefaultAsIdentity(),
+    review_id: text().notNull(),
+    at: int().notNull(),
+    node: text().notNull(),
+    agent: text().notNull(),
+    agent_version: int().notNull(),
+    task: text().notNull(),
+    state: text().notNull(),
+    model: text().notNull(),
+    effort: text().notNull(),
+    repo: text().notNull(),
+    languages: text().notNull(),
+    files: int().notNull(),
+    changed_lines: int().notNull(),
+    input_tokens: int().notNull(),
+    output_tokens: int().notNull(),
+    cache_read_tokens: int().notNull(),
+    cache_write_tokens: int().notNull(),
+    ms: int().notNull(),
+    tool_calls: int().notNull(),
+    findings: int().notNull(),
+    kept: int().notNull(),
+  },
+  (t) => [index("agent_runs_agent").on(t.agent, t.at.desc()), index("agent_runs_review").on(t.review_id)],
+);
+
+// 3: memory (plan §5d).
+export const memory_tabs = table(
+  "memory_tabs",
+  {
+    id: text().primaryKey(),
+    scope: text().notNull(),
+    name: text().notNull(),
+    position: int().notNull(),
+    created_at: int().notNull(),
+    updated_at: int().notNull(),
+  },
+  (t) => [unique("memory_tabs_scope_name").on(t.scope, t.name)],
+);
+
+export const memory_entries = table(
+  "memory_entries",
+  {
+    id: text().primaryKey(),
+    tab: text()
+      .notNull()
+      .references(() => memory_tabs.id),
+    scope: text().notNull(),
+    body: text().notNull(),
+    bytes: int().notNull(),
+    paths: text().notNull(),
+    languages: text().notNull(),
+    tags: text().notNull(),
+    author: text(),
+    source: text().notNull(),
+    created_at: int().notNull(),
+    updated_at: int().notNull(),
+    last_used: int(),
+    use_count: int().notNull().default(0),
+    review_by: int(),
+  },
+  (t) => [index("memory_entries_scope").on(t.scope), index("memory_entries_tab").on(t.tab)],
+);
+
+export const memory_proposals = table(
+  "memory_proposals",
+  {
+    id: text().primaryKey(),
+    scope: text().notNull(),
+    tab_name: text().notNull(),
+    body: text().notNull(),
+    paths: text().notNull(),
+    languages: text().notNull(),
+    tags: text().notNull(),
+    source: text().notNull(),
+    evidence: text().notNull(),
+    proposer: text().notNull(),
+    proposal_key: text(),
+    state: text().notNull(),
+    created_at: int().notNull(),
+    decided_at: int(),
+    decided_by: text(),
+    entry: text(),
+  },
+  (t) => [index("memory_proposals_scope").on(t.scope, t.state), index("memory_proposals_key").on(t.scope, t.proposal_key)],
+);
+
+// 4: the tenant skill library (M4).
+export const skills = table("skills", {
+  name: text().primaryKey(),
+  text: text().notNull(),
+  origin: text().notNull(),
+  created_at: int().notNull(),
+  updated_at: int().notNull(),
+  updated_by: text(),
+});
+
+// 5: alerts (M4).
+export const alert_channels = table(
+  "alert_channels",
+  {
+    id: text().primaryKey(),
+    type: text().notNull(),
+    name: text().notNull(),
+    enabled: int().notNull().default(1),
+    config: text().notNull(),
+    scope_team: text(),
+    scope_member: text(),
+    created_at: int().notNull(),
+    updated_at: int().notNull(),
+  },
+  (t) => [check("alert_channels_type", sql`${t.type} IN ('email','webhook','slack','teams','discord','googlechat','mattermost')`)],
+);
+
+export const alert_subscriptions = table(
+  "alert_subscriptions",
+  {
+    id: text().primaryKey(),
+    channel_id: text()
+      .notNull()
+      .references(() => alert_channels.id, { onDelete: "cascade" }),
+    events: text().notNull(),
+    filters: text().notNull().default("{}"),
+    enabled: int().notNull().default(1),
+    locked: int().notNull().default(0),
+    scope_team: text(),
+    scope_member: text(),
+    created_at: int().notNull(),
+    updated_at: int().notNull(),
+  },
+  (t) => [index("alert_subscriptions_channel").on(t.channel_id)],
+);
+
+export const alert_deliveries = table(
+  "alert_deliveries",
+  {
+    id: text().primaryKey(),
+    event_id: text().notNull(),
+    event_type: text().notNull(),
+    severity: text().notNull(),
+    channel_id: text().notNull(),
+    channel_type: text().notNull(),
+    rendered: text().notNull(),
+    status: text().notNull(),
+    attempts: int().notNull().default(0),
+    next_at: int().notNull(),
+    last_error: text(),
+    created_at: int().notNull(),
+    updated_at: int().notNull(),
+  },
+  (t) => [
+    check("alert_deliveries_status", sql`${t.status} IN ('pending','sent','failed')`),
+    index("alert_deliveries_due").on(t.status, t.next_at),
+    index("alert_deliveries_event").on(t.event_id),
+  ],
+);
+
+export const alert_delivery_log = table(
+  "alert_delivery_log",
+  {
+    id: text().primaryKey(),
+    delivery_id: text().notNull(),
+    event_type: text().notNull(),
+    channel_id: text().notNull(),
+    status: text().notNull(),
+    attempts: int().notNull(),
+    last_error: text(),
+    response: text(),
+    at: text().notNull(),
+  },
+  (t) => [
+    check("alert_delivery_log_status", sql`${t.status} IN ('sent','failed','retrying')`),
+    index("alert_delivery_log_at").on(t.at),
+    index("alert_delivery_log_channel").on(t.channel_id, t.at),
+    index("alert_delivery_log_delivery").on(t.delivery_id),
+  ],
+);
+
+// 6: M5. Git host accounts, triggers, polling, webhook dedupe, trigger history, CI history.
+export const host_accounts = keyed("host_accounts");
+
+export const triggers = table("triggers", {
+  repo: text().primaryKey(),
+  data: text().notNull(),
+  updated_at: int().notNull(),
+});
+
+export const poll_state = table("poll_state", {
+  repo: text().primaryKey(),
+  etag: text(),
+  data: text().notNull(),
+  polled_at: int().notNull(),
+});
+
+export const webhook_seen = table("webhook_seen", {
+  id: text().primaryKey(),
+  at: int().notNull(),
+});
+
+export const trigger_events = table(
+  "trigger_events",
+  {
+    id: int().primaryKey().generatedByDefaultAsIdentity(),
+    at: int().notNull(),
+    repo: text().notNull(),
+    source: text().notNull(),
+    kind: text().notNull(),
+    ref: text(),
+    actor: text(),
+    outcome: text().notNull(),
+    review_id: text(),
+    detail: text(),
+  },
+  (t) => [index("trigger_events_at").on(t.at.desc())],
+);
+
+export const ci_history = table(
+  "ci_history",
+  {
+    repo: text().notNull(),
+    check_name: text().notNull(),
+    sha: text().notNull(),
+    branch: text(),
+    ref: text(),
+    state: text().notNull(),
+    at: int().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repo, t.check_name, t.sha] }), index("ci_history_name").on(t.repo, t.check_name, t.at.desc())],
+);
+
+// 7: M7. Integrations, chat threads, issue links, MCP call log.
+export const integrations = table("integrations", {
+  id: text().primaryKey(),
+  kind: text().notNull(),
+  data: text().notNull(),
+  updated_at: int().notNull(),
+});
+
+export const chat_threads = table(
+  "chat_threads",
+  {
+    integration: text().notNull(),
+    conversation: text().notNull(),
+    thread: text().notNull(),
+    review_id: text(),
+    message: text(),
+    user: text(),
+    created_at: int().notNull(),
+    data: text().notNull().default("{}"),
+  },
+  (t) => [primaryKey({ columns: [t.integration, t.conversation, t.thread] }), index("chat_threads_review").on(t.review_id)],
+);
+
+export const issue_links = table(
+  "issue_links",
+  {
+    id: int().primaryKey().generatedByDefaultAsIdentity(),
+    review_id: text().notNull(),
+    finding_id: text().notNull(),
+    integration: text().notNull(),
+    key: text().notNull(),
+    url: text().notNull(),
+    created_at: int().notNull(),
+    created_by: text(),
+    data: text().notNull().default("{}"),
+  },
+  (t) => [unique("issue_links_finding").on(t.review_id, t.finding_id, t.integration), index("issue_links_review").on(t.review_id)],
+);
+
+export const mcp_calls = table(
+  "mcp_calls",
+  {
+    id: int().primaryKey().generatedByDefaultAsIdentity(),
+    at: int().notNull(),
+    actor: text().notNull(),
+    client: text(),
+    tool: text().notNull(),
+    ok: int().notNull(),
+    ms: int().notNull(),
+    detail: text(),
+  },
+  (t) => [index("mcp_calls_at").on(t.at.desc())],
+);
