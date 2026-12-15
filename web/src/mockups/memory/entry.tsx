@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { CardCheck } from "@/components/data/collection";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -340,6 +341,8 @@ export function EntryCard({
   editing,
   history,
   actions,
+  selected,
+  onSelect,
 }: {
   entry: MemEntry;
   scope: MemScope;
@@ -351,6 +354,9 @@ export function EntryCard({
   editing: boolean;
   history: HistoryItem[];
   actions: EntryActions;
+  /** With onSelect, shows a checkbox so the card can be picked like a table row. */
+  selected?: boolean;
+  onSelect?: (on: boolean) => void;
 }) {
   const { href } = useNav();
   const isFile = e.source.kind === "file";
@@ -394,10 +400,13 @@ export function EntryCard({
   const hasBadges = !!(e.stale || e.reviewDue || isFile || focused);
 
   return (
-    <Card id={`mem-${e.id}`} size="sm" className={cn("scroll-mt-24", focused && "ring-2 ring-primary")}>
+    <Card id={`mem-${e.id}`} size="sm" className={cn("scroll-mt-24", focused && "ring-2 ring-primary", selected && "border-primary ring-1 ring-primary/30")}>
       <CardHeader>
-        <CardTitle className="min-w-0 break-words">
-          <Inline text={e.title} />
+        <CardTitle className="flex min-w-0 items-start gap-2.5 break-words">
+          {onSelect && <CardCheck checked={!!selected} onChange={onSelect} label={e.title.replace(/`/g, "")} className="mt-0.5" />}
+          <span className="min-w-0">
+            <Inline text={e.title} />
+          </span>
         </CardTitle>
         {hasBadges && <CardDescription className="flex flex-wrap gap-1.5 pt-1">{badges}</CardDescription>}
         <CardAction className="flex items-center gap-0.5">

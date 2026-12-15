@@ -1,6 +1,7 @@
 // Skill helpers shared by the library, the skill page and the import dialog.
 import type { SkillDefaultMode, SkillDetail, SkillItem, SkillKindId, SkillOrigin } from "@shared/engine";
 import { useParams } from "@tanstack/react-router";
+import { GitFork, type LucideIcon, Package, User } from "lucide-react";
 import type { BrandId } from "@/components/brand-icon";
 import { api, ApiError, wsPath } from "@/lib/client";
 
@@ -78,6 +79,15 @@ export const DEFAULTS: { id: SkillDefaultMode; label: string; hint: string }[] =
   { id: "on", label: "Always on", hint: "Attaches to every review." },
   { id: "off", label: "Off unless picked", hint: "Attaches only when picked by hand for a review." },
 ];
+
+/** Where a skill in the library comes from, for the Source filter. */
+export type SkillSourceId = "builtin" | "edited" | "yours";
+export const SOURCES: { id: SkillSourceId; label: string; icon: LucideIcon }[] = [
+  { id: "builtin", label: "Built-in", icon: Package },
+  { id: "edited", label: "Edited built-in", icon: GitFork },
+  { id: "yours", label: "Yours", icon: User },
+];
+export const sourceOf = (s: Pick<SkillItem, "source" | "forks_builtin">): SkillSourceId => (s.source === "builtin" ? "builtin" : s.forks_builtin ? "edited" : "yours");
 
 /** What a skill was imported from, with the product's mark where there is one. */
 export const ORIGINS: Record<SkillOrigin, { label: string; brand?: BrandId }> = {

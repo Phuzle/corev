@@ -7,28 +7,42 @@ import {
   ArrowLeft,
   ArrowRight,
   Brain,
+  CalendarCheck,
+  CalendarClock,
   ChevronDown,
+  CircleCheck,
   CircleX,
   Download,
   FileText,
   Filter,
+  Folder,
   FolderPlus,
   Gauge,
   Info,
-  List,
+  Languages,
+  type LucideIcon,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
+  Tag,
   Trash2,
   TriangleAlert,
   Upload,
+  UserRound,
   Zap,
 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useBulk, useSelection } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Meter, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -41,19 +55,42 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { api, type MemoryEntry, type MemoryTab, qk, type ReviewSummary, useWsQuery, wsPath } from "@/lib/client";
+import { useCan } from "@/lib/can";
+import { ago, api, type MemoryEntry, type MemoryTab, qk, type ReviewSummary, useWsQuery, wsPath } from "@/lib/client";
 import { AddRepoDialog, DeleteEntryDialog, DeleteTabDialog, TabDialog, type TabDialogState } from "./dialogs";
 import { EntryCard, EntryDialog, type EntryDialogState } from "./entry";
 import { ImportDialog } from "./import-dialog";
-import { fmtBytes, type MemoryExport, type MemoryList, parseScope, plural, type ScopeSize, scopeName, scopeOfRef, TENANT, useMemoryMutation } from "./lib";
-import { ScopeIcon } from "./parts";
+import {
+  entryLabel,
+  fmtBytes,
+  languageName,
+  type MemoryExport,
+  type MemoryList,
+  parseScope,
+  plural,
+  type ScopeSize,
+  scopeName,
+  scopeOfRef,
+  sourceOf,
+  type StaleReason,
+  staleText,
+  TENANT,
+  useMemoryMutation,
+} from "./lib";
+import { LangIcon, ScopeIcon, StaleBadge } from "./parts";
 import { ProposalsSection } from "./proposals";
 import { Need } from "@/lib/can-gate";
 
-type Show = "all" | "stale";
+type Status = StaleReason | "ok";
+const STATUS: { id: Status; label: string; icon: LucideIcon; tone: string }[] = [
+  { id: "ok", label: "Up to date", icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400" },
+  { id: "review_due", label: staleText.review_due, icon: CalendarClock, tone: "text-amber-600 dark:text-amber-400" },
+  { id: "paths_gone", label: staleText.paths_gone, icon: TriangleAlert, tone: "text-amber-600 dark:text-amber-400" },
+  { id: "unused", label: staleText.unused, icon: TriangleAlert, tone: "text-amber-600 dark:text-amber-400" },
+];
 const DAY = 24 * 60 * 60 * 1000;
 const ADD_REPO = "__add_repo";
 
@@ -64,7 +101,15 @@ export default function MemoryPage() {
   const [typedScopes, setTypedScopes] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
-  const [show, setShow] = useState<Show>("all");
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [sources, setSources] = useState<string[]>([]);
+  const [langs, setLangs] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [view, setView] = useViewMode("memory-entries", "cards");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const can = useCan(ws);
+  const bulk = useBulk(ws);
   const [tabDialog, setTabDialog] = useState<TabDialogState>(null);
   const [deleteTab, setDeleteTab] = useState<MemoryTab | null>(null);
   const [entryDialog, setEntryDialog] = useState<EntryDialogState>(null);
@@ -100,16 +145,45 @@ export default function MemoryPage() {
   const full = !!size && size.bytes >= size.limit;
 
   const tabEntries = entries.filter((e) => e.tab === tabId);
-  const staleCount = tabEntries.filter((e) => staleById.has(e.id)).length;
+  const statusOf = (e: MemoryEntry): Status[] => staleById.get(e.id)?.reasons ?? ["ok"];
   const q = query.trim().toLowerCase();
-  const visible = tabEntries.filter((e) => (show === "stale" ? staleById.has(e.id) : true) && (!q || [e.body, ...e.tags, ...e.paths, ...e.languages].some((s) => s.toLowerCase().includes(q))));
+  const visible = tabEntries.filter(
+    (e) =>
+      (!statuses.length || statusOf(e).some((x) => statuses.includes(x))) &&
+      (!sources.length || sources.includes(e.source)) &&
+      (!langs.length || e.languages.some((l) => langs.includes(l))) &&
+      (!tags.length || e.tags.some((t) => tags.includes(t))) &&
+      (!q || [e.body, ...e.tags, ...e.paths, ...e.languages].some((s) => s.toLowerCase().includes(q))),
+  );
+  const filtered = !!(q || statuses.length || sources.length || langs.length || tags.length);
+  const resetFilters = () => {
+    setQuery("");
+    setStatuses([]);
+    setSources([]);
+    setLangs([]);
+    setTags([]);
+  };
+
+  const statusCount = countBy(tabEntries, statusOf);
+  const statusOpts: FilterOption[] = STATUS.map((x) => ({ value: x.id, label: x.label, icon: <x.icon className={x.tone} />, count: statusCount.get(x.id) ?? 0 }));
+  const sourceOpts: FilterOption[] = [...countBy(tabEntries, (e) => e.source)].map(([v, n]) => {
+    const m = sourceOf(v);
+    return { value: v, label: m.label, icon: <m.icon />, count: n };
+  });
+  const langOpts: FilterOption[] = [...countBy(tabEntries, (e) => e.languages)]
+    .sort(([a], [b]) => languageName(a).localeCompare(languageName(b)))
+    .map(([l, n]) => ({ value: l, label: languageName(l), icon: <LangIcon id={l} />, count: n }));
+  const tagOpts: FilterOption[] = [...countBy(tabEntries, (e) => e.tags)].sort(([a], [b]) => a.localeCompare(b)).map(([t, n]) => ({ value: t, label: t, icon: <Tag />, count: n }));
+
+  const { selected, setSelected, toggle, clear } = useSelection(visible.map((e) => e.id));
+  const picked = visible.filter((e) => selected.has(e.id));
+  const due = picked.filter((e) => staleById.get(e.id)?.reasons.includes("review_due"));
 
   const selectTab = (id: string) => setActiveTab((a) => ({ ...a, [scope]: id }));
   const pickScope = (v: string) => {
     if (v === ADD_REPO) return setAddRepoOpen(true);
     setScope(v);
-    setQuery("");
-    setShow("all");
+    resetFilters();
   };
 
   // ── Writes ──
@@ -127,6 +201,96 @@ export default function MemoryPage() {
     api(wsPath(ws, `/memory/entries/${encodeURIComponent(e.id)}`), { method: "PATCH", body: { review_by: Date.now() + 90 * DAY } }),
   );
   const markReviewed = (e: MemoryEntry) => reviewed.mutate(e, { onSuccess: () => toast.success("Marked reviewed", { description: "corev asks again in 90 days." }) });
+
+  // Bulk: one call per entry, the same calls the single actions make.
+  const reviewAll = () =>
+    void bulk
+      .run(due, (e) => api(wsPath(ws, `/memory/entries/${encodeURIComponent(e.id)}`), { method: "PATCH", body: { review_by: Date.now() + 90 * DAY } }), {
+        done: (n) => `Marked ${countOf(n, "entry", "entries")} reviewed`,
+        invalidate: [["memory"]],
+        name: (e) => entryLabel(e.body, 30),
+      })
+      .then(clear);
+  const deleteAll = () => {
+    setConfirmDelete(false);
+    void bulk
+      .run(picked, (e) => api(wsPath(ws, `/memory/entries/${encodeURIComponent(e.id)}`), { method: "DELETE" }), {
+        done: (n) => `Deleted ${countOf(n, "entry", "entries")}`,
+        invalidate: [["memory"]],
+        name: (e) => entryLabel(e.body, 30),
+      })
+      .then(clear);
+  };
+
+  const columns: Column<MemoryEntry>[] = [
+    {
+      id: "entry",
+      header: "Entry",
+      sortValue: (e) => entryLabel(e.body, 200),
+      className: "w-full max-w-0",
+      cell: (e) => {
+        const src = sourceOf(e.source);
+        return (
+          <div className="min-w-0">
+            <div className="truncate font-medium">{entryLabel(e.body, 120)}</div>
+            <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+              <src.icon className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{src.label}</span>
+            </div>
+          </div>
+        );
+      },
+    },
+    { id: "matches", header: "Matches", hideBelow: "@3xl", sortValue: (e) => e.paths.length + e.languages.length, cell: (e) => <Matches e={e} /> },
+    {
+      id: "tags",
+      header: "Tags",
+      hideBelow: "@4xl",
+      sortValue: (e) => e.tags[0] ?? null,
+      cell: (e) =>
+        e.tags.length ? (
+          <span className="flex max-w-48 flex-wrap gap-1">
+            {e.tags.slice(0, 2).map((t) => (
+              <Badge key={t} variant="secondary" className="max-w-full font-normal">
+                <span className="truncate">{t}</span>
+              </Badge>
+            ))}
+            {e.tags.length > 2 && <span className="text-xs text-muted-foreground">+{e.tags.length - 2}</span>}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    { id: "used", header: "Used", align: "right", hideBelow: "@xl", sortValue: (e) => e.use_count, className: "text-muted-foreground tabular-nums", cell: (e) => e.use_count.toLocaleString() },
+    { id: "last", header: "Last used", hideBelow: "@2xl", sortValue: (e) => (e.last_used ? -e.last_used : null), className: "text-muted-foreground", cell: (e) => (e.last_used ? ago(e.last_used) : "Never") },
+    {
+      id: "status",
+      header: "Status",
+      sortValue: (e) => (staleById.has(e.id) ? 0 : 1),
+      cell: (e) => {
+        const reasons = staleById.get(e.id)?.reasons ?? [];
+        return reasons.length ? (
+          <span className="flex flex-wrap gap-1">
+            {reasons.map((r) => (
+              <StaleBadge key={r} reason={r} />
+            ))}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">Up to date</span>
+        );
+      },
+    },
+    {
+      id: "actions",
+      header: <span className="sr-only">Actions</span>,
+      align: "right",
+      cell: (e) => (
+        <div onClick={(ev) => ev.stopPropagation()}>
+          <EntryMenu e={e} due={!!staleById.get(e.id)?.reasons.includes("review_due")} onEdit={() => setEntryDialog({ kind: "edit", entry: e })} onDelete={() => setDeleteEntry(e)} onReviewed={() => markReviewed(e)} />
+        </div>
+      ),
+    },
+  ];
 
   const createNotes = useMemoryMutation(ws, "create a tab", () => api<MemoryTab>(wsPath(ws, "/memory/tabs"), { body: { scope, name: "Notes" } }));
   const startNew = async () => {
@@ -325,34 +489,65 @@ export default function MemoryPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <InputGroup className="w-full sm:w-64">
+                  <InputGroup className="h-8 w-full sm:w-64">
                     <InputGroupAddon>
                       <Search />
                     </InputGroupAddon>
                     <InputGroupInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${tab?.name ?? "this tab"}`} aria-label={`Search entries in ${tab?.name ?? "this tab"}`} />
                   </InputGroup>
-                  <ToggleGroup type="single" variant="outline" size="sm" value={show} onValueChange={(v) => v && setShow(v as Show)} aria-label="Show entries">
-                    <ToggleGroupItem value="all">
-                      <List /> All {tabEntries.length}
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="stale">
-                      <TriangleAlert /> Stale {staleCount}
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                  {list.isFetching && !list.isLoading && <RefreshCw className="size-4 animate-spin text-muted-foreground" aria-label="Refreshing" />}
+                  <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={statuses} onChange={setStatuses} />
+                  <MultiSelectFilter label="Source" icon={UserRound} options={sourceOpts} value={sources} onChange={setSources} />
+                  {langOpts.length > 0 && <MultiSelectFilter label="Language" icon={Languages} options={langOpts} value={langs} onChange={setLangs} />}
+                  {tagOpts.length > 0 && <MultiSelectFilter label="Tag" icon={Tag} options={tagOpts} value={tags} onChange={setTags} />}
+                  {filtered && (
+                    <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+                      Reset
+                    </Button>
+                  )}
+                  <div className="flex items-center gap-2 sm:ml-auto">
+                    {list.isFetching && !list.isLoading && <RefreshCw className="size-4 animate-spin text-muted-foreground" aria-label="Refreshing" />}
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {visible.length} of {tabEntries.length}
+                    </span>
+                    {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+                    <ViewToggle value={view} onChange={setView} />
+                  </div>
                 </div>
 
                 {tabs.map((t) => (
                   <TabsContent key={t.id} value={t.id} className="pt-2">
-                    {visible.length > 0 && (
-                      <ul className="space-y-3">
-                        {visible.map((e) => (
-                          <li key={e.id}>
-                            <EntryCard entry={e} stale={staleById.get(e.id)} onEdit={() => setEntryDialog({ kind: "edit", entry: e })} onDelete={() => setDeleteEntry(e)} onReviewed={() => markReviewed(e)} />
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    {visible.length > 0 &&
+                      (view === "table" ? (
+                        <Card className="gap-0 py-0">
+                          <DataTable
+                            label={`Entries in ${t.name}`}
+                            rows={visible}
+                            columns={columns}
+                            rowId={(e) => e.id}
+                            rowLabel={(e) => entryLabel(e.body, 40)}
+                            selected={selected}
+                            onSelectedChange={setSelected}
+                            sort={sort}
+                            onSortChange={setSort}
+                            onRowClick={(e) => setEntryDialog({ kind: "edit", entry: e })}
+                          />
+                        </Card>
+                      ) : (
+                        <CardGrid className="2xl:grid-cols-2">
+                          {sortRows(visible, columns, sort).map((e) => (
+                            <EntryCard
+                              key={e.id}
+                              entry={e}
+                              stale={staleById.get(e.id)}
+                              onEdit={() => setEntryDialog({ kind: "edit", entry: e })}
+                              onDelete={() => setDeleteEntry(e)}
+                              onReviewed={() => markReviewed(e)}
+                              selected={selected.has(e.id)}
+                              onSelect={(v) => toggle(e.id, v)}
+                            />
+                          ))}
+                        </CardGrid>
+                      ))}
 
                     {tabEntries.length === 0 && (
                       <Empty className="border border-dashed py-10">
@@ -373,15 +568,7 @@ export default function MemoryPage() {
                       <p className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground">
                         <Filter className="size-4 shrink-0" aria-hidden />
                         No entries in {t.name} match.
-                        <Button
-                          variant="link"
-                          size="sm"
-                          className="h-auto px-0"
-                          onClick={() => {
-                            setQuery("");
-                            setShow("all");
-                          }}
-                        >
+                        <Button variant="link" size="sm" className="h-auto px-0" onClick={resetFilters}>
                           Show all
                         </Button>
                       </p>
@@ -390,6 +577,23 @@ export default function MemoryPage() {
                 ))}
               </Tabs>
             )}
+            <BulkBar count={picked.length} onClear={clear} noun={picked.length === 1 ? "entry selected" : "entries selected"}>
+              {can("memory.manage") && (
+                <>
+                  {due.length > 0 && (
+                    <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={bulk.pending} onClick={reviewAll}>
+                      {bulk.pending ? <Spinner /> : <CalendarCheck />} Mark reviewed{due.length < picked.length ? ` (${due.length})` : ""}
+                    </Button>
+                  )}
+                  <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={bulk.pending} onClick={() => setConfirmDelete(true)}>
+                    <Trash2 /> Delete
+                  </Button>
+                </>
+              )}
+            </BulkBar>
+            <ConfirmBulk open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete ${countOf(picked.length, "entry", "entries")}?`} confirm="Delete" onConfirm={deleteAll}>
+              {`They're removed from ${scopeName(scope)} › ${tab?.name ?? ""}. Reviews stop using them from the next run. This can't be undone.`}
+            </ConfirmBulk>
           </section>
 
           <aside>
@@ -413,6 +617,55 @@ export default function MemoryPage() {
         }}
       />
     </div>
+  );
+}
+
+/** What an entry matches, short enough for a table cell. */
+function Matches({ e }: { e: MemoryEntry }) {
+  if (!e.paths.length && !e.languages.length) return <span className="text-muted-foreground">Every change</span>;
+  return (
+    <span className="flex items-center gap-1.5 text-muted-foreground">
+      {e.languages.slice(0, 3).map((l) => (
+        <span key={l} title={languageName(l)} className="inline-flex">
+          <LangIcon id={l} className="size-4" />
+          <span className="sr-only">{languageName(l)}</span>
+        </span>
+      ))}
+      {e.languages.length > 3 && <span className="text-xs">+{e.languages.length - 3}</span>}
+      {e.paths.length > 0 && (
+        <span className="inline-flex items-center gap-1 text-xs" title={e.paths.join(", ")}>
+          <Folder className="size-3.5" aria-hidden /> {plural(e.paths.length, "path")}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A table row's actions: the same as an entry card's menu. */
+function EntryMenu({ e, due, onEdit, onDelete, onReviewed }: { e: MemoryEntry; due: boolean; onEdit: () => void; onDelete: () => void; onReviewed: () => void }) {
+  const label = entryLabel(e.body, 40);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${label}`}>
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onSelect={onEdit}>
+          <Pencil /> Edit
+        </DropdownMenuItem>
+        {due && (
+          <DropdownMenuItem onSelect={onReviewed}>
+            <CalendarCheck /> Mark reviewed
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+          <Trash2 /> Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

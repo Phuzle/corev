@@ -6,30 +6,42 @@ import {
   ArrowLeft,
   ArrowRight,
   Brain,
+  CalendarCheck,
   CalendarClock,
+  CircleCheck,
   CircleX,
   Eye,
   ExternalLink,
   FileText,
   Filter,
+  Folder,
   FolderPlus,
   Gauge,
   Import,
   Inbox,
   Info,
-  List,
+  Languages,
   Lock,
+  type LucideIcon,
   Pencil,
   Plus,
   Search,
   Settings2,
   ShieldCheck,
+  Tag,
   Trash2,
   TriangleAlert,
+  UserRound,
   Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,7 +53,6 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Edition, hostMeta, lockedBy, teams } from "../data";
 import { Code, HostIcon, Meter, PageHeader } from "../kit";
@@ -50,11 +61,28 @@ import { type HistoryItem, type MemEntry, memEntries, memHistory, memProposals, 
 import { DeleteEntryDialog, DeleteTabDialog, ImportDialog, TabDialog, type TabDialogState } from "./dialogs";
 import { EntryCard, EntryForm } from "./entry";
 import { MemoryUsedChip } from "./index";
-import { Inline, ScopeIcon, TabIcon } from "./parts";
+import { Inline, LangIcon, ReviewDueBadge, ScopeIcon, StaleBadge, TabIcon } from "./parts";
 import { type MemPerms, namesWith, orList, roleParams, useMemoryPerms } from "./perms";
 import { type EntryDraft, estimateTokens, fileUrl, fmtTokens, fromIso, layersFor, levelLabel, NEXT_REVIEW, plural, redact, scopeById, scopesFor } from "./lib";
 
-type Show = "all" | "stale" | "due";
+type Status = "ok" | "due" | "paths" | "unused";
+const STATUS: { id: Status; label: string; icon: LucideIcon; tone: string }[] = [
+  { id: "ok", label: "Up to date", icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400" },
+  { id: "due", label: "Review due", icon: CalendarClock, tone: "text-amber-600 dark:text-amber-400" },
+  { id: "paths", label: "Paths match no file", icon: TriangleAlert, tone: "text-amber-600 dark:text-amber-400" },
+  { id: "unused", label: "Unused for 90 days", icon: TriangleAlert, tone: "text-amber-600 dark:text-amber-400" },
+];
+const statusOf = (e: MemEntry): Status[] => {
+  const out: Status[] = [];
+  if (e.reviewDue) out.push("due");
+  if (e.stale) out.push(e.stale.reason);
+  return out.length ? out : ["ok"];
+};
+const SOURCE: Record<MemEntry["source"]["kind"], { label: string; icon: LucideIcon }> = {
+  person: { label: "Written by a person", icon: UserRound },
+  file: { label: "From the repo", icon: FileText },
+  proposal: { label: "Approved proposal", icon: Inbox },
+};
 
 const fallbackHistory = (e: MemEntry): HistoryItem[] => [
   {
@@ -91,7 +119,14 @@ function Browser() {
   const [activeTab, setActiveTab] = useState<Record<string, string>>(linked ? { [linked.scope]: linked.tab } : params.tab ? { [initialScope]: params.tab } : {});
   const [editing, setEditing] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [show, setShow] = useState<Show>("all");
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [sources, setSources] = useState<string[]>([]);
+  const [langs, setLangs] = useState<string[]>([]);
+  const [tagsF, setTagsF] = useState<string[]>([]);
+  const [view, setView] = useViewMode("memory-entries", "cards");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [tabDialog, setTabDialog] = useState<TabDialogState>(null);
   const [deleteTab, setDeleteTab] = useState<MemTab | null>(null);
   const [deleteEntry, setDeleteEntry] = useState<MemEntry | null>(null);
@@ -177,8 +212,7 @@ function Browser() {
       return;
     }
     if (scopeTabs.length === 0) createTab("Notes", "notes");
-    setShow("all");
-    setQuery("");
+    resetFilters();
     setEditing("new");
   };
 
@@ -303,15 +337,168 @@ function Browser() {
   // ── Filtering ──
 
   const tabEntries = scopeEntries.filter((e) => e.tab === tabId);
-  const staleCount = tabEntries.filter((e) => e.stale).length;
-  const dueCount = tabEntries.filter((e) => e.reviewDue).length;
   const q = query.trim().toLowerCase();
-  const visible = tabEntries.filter((e) => {
-    if (show === "stale" && !e.stale) return false;
-    if (show === "due" && !e.reviewDue) return false;
-    if (!q) return true;
-    return [e.title, e.body, ...e.tags, ...e.paths, ...e.languages].some((s) => s.toLowerCase().includes(q));
+  const visible = tabEntries.filter(
+    (e) =>
+      (!statuses.length || statusOf(e).some((x) => statuses.includes(x))) &&
+      (!sources.length || sources.includes(e.source.kind)) &&
+      (!langs.length || e.languages.some((l) => langs.includes(l))) &&
+      (!tagsF.length || e.tags.some((t) => tagsF.includes(t))) &&
+      (!q || [e.title, e.body, ...e.tags, ...e.paths, ...e.languages].some((s) => s.toLowerCase().includes(q))),
+  );
+  const filtered = !!(q || statuses.length || sources.length || langs.length || tagsF.length);
+  function resetFilters() {
+    setQuery("");
+    setStatuses([]);
+    setSources([]);
+    setLangs([]);
+    setTagsF([]);
+  }
+
+  const statusN = countBy(tabEntries, statusOf);
+  const statusOpts: FilterOption[] = STATUS.map((x) => ({ value: x.id, label: x.label, icon: <x.icon className={x.tone} />, count: statusN.get(x.id) ?? 0 }));
+  const sourceOpts: FilterOption[] = [...countBy(tabEntries, (e) => e.source.kind)].map(([k, n]) => {
+    const m = SOURCE[k as MemEntry["source"]["kind"]];
+    return { value: k, label: m.label, icon: <m.icon />, count: n };
   });
+  const langOpts: FilterOption[] = [...countBy(tabEntries, (e) => e.languages)].sort(([a], [b]) => a.localeCompare(b)).map(([l, n]) => ({ value: l, label: l, icon: <LangIcon name={l} />, count: n }));
+  const tagOpts: FilterOption[] = [...countBy(tabEntries, (e) => e.tags)].sort(([a], [b]) => a.localeCompare(b)).map(([t, n]) => ({ value: t, label: t, icon: <Tag />, count: n }));
+
+  // Selection: kept to the shown rows. Entries read from repo files are read-only, so bulk actions skip them.
+  const picked = visible.filter((e) => selected.has(e.id));
+  const writable = picked.filter((e) => e.source.kind !== "file");
+  const due = writable.filter((e) => e.reviewDue || e.stale?.reason === "unused");
+  const clearSel = () => setSelected(new Set());
+  const toggleSel = (id: string, on: boolean) =>
+    setSelected((sel) => {
+      const n = new Set(sel);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+  const reviewAll = () => {
+    const ids = new Set(due.map((e) => e.id));
+    setEntries((all) => all.map((x) => (ids.has(x.id) ? { ...x, stale: x.stale?.reason === "unused" ? undefined : x.stale, reviewDue: false, reviewBy: NEXT_REVIEW } : x)));
+    for (const id of ids) log(id, `marked it reviewed; next review by ${NEXT_REVIEW}`);
+    toast.success(`Marked ${plural(ids.size, "entry", "entries")} reviewed`, { description: `Next review by ${NEXT_REVIEW}.${auditNote}` });
+    clearSel();
+  };
+  const deleteAll = () => {
+    const ids = new Set(writable.map((e) => e.id));
+    setEntries((all) => all.filter((x) => !ids.has(x.id)));
+    if (editing && ids.has(editing)) setEditing(null);
+    setConfirmDelete(false);
+    toast.success(`Deleted ${plural(ids.size, "entry", "entries")}`, { description: `Reviews stop using them from the next run.${auditNote}` });
+    clearSel();
+  };
+
+  const entryActions = (e: MemEntry) => ({
+    onEdit: () => setEditing(e.id),
+    onCancel: () => setEditing(null),
+    onSave: (d: EntryDraft) => saveEdit(e, d),
+    onMove: (to: string) => moveEntry(e, to),
+    onReviewed: () => markReviewed(e),
+    onDelete: () => setDeleteEntry(e),
+  });
+  const card = (e: MemEntry, selectable: boolean) => (
+    <EntryCard
+      key={e.id}
+      entry={e}
+      scope={scope}
+      tabs={scopeTabs}
+      perms={perms}
+      edition={edition}
+      focused={e.id === linked?.id}
+      editing={editing === e.id}
+      history={history[e.id] ?? fallbackHistory(e)}
+      actions={entryActions(e)}
+      selected={selectable ? selected.has(e.id) : undefined}
+      onSelect={selectable ? (v) => toggleSel(e.id, v) : undefined}
+    />
+  );
+
+  const columns: Column<MemEntry>[] = [
+    {
+      id: "entry",
+      header: "Entry",
+      sortValue: (e) => e.title.replace(/`/g, ""),
+      className: "w-full max-w-0",
+      cell: (e) => {
+        const src = SOURCE[e.source.kind];
+        return (
+          <div className="min-w-0">
+            <div className="truncate font-medium">
+              <Inline text={e.title} />
+            </div>
+            <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+              <src.icon className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{src.label}</span>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      id: "matches",
+      header: "Matches",
+      hideBelow: "@3xl",
+      sortValue: (e) => e.paths.length + e.languages.length,
+      cell: (e) =>
+        !e.paths.length && !e.languages.length ? (
+          <span className="text-muted-foreground">Every change</span>
+        ) : (
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            {e.languages.slice(0, 3).map((l) => (
+              <span key={l} title={l} className="inline-flex">
+                <LangIcon name={l} className="size-4" />
+                <span className="sr-only">{l}</span>
+              </span>
+            ))}
+            {e.paths.length > 0 && (
+              <span className="inline-flex items-center gap-1 text-xs" title={e.paths.join(", ")}>
+                <Folder className="size-3.5" aria-hidden /> {plural(e.paths.length, "path")}
+              </span>
+            )}
+          </span>
+        ),
+    },
+    {
+      id: "tags",
+      header: "Tags",
+      hideBelow: "@4xl",
+      sortValue: (e) => e.tags[0] ?? null,
+      cell: (e) =>
+        e.tags.length ? (
+          <span className="flex max-w-48 flex-wrap gap-1">
+            {e.tags.slice(0, 2).map((t) => (
+              <Badge key={t} variant="secondary" className="max-w-full font-normal">
+                <span className="truncate">{t}</span>
+              </Badge>
+            ))}
+            {e.tags.length > 2 && <span className="text-xs text-muted-foreground">+{e.tags.length - 2}</span>}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    { id: "uses", header: "Used", align: "right", hideBelow: "@xl", sortValue: (e) => e.uses, className: "text-muted-foreground tabular-nums", cell: (e) => e.uses.toLocaleString() },
+    { id: "last", header: "Last used", hideBelow: "@2xl", className: "text-muted-foreground", cell: (e) => e.lastUsed },
+    { id: "tokens", header: "Tokens", align: "right", hideBelow: "@4xl", sortValue: (e) => e.tokens, className: "text-muted-foreground tabular-nums", cell: (e) => fmtTokens(e.tokens) },
+    {
+      id: "status",
+      header: "Status",
+      sortValue: (e) => (statusOf(e)[0] === "ok" ? 1 : 0),
+      cell: (e) =>
+        e.stale || e.reviewDue ? (
+          <span className="flex flex-wrap gap-1">
+            {e.reviewDue && e.reviewBy && <ReviewDueBadge date={e.reviewBy} />}
+            {e.stale && <StaleBadge reason={e.stale.reason} />}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">Up to date</span>
+        ),
+    },
+  ];
 
   const newDraft: EntryDraft = { scope: scopeId, tab: tabId ?? "", title: "", body: "", paths: [], languages: [], tags: [], reviewBy: "" };
 
@@ -360,8 +547,7 @@ function Browser() {
               onChange={(v) => {
                 setScopeId(v);
                 setEditing(null);
-                setQuery("");
-                setShow("all");
+                resetFilters();
               }}
             />
             <p className="text-xs text-muted-foreground">
@@ -471,23 +657,28 @@ function Browser() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-2">
-                <InputGroup className="w-full sm:w-64">
+                <InputGroup className="h-8 w-full sm:w-64">
                   <InputGroupAddon>
                     <Search />
                   </InputGroupAddon>
                   <InputGroupInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${tab?.name ?? "this tab"}`} aria-label="Search entries in this tab" />
                 </InputGroup>
-                <ToggleGroup type="single" variant="outline" size="sm" value={show} onValueChange={(v) => v && setShow(v as Show)} aria-label="Show entries">
-                  <ToggleGroupItem value="all">
-                    <List /> All
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="stale">
-                    <TriangleAlert /> Stale {staleCount}
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="due">
-                    <CalendarClock /> Review due {dueCount}
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={statuses} onChange={setStatuses} />
+                <MultiSelectFilter label="Source" icon={UserRound} options={sourceOpts} value={sources} onChange={setSources} />
+                {langOpts.length > 0 && <MultiSelectFilter label="Language" icon={Languages} options={langOpts} value={langs} onChange={setLangs} />}
+                {tagOpts.length > 0 && <MultiSelectFilter label="Tag" icon={Tag} options={tagOpts} value={tagsF} onChange={setTagsF} />}
+                {filtered && (
+                  <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+                    Reset
+                  </Button>
+                )}
+                <div className="flex items-center gap-2 sm:ml-auto">
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {visible.length} of {tabEntries.length}
+                  </span>
+                  {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+                  <ViewToggle value={view} onChange={setView} />
+                </div>
               </div>
 
               {scopeTabs.map((t) => (
@@ -506,27 +697,30 @@ function Browser() {
                     </Card>
                   )}
 
-                  {visible.map((e) => (
-                    <EntryCard
-                      key={e.id}
-                      entry={e}
-                      scope={scope}
-                      tabs={scopeTabs}
-                      perms={perms}
-                      edition={edition}
-                      focused={e.id === linked?.id}
-                      editing={editing === e.id}
-                      history={history[e.id] ?? fallbackHistory(e)}
-                      actions={{
-                        onEdit: () => setEditing(e.id),
-                        onCancel: () => setEditing(null),
-                        onSave: (d) => saveEdit(e, d),
-                        onMove: (to) => moveEntry(e, to),
-                        onReviewed: () => markReviewed(e),
-                        onDelete: () => setDeleteEntry(e),
-                      }}
-                    />
-                  ))}
+                  {view === "table" ? (
+                    <>
+                      {/* The table opens an entry for editing above it. */}
+                      {editing && editing !== "new" && visible.some((e) => e.id === editing) && card(visible.find((e) => e.id === editing)!, false)}
+                      {visible.length > 0 && (
+                        <Card className="gap-0 py-0">
+                          <DataTable
+                            label={`Entries in ${t.name}`}
+                            rows={visible}
+                            columns={columns}
+                            rowId={(e) => e.id}
+                            rowLabel={(e) => e.title.replace(/`/g, "")}
+                            selected={perms.manage ? selected : undefined}
+                            onSelectedChange={perms.manage ? setSelected : undefined}
+                            sort={sort}
+                            onSortChange={setSort}
+                            onRowClick={perms.manage ? (e) => e.source.kind !== "file" && setEditing(e.id) : undefined}
+                          />
+                        </Card>
+                      )}
+                    </>
+                  ) : (
+                    visible.length > 0 && <CardGrid className="2xl:grid-cols-2">{sortRows(visible, columns, sort).map((e) => card(e, perms.manage))}</CardGrid>
+                  )}
 
                   {tabEntries.length === 0 && editing !== "new" && (
                     <Empty className="border border-dashed py-10">
@@ -549,15 +743,7 @@ function Browser() {
                     <p className="flex items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground">
                       <Filter className="size-4 shrink-0" aria-hidden />
                       No entries in {t.name} match.
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="h-auto px-0"
-                        onClick={() => {
-                          setQuery("");
-                          setShow("all");
-                        }}
-                      >
+                      <Button variant="link" size="sm" className="h-auto px-0" onClick={resetFilters}>
                         Show all
                       </Button>
                     </p>
@@ -566,6 +752,20 @@ function Browser() {
               ))}
             </Tabs>
           )}
+
+          <BulkBar count={picked.length} onClear={clearSel} noun={picked.length === 1 ? "entry selected" : "entries selected"}>
+            {due.length > 0 && (
+              <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={reviewAll}>
+                <CalendarCheck /> Mark reviewed{due.length < picked.length ? ` (${due.length})` : ""}
+              </Button>
+            )}
+            <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!writable.length} onClick={() => setConfirmDelete(true)}>
+              <Trash2 /> Delete{writable.length < picked.length ? ` (${writable.length})` : ""}
+            </Button>
+          </BulkBar>
+          <ConfirmBulk open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete ${plural(writable.length, "entry", "entries")}?`} confirm="Delete" onConfirm={deleteAll}>
+            {`They're removed from ${where(tab)}. Reviews stop using them from the next run. This can't be undone.${writable.length < picked.length ? " Entries read from repo files aren't affected." : ""}`}
+          </ConfirmBulk>
         </div>
 
         <aside className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-1">

@@ -1,64 +1,42 @@
-// The skill library: built-in skills plus this workspace's own, each on or off.
+// The skill library: built-in skills plus this workspace's own, each on or off, as cards or a table.
 // Built from the mockup's screens/skills.tsx; the marketplace tab is an honest empty state.
 import type { SkillItem, SkillsResponse } from "@shared/engine";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  BookOpen,
-  Download,
-  Ellipsis,
-  Eye,
-  FileText,
-  FilterX,
-  GitFork,
-  Languages,
-  Layers,
-  Library,
-  Package,
-  Pencil,
-  Plus,
-  Power,
-  PowerOff,
-  RotateCcw,
-  Search,
-  Store,
-  Trash2,
-  Upload,
-  User,
-  Zap,
-} from "lucide-react";
-import { useState } from "react";
+import { cn } from "cn";
+import { BookOpen, Bot, Download, Ellipsis, Eye, FileText, FilterX, GitFork, Languages, Layers, Library, ListChecks, Pencil, Plus, Power, PowerOff, RotateCcw, Search, Store, Trash2, Upload, Zap } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useBulk, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ago, useWsQuery } from "@/lib/client";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { FormatIcon, ImportSkillDialog } from "./import-dialog";
-import { DEFAULTS, languageName, ORIGINS, plural, triggerText, useWs } from "./lib";
-import { Marketplace } from "./market";
-import { useEnable, useExport } from "./hooks";
-import { DeleteSkillDialog, Facets, PublishDialog, SourceBadge } from "./parts";
-import { type SkillsFilter, skillsRoute, type SkillsTab } from "./routes";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useCan } from "@/lib/can";
 import { Need } from "@/lib/can-gate";
-
-const filters: { id: SkillsFilter; label: string; icon: typeof Package; match: (s: SkillItem) => boolean }[] = [
-  { id: "all", label: "All", icon: Layers, match: () => true },
-  { id: "builtin", label: "Built-in", icon: Package, match: (s) => s.source === "builtin" || s.forks_builtin },
-  { id: "yours", label: "Yours", icon: User, match: (s) => s.source === "tenant" },
-  { id: "language", label: "Language packs", icon: Languages, match: (s) => s.kind === "language" },
-  { id: "off", label: "Off", icon: PowerOff, match: (s) => !s.enabled },
-];
+import { ago, api, useWsQuery, wsPath } from "@/lib/client";
+import { useEnable, useExport } from "./hooks";
+import { FormatIcon, ImportSkillDialog } from "./import-dialog";
+import { DEFAULTS, KINDS, languageName, ORIGINS, plural, skillPath, SOURCES, sourceOf, triggerText, useWs } from "./lib";
+import { Marketplace } from "./market";
+import { DeleteSkillDialog, Facets, LangIcon, PublishDialog, SourceBadge } from "./parts";
+import { skillsRoute, type SkillsTab } from "./routes";
 
 export default function SkillsPage() {
   const ws = useWs();
   const navigate = useNavigate({ from: skillsRoute.fullPath });
-  const { tab = "library", filter = "all" } = skillsRoute.useSearch();
+  const { tab = "library" } = skillsRoute.useSearch();
   const [importOpen, setImportOpen] = useState(false);
   const setTab = (t: SkillsTab) => void navigate({ search: (s) => ({ ...s, tab: t === "library" ? undefined : t }), replace: true });
 
@@ -92,7 +70,7 @@ export default function SkillsPage() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="library">
-          <LibraryTab ws={ws} filter={filter} onImport={() => setImportOpen(true)} />
+          <LibraryTab ws={ws} onImport={() => setImportOpen(true)} />
         </TabsContent>
         <TabsContent value="market">
           <Marketplace ws={ws} onImport={() => setImportOpen(true)} />
@@ -103,21 +81,37 @@ export default function SkillsPage() {
   );
 }
 
-function LibraryTab({ ws, filter, onImport }: { ws: string; filter: SkillsFilter; onImport: () => void }) {
+const FILTER_KEYS = ["source", "kind", "lang", "agent", "state"];
+
+function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
   const q = useWsQuery<SkillsResponse>(ws, "/skills", { key: ["skills"] });
-  const navigate = useNavigate({ from: skillsRoute.fullPath });
+  const navigate = useNavigate();
+  const can = useCan(ws);
+  const bulk = useBulk(ws);
   const [query, setQuery] = useState("");
+  const [sources, setSources] = useUrlList("source");
+  const [kinds, setKinds] = useUrlList("kind");
+  const [langs, setLangs] = useUrlList("lang");
+  const [agents, setAgents] = useUrlList("agent");
+  const [states, setStates] = useUrlList("state");
+  const clearUrl = useClearUrl();
+  const [view, setView] = useViewMode("skills", "cards");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
   const [deleting, setDeleting] = useState<SkillItem | null>(null);
   const [publishing, setPublishing] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const exp = useExport(ws);
 
-  const setFilter = (f: SkillsFilter) => void navigate({ search: (s) => ({ ...s, filter: f === "all" ? undefined : f }), replace: true });
   const skills = q.data?.skills ?? [];
-  const active = filters.find((f) => f.id === filter) ?? filters[0];
   const needle = query.trim().toLowerCase();
+  const stateOf = (s: SkillItem) => (s.enabled ? "on" : "off");
   const rows = skills.filter(
     (s) =>
-      active.match(s) &&
+      (!sources.length || sources.includes(sourceOf(s))) &&
+      (!kinds.length || kinds.includes(s.kind)) &&
+      (!langs.length || s.languages.some((l) => langs.includes(l))) &&
+      (!agents.length || s.agents.some((a) => agents.includes(a))) &&
+      (!states.length || states.includes(stateOf(s))) &&
       (!needle ||
         s.name.includes(needle) ||
         s.description.toLowerCase().includes(needle) ||
@@ -126,26 +120,103 @@ function LibraryTab({ ws, filter, onImport }: { ws: string; filter: SkillsFilter
         s.paths.some((p) => p.toLowerCase().includes(needle))),
   );
   const yours = skills.filter((s) => s.source === "tenant").length;
+  const filtered = !!(needle || sources.length || kinds.length || langs.length || agents.length || states.length);
+  const resetFilters = () => {
+    setQuery("");
+    clearUrl(FILTER_KEYS);
+  };
+
+  const { selected, setSelected, toggle, clear } = useSelection(rows.map((s) => s.name));
+  const picked = rows.filter((s) => selected.has(s.name));
+  const toTurnOn = picked.filter((s) => !s.enabled);
+  const toTurnOff = picked.filter((s) => s.enabled);
+  // Built-ins can't be deleted, and deleting an edited built-in resets it: that stays a one-skill action.
+  const deletable = picked.filter((s) => s.source === "tenant" && !s.forks_builtin);
+  const setEnabled = (items: SkillItem[], enabled: boolean) =>
+    void bulk
+      .run(items, (s) => api(wsPath(ws, `${skillPath(s.name)}/enabled`), { method: "PUT", body: { enabled } }), {
+        done: (n) => `Turned ${enabled ? "on" : "off"} ${countOf(n, "skill")}`,
+        invalidate: [["skills"]],
+        name: (s) => s.name,
+      })
+      .then(clear);
+  const deleteAll = () => {
+    setConfirmDelete(false);
+    void bulk
+      .run(deletable, (s) => api(wsPath(ws, skillPath(s.name)), { method: "DELETE" }), { done: (n) => `Deleted ${countOf(n, "skill")}`, invalidate: [["skills"]], name: (s) => s.name })
+      .then(clear);
+  };
+
+  const sourceCount = countBy(skills, sourceOf);
+  const sourceOpts: FilterOption[] = SOURCES.map((o) => ({ value: o.id, label: o.label, icon: <o.icon />, count: sourceCount.get(o.id) ?? 0 }));
+  const kindCount = countBy(skills, (s) => s.kind);
+  const kindOpts: FilterOption[] = KINDS.map((k) => ({ value: k.id, label: k.label, icon: k.id === "language" ? <Languages /> : <ListChecks />, count: kindCount.get(k.id) ?? 0 }));
+  const langCount = countBy(skills, (s) => s.languages);
+  const langOpts: FilterOption[] = [...langCount]
+    .sort(([a], [b]) => languageName(a).localeCompare(languageName(b)))
+    .map(([l, n]) => ({ value: l, label: languageName(l), icon: <LangIcon id={l} />, count: n }));
+  const agentCount = countBy(skills, (s) => s.agents);
+  const agentOpts: FilterOption[] = [...agentCount].sort(([a], [b]) => a.localeCompare(b)).map(([a, n]) => ({ value: a, label: a, icon: <Bot />, count: n }));
+  const stateCount = countBy(skills, stateOf);
+  const stateOpts: FilterOption[] = [
+    { value: "on", label: "On", icon: <Power />, count: stateCount.get("on") ?? 0 },
+    { value: "off", label: "Off", icon: <PowerOff />, count: stateCount.get("off") ?? 0 },
+  ];
+
+  const open = (s: SkillItem) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.name } });
+  const actions = (s: SkillItem) => (
+    <SkillActions ws={ws} s={s} onDelete={() => setDeleting(s)} onExport={() => void exp.run(s.name)} onPublish={() => setPublishing(s.name)} exporting={exp.busy === s.name} />
+  );
+
+  const columns: Column<SkillItem>[] = [
+    {
+      id: "name",
+      header: "Skill",
+      sortValue: (s) => s.name,
+      className: "w-full max-w-0",
+      cell: (s) => (
+        <div className="min-w-0">
+          <div className="truncate font-mono text-sm font-medium">{s.name}</div>
+          <div className="truncate text-xs text-muted-foreground">{s.description}</div>
+        </div>
+      ),
+    },
+    { id: "source", header: "Source", hideBelow: "@3xl", sortValue: (s) => sourceOf(s), cell: (s) => <SourceBadge skill={s} /> },
+    { id: "kind", header: "Kind", hideBelow: "@5xl", sortValue: (s) => s.kind, className: "text-muted-foreground", cell: (s) => KINDS.find((k) => k.id === s.kind)?.label },
+    { id: "languages", header: "Languages", hideBelow: "@4xl", sortValue: (s) => (s.languages[0] ? languageName(s.languages[0]) : null), cell: (s) => <LangIcons languages={s.languages} /> },
+    { id: "attaches", header: "Attaches", hideBelow: "@4xl", sortValue: (s) => DEFAULTS.findIndex((d) => d.id === s.default), className: "text-muted-foreground", cell: (s) => DEFAULTS.find((d) => d.id === s.default)?.label },
+    { id: "saved", header: "Saved", hideBelow: "@2xl", sortValue: (s) => (s.updated ? -s.updated : null), className: "text-muted-foreground", cell: (s) => (s.updated ? ago(s.updated) : "—") },
+    { id: "on", header: "On", align: "right", sortValue: (s) => (s.enabled ? 0 : 1), cell: (s) => <div onClick={(e) => e.stopPropagation()}>{actions(s)}</div> },
+  ];
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
-        <div className="no-scrollbar -mx-4 min-w-0 overflow-x-auto px-4 md:mx-0 md:px-0">
-          <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={(v) => v && setFilter(v as SkillsFilter)} aria-label="Show" className="w-max">
-            {filters.map((f) => (
-              <ToggleGroupItem key={f.id} value={f.id} className="px-2.5">
-                <f.icon /> {f.label}
-                {q.data && <span className="text-xs text-muted-foreground tabular-nums">{skills.filter(f.match).length}</span>}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        <InputGroup className="shrink-0 sm:max-w-sm xl:w-64">
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="h-8 w-full sm:w-64">
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
           <InputGroupInput placeholder="Search skills" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search skills" type="search" />
         </InputGroup>
+        <MultiSelectFilter label="Source" icon={Layers} options={sourceOpts} value={sources} onChange={setSources} />
+        <MultiSelectFilter label="Kind" icon={ListChecks} options={kindOpts} value={kinds} onChange={setKinds} />
+        <MultiSelectFilter label="Language" icon={Languages} options={langOpts} value={langs} onChange={setLangs} />
+        <MultiSelectFilter label="Agent" icon={Bot} options={agentOpts} value={agents} onChange={setAgents} />
+        <MultiSelectFilter label="State" icon={Power} options={stateOpts} value={states} onChange={setStates} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          {q.data && (
+            <span className="text-xs text-muted-foreground tabular-nums" role="status">
+              {rows.length} of {skills.length}
+            </span>
+          )}
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
       </div>
 
       {q.error && (
@@ -154,9 +225,9 @@ function LibraryTab({ ws, filter, onImport }: { ws: string; filter: SkillsFilter
           <AlertDescription>{q.error.message}</AlertDescription>
         </Alert>
       )}
-      {q.isLoading && <RowsSkeleton />}
+      {q.isLoading && <CardsSkeleton />}
 
-      {q.data && filter === "yours" && yours === 0 && !needle ? (
+      {q.data && sources.length === 1 && sources[0] === "yours" && yours === 0 && !needle ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -183,36 +254,60 @@ function LibraryTab({ ws, filter, onImport }: { ws: string; filter: SkillsFilter
               <Search />
             </EmptyMedia>
             <EmptyTitle>No skills match</EmptyTitle>
-            <EmptyDescription>{filter === "off" && !needle ? "Every skill is on." : "Clear the search or pick another filter."}</EmptyDescription>
+            <EmptyDescription>{states.length === 1 && states[0] === "off" && !needle ? "Every skill is on." : "Clear the search or pick other filters."}</EmptyDescription>
           </EmptyHeader>
-          {(needle || filter !== "all") && (
+          {filtered && (
             <EmptyContent>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setQuery("");
-                  setFilter("all");
-                }}
-              >
+              <Button variant="outline" onClick={resetFilters}>
                 <FilterX /> Show all skills
               </Button>
             </EmptyContent>
           )}
         </Empty>
       ) : (
-        q.data && (
-          <>
-            <p className="text-xs text-muted-foreground" role="status">
-              {rows.length === skills.length ? plural(skills.length, "skill") : `${rows.length} of ${plural(skills.length, "skill")}`}
-            </p>
-            <ul className="space-y-2">
-              {rows.map((s) => (
-                <SkillRow key={s.name} ws={ws} s={s} onDelete={() => setDeleting(s)} onExport={() => void exp.run(s.name)} onPublish={() => setPublishing(s.name)} exporting={exp.busy === s.name} />
-              ))}
-            </ul>
-          </>
-        )
+        q.data &&
+        (view === "table" ? (
+          <Card className="gap-0 py-0">
+            <DataTable
+              label="Skills"
+              rows={rows}
+              columns={columns}
+              rowId={(s) => s.name}
+              rowLabel={(s) => s.name}
+              selected={selected}
+              onSelectedChange={setSelected}
+              sort={sort}
+              onSortChange={setSort}
+              onRowClick={open}
+            />
+          </Card>
+        ) : (
+          <CardGrid>
+            {sortRows(rows, columns, sort).map((s) => (
+              <SkillCard key={s.name} ws={ws} s={s} selected={selected.has(s.name)} onSelect={(v) => toggle(s.name, v)} actions={actions(s)} />
+            ))}
+          </CardGrid>
+        ))
       )}
+
+      <BulkBar count={picked.length} onClear={clear}>
+        {can("skills.manage") && (
+          <>
+            <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toTurnOn.length || bulk.pending} onClick={() => setEnabled(toTurnOn, true)}>
+              {bulk.pending ? <Spinner /> : <Power />} Turn on{toTurnOn.length < picked.length ? ` (${toTurnOn.length})` : ""}
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toTurnOff.length || bulk.pending} onClick={() => setEnabled(toTurnOff, false)}>
+              <PowerOff /> Turn off{toTurnOff.length < picked.length ? ` (${toTurnOff.length})` : ""}
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!deletable.length || bulk.pending} onClick={() => setConfirmDelete(true)}>
+              <Trash2 /> Delete{deletable.length < picked.length ? ` (${deletable.length})` : ""}
+            </Button>
+          </>
+        )}
+      </BulkBar>
+      <ConfirmBulk open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete ${countOf(deletable.length, "skill")}?`} confirm="Delete" onConfirm={deleteAll}>
+        Reviews in this workspace stop using {deletable.length === 1 ? "it" : "them"}. This can't be undone; export first to keep a copy. Built-ins and edited built-ins in the selection aren't affected.
+      </ConfirmBulk>
 
       <DeleteSkillDialog ws={ws} skill={deleting} open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)} />
       <PublishDialog name={publishing ?? ""} open={publishing !== null} onOpenChange={(o) => !o && setPublishing(null)} onExport={() => publishing && void exp.run(publishing)} />
@@ -220,33 +315,48 @@ function LibraryTab({ ws, filter, onImport }: { ws: string; filter: SkillsFilter
   );
 }
 
-function SkillRow({ ws, s, onDelete, onExport, onPublish, exporting }: { ws: string; s: SkillItem; onDelete: () => void; onExport: () => void; onPublish: () => void; exporting: boolean }) {
-  const navigate = useNavigate();
-  const en = useEnable(ws, s);
-  const on = en.on;
-  const builtin = s.source === "builtin";
-  const open = (customize?: boolean) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.name }, search: { customize: customize || undefined } });
-
+function LangIcons({ languages, max = 3 }: { languages: string[]; max?: number }) {
+  if (!languages.length) return <span className="text-muted-foreground">Any</span>;
   return (
-    <li className="flex items-start gap-3 rounded-xl border bg-card p-4">
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to="/w/$ws/skills/$name" params={{ ws, name: s.name }} className="min-w-0 font-mono text-sm font-medium break-all hover:underline">
+    <span className="flex items-center gap-1.5 text-muted-foreground">
+      {languages.slice(0, max).map((l) => (
+        <span key={l} title={languageName(l)} className="inline-flex">
+          <LangIcon id={l} className="size-4" />
+          <span className="sr-only">{languageName(l)}</span>
+        </span>
+      ))}
+      {languages.length > max && <span className="text-xs">+{languages.length - max}</span>}
+    </span>
+  );
+}
+
+function SkillCard({ ws, s, selected, onSelect, actions }: { ws: string; s: SkillItem; selected: boolean; onSelect: (v: boolean) => void; actions: ReactNode }) {
+  return (
+    <Card size="sm" className={cn("transition-colors", selected && "border-primary ring-1 ring-primary/30", !s.enabled && "bg-muted/30")}>
+      <CardHeader>
+        <CardTitle className="flex min-w-0 items-center gap-2.5">
+          <CardCheck checked={selected} onChange={onSelect} label={s.name} />
+          <Link to="/w/$ws/skills/$name" params={{ ws, name: s.name }} className="min-w-0 truncate font-mono text-sm hover:underline">
             {s.name}
           </Link>
+        </CardTitle>
+        <CardDescription className="flex flex-wrap items-center gap-1.5">
           <SourceBadge skill={s} />
           {s.kind === "language" && (
             <Badge variant="outline" className="gap-1">
               <Languages /> Language pack
             </Badge>
           )}
-          {!on && (
+          {!s.enabled && (
             <Badge variant="outline" className="gap-1 text-muted-foreground">
               <PowerOff /> Off
             </Badge>
           )}
-        </div>
-        <p className="text-sm text-muted-foreground">{s.description}</p>
+        </CardDescription>
+        <CardAction>{actions}</CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-2">
+        <p className="line-clamp-2 text-sm text-muted-foreground">{s.description}</p>
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Zap className="size-3.5 shrink-0" />
           <span>
@@ -254,7 +364,7 @@ function SkillRow({ ws, s, onDelete, onExport, onPublish, exporting }: { ws: str
           </span>
         </p>
         <Facets skill={s} max={3} />
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {s.files.length > 0 && (
             <span className="flex items-center gap-1">
               <FileText className="size-3.5" /> {plural(s.files.length + 1, "file")}
@@ -268,60 +378,73 @@ function SkillRow({ ws, s, onDelete, onExport, onPublish, exporting }: { ws: str
           {s.updated && <span>Saved {ago(s.updated)}</span>}
           <span>v{s.version}</span>
         </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <Switch checked={on} disabled={en.pending} onCheckedChange={en.set} aria-label={`Use ${s.name} in reviews`} className="mx-1" />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.name}`}>
-              <Ellipsis />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => open()}>{builtin ? <Eye /> : <Pencil />} {builtin ? "Open" : "Edit"}</DropdownMenuItem>
-            {builtin && (
-              <DropdownMenuItem onSelect={() => open(true)}>
-                <GitFork /> Customize
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={onExport} disabled={exporting}>
-              <Download /> Export as .md
-            </DropdownMenuItem>
-            {!builtin && (
-              <DropdownMenuItem onSelect={onPublish}>
-                <Store /> Publish
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => en.set(!on)}>
-              {on ? <PowerOff /> : <Power />} {on ? "Turn off" : "Turn on"}
-            </DropdownMenuItem>
-            {!builtin && (
-              <DropdownMenuItem variant={s.forks_builtin ? "default" : "destructive"} onSelect={onDelete}>
-                {s.forks_builtin ? <RotateCcw /> : <Trash2 />} {s.forks_builtin ? "Reset to built-in" : "Delete"}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </li>
+      </CardContent>
+    </Card>
   );
 }
 
-function RowsSkeleton() {
+/** The on/off switch and the actions menu, the same in a card and a table row. */
+function SkillActions({ ws, s, onDelete, onExport, onPublish, exporting }: { ws: string; s: SkillItem; onDelete: () => void; onExport: () => void; onPublish: () => void; exporting: boolean }) {
+  const navigate = useNavigate();
+  const en = useEnable(ws, s);
+  const on = en.on;
+  const builtin = s.source === "builtin";
+  const open = (customize?: boolean) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.name }, search: { customize: customize || undefined } });
   return (
-    <ul className="space-y-2" aria-busy="true" aria-label="Loading skills">
+    <div className="flex shrink-0 items-center justify-end gap-1">
+      <Switch checked={on} disabled={en.pending} onCheckedChange={en.set} aria-label={`Use ${s.name} in reviews`} className="mx-1" />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.name}`}>
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => open()}>
+            {builtin ? <Eye /> : <Pencil />} {builtin ? "Open" : "Edit"}
+          </DropdownMenuItem>
+          {builtin && (
+            <DropdownMenuItem onSelect={() => open(true)}>
+              <GitFork /> Customize
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={onExport} disabled={exporting}>
+            <Download /> Export as .md
+          </DropdownMenuItem>
+          {!builtin && (
+            <DropdownMenuItem onSelect={onPublish}>
+              <Store /> Publish
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => en.set(!on)}>
+            {on ? <PowerOff /> : <Power />} {on ? "Turn off" : "Turn on"}
+          </DropdownMenuItem>
+          {!builtin && (
+            <DropdownMenuItem variant={s.forks_builtin ? "default" : "destructive"} onSelect={onDelete}>
+              {s.forks_builtin ? <RotateCcw /> : <Trash2 />} {s.forks_builtin ? "Reset to built-in" : "Delete"}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+function CardsSkeleton() {
+  return (
+    <CardGrid>
       {[0, 1, 2, 3].map((i) => (
-        <li key={i} className="space-y-2 rounded-xl border p-4">
+        <div key={i} className="space-y-2 rounded-xl border p-4" aria-hidden>
           <Skeleton className="h-4 w-40" />
-          <Skeleton className="h-4 w-full max-w-xl" />
+          <Skeleton className="h-4 w-full" />
           <Skeleton className="h-3 w-64 max-w-full" />
           <div className="flex gap-1">
             <Skeleton className="h-5 w-20" />
             <Skeleton className="h-5 w-24" />
           </div>
-        </li>
+        </div>
       ))}
-    </ul>
+    </CardGrid>
   );
 }

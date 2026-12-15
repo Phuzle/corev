@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Activity, CalendarCheck, CalendarClock, Check, FileText, Loader2, MoreHorizontal, Pencil, Plus, Ruler, Save, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { toast } from "sonner";
+import { CardCheck } from "@/components/data/collection";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
@@ -39,7 +40,24 @@ import {
 
 // ── The card ──
 
-export function EntryCard({ entry: e, stale, onEdit, onDelete, onReviewed }: { entry: MemoryEntry; stale?: StaleEntry; onEdit: () => void; onDelete: () => void; onReviewed: () => void }) {
+export function EntryCard({
+  entry: e,
+  stale,
+  onEdit,
+  onDelete,
+  onReviewed,
+  selected,
+  onSelect,
+}: {
+  entry: MemoryEntry;
+  stale?: StaleEntry;
+  onEdit: () => void;
+  onDelete: () => void;
+  onReviewed: () => void;
+  /** With onSelect, shows a checkbox so the card can be picked like a table row. */
+  selected?: boolean;
+  onSelect?: (on: boolean) => void;
+}) {
   const label = entryLabel(e.body, 40);
   const src = sourceOf(e.source);
   const SrcIcon = src.icon;
@@ -47,9 +65,10 @@ export function EntryCard({ entry: e, stale, onEdit, onDelete, onReviewed }: { e
   const due = reasons.includes("review_due");
 
   return (
-    <Card id={`mem-${e.id}`} size="sm" className="scroll-mt-24">
+    <Card id={`mem-${e.id}`} size="sm" className={cn("scroll-mt-24", selected && "border-primary ring-1 ring-primary/30")}>
       <CardHeader>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {onSelect && <CardCheck checked={!!selected} onChange={onSelect} label={label} className="mr-1" />}
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <SrcIcon className="size-3.5 shrink-0" aria-hidden />
             <span className="truncate">{e.source === "person" ? `Written by ${who(e.author)}` : `${src.label} · approved by ${who(e.author)}`}</span>

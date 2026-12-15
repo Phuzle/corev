@@ -17,7 +17,6 @@ import {
   Download,
   EyeOff,
   FilterX,
-  Flame,
   FlaskConical,
   GitBranch,
   Globe,
@@ -44,6 +43,12 @@ import {
   Zap,
 } from "lucide-react";
 import { useState } from "react";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { SortSelect } from "@/components/data/collection";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { toast } from "sonner";
 import { type BrandId, BrandIcon, brandTitle } from "@/components/brand-icon";
 import {
@@ -60,15 +65,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia } from "@/components/ui/item";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { newRegistryProbe, registryLanguageLabels, registryLock, type RegistrySkill, registrySkills, skillCategories, type SkillCategory, skillRegistries, type SkillRegistry } from "../data";
@@ -77,7 +80,6 @@ import { useNav } from "../lib/nav";
 import { InstallReviewDialog } from "./skill-install-review";
 
 type View = "browse" | "registries";
-type Sort = "popular" | "updated";
 
 const installedClass = "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400";
 
@@ -265,113 +267,183 @@ export function Marketplace({ initialView = "browse" }: { initialView?: View }) 
 
 // ───────────────────────── Browse ─────────────────────────
 
+type InstallState = "installed" | "update" | "not";
+const installState = (s: RegistrySkill): InstallState => (!s.installed ? "not" : !s.installed.pinned && s.installed.version !== s.version ? "update" : "installed");
+const installMeta: Record<InstallState, { label: string; icon: LucideIcon }> = {
+  installed: { label: "Installed", icon: Check },
+  update: { label: "Update available", icon: CircleArrowUp },
+  not: { label: "Not installed", icon: CircleDashed },
+};
+
+// No checkboxes or bulk actions: installing goes through a per-skill install review, and the real API has no install yet.
 function Browse({ registries, approvedOnly }: { registries: SkillRegistry[]; approvedOnly: boolean }) {
+  const { go } = useNav();
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<SkillCategory | "all">("all");
-  const [language, setLanguage] = useState("all");
-  const [verifiedOnly, setVerifiedOnly] = useState(false);
-  const [installedOnly, setInstalledOnly] = useState(false);
-  const [sort, setSort] = useState<Sort>("popular");
+  const [categories, setCategories] = useState<string[]>([]);
+  const [languages, setLanguages] = useState<string[]>([]);
+  const [publishers, setPublishers] = useState<string[]>([]);
+  const [states, setStates] = useState<string[]>([]);
+  const [view, setView] = useViewMode("skill-market", "cards");
+  const [sort, setSort] = useState<SortState | null>({ id: "installs", dir: "asc" });
   const [installing, setInstalling] = useState<RegistrySkill | null>(null);
 
   const available = registrySkills.filter((s) => {
     const reg = registries.find((r) => r.name === s.registry);
     return reg && (!approvedOnly || reg.approved);
   });
-  const languages = [...new Set(available.flatMap((s) => s.languages))].filter((l) => l !== "any").sort((a, b) => langLabel(a).localeCompare(langLabel(b)));
 
   const q = query.trim().toLowerCase();
-  const rows = available
-    .filter(
-      (s) =>
-        (category === "all" || s.category === category) &&
-        (language === "all" || s.languages.includes(language) || s.languages.includes("any")) &&
-        (!verifiedOnly || s.verified) &&
-        (!installedOnly || s.installed) &&
-        (!q || s.name.includes(q) || s.description.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)),
-    )
-    .sort((a, b) => (sort === "popular" ? b.installs - a.installs : ageDays(a.updated) - ageDays(b.updated)));
+  const rows = available.filter(
+    (s) =>
+      (!categories.length || categories.includes(s.category)) &&
+      (!languages.length || s.languages.some((l) => languages.includes(l)) || s.languages.includes("any")) &&
+      (!publishers.length || publishers.includes(s.verified ? "verified" : "community")) &&
+      (!states.length || states.includes(installState(s))) &&
+      (!q || s.name.includes(q) || s.description.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)),
+  );
 
-  const filtered = q || category !== "all" || language !== "all" || verifiedOnly || installedOnly;
+  const filtered = !!(q || categories.length || languages.length || publishers.length || states.length);
   const clear = () => {
     setQuery("");
-    setCategory("all");
-    setLanguage("all");
-    setVerifiedOnly(false);
-    setInstalledOnly(false);
+    setCategories([]);
+    setLanguages([]);
+    setPublishers([]);
+    setStates([]);
+  };
+
+  const categoryN = countBy(available, (s) => s.category);
+  const categoryOpts: FilterOption[] = skillCategories.map((c) => ({ value: c, label: c, icon: <CategoryIcon category={c} />, count: categoryN.get(c) ?? 0 }));
+  const langN = countBy(available, (s) => s.languages.filter((l) => l !== "any"));
+  const langOpts: FilterOption[] = [...langN].sort(([a], [b]) => langLabel(a).localeCompare(langLabel(b))).map(([l, n]) => ({ value: l, label: langLabel(l), icon: <LanguageIcon lang={l} />, count: n }));
+  const pubN = countBy(available, (s) => (s.verified ? "verified" : "community"));
+  const pubOpts: FilterOption[] = [
+    { value: "verified", label: "Verified", icon: <BadgeCheck />, count: pubN.get("verified") ?? 0 },
+    { value: "community", label: "Community", icon: <UserPlus />, count: pubN.get("community") ?? 0 },
+  ];
+  const stateN = countBy(available, installState);
+  const stateOpts: FilterOption[] = (Object.keys(installMeta) as InstallState[]).map((k) => {
+    const M = installMeta[k].icon;
+    return { value: k, label: installMeta[k].label, icon: <M />, count: stateN.get(k) ?? 0 };
+  });
+
+  const columns: Column<RegistrySkill>[] = [
+    {
+      id: "name",
+      header: "Skill",
+      sortValue: (s) => s.name,
+      className: "w-full max-w-0",
+      cell: (s) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Monogram text={initials(s.name)} />
+          <div className="min-w-0">
+            <div className="truncate font-mono text-sm font-medium">{s.name}</div>
+            <div className="truncate text-xs text-muted-foreground">{s.description}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "author",
+      header: "Author",
+      hideBelow: "@3xl",
+      sortValue: (s) => s.author,
+      cell: (s) => (
+        <span className="inline-flex items-center gap-1.5">
+          {s.author}
+          {s.verified && <BadgeCheck className="size-3.5 text-sky-700 dark:text-sky-400" aria-label="Verified" />}
+        </span>
+      ),
+    },
+    {
+      id: "category",
+      header: "Category",
+      hideBelow: "@4xl",
+      sortValue: (s) => s.category,
+      className: "text-muted-foreground",
+      cell: (s) => (
+        <span className="inline-flex items-center gap-1.5">
+          <CategoryIcon category={s.category} className="size-3.5" /> {s.category}
+        </span>
+      ),
+    },
+    {
+      id: "languages",
+      header: "Languages",
+      hideBelow: "@5xl",
+      sortValue: (s) => langLabel(s.languages[0] ?? ""),
+      cell: (s) => (
+        <span className="flex items-center gap-1.5 text-muted-foreground">
+          {s.languages.slice(0, 3).map((l) => (
+            <span key={l} title={l === "any" ? "Any language" : langLabel(l)} className="inline-flex">
+              <LanguageIcon lang={l} className="size-4" />
+              <span className="sr-only">{l === "any" ? "Any language" : langLabel(l)}</span>
+            </span>
+          ))}
+          {s.languages.length > 3 && <span className="text-xs">+{s.languages.length - 3}</span>}
+        </span>
+      ),
+    },
+    { id: "installs", header: "Installs", align: "right", hideBelow: "@xl", sortValue: (s) => -s.installs, className: "text-muted-foreground tabular-nums", cell: (s) => fmtInstalls(s.installs) },
+    { id: "updated", header: "Updated", hideBelow: "@2xl", sortValue: (s) => ageDays(s.updated), className: "text-muted-foreground", cell: (s) => s.updated },
+    {
+      id: "status",
+      header: "Status",
+      align: "right",
+      sortValue: (s) => ["update", "installed", "not"].indexOf(installState(s)),
+      cell: (s) => <div onClick={(e) => e.stopPropagation()}>{statusCell(s)}</div>,
+    },
+  ];
+
+  const statusCell = (s: RegistrySkill) => {
+    const st = installState(s);
+    if (st === "not")
+      return (
+        <Button size="xs" variant="outline" onClick={() => setInstalling(s)}>
+          <Download /> Install
+        </Button>
+      );
+    if (st === "update")
+      return (
+        <Button size="xs" onClick={() => go("skill-update", { skill: s.name })}>
+          <CircleArrowUp /> Update
+        </Button>
+      );
+    return s.installed!.pinned ? (
+      <Badge variant="secondary" className="gap-1">
+        <Pin /> {s.installed!.version}
+      </Badge>
+    ) : (
+      <Badge className={cn("gap-1", installedClass)}>
+        <Check /> {s.installed!.version}
+      </Badge>
+    );
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-2">
-        <div className="flex gap-2">
-          <InputGroup className="min-w-0 flex-1 sm:max-w-sm">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput placeholder="Search the marketplace" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search the marketplace" />
-          </InputGroup>
-          <Select value={sort} onValueChange={(v) => setSort(v as Sort)}>
-            <SelectTrigger className="ml-auto w-36 shrink-0 sm:w-44" aria-label="Sort">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="popular">
-                <Flame /> Popular
-              </SelectItem>
-              <SelectItem value="updated">
-                <Clock /> Recently updated
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <Select value={category} onValueChange={(v) => setCategory(v as SkillCategory | "all")}>
-            <SelectTrigger className="w-full sm:w-40" aria-label="Category">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">
-                <Tags /> All categories
-              </SelectItem>
-              {skillCategories.map((c) => (
-                <SelectItem key={c} value={c}>
-                  <CategoryIcon category={c} /> {c}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={language} onValueChange={setLanguage}>
-            <SelectTrigger className="w-full sm:w-40" aria-label="Language">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">
-                <Languages /> All languages
-              </SelectItem>
-              {languages.map((l) => (
-                <SelectItem key={l} value={l}>
-                  <LanguageIcon lang={l} /> {langLabel(l)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Toggle variant="outline" pressed={verifiedOnly} onPressedChange={setVerifiedOnly}>
-            <BadgeCheck /> Verified only
-          </Toggle>
-          <Toggle variant="outline" pressed={installedOnly} onPressedChange={setInstalledOnly}>
-            <Check /> Installed only
-          </Toggle>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="tabular-nums">{filtered ? `${rows.length} of ${available.length} skills` : `${available.length} skills`}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="h-8 w-full sm:w-64">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput placeholder="Search the marketplace" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search the marketplace" />
+        </InputGroup>
+        <MultiSelectFilter label="Category" icon={Tags} options={categoryOpts} value={categories} onChange={setCategories} />
+        <MultiSelectFilter label="Language" icon={Languages} options={langOpts} value={languages} onChange={setLanguages} />
+        <MultiSelectFilter label="Publisher" icon={BadgeCheck} options={pubOpts} value={publishers} onChange={setPublishers} />
+        <MultiSelectFilter label="Status" icon={Check} options={stateOpts} value={states} onChange={setStates} />
         {filtered && (
-          <Button variant="ghost" size="xs" onClick={clear}>
-            <FilterX /> Clear filters
+          <Button size="sm" variant="ghost" className="h-8" onClick={clear}>
+            Reset
           </Button>
         )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {rows.length} of {available.length}
+          </span>
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
       </div>
 
       {rows.length === 0 ? (
@@ -383,13 +455,22 @@ function Browse({ registries, approvedOnly }: { registries: SkillRegistry[]; app
             <EmptyTitle>No skills match</EmptyTitle>
             <EmptyDescription>Try another search, or clear the filters.</EmptyDescription>
           </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" size="sm" onClick={clear}>
+              <FilterX /> Clear filters
+            </Button>
+          </EmptyContent>
         </Empty>
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Marketplace skills" rows={rows} columns={columns} rowId={(s) => s.name} rowLabel={(s) => s.name} sort={sort} onSortChange={setSort} onRowClick={(s) => go("market-skill", { skill: s.name })} />
+        </Card>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {rows.map((s) => (
+        <CardGrid>
+          {sortRows(rows, columns, sort).map((s) => (
             <SkillCard key={s.name} s={s} registry={registries.find((r) => r.name === s.registry)} onInstall={() => setInstalling(s)} />
           ))}
-        </div>
+        </CardGrid>
       )}
 
       <InstallReviewDialog

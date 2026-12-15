@@ -2,16 +2,21 @@ import { createRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { wsRoute } from "@/app/root";
 
 export type SkillsTab = "library" | "market";
-export type SkillsFilter = "all" | "builtin" | "yours" | "language" | "off";
-const FILTERS: SkillsFilter[] = ["all", "builtin", "yours", "language", "off"];
+/** Multi-value filters on the library, comma-joined in the address (rules: Data views). */
+const LISTS = ["source", "kind", "lang", "agent", "state"] as const;
+type SkillsSearch = { tab?: SkillsTab } & Partial<Record<(typeof LISTS)[number], string>>;
+/** The single ?filter= links from before map onto the lists. */
+const LEGACY: Record<string, Partial<SkillsSearch>> = { builtin: { source: "builtin" }, yours: { source: "yours" }, language: { kind: "language" }, off: { state: "off" } };
+const list = (v: unknown) => (typeof v === "string" && v ? v : Array.isArray(v) && v.length ? v.join(",") : undefined);
 
 export const skillsRoute = createRoute({
   getParentRoute: () => wsRoute,
   path: "skills",
   staticData: { crumb: "Skills", nav: "skills" },
-  validateSearch: (s: Record<string, unknown>): { tab?: SkillsTab; filter?: SkillsFilter } => ({
+  validateSearch: (s: Record<string, unknown>): SkillsSearch => ({
+    ...(typeof s.filter === "string" ? LEGACY[s.filter] : undefined),
+    ...Object.fromEntries(LISTS.map((k) => [k, list(s[k])]).filter(([, v]) => v)),
     tab: s.tab === "market" ? "market" : undefined,
-    filter: FILTERS.includes(s.filter as SkillsFilter) && s.filter !== "all" ? (s.filter as SkillsFilter) : undefined,
   }),
   component: lazyRouteComponent(() => import("./skills-page")),
 });
