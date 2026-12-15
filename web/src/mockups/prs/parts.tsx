@@ -22,10 +22,14 @@ import {
   Tag,
   Terminal,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
+import type { Column } from "@/components/data/data-table";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -44,7 +48,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { hostMeta } from "../data";
 import { HostIcon, HostTile, PersonAvatar } from "../kit";
 import { useNav } from "../lib/nav";
-import { type Check, ciMeta, hostGaps, nextMeta, type NextStep, type PR, prGroups, prRef, reviewMeta } from "../prs-data";
+import { ageMins, type Check, ciMeta, hostGaps, nextMeta, type NextStep, people, type PR, prGroups, prRef, reviewMeta } from "../prs-data";
 
 export function Help({ children }: { children: string }) {
   return (
@@ -74,7 +78,15 @@ export function NextBadge({ step, short, className }: { step: NextStep; short?: 
 }
 
 const checkIcon = (s: Check["state"]) =>
-  s === "failed" ? <CircleX className="size-3.5 text-destructive" /> : s === "running" ? <LoaderCircle className="size-3.5 animate-spin text-sky-600 dark:text-sky-400" /> : s === "passed" ? <CircleCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" /> : <CircleDashed className="size-3.5 text-muted-foreground" />;
+  s === "failed" ? (
+    <CircleX className="size-3.5 text-destructive" />
+  ) : s === "running" ? (
+    <LoaderCircle className="size-3.5 animate-spin text-sky-600 dark:text-sky-400" />
+  ) : s === "passed" ? (
+    <CircleCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+  ) : (
+    <CircleDashed className="size-3.5 text-muted-foreground" />
+  );
 
 export function CiPill({ pr, onClick }: { pr: PR; onClick?: () => void }) {
   const failed = pr.checks.filter((c) => c.state === "failed").length;
@@ -84,7 +96,15 @@ export function CiPill({ pr, onClick }: { pr: PR; onClick?: () => void }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <button type="button" onClick={onClick} className={cn("inline-flex items-center gap-1 rounded px-1 text-xs hover:bg-muted", ciMeta[pr.ci].tone)}>
-          {pr.ci === "failed" ? <CircleX className="size-3.5" /> : pr.ci === "running" ? <LoaderCircle className="size-3.5 animate-spin" /> : pr.ci === "passed" ? <CircleCheck className="size-3.5" /> : <CircleDashed className="size-3.5" />}
+          {pr.ci === "failed" ? (
+            <CircleX className="size-3.5" />
+          ) : pr.ci === "running" ? (
+            <LoaderCircle className="size-3.5 animate-spin" />
+          ) : pr.ci === "passed" ? (
+            <CircleCheck className="size-3.5" />
+          ) : (
+            <CircleDashed className="size-3.5" />
+          )}
           {pr.ci === "failed" ? `${failed} failed` : pr.ci === "running" ? `${running} running` : pr.ci === "passed" ? `${passed}/${pr.checks.length}` : ciMeta[pr.ci].label}
         </button>
       </TooltipTrigger>
@@ -93,14 +113,14 @@ export function CiPill({ pr, onClick }: { pr: PR; onClick?: () => void }) {
   );
 }
 
-export function ReviewPill({ pr }: { pr: PR }) {
+export function ReviewPill({ pr, iconOnly }: { pr: PR; iconOnly?: boolean }) {
   const m = reviewMeta[pr.review];
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span className={cn("inline-flex items-center gap-1 text-xs", m.tone)}>
           <m.icon className="size-3.5" />
-          <span className="hidden lg:inline">{m.label}</span>
+          {!iconOnly && <span className="hidden lg:inline">{m.label}</span>}
           {pr.reviewers.length > 0 && (
             <span className="ml-0.5 flex -space-x-1.5">
               {pr.reviewers.slice(0, 3).map((r) => (
@@ -271,7 +291,9 @@ export function PrRow({ pr, selected, onSelect, onOpen, compact }: { pr: PR; sel
                     <Layers className="size-3" /> on #{pr.stackedOn}
                   </span>
                 </TooltipTrigger>
-                <TooltipContent>Stacked: its base is {pr.base}, the branch of #{pr.stackedOn}. Merge that first.</TooltipContent>
+                <TooltipContent>
+                  Stacked: its base is {pr.base}, the branch of #{pr.stackedOn}. Merge that first.
+                </TooltipContent>
               </Tooltip>
             ) : null}
             {!compact && (
@@ -393,8 +415,7 @@ export function PrSheet({ pr, onOpenChange }: { pr: PR | null; onOpenChange: (op
                   <p className="text-sm text-muted-foreground">Nobody is asked to review yet.</p>
                 )}
                 <p className="text-sm text-muted-foreground">
-                  {pr.comments} comments ·{" "}
-                  {pr.threads === null ? `${hostMeta[pr.host].name} doesn't report unresolved threads` : `${pr.threads} unresolved thread${pr.threads === 1 ? "" : "s"}`}
+                  {pr.comments} comments · {pr.threads === null ? `${hostMeta[pr.host].name} doesn't report unresolved threads` : `${pr.threads} unresolved thread${pr.threads === 1 ? "" : "s"}`}
                 </p>
               </section>
 
@@ -403,9 +424,7 @@ export function PrSheet({ pr, onOpenChange }: { pr: PR | null; onOpenChange: (op
                   <Sparkles className="size-4 text-primary" /> corev
                 </h3>
                 {pr.corev ? (
-                  <p className="text-sm">
-                    {pr.corev.state === "running" ? "Reviewing now." : `Reviewed ${pr.corev.when}: ${pr.corev.findings ? `${pr.corev.findings} findings` : "nothing found"}.`}
-                  </p>
+                  <p className="text-sm">{pr.corev.state === "running" ? "Reviewing now." : `Reviewed ${pr.corev.when}: ${pr.corev.findings ? `${pr.corev.findings} findings` : "nothing found"}.`}</p>
                 ) : (
                   <p className="text-sm text-muted-foreground">corev hasn't reviewed this PR.</p>
                 )}
@@ -438,5 +457,161 @@ export function PrSheet({ pr, onOpenChange }: { pr: PR | null; onOpenChange: (op
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+export function AuthorCell({ login, className }: { login: string; className?: string }) {
+  const p = people[login];
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 text-sm", className)}>
+      <Avatar className="size-5">
+        <AvatarFallback className="text-[9px]">{p?.initials ?? login.slice(0, 2).toUpperCase()}</AvatarFallback>
+      </Avatar>
+      <span className="truncate">@{login}</span>
+    </span>
+  );
+}
+
+const ciRank = { failed: 0, running: 1, cancelled: 2, none: 3, passed: 4 } as const;
+const reviewRank = { changes: 0, required: 1, commented: 2, none: 3, approved: 4 } as const;
+
+function TitleCell({ pr, onOpen }: { pr: PR; onOpen?: () => void }) {
+  return (
+    <div className="flex min-w-0 items-start gap-2.5">
+      <HostIcon host={pr.host} className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" onClick={onOpen} className="max-w-[28rem] truncate text-left font-medium hover:underline">
+            {pr.title}
+          </button>
+          {pr.draft && (
+            <Badge variant="outline" className="h-5">
+              <CircleDashed /> Draft
+            </Badge>
+          )}
+          {pr.bot && (
+            <Badge variant="outline" className="h-5">
+              <Bot /> Bot
+            </Badge>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
+          <span className="font-mono">{prRef(pr)}</span>
+          {pr.stackedOn ? (
+            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 font-mono">
+              <Layers className="size-3" /> on #{pr.stackedOn}
+            </span>
+          ) : null}
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <GitBranch className="size-3 shrink-0" />
+            <span className="max-w-40 truncate">{pr.branch}</span>
+          </span>
+          {pr.labels.map((l) => (
+            <span key={l} className="hidden items-center gap-0.5 @5xl:inline-flex">
+              <Tag className="size-3" /> {l}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The columns of every pull request table: the list, a group's PRs. */
+export function prColumns(onOpen: (pr: PR) => void): Column<PR>[] {
+  return [
+    { id: "title", header: "Pull request", cell: (p) => <TitleCell pr={p} onOpen={() => onOpen(p)} />, sortValue: (p) => p.title, className: "max-w-0 w-full" },
+    { id: "author", header: "Author", cell: (p) => <AuthorCell login={p.author} />, sortValue: (p) => p.author, hideBelow: "@3xl" },
+    {
+      id: "ci",
+      header: "CI",
+      cell: (p) => (p.state === "open" ? <CiPill pr={p} onClick={() => onOpen(p)} /> : <span className="text-xs text-muted-foreground">–</span>),
+      sortValue: (p) => ciRank[p.ci],
+    },
+    { id: "review", header: "Review", cell: (p) => <ReviewPill pr={p} iconOnly />, sortValue: (p) => reviewRank[p.review], hideBelow: "@2xl" },
+    { id: "threads", header: "Threads", cell: (p) => <ThreadsPill pr={p} />, sortValue: (p) => p.threads, align: "right", hideBelow: "@5xl" },
+    { id: "corev", header: "corev", cell: (p) => <CorevPill pr={p} />, sortValue: (p) => (p.corev ? (p.corev.findings ?? -1) : null), hideBelow: "@6xl" },
+    { id: "next", header: "Next step", cell: (p) => <NextBadge step={p.next} />, sortValue: (p) => nextMeta[p.next].rank },
+    {
+      id: "updated",
+      header: "Updated",
+      cell: (p) => <span className="text-xs whitespace-nowrap text-muted-foreground">{p.state === "merged" ? `merged ${p.mergedAgo}` : p.updated}</span>,
+      sortValue: (p) => ageMins(p.updated),
+      hideBelow: "@xl",
+    },
+    {
+      id: "size",
+      header: "Size",
+      cell: (p) => (
+        <span className="font-mono text-xs whitespace-nowrap">
+          <span className="text-emerald-600 dark:text-emerald-400">+{p.additions}</span> <span className="text-destructive">−{p.deletions}</span>
+        </span>
+      ),
+      sortValue: (p) => p.additions + p.deletions,
+      align: "right",
+      hideBelow: "@6xl",
+    },
+    {
+      id: "actions",
+      header: <span className="sr-only">Actions</span>,
+      cell: (p) => (
+        <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+          <PrMenu pr={p} />
+          <Button size="icon" variant="ghost" className="size-7" aria-label="Details" onClick={() => onOpen(p)}>
+            <ArrowRight />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+}
+
+/** A pull request as a card, for the cards layout. */
+export function PrCard({ pr, selected, onSelect, onOpen, extra }: { pr: PR; selected?: boolean; onSelect?: (v: boolean) => void; onOpen: () => void; extra?: ReactNode }) {
+  return (
+    <Card className={cn("gap-3 py-4", selected && "border-primary ring-1 ring-primary/30")}>
+      <CardHeader className="flex items-center gap-2 px-4">
+        {onSelect && <Checkbox checked={selected} onCheckedChange={(v) => onSelect(v === true)} aria-label={`Select ${prRef(pr)}`} />}
+        <HostIcon host={pr.host} />
+        <span className="font-mono text-xs text-muted-foreground">{prRef(pr)}</span>
+        {pr.stackedOn ? (
+          <Badge variant="outline" className="h-5 font-mono">
+            <Layers /> on #{pr.stackedOn}
+          </Badge>
+        ) : null}
+        <span className="ml-auto">
+          <PrMenu pr={pr} />
+        </span>
+      </CardHeader>
+      <CardContent className="space-y-2 px-4">
+        <button type="button" onClick={onOpen} className="line-clamp-2 text-left font-medium hover:underline">
+          {pr.title}
+        </button>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <AuthorCell login={pr.author} className="text-xs" />
+          <span>{pr.state === "merged" ? `merged ${pr.mergedAgo}` : pr.updated}</span>
+          <span className="font-mono">
+            <span className="text-emerald-600 dark:text-emerald-400">+{pr.additions}</span> <span className="text-destructive">−{pr.deletions}</span>
+          </span>
+          {pr.draft && (
+            <Badge variant="outline" className="h-5">
+              <CircleDashed /> Draft
+            </Badge>
+          )}
+        </div>
+        {extra}
+      </CardContent>
+      <CardFooter className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 pt-3 [.border-t]:pt-3">
+        {pr.state === "open" && (
+          <>
+            <CiPill pr={pr} onClick={onOpen} />
+            <ReviewPill pr={pr} />
+            <ThreadsPill pr={pr} />
+          </>
+        )}
+        <CorevPill pr={pr} />
+        <NextBadge step={pr.next} short className="ml-auto" />
+      </CardFooter>
+    </Card>
   );
 }

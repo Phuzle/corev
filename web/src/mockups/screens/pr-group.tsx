@@ -1,12 +1,15 @@
-import { Archive, ClipboardCopy, EyeOff, Pencil, Play, Plus, Sparkles } from "lucide-react";
+import { Archive, ClipboardCopy, EyeOff, FolderMinus, Pencil, Play, Plus, Sparkles } from "lucide-react";
 import { useState } from "react";
+import { DataTable } from "@/components/data/data-table";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Meter, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
-import { NextBadge, PrRow, PrSheet } from "../prs/parts";
+import { NextBadge, PrCard, prColumns, PrSheet } from "../prs/parts";
 import { byId, groupProgress, type PR, prGroups } from "../prs-data";
 import { GroupMenu } from "./pr-groups";
 
@@ -17,6 +20,9 @@ export default function PrGroup() {
   const list = g.prs.map(byId);
   const [open, setOpen] = useState<PR | null>(null);
   const order = (p: PR) => (p.state === "open" ? 0 : p.state === "merged" ? 1 : 2);
+  const [view, setView] = useViewMode("pr-group", "table");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const rows = [...list].sort((a, b) => order(a) - order(b));
 
   return (
     <>
@@ -50,7 +56,9 @@ export default function PrGroup() {
               <span className="text-3xl font-semibold tabular-nums">
                 {pg.merged}/{pg.total}
               </span>
-              <span className="text-sm text-muted-foreground">merged · {pg.open.length} open{pg.closed ? ` · ${pg.closed} closed` : ""}</span>
+              <span className="text-sm text-muted-foreground">
+                merged · {pg.open.length} open{pg.closed ? ` · ${pg.closed} closed` : ""}
+              </span>
             </div>
             <Meter value={pg.merged} max={pg.total} className="[&>div]:bg-primary" />
             <div className="space-y-1.5">
@@ -92,15 +100,36 @@ export default function PrGroup() {
         </Card>
       </div>
 
-      <Card className="mb-4 gap-0 py-0">
-        <ul className="@container divide-y">
-          {[...list]
-            .sort((a, b) => order(a) - order(b))
-            .map((p) => (
-              <PrRow key={p.id} pr={p} onOpen={() => setOpen(p)} />
-            ))}
-        </ul>
-      </Card>
+      <div className="mb-2 flex items-center justify-between">
+        <h2 className="text-sm font-medium">
+          Pull requests <span className="text-muted-foreground">· {list.length}</span>
+        </h2>
+        <ViewToggle value={view} onChange={setView} />
+      </div>
+      {view === "table" ? (
+        <Card className="mb-4 gap-0 py-0">
+          <DataTable label={`${g.name} pull requests`} rows={rows} columns={prColumns(setOpen)} rowId={(p) => p.id} selected={selected} onSelectedChange={setSelected} />
+        </Card>
+      ) : (
+        <CardGrid className="mb-4">
+          {rows.map((p) => (
+            <PrCard
+              key={p.id}
+              pr={p}
+              selected={selected.has(p.id)}
+              onSelect={(v) =>
+                setSelected((s) => {
+                  const n = new Set(s);
+                  if (v) n.add(p.id);
+                  else n.delete(p.id);
+                  return n;
+                })
+              }
+              onOpen={() => setOpen(p)}
+            />
+          ))}
+        </CardGrid>
+      )}
 
       <Card className="gap-3">
         <CardHeader>
@@ -120,6 +149,23 @@ export default function PrGroup() {
           <Archive /> Archive this group
         </Button>
       </div>
+
+      <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("New bundle review of the selected PRs")}>
+          <Play /> Review together
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast.success("Copied as a Markdown checklist")}>
+          <ClipboardCopy /> Copy
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-full"
+          onClick={() => (toast.success(`Removed ${selected.size} from ${g.name}`, { action: { label: "Undo", onClick: () => {} } }), setSelected(new Set()))}
+        >
+          <FolderMinus /> Remove from group
+        </Button>
+      </BulkBar>
 
       <PrSheet pr={open} onOpenChange={(o) => !o && setOpen(null)} />
     </>

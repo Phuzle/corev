@@ -1,10 +1,11 @@
-import { ArrowRight, CircleAlert, Eye, GitMerge, Hourglass, Info, Layers, RefreshCw, Users } from "lucide-react";
+import { ArrowRight, CircleAlert, Eye, GitMerge, GitPullRequest, Hourglass, Info, Layers, Play, RefreshCw, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { type Column, DataTable } from "@/components/data/data-table";
+import { BulkBar } from "@/components/data/view-toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { hostMeta } from "../data";
@@ -15,8 +16,50 @@ import { groupProgress, hostGaps, nextMeta, type NextStep, type PR, prGroups, pr
 
 const NEEDS_YOU: NextStep[] = ["fix-conflicts", "fix-ci", "address-changes", "resolve-threads", "ready", "draft"];
 
+type RepoRow = (typeof repoGlance)[number];
+
+function repoColumns(href: (screen: string, params?: Record<string, string>) => string): Column<RepoRow>[] {
+  const num = (id: keyof RepoRow, header: string, danger?: boolean): Column<RepoRow> => ({
+    id,
+    header,
+    cell: (r) => <span className={cn("tabular-nums", danger && (r[id] as number) > 0 && "text-destructive")}>{r[id] as number}</span>,
+    sortValue: (r) => r[id] as number,
+    align: "right",
+  });
+  return [
+    {
+      id: "repo",
+      header: "Repository",
+      cell: (r) => (
+        <span className="inline-flex items-center gap-2">
+          <a href={href("prs", { repo: r.repo, mine: "0" })} className="inline-flex items-center gap-2 font-mono text-sm hover:underline">
+            <HostIcon host={r.host} /> {r.repo}
+          </a>
+          {hostGaps[r.host] && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Info className="size-3.5 text-muted-foreground" />
+              </TooltipTrigger>
+              <TooltipContent className="max-w-64">
+                {hostMeta[r.host].name} doesn't tell corev {hostGaps[r.host]!.join(" or ")}.
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </span>
+      ),
+      sortValue: (r) => r.repo,
+      className: "w-full",
+    },
+    num("open", "Open"),
+    num("failing", "CI failing", true),
+    num("awaiting", "Awaiting review"),
+    num("merged", "Merged (7d)"),
+  ];
+}
+
 export default function PrsOverview() {
-  const { href, edition } = useNav();
+  const { href, edition, go } = useNav();
+  const [repoSel, setRepoSel] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<PR | null>(null);
   const [hideDrafts, setHideDrafts] = useState(false);
   const live = prs.filter((p) => !(hideDrafts && p.draft));
@@ -31,10 +74,31 @@ export default function PrsOverview() {
   const groups = prGroups.filter((g) => !g.archived);
 
   const tiles: { label: string; n: number; icon: typeof Eye; tone: string; to: Record<string, string>; help: string }[] = [
-    { label: "Needs you", n: needsYou.length, icon: CircleAlert, tone: "text-destructive", to: { mine: "1", next: "attention" }, help: "Your open PRs whose next step is yours: conflicts, failing CI, requested changes, open threads, ready to merge or still a draft." },
+    {
+      label: "Needs you",
+      n: needsYou.length,
+      icon: CircleAlert,
+      tone: "text-destructive",
+      to: { mine: "1", next: "attention" },
+      help: "Your open PRs whose next step is yours: conflicts, failing CI, requested changes, open threads, ready to merge or still a draft.",
+    },
     { label: "Reviews asked of you", n: asked.length, icon: Eye, tone: "text-primary", to: { asked: "1" }, help: "Open PRs where someone asked you to review." },
-    { label: "Waiting on others", n: waiting.length, icon: Hourglass, tone: "text-sky-600 dark:text-sky-400", to: { mine: "1", next: "waiting" }, help: "Your open PRs waiting for a reviewer or for CI." },
-    { label: "Merged this week", n: merged.length, icon: GitMerge, tone: "text-violet-600 dark:text-violet-400", to: { mine: "1", state: "merged", updated: "7d" }, help: "Your PRs merged in the last 7 days." },
+    {
+      label: "Waiting on others",
+      n: waiting.length,
+      icon: Hourglass,
+      tone: "text-sky-600 dark:text-sky-400",
+      to: { mine: "1", next: "waiting" },
+      help: "Your open PRs waiting for a reviewer or for CI.",
+    },
+    {
+      label: "Merged this week",
+      n: merged.length,
+      icon: GitMerge,
+      tone: "text-violet-600 dark:text-violet-400",
+      to: { mine: "1", state: "merged", updated: "7d" },
+      help: "Your PRs merged in the last 7 days.",
+    },
   ];
 
   return (
@@ -183,43 +247,25 @@ export default function PrsOverview() {
         <CardHeader className="border-b py-3">
           <CardTitle className="text-sm">Repositories at a glance</CardTitle>
         </CardHeader>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Repository</TableHead>
-              <TableHead className="text-right">Open</TableHead>
-              <TableHead className="text-right">CI failing</TableHead>
-              <TableHead className="text-right">Awaiting review</TableHead>
-              <TableHead className="text-right">Merged (7d)</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {repoGlance.map((r) => (
-              <TableRow key={r.repo}>
-                <TableCell>
-                  <a href={href("prs", { repo: r.repo })} className="inline-flex items-center gap-2 font-mono text-sm hover:underline">
-                    <HostIcon host={r.host} /> {r.repo}
-                  </a>
-                  {hostGaps[r.host] && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Info className="ml-1.5 inline size-3.5 text-muted-foreground" />
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-64">
-                        {hostMeta[r.host].name} doesn't tell corev {hostGaps[r.host]!.join(" or ")}.
-                      </TooltipContent>
-                    </Tooltip>
-                  )}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">{r.open}</TableCell>
-                <TableCell className={cn("text-right tabular-nums", r.failing && "text-destructive")}>{r.failing}</TableCell>
-                <TableCell className="text-right tabular-nums">{r.awaiting}</TableCell>
-                <TableCell className="text-right tabular-nums">{r.merged}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <DataTable
+          label="Repositories"
+          rows={repoGlance}
+          columns={repoColumns(href)}
+          rowId={(r) => r.repo}
+          selected={repoSel}
+          onSelectedChange={setRepoSel}
+          defaultSort={{ id: "failing", dir: "desc" }}
+        />
       </Card>
+
+      <BulkBar count={repoSel.size} onClear={() => setRepoSel(new Set())} noun={repoSel.size === 1 ? "repository" : "repositories"}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => go("prs", { repo: [...repoSel].join(","), mine: "0" })}>
+          <GitPullRequest /> Show their PRs
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("Queues a corev review of each open PR in them")}>
+          <Play /> Review open PRs
+        </Button>
+      </BulkBar>
 
       <PrSheet pr={open} onOpenChange={(o) => !o && setOpen(null)} />
     </>

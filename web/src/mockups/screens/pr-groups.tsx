@@ -1,5 +1,8 @@
-import { Archive, ArchiveRestore, ClipboardCopy, EyeOff, FolderPlus, GitBranch, Layers, Lightbulb, MoreHorizontal, Play, Plus, Tag, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, CircleCheck, ClipboardCopy, EyeOff, FolderPlus, GitBranch, Layers, Lightbulb, MoreHorizontal, Play, Plus, Tag, Trash2, X } from "lucide-react";
 import { useState } from "react";
+import { DataTable, type Column } from "@/components/data/data-table";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, ViewToggle } from "@/components/data/view-toggle";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -52,6 +55,76 @@ export default function PrGroups() {
   const [tab, setTab] = useState("active");
   const [creating, setCreating] = useState(false);
   const list = prGroups.filter((g) => (tab === "archived" ? g.archived : !g.archived));
+  const [view, setView] = useViewMode("pr-groups", "cards");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const columns: Column<PrGroup>[] = [
+    {
+      id: "name",
+      header: "Group",
+      cell: (g) => (
+        <div className="min-w-0">
+          <a href={href("pr-group", { group: g.id })} className="font-medium hover:underline">
+            {g.name}
+          </a>
+          <div className="truncate text-xs text-muted-foreground">{g.description}</div>
+        </div>
+      ),
+      sortValue: (g) => g.name,
+      className: "max-w-0 w-full",
+    },
+    {
+      id: "progress",
+      header: "Progress",
+      cell: (g) => {
+        const pg = groupProgress(g);
+        return (
+          <div className="flex w-36 items-center gap-2">
+            <Meter value={pg.merged} max={pg.total} className="[&>div]:bg-primary" />
+            <span className="text-xs whitespace-nowrap tabular-nums text-muted-foreground">
+              {pg.merged}/{pg.total}
+            </span>
+          </div>
+        );
+      },
+      sortValue: (g) => {
+        const pg = groupProgress(g);
+        return pg.total ? pg.merged / pg.total : 0;
+      },
+    },
+    {
+      id: "left",
+      header: "What's left",
+      cell: (g) => (
+        <div className="flex flex-wrap gap-1">
+          {groupProgress(g).open.map((p) => (
+            <NextBadge key={p.id} step={p.next} short />
+          ))}
+          {groupProgress(g).open.length === 0 && (
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <CircleCheck className="size-3.5" /> All merged
+            </span>
+          )}
+        </div>
+      ),
+      sortValue: (g) => groupProgress(g).open.length,
+      hideBelow: "@3xl",
+    },
+    {
+      id: "hosts",
+      header: "Hosts",
+      cell: (g) => (
+        <span className="flex gap-1">
+          {[...new Set(g.prs.map((id) => byId(id).host))].map((h) => (
+            <HostIcon key={h} host={h} className="size-3.5" />
+          ))}
+        </span>
+      ),
+      hideBelow: "@2xl",
+    },
+    { id: "prs", header: "PRs", cell: (g) => <span className="tabular-nums">{g.prs.length}</span>, sortValue: (g) => g.prs.length, align: "right", hideBelow: "@xl" },
+    { id: "created", header: "Created", cell: (g) => <span className="text-xs whitespace-nowrap text-muted-foreground">{g.created}</span>, sortValue: (g) => g.created, hideBelow: "@xl" },
+    { id: "menu", header: <span className="sr-only">Actions</span>, cell: (g) => <GroupMenu g={g} /> },
+  ];
 
   return (
     <>
@@ -104,74 +177,115 @@ export default function PrGroups() {
         </div>
       </section>
 
-      <Tabs value={tab} onValueChange={setTab} className="mb-3">
-        <TabsList>
-          <TabsTrigger value="active">In progress · {prGroups.filter((g) => !g.archived).length}</TabsTrigger>
-          <TabsTrigger value="archived">Archived · {prGroups.filter((g) => g.archived).length}</TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        {list.map((g) => {
-          const pg = groupProgress(g);
-          const hosts = [...new Set(g.prs.map((id) => byId(id).host))];
-          return (
-            <Card key={g.id} className="gap-4">
-              <CardHeader>
-                <CardTitle>
-                  <a href={href("pr-group", { group: g.id })} className="hover:underline">
-                    {g.name}
-                  </a>
-                </CardTitle>
-                <CardDescription>{g.description}</CardDescription>
-                <CardAction>
-                  <GroupMenu g={g} />
-                </CardAction>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="tabular-nums">
-                      {pg.merged} of {pg.total} merged
-                    </span>
-                    {pg.closed > 0 && <span className="text-xs text-muted-foreground">{pg.closed} closed, not counted</span>}
-                  </div>
-                  <Meter value={pg.merged} max={pg.total} className="[&>div]:bg-primary" />
-                </div>
-                {pg.open.length > 0 ? (
-                  <ul className="space-y-1.5">
-                    {pg.open.map((p) => (
-                      <li key={p.id} className="flex items-center gap-2 text-sm">
-                        <HostIcon host={p.host} />
-                        <span className="min-w-0 flex-1 truncate">
-                          <span className="font-mono text-xs text-muted-foreground">{prRef(p)}</span> {p.title}
-                        </span>
-                        <NextBadge step={p.next} short />
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Everything in it has merged.</p>
-                )}
-                {edition === "enterprise" && g.hidden ? (
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <EyeOff className="size-3.5" /> {g.hidden} PR in a repository your teams can't read is left out.
-                  </p>
-                ) : null}
-              </CardContent>
-              <CardFooter className="justify-between text-xs text-muted-foreground">
-                <span className="flex items-center gap-1.5">
-                  {hosts.map((h) => (
-                    <HostIcon key={h} host={h} className="size-3.5" />
-                  ))}
-                  <Layers className="ml-1 size-3.5" /> {g.prs.length} PRs
-                </span>
-                <span>created {g.created}</span>
-              </CardFooter>
-            </Card>
-          );
-        })}
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <Tabs value={tab} onValueChange={(v) => (setTab(v), setSelected(new Set()))}>
+          <TabsList>
+            <TabsTrigger value="active">In progress · {prGroups.filter((g) => !g.archived).length}</TabsTrigger>
+            <TabsTrigger value="archived">Archived · {prGroups.filter((g) => g.archived).length}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <ViewToggle value={view} onChange={setView} />
       </div>
+
+      {view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable
+            label="PR groups"
+            rows={list}
+            columns={columns}
+            rowId={(g) => g.id}
+            selected={selected}
+            onSelectedChange={setSelected}
+            defaultSort={{ id: "progress", dir: "asc" }}
+            empty="No groups here."
+          />
+        </Card>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {list.map((g) => {
+            const pg = groupProgress(g);
+            const hosts = [...new Set(g.prs.map((id) => byId(id).host))];
+            return (
+              <Card key={g.id} className="gap-4">
+                <CardHeader>
+                  <CardTitle>
+                    <a href={href("pr-group", { group: g.id })} className="hover:underline">
+                      {g.name}
+                    </a>
+                  </CardTitle>
+                  <CardDescription>{g.description}</CardDescription>
+                  <CardAction>
+                    <GroupMenu g={g} />
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="tabular-nums">
+                        {pg.merged} of {pg.total} merged
+                      </span>
+                      {pg.closed > 0 && <span className="text-xs text-muted-foreground">{pg.closed} closed, not counted</span>}
+                    </div>
+                    <Meter value={pg.merged} max={pg.total} className="[&>div]:bg-primary" />
+                  </div>
+                  {pg.open.length > 0 ? (
+                    <ul className="space-y-1.5">
+                      {pg.open.map((p) => (
+                        <li key={p.id} className="flex items-center gap-2 text-sm">
+                          <HostIcon host={p.host} />
+                          <span className="min-w-0 flex-1 truncate">
+                            <span className="font-mono text-xs text-muted-foreground">{prRef(p)}</span> {p.title}
+                          </span>
+                          <NextBadge step={p.next} short />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Everything in it has merged.</p>
+                  )}
+                  {edition === "enterprise" && g.hidden ? (
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <EyeOff className="size-3.5" /> {g.hidden} PR in a repository your teams can't read is left out.
+                    </p>
+                  ) : null}
+                </CardContent>
+                <CardFooter className="justify-between text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    {hosts.map((h) => (
+                      <HostIcon key={h} host={h} className="size-3.5" />
+                    ))}
+                    <Layers className="ml-1 size-3.5" /> {g.prs.length} PRs
+                  </span>
+                  <span>created {g.created}</span>
+                </CardFooter>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast.success(`Copied ${selected.size} checklists`)}>
+          <ClipboardCopy /> Copy checklists
+        </Button>
+        {tab === "archived" ? (
+          <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => (toast.success(`Brought back ${selected.size} groups`), setSelected(new Set()))}>
+            <ArchiveRestore /> Bring back
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 rounded-full"
+            onClick={() => (toast.success(`Archived ${selected.size} groups`, { action: { label: "Undo", onClick: () => {} } }), setSelected(new Set()))}
+          >
+            <Archive /> Archive
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" onClick={() => toast(`Delete ${selected.size} groups? Asks to confirm, then offers Undo.`)}>
+          <Trash2 /> Delete…
+        </Button>
+      </BulkBar>
 
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent>

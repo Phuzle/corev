@@ -1,93 +1,155 @@
-import { FolderPlus, Layers, ListFilter, Play, RefreshCw, Search, X } from "lucide-react";
+import {
+  Bot,
+  CircleCheck,
+  CircleDashed,
+  ClipboardCopy,
+  FolderGit2,
+  FolderPlus,
+  GitPullRequest,
+  Layers,
+  ListChecks,
+  MessagesSquare,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Tag,
+  UserRound,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
-import { Badge } from "@/components/ui/badge";
+import { DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { PageHeader } from "../kit";
+import { hostMeta } from "../data";
+import { HostIcon, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
-import { Help, PrRow, PrSheet } from "../prs/parts";
-import { type CiState, ciMeta, nextMeta, type NextStep, type PR, prGroups, prs, type ReviewState, reviewMeta } from "../prs-data";
+import { Help, PrCard, prColumns, PrSheet } from "../prs/parts";
+import { ciMeta, type CiState, nextMeta, type NextStep, people, type PR, prGroups, prs, type ReviewState, reviewMeta } from "../prs-data";
 
 const ATTENTION: NextStep[] = ["fix-conflicts", "fix-ci", "address-changes", "resolve-threads", "ready", "draft"];
 const WAITING: NextStep[] = ["wait-review", "wait-ci"];
+const FILTERS = ["repo", "author", "next", "ci", "review", "label"] as const;
 
 type GroupBy = "none" | "repo" | "next" | "group";
-type Sort = "attention" | "updated" | "age" | "number" | "size";
 
-const sorters: Record<Sort, (a: PR, b: PR) => number> = {
-  attention: (a, b) => nextMeta[a.next].rank - nextMeta[b.next].rank,
-  updated: () => 0,
-  age: (a, b) => b.opened.localeCompare(a.opened),
-  number: (a, b) => b.number - a.number,
-  size: (a, b) => b.additions + b.deletions - (a.additions + a.deletions),
-};
+const sortOptions: { id: string; label: string; dir: "asc" | "desc" }[] = [
+  { id: "next", label: "Needs attention", dir: "asc" },
+  { id: "updated", label: "Last update", dir: "asc" },
+  { id: "size", label: "Size", dir: "desc" },
+  { id: "title", label: "Title", dir: "asc" },
+];
+
+const groupKey = (groupBy: GroupBy) => (p: PR) => (groupBy === "repo" ? p.repo : groupBy === "next" ? nextMeta[p.next].label : (prGroups.find((g) => g.id === p.group)?.name ?? "Not in a group"));
 
 export default function Prs() {
   const nav = useNav();
   const { go, screen } = nav;
   const own = Object.keys(nav.params).filter((k) => !["edition", "theme", "frame"].includes(k));
-  // The "prs-failing" screen shows the list as a shared link with filters would open it.
+  // "prs-failing" shows the list as a shared link with filters would open it.
   const params: Record<string, string> = useMemo(
     () => (screen === "prs-failing" && own.length === 0 ? { ...nav.params, ci: "failed", mine: "0", group_by: "next" } : nav.params),
     [screen, own.length, nav.params],
   );
-  // Filters live in the address (?mine=1&ci=failed&repo=…), as on the real page.
+  // Filters live in the address, several values each: ?repo=acme/api,acme/web&ci=failed
   const set = (k: string, v: string) => go(screen, { ...params, [k]: v });
   const mine = params.mine !== "0";
   const [q, setQ] = useState("");
-  const [groupBy, setGroupBy] = useState<GroupBy>((params.group_by as GroupBy) || "repo");
-  const [sort, setSort] = useState<Sort>("attention");
+  const [view, setView] = useViewMode("prs", "table");
+  const [groupBy, setGroupBy] = useState<GroupBy>((params.group_by as GroupBy) || "none");
+  const [sort, setSort] = useState<SortState | null>({ id: "next", dir: "asc" });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<PR | null>(null);
 
+  const scope = useMemo(() => prs.filter((p) => (params.state ? p.state === params.state : p.state === "open") && (params.asked === "1" ? p.askedOfMe : !mine || p.mine)), [params, mine]);
+
   const shown = useMemo(() => {
-    let list = prs.filter((p) => (params.state ? p.state === params.state : p.state === "open"));
-    if (params.asked === "1") list = list.filter((p) => p.askedOfMe);
-    else if (mine) list = list.filter((p) => p.mine);
-    if (params.drafts === "0") list = list.filter((p) => !p.draft);
-    if (params.bots === "0") list = list.filter((p) => !p.bot);
-    if (params.ci) list = list.filter((p) => p.ci === params.ci);
-    if (params.review) list = list.filter((p) => p.review === params.review);
-    if (params.repo) list = list.filter((p) => p.repo === params.repo);
-    if (params.next === "attention") list = list.filter((p) => ATTENTION.includes(p.next));
-    else if (params.next === "waiting") list = list.filter((p) => WAITING.includes(p.next));
-    else if (params.next) list = list.filter((p) => p.next === params.next);
-    if (q) list = list.filter((p) => `${p.title} ${p.repo} ${p.branch} ${p.author}`.toLowerCase().includes(q.toLowerCase()));
-    return [...list].sort(sorters[sort]);
-  }, [params, mine, q, sort]);
+    const f = Object.fromEntries(FILTERS.map((k) => [k, listParam(params, k)]));
+    const next = f.next.flatMap((v) => (v === "attention" ? ATTENTION : v === "waiting" ? WAITING : [v]));
+    return scope.filter(
+      (p) =>
+        !(params.drafts === "0" && p.draft) &&
+        !(params.bots === "0" && p.bot) &&
+        (!f.repo.length || f.repo.includes(p.repo)) &&
+        (!f.author.length || f.author.includes(p.author)) &&
+        (!next.length || next.includes(p.next)) &&
+        (!f.ci.length || f.ci.includes(p.ci)) &&
+        (!f.review.length || f.review.includes(p.review)) &&
+        (!f.label.length || p.labels.some((l) => f.label.includes(l))) &&
+        (!q || `${p.title} ${p.repo} ${p.branch} ${p.author}`.toLowerCase().includes(q.toLowerCase())),
+    );
+  }, [scope, params, q]);
 
-  const sections = useMemo(() => {
-    if (groupBy === "none") return [{ key: "all", label: "", items: shown }];
-    const keyOf = (p: PR) => (groupBy === "repo" ? p.repo : groupBy === "next" ? nextMeta[p.next].label : (prGroups.find((g) => g.id === p.group)?.name ?? "Not in a group"));
-    const m = new Map<string, PR[]>();
-    for (const p of shown) m.set(keyOf(p), [...(m.get(keyOf(p)) ?? []), p]);
-    return [...m].map(([key, items]) => ({ key, label: key, items }));
-  }, [shown, groupBy]);
-
-  const chips = Object.entries(params)
-    .filter(([k]) => !["edition", "theme", "frame", "mine", "group_by"].includes(k))
-    .map(([k, v]) => ({
-      k,
-      label:
-        k === "ci" ? `CI: ${ciMeta[v as CiState]?.label ?? v}` : k === "review" ? `Review: ${reviewMeta[v as ReviewState]?.label ?? v}` : k === "next" ? `Next: ${v === "attention" ? "needs attention" : v === "waiting" ? "waiting on others" : (nextMeta[v as NextStep]?.label ?? v)}` : k === "asked" ? "Asked of you" : k === "drafts" ? "No drafts" : k === "bots" ? "No bots" : k === "updated" ? `Updated in ${v}` : `${k}: ${v}`,
-    }));
-
-  const open_ = prs.filter((p) => p.state === "open" && (mine ? p.mine : true));
-  const tiles = [
-    { label: "Open", n: open_.length, k: "", v: "" },
-    { label: "CI failing", n: open_.filter((p) => p.ci === "failed").length, k: "ci", v: "failed" },
-    { label: "Needs attention", n: open_.filter((p) => ATTENTION.includes(p.next)).length, k: "next", v: "attention" },
-    { label: "Ready to merge", n: open_.filter((p) => p.next === "ready").length, k: "next", v: "ready" },
+  const count = (pred: (p: PR) => boolean) => scope.filter(pred).length;
+  const repoOpts: FilterOption[] = [...new Set(scope.map((p) => p.repo))].map((r) => {
+    const host = scope.find((p) => p.repo === r)!.host;
+    return { value: r, label: r, icon: <HostIcon host={host} />, hint: hostMeta[host].name, count: count((p) => p.repo === r) };
+  });
+  const authorOpts: FilterOption[] = [...new Set(scope.map((p) => p.author))].map((a) => ({
+    value: a,
+    label: `@${a}`,
+    hint: people[a]?.name,
+    avatar: { initials: people[a]?.initials ?? a.slice(0, 2).toUpperCase() },
+    count: count((p) => p.author === a),
+  }));
+  const nextOpts: FilterOption[] = [
+    { value: "attention", label: "Needs attention", hint: "Conflicts, CI, changes, threads, ready, draft", icon: <ListChecks />, count: count((p) => ATTENTION.includes(p.next)) },
+    { value: "waiting", label: "Waiting on others", hint: "Review or CI", icon: <RotateCcw />, count: count((p) => WAITING.includes(p.next)) },
+    ...(Object.keys(nextMeta) as NextStep[])
+      .filter((s) => s !== "merged" && s !== "closed")
+      .map((s) => {
+        const M = nextMeta[s].icon;
+        return { value: s, label: nextMeta[s].label, icon: <M />, count: count((p) => p.next === s) };
+      }),
   ];
+  const ciOpts: FilterOption[] = (Object.keys(ciMeta) as CiState[]).map((c) => ({
+    value: c,
+    label: ciMeta[c].label,
+    icon: <CircleCheck className={ciMeta[c].tone} />,
+    count: count((p) => p.ci === c),
+  }));
+  const reviewOpts: FilterOption[] = (Object.keys(reviewMeta) as ReviewState[]).map((r) => {
+    const M = reviewMeta[r].icon;
+    return { value: r, label: reviewMeta[r].label, icon: <M className={reviewMeta[r].tone} />, count: count((p) => p.review === r) };
+  });
+  const labelOpts: FilterOption[] = [...new Set(scope.flatMap((p) => p.labels))].sort().map((l) => ({ value: l, label: l, icon: <Tag />, count: count((p) => p.labels.includes(l)) }));
 
+  const filterCount = FILTERS.filter((k) => params[k]).length + (params.drafts ? 1 : 0) + (params.bots ? 1 : 0);
+
+  // Cards keep the same sort as the table headers.
+  const sections = useMemo(() => {
+    const col = sort && prColumns(() => {}).find((c) => c.id === sort.id);
+    let rows = shown;
+    if (col?.sortValue) {
+      const get = col.sortValue;
+      rows = [...shown].sort((a, b) => {
+        const va = get(a) ?? Infinity;
+        const vb = get(b) ?? Infinity;
+        const d = typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb));
+        return sort!.dir === "desc" ? -d : d;
+      });
+    }
+    if (groupBy === "none") return [{ key: "", items: rows }];
+    const keyOf = groupKey(groupBy);
+    const m = new Map<string, PR[]>();
+    for (const p of rows) m.set(keyOf(p), [...(m.get(keyOf(p)) ?? []), p]);
+    return [...m].map(([key, items]) => ({ key, items }));
+  }, [shown, sort, groupBy]);
+
+  const tiles = [
+    { label: "Open", n: scope.length, k: "", v: "" },
+    { label: "CI failing", n: count((p) => p.ci === "failed"), k: "ci", v: "failed" },
+    { label: "Needs attention", n: count((p) => ATTENTION.includes(p.next)), k: "next", v: "attention" },
+    { label: "Ready to merge", n: count((p) => p.next === "ready"), k: "next", v: "ready" },
+  ];
   const toggle = (id: string, v: boolean) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -100,11 +162,7 @@ export default function Prs() {
     <>
       <PageHeader
         title="Pull requests"
-        description={
-          <>
-            Every PR in the repositories corev reads, with its next step. Filters are kept in the address, so a reload or a shared link opens the same list.
-          </>
-        }
+        description="Every PR in the repositories corev reads, with its next step. Filters are kept in the address, so a reload or a shared link opens the same list."
         actions={
           <Button variant="outline" onClick={() => toast.info("Refreshed", { description: "Press r anywhere on this page" })}>
             <RefreshCw /> Refresh
@@ -114,7 +172,7 @@ export default function Prs() {
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((t) => {
-          const on = t.k ? params[t.k] === t.v : !params.ci && !params.next;
+          const on = t.k ? params[t.k] === t.v : filterCount === 0;
           return (
             <button
               key={t.label}
@@ -129,7 +187,7 @@ export default function Prs() {
         })}
       </div>
 
-      <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
+      <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center">
         <ToggleGroup type="single" size="sm" variant="outline" value={mine ? "mine" : "all"} onValueChange={(v) => v && set("mine", v === "mine" ? "" : "0")}>
           <ToggleGroupItem value="mine">Mine</ToggleGroupItem>
           <ToggleGroupItem value="all">Everyone</ToggleGroupItem>
@@ -138,53 +196,9 @@ export default function Prs() {
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search titles, repos, branches, authors  ( / )" className="h-8 pl-8" />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button size="sm" variant="outline">
-                <ListFilter /> Filters {chips.length > 0 && <Badge className="ml-0.5 h-4 px-1 text-[10px]">{chips.length}</Badge>}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 space-y-3">
-              <div className="flex gap-4">
-                <Label className="flex items-center gap-2 font-normal">
-                  <Checkbox checked={params.drafts === "0"} onCheckedChange={(v) => set("drafts", v ? "0" : "")} /> Hide drafts
-                </Label>
-                <Label className="flex items-center gap-2 font-normal">
-                  <Checkbox checked={params.bots === "0"} onCheckedChange={(v) => set("bots", v ? "0" : "")} /> Hide bots
-                </Label>
-              </div>
-              {(
-                [
-                  ["ci", "CI", Object.entries(ciMeta).map(([v, m]) => [v, m.label])],
-                  ["review", "Review", Object.entries(reviewMeta).map(([v, m]) => [v, m.label])],
-                  ["next", "Next step", Object.entries(nextMeta).filter(([v]) => v !== "merged" && v !== "closed").map(([v, m]) => [v, m.label])],
-                  ["repo", "Repository", [...new Set(prs.map((p) => p.repo))].map((r) => [r, r])],
-                  ["updated", "Last update", [["1d", "Today"], ["7d", "This week"], ["30d", "This month"]]],
-                ] as [string, string, string[][]][]
-              ).map(([k, label, opts]) => (
-                <div key={k} className="grid grid-cols-[6rem_1fr] items-center gap-2">
-                  <Label className="text-xs text-muted-foreground">{label}</Label>
-                  <Select value={params[k] ?? "any"} onValueChange={(v) => set(k, v === "any" ? "" : v)}>
-                    <SelectTrigger size="sm" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="any">Any</SelectItem>
-                      {opts.map(([v, l]) => (
-                        <SelectItem key={v} value={v}>
-                          {l}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ))}
-              <p className="text-xs text-muted-foreground">Author and label filters work the same way. The last filters you used are remembered in this browser.</p>
-            </PopoverContent>
-          </Popover>
+        <div className="flex items-center gap-2">
           <Select value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
-            <SelectTrigger size="sm" className="w-44">
+            <SelectTrigger size="sm" className="w-40">
               <Layers /> <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -194,84 +208,108 @@ export default function Prs() {
               <SelectItem value="group">By PR group</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={sort} onValueChange={(v) => setSort(v as Sort)}>
-            <SelectTrigger size="sm" className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="attention">Needs attention</SelectItem>
-              <SelectItem value="updated">Last update</SelectItem>
-              <SelectItem value="age">Age</SelectItem>
-              <SelectItem value="number">Number</SelectItem>
-              <SelectItem value="size">Size</SelectItem>
-            </SelectContent>
-          </Select>
-          <Help>Needs attention puts blocked PRs first: conflicts and failing CI, then requested changes, open threads, and so on.</Help>
+          {view === "cards" && (
+            <Select value={sort?.id ?? "next"} onValueChange={(id) => setSort({ id, dir: sortOptions.find((o) => o.id === id)!.dir })}>
+              <SelectTrigger size="sm" className="w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {sortOptions.map((o) => (
+                  <SelectItem key={o.id} value={o.id}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <ViewToggle value={view} onChange={setView} />
         </div>
       </div>
 
-      {chips.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-1.5">
-          {chips.map((c) => (
-            <Badge key={c.k} variant="secondary" className="gap-1 pr-1">
-              {c.label}
-              <button type="button" onClick={() => set(c.k, "")} className="rounded-sm p-0.5 hover:bg-background" aria-label={`Remove ${c.label}`}>
-                <X className="size-3" />
-              </button>
-            </Badge>
-          ))}
-          <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => go(screen, {})}>
-            Clear all
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <MultiSelectFilter label="Repository" icon={FolderGit2} options={repoOpts} value={listParam(params, "repo")} onChange={(v) => set("repo", joinParam(v))} />
+        <MultiSelectFilter label="Author" icon={UserRound} options={authorOpts} value={listParam(params, "author")} onChange={(v) => set("author", joinParam(v))} />
+        <MultiSelectFilter label="Next step" icon={GitPullRequest} options={nextOpts} value={listParam(params, "next")} onChange={(v) => set("next", joinParam(v))} />
+        <MultiSelectFilter label="CI" icon={CircleCheck} options={ciOpts} value={listParam(params, "ci")} onChange={(v) => set("ci", joinParam(v))} />
+        <MultiSelectFilter label="Review" icon={MessagesSquare} options={reviewOpts} value={listParam(params, "review")} onChange={(v) => set("review", joinParam(v))} />
+        <MultiSelectFilter label="Label" icon={Tag} options={labelOpts} value={listParam(params, "label")} onChange={(v) => set("label", joinParam(v))} />
+        <Toggle size="sm" variant="outline" className="h-8" pressed={params.drafts === "0"} onPressedChange={(v) => set("drafts", v ? "0" : "")}>
+          <CircleDashed /> Hide drafts
+        </Toggle>
+        <Toggle size="sm" variant="outline" className="h-8" pressed={params.bots === "0"} onPressedChange={(v) => set("bots", v ? "0" : "")}>
+          <Bot /> Hide bots
+        </Toggle>
+        {filterCount > 0 && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={() => go(screen, { mine: params.mine ?? "" })}>
+            Reset
           </Button>
-        </div>
-      )}
+        )}
+        <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+          {shown.length} of {scope.length}
+        </span>
+        <Help>Last-used filters are remembered in this browser, so /prs opens as you left it.</Help>
+      </div>
 
-      <Card className="gap-0 py-0">
-        {shown.length === 0 && <p className="p-8 text-center text-sm text-muted-foreground">No pull requests match these filters.</p>}
-        {sections.map((s) => (
-          <div key={s.key}>
-            {s.label && (
-              <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground first:rounded-t-xl">
-                {s.label} <span className="font-normal">· {s.items.length}</span>
-              </div>
-            )}
-            <ul className="@container divide-y border-b last:border-b-0">
-              {s.items.map((p) => (
-                <PrRow key={p.id} pr={p} selected={selected.has(p.id)} onSelect={(v) => toggle(p.id, v)} onOpen={() => setOpen(p)} />
-              ))}
-            </ul>
-          </div>
-        ))}
-      </Card>
-
-      {selected.size > 0 && (
-        <div className="sticky bottom-4 z-10 mx-auto mt-4 flex w-fit items-center gap-2 rounded-full border bg-popover px-3 py-1.5 shadow-lg">
-          <span className="px-1 text-sm">{selected.size} selected</span>
-          <Select onValueChange={(g) => (toast.success(`Added ${selected.size} PRs to ${prGroups.find((x) => x.id === g)?.name}`), setSelected(new Set()))}>
-            <SelectTrigger size="sm" className="h-7 rounded-full">
-              <FolderPlus /> Add to group
-            </SelectTrigger>
-            <SelectContent>
-              {prGroups
-                .filter((g) => !g.archived)
-                .map((g) => (
-                  <SelectItem key={g.id} value={g.id}>
-                    {g.name}
-                  </SelectItem>
+      {view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable
+            label="Pull requests"
+            rows={shown}
+            columns={prColumns(setOpen)}
+            rowId={(p) => p.id}
+            selected={selected}
+            onSelectedChange={setSelected}
+            sort={sort}
+            onSortChange={setSort}
+            groupBy={groupBy === "none" ? undefined : groupKey(groupBy)}
+            empty="No pull requests match these filters."
+          />
+        </Card>
+      ) : (
+        <div className="space-y-6">
+          {shown.length === 0 && <Card className="p-8 text-center text-sm text-muted-foreground">No pull requests match these filters.</Card>}
+          {sections.map((s) => (
+            <section key={s.key} className="space-y-2">
+              {s.key && (
+                <h3 className="text-xs font-medium text-muted-foreground">
+                  {s.key} <span className="font-normal">· {s.items.length}</span>
+                </h3>
+              )}
+              <CardGrid>
+                {s.items.map((p) => (
+                  <PrCard key={p.id} pr={p} selected={selected.has(p.id)} onSelect={(v) => toggle(p.id, v)} onOpen={() => setOpen(p)} />
                 ))}
-            </SelectContent>
-          </Select>
-          <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("New group from the selected PRs")}>
-            <FolderPlus /> New group
-          </Button>
-          <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("New bundle review of the selected PRs")}>
-            <Play /> Review together
-          </Button>
-          <Button size="icon" variant="ghost" className="size-7 rounded-full" onClick={() => setSelected(new Set())} aria-label="Clear the selection">
-            <X />
-          </Button>
+              </CardGrid>
+            </section>
+          ))}
         </div>
       )}
+
+      <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
+        <Select onValueChange={(g) => (toast.success(`Added ${selected.size} PRs to ${prGroups.find((x) => x.id === g)?.name}`), setSelected(new Set()))}>
+          <SelectTrigger size="sm" className="h-7 rounded-full">
+            <FolderPlus /> Add to group
+          </SelectTrigger>
+          <SelectContent>
+            {prGroups
+              .filter((g) => !g.archived)
+              .map((g) => (
+                <SelectItem key={g.id} value={g.id}>
+                  {g.name}
+                </SelectItem>
+              ))}
+          </SelectContent>
+        </Select>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("New group from the selected PRs")}>
+          <FolderPlus /> New group
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("New bundle review of the selected PRs")}>
+          <Play /> Review together
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast.success("Copied as a Markdown checklist")}>
+          <ClipboardCopy /> Copy
+        </Button>
+      </BulkBar>
 
       <PrSheet pr={open} onOpenChange={(o) => !o && setOpen(null)} />
     </>
