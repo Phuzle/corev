@@ -180,11 +180,11 @@ const APPS: Record<Kind, AppSpec> = {
     create: [
       <>In a Google Cloud project, enable the <b>Google Chat API</b>, then open its <b>Configuration</b> tab.</>,
       <>Name the app corev, turn on <b>Receive 1:1 messages</b> and <b>Join spaces and group conversations</b>. Connection settings: <b>HTTP endpoint URL</b>, the endpoint below.</>,
-      <><b>Authentication audience</b>: Project number (enter it below) or HTTP endpoint URL. Optionally add a slash command <Code>/corev</Code>.</>,
+      <><b>Authentication audience</b>: Project number (enter it below) or HTTP endpoint URL. Optionally add a slash command <Code>/corev</Code>. Built as a Google Workspace add-on? Pick HTTP endpoint URL and still enter the project number.</>,
       <>IAM → <b>Service accounts</b> → create one → Keys → Add key → <b>JSON</b>. corev uses it to reply and update its cards.</>,
     ],
     fields: [
-      { key: "project_number", label: "Project number", placeholder: "123456789012", help: "Project settings → Project number. Needed when the audience is the project number.", check: (v) => (!v || /^\d{6,20}$/.test(v) ? null : "Digits only.") },
+      { key: "project_number", label: "Project number", placeholder: "123456789012", help: "Project settings → Project number. Needed when the audience is the project number, and for a Chat app built as a Workspace add-on.", check: (v) => (!v || /^\d{6,20}$/.test(v) ? null : "Digits only.") },
       { key: "service_account", label: "Service account key (JSON)", secret: true, required: true, multiline: true, placeholder: '{ "type": "service_account", … }', help: "The JSON key file's contents.", check: (v) => (/"type"\s*:\s*"service_account"/.test(v) ? null : "Paste the whole JSON key file.") },
     ],
     user: { what: "Google Chat user ID", placeholder: "112233445566778899", re: /^\d{6,30}$/, where: <>The number after <Code>users/</Code>. Anyone the bot doesn't know is told theirs.</> },
@@ -602,7 +602,6 @@ function SetupCard({ ws, spec, record, tenant }: { ws: string; spec: AppSpec; re
                 </Field>
               )}
               {spec.fields.map((f, i) => {
-                if (spec.kind === "googlechat" && f.key === "project_number" && audience === "url") return null;
                 const v = (f.secret ? secrets[f.key] : values[f.key]) ?? "";
                 const set = (x: string) => {
                   setError("");

@@ -23,6 +23,14 @@ import type { ChatAdapter, ChatPlace, ChatReply, ChatUser } from "./types";
 //     replies in the thread as cards v2, edited live; private answers are private messages
 //     (privateMessageViewer) in spaces. Post to PR is a card button (CARD_CLICKED).
 //   - Who: users/<id> (the numeric part); the email Google sends is the Google account's.
+//   - Two event formats. A classic Chat app gets { type: "MESSAGE" | "CARD_CLICKED" | …, user,
+//     space, message, common }. An app built as a Google Workspace add-on ("Build this Chat app
+//     as a Google Workspace add-on") gets { commonEventObject, authorizationEventObject, chat:
+//     { user, space, eventTime, messagePayload | addedToSpacePayload | buttonClickedPayload |
+//     appCommandPayload | … } }, signed by an ID token for
+//     service-<project number>@gcp-sa-gsuiteaddons.iam.gserviceaccount.com with the endpoint URL
+//     as audience; its synchronous answers are wrapped in hostAppDataAction. fromAddonEvent turns
+//     the second into the first. (developers.google.com/workspace/add-ons/concepts/event-objects)
 //
 // Secret: service_account (the JSON key). Config: audience ("project" or "url"),
 // project_number, public_url, the shared chat settings, and `api_base` for a fake Google.
@@ -35,6 +43,8 @@ const CHAT_JWKS = "https://www.googleapis.com/service_accounts/v1/jwk/chat@syste
 const GOOGLE_JWKS = "https://www.googleapis.com/oauth2/v3/certs";
 const SCOPE = "https://www.googleapis.com/auth/chat.bot";
 export const GCHAT_POST = "corev_post";
+/** The service account a Workspace add-on's requests come from; the number is the Cloud project's. */
+const ADDON_SA = /^service-(\d+)@gcp-sa-gsuiteaddons\.iam\.gserviceaccount\.com$/;
 const STALE_MS = 15 * 60_000;
 
 // ---------------------------------------------------------------- the service account
@@ -104,11 +114,20 @@ export interface GChatMessage {
   cardsV2?: unknown[];
 }
 
-export function renderGoogleChat(r: ChatReply): GChatMessage {
+/**
+ * `addonEndpoint`: set when the app is a Workspace add-on. Its buttons call the endpoint URL
+ * (an HTTP add-on's action function), and the action travels as a parameter instead.
+ */
+export function renderGoogleChat(r: ChatReply, addonEndpoint?: string | null): GChatMessage {
   const c = r.review;
   const buttons: unknown[] = [];
   for (const a of r.actions ?? []) {
-    if (a.kind === "post" && a.review_id) buttons.push({ text: cut(a.label, 40), icon: { materialIcon: { name: "send" } }, onClick: { action: { function: GCHAT_POST, parameters: [{ key: "review_id", value: a.review_id }] } } });
+    if (a.kind === "post" && a.review_id) {
+      const action = addonEndpoint
+        ? { function: addonEndpoint, parameters: [{ key: "action", value: GCHAT_POST }, { key: "review_id", value: a.review_id }] }
+        : { function: GCHAT_POST, parameters: [{ key: "review_id", value: a.review_id }] };
+      buttons.push({ text: cut(a.label, 40), icon: { materialIcon: { name: "send" } }, onClick: { action } });
+    }
     else if (a.kind === "link" && safeUrl(a.url)) buttons.push({ text: cut(a.label, 40), icon: { materialIcon: { name: "open_in_new" } }, onClick: { openLink: { url: a.url } } });
   }
   if (!c) {
@@ -147,6 +166,37 @@ export interface GoogleChatBotOptions {
   setStatus(s: Omit<IntegrationStatus, "at">): void;
 }
 
+const ADDON_TYPES: [payload: string, type: string][] = [
+  ["messagePayload", "MESSAGE"],
+  ["appCommandPayload", "MESSAGE"], // a slash command: message.argumentText holds its arguments
+  ["addedToSpacePayload", "ADDED_TO_SPACE"],
+  ["removedFromSpacePayload", "REMOVED_FROM_SPACE"],
+  ["buttonClickedPayload", "CARD_CLICKED"],
+  ["widgetUpdatedPayload", "WIDGET_UPDATED"],
+  ["systemCommandPayload", "SYSTEM_COMMAND"],
+];
+
+/**
+ * A Workspace add-on event in the classic event's shape (`addon: true`), or null when `ev` isn't
+ * one. The add-on format has no `type`: the payload key under `chat` says what happened.
+ */
+export function fromAddonEvent(ev: any): any | null {
+  const chat = ev?.chat;
+  if (!chat || typeof chat !== "object" || typeof ev.type === "string") return null;
+  const found = ADDON_TYPES.find(([k]) => chat[k] && typeof chat[k] === "object");
+  const p = found ? chat[found[0]] : {};
+  const common = ev.commonEventObject ?? {};
+  return {
+    type: found?.[1] ?? "OTHER",
+    eventTime: chat.eventTime,
+    user: chat.user,
+    space: p.space && typeof p.space === "object" ? p.space : chat.space,
+    message: p.message,
+    common: { invokedFunction: common.invokedFunction, parameters: common.parameters ?? {} },
+    addon: true,
+  };
+}
+
 /** "spaces/AAA" → "AAA" (the id the chat settings use), "users/123" → "123". */
 const tail = (name: unknown) => (typeof name === "string" ? (name.split("/").pop() ?? "") : "");
 
@@ -158,6 +208,8 @@ export class GoogleChatBot {
   private seen = new Seen(60 * 60_000);
   private emails = new Map<string, string>();
   private heard = false;
+  /** Set once an add-on event arrives: cards then use the add-on's button actions. */
+  private addon = false;
 
   constructor(private o: GoogleChatBotOptions) {
     this.auth = new GoogleAuth(o.sa, o.base);
@@ -190,27 +242,40 @@ export class GoogleChatBot {
 
   // ---------------------------------------------------------------- inbound
 
-  private async verify(token: string) {
+  /** Checks Google's token; true when it's a Workspace add-on's. */
+  private async verify(token: string): Promise<boolean> {
     if (this.o.audience === "project") {
       if (!this.o.projectNumber) throw new JwtError("no project number set");
       await verifyJwt(token, { jwks: this.o.base ? `${this.o.base}/jwk/chat` : CHAT_JWKS, issuers: [CHAT_ISSUER], audiences: [this.o.projectNumber] });
-      return;
+      return false;
     }
     if (!this.o.endpoint) throw new JwtError("no endpoint URL set");
     const v = await verifyJwt(token, { jwks: this.o.base ? `${this.o.base}/oauth2/v3/certs` : GOOGLE_JWKS, issuers: ["https://accounts.google.com", "accounts.google.com"], audiences: [this.o.endpoint] });
-    if (v.claims.email !== CHAT_ISSUER || v.claims.email_verified !== true) throw new JwtError("not sent by Google Chat");
+    if (v.claims.email_verified !== true) throw new JwtError("not sent by Google Chat");
+    if (v.claims.email === CHAT_ISSUER) return false;
+    // A Workspace add-on: any Cloud project's add-on could name this URL, so only this project's.
+    const addon = ADDON_SA.exec(String(v.claims.email ?? ""));
+    if (!addon) throw new JwtError("not sent by Google Chat");
+    if (!this.o.projectNumber) throw new JwtError("set the project number to accept a Workspace add-on's events");
+    if (addon[1] !== this.o.projectNumber) throw new JwtError("sent for another project's add-on");
+    return true;
   }
 
   private async hook(req: ChatHookRequest): Promise<ChatHookResponse> {
     const token = bearer(req.headers);
     if (!token) return { status: 401, body: { error: "no Google token" } };
+    let addonToken = false;
     try {
-      await this.verify(token);
+      addonToken = await this.verify(token);
     } catch (e) {
       return { status: 401, body: { error: e instanceof JwtError ? e.message : "bad token" } };
     }
-    const ev = json(req.body);
+    const raw = json(req.body);
+    const ev = fromAddonEvent(raw) ?? raw;
     if (!ev || typeof ev !== "object" || typeof ev.type !== "string") return { status: 400, body: { error: "not a Chat event" } };
+    // Each format comes with its own token: an add-on's events from the add-on's service account.
+    if (!!ev.addon !== addonToken) return { status: 401, body: { error: ev.addon ? "an add-on event needs the add-on's token" : "not sent by Google Chat" } };
+    if (ev.addon) this.addon = true;
     const at = Date.parse(String(ev.eventTime ?? ""));
     if (Number.isFinite(at) && Math.abs(Date.now() - at) > STALE_MS) return { status: 400, body: { error: "stale event" } };
     const once = `${ev.type}|${ev.message?.name ?? ""}|${ev.eventTime ?? ""}|${ev.user?.name ?? ""}|${ev.common?.invokedFunction ?? ev.action?.actionMethodName ?? ""}`;
@@ -219,13 +284,17 @@ export class GoogleChatBot {
       this.heard = true;
       this.o.setStatus({ state: "connected", detail: `Receiving from Google Chat at ${this.o.endpoint ?? "its endpoint"}` });
     }
-    if (ev.type === "ADDED_TO_SPACE") return { status: 200, body: { text: "Hi, I'm corev. Mention me with `review <PR link>` to review a pull request, or say `help`." } };
+    if (ev.type === "ADDED_TO_SPACE") {
+      const message = { text: "Hi, I'm corev. Mention me with `review <PR link>` to review a pull request, or say `help`." };
+      return { status: 200, body: ev.addon ? { hostAppDataAction: { chatDataAction: { createMessageAction: { message } } } } : message };
+    }
     if (ev.type === "MESSAGE") later(() => this.message(ev), "google chat message");
     else if (ev.type === "CARD_CLICKED") {
       const fn = ev.common?.invokedFunction ?? ev.action?.actionMethodName;
       const params: Record<string, string> = { ...(ev.common?.parameters ?? {}) };
       for (const p of ev.action?.parameters ?? []) if (p && typeof p.key === "string") params[p.key] = String(p.value ?? "");
-      if (fn === GCHAT_POST && params.review_id) later(() => this.press(ev, params.review_id!), "google chat button");
+      // An add-on's button calls the endpoint URL; the action is a parameter (renderGoogleChat).
+      if ((fn === GCHAT_POST || (ev.addon && params.action === GCHAT_POST)) && params.review_id) later(() => this.press(ev, params.review_id!), "google chat button");
     }
     return { status: 200, body: {} };
   }
@@ -283,7 +352,7 @@ export class GoogleChatBot {
   }
 
   private async send(place: ChatPlace, reply: ChatReply, to: ChatUser): Promise<string | null> {
-    const m = renderGoogleChat(reply);
+    const m = renderGoogleChat(reply, this.addon ? this.o.endpoint : null);
     const body = {
       ...m,
       ...(place.thread ? { thread: { name: place.thread } } : {}),
@@ -297,7 +366,7 @@ export class GoogleChatBot {
 
   private async edit(_place: ChatPlace, id: string, reply: ChatReply) {
     if (!/^spaces\/[\w.-]+\/messages\/[\w.-]+$/.test(id)) throw new Error("not a Google Chat message name");
-    const m = renderGoogleChat(reply);
+    const m = renderGoogleChat(reply, this.addon ? this.o.endpoint : null);
     await this.call("PATCH", `/${id}?updateMask=text,cardsV2`, { text: m.text, cardsV2: m.cardsV2 ?? [] });
   }
 }

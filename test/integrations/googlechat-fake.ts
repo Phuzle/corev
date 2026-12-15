@@ -77,6 +77,23 @@ export async function fakeGoogle() {
     projectToken: (claims: Record<string, unknown> = {}, key = chatKey) => signJwt(key, { iss: "chat@system.gserviceaccount.com", aud: PROJECT_NUMBER, ...claims }),
     /** A Google ID token as Google Chat sends with the endpoint-URL audience. */
     urlToken: (aud: string, claims: Record<string, unknown> = {}) => signJwt(googleKey, { iss: "https://accounts.google.com", aud, email: "chat@system.gserviceaccount.com", email_verified: true, sub: "1234567890", ...claims }),
+    /** The ID token a Workspace add-on's requests carry: its service account, the endpoint URL as audience. */
+    addonToken: (aud: string, claims: Record<string, unknown> = {}) =>
+      signJwt(googleKey, { iss: "https://accounts.google.com", aud, email: `service-${PROJECT_NUMBER}@gcp-sa-gsuiteaddons.iam.gserviceaccount.com`, email_verified: true, sub: "2345678901", ...claims }),
+    /**
+     * A classic event (from `event`) as a Workspace add-on gets it: no `type`; the payload key under
+     * `chat` says what happened, and a button's parameters are in commonEventObject.
+     */
+    addon(ev: { type: string; eventTime: string; space: object; user: object; message: object; common?: { invokedFunction: string; parameters: Record<string, string> } }, o: { slash?: boolean } = {}) {
+      const key = (<Record<string, string>>{ MESSAGE: o.slash ? "appCommandPayload" : "messagePayload", ADDED_TO_SPACE: "addedToSpacePayload", CARD_CLICKED: "buttonClickedPayload", REMOVED_FROM_SPACE: "removedFromSpacePayload" })[ev.type] ?? "widgetUpdatedPayload";
+      const payload: Record<string, unknown> = { space: ev.space, ...(ev.type === "MESSAGE" || ev.type === "CARD_CLICKED" ? { message: ev.message } : {}) };
+      if (o.slash) payload.appCommandMetadata = { appCommandId: "1", appCommandType: "SLASH_COMMAND" };
+      return {
+        commonEventObject: { hostApp: "CHAT", platform: "WEB", ...(ev.common ? { invokedFunction: ev.common.invokedFunction, parameters: ev.common.parameters } : {}) },
+        authorizationEventObject: { systemIdToken: "x" },
+        chat: { user: ev.user, space: ev.space, eventTime: ev.eventTime, [key]: payload },
+      };
+    },
     event(o: { type?: string; user: string; name?: string; email?: string; text?: string; dm?: boolean; thread?: string; fn?: string; params?: Record<string, string>; eventTime?: string; message?: string }) {
       const space = { name: `spaces/${o.dm ? `DM${o.user}` : SPACE}`, type: o.dm ? "DM" : "ROOM", spaceType: o.dm ? "DIRECT_MESSAGE" : "SPACE", singleUserBotDm: !!o.dm };
       const msgName = o.message ?? `spaces/${SPACE}/messages/in${++t}`;
