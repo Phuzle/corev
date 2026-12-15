@@ -85,6 +85,22 @@ describe("API tokens", () => {
     e.inst.control.db.query("UPDATE memberships SET role = 'admin' WHERE tenant = ? AND user_id = ?").run(ws, admin.id);
   });
 
+  test("a token gets its creator's team policies, and loses a team its creator has left", async () => {
+    const team = await e.req("POST", `/api/w/${ws}/teams`, { as: admin, body: { name: "Tokens", members: [rev.id] } });
+    expect(team.status).toBe(201);
+    const tid = team.body.id as string;
+    expect((await e.req("PUT", `/api/w/${ws}/policy`, { as: admin, body: { layer: "team", scope: tid, key: "review.effort", value: "low", locked: true } })).status).toBe(200);
+    const t = (await make(rev, { name: "team bot", scopes: ["review.view"] })).body.token as string;
+    const effort = async () => (await e.req("GET", `/api/w/${ws}/policy`, { bearer: t })).body["review.effort"];
+    expect(await effort()).toMatchObject({ value: "low", source: "team", locked_by: { layer: "team", scope: tid } });
+    expect((await e.req("DELETE", `/api/w/${ws}/teams/${tid}/members/${rev.id}`, { as: admin })).status).toBeLessThan(300);
+    const after = await effort();
+    expect(after.source).not.toBe("team");
+    expect(after.locked_by).toBeUndefined();
+    // The team's id doesn't let the token write that team's layer either: it has no policy.manage.
+    expect((await e.req("PUT", `/api/w/${ws}/policy`, { bearer: t, body: { layer: "team", scope: tid, key: "review.effort", value: "max" } })).status).toBe(403);
+  });
+
   test("expired tokens are refused and the failure is audited", async () => {
     const r = await make(rev, { name: "old", scopes: ["review.view"], expires_days: 1 });
     e.inst.control.db.query("UPDATE api_tokens SET expires_at = ? WHERE id = ?").run(Date.now() - 1, r.body.id);
