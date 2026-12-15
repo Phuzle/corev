@@ -53,7 +53,7 @@ export function SortSelect<T>({ columns, sort, onSortChange, className }: { colu
 
 /** The checkbox in a card's corner, for picking it like a table row. */
 export function CardCheck({ checked, onChange, label, className }: { checked: boolean; onChange: (on: boolean) => void; label: string; className?: string }) {
-  return <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} aria-label={`Select ${label}`} className={cn("bg-background", className)} onClick={(e) => e.stopPropagation()} />;
+  return <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} aria-label={`Select ${label}`} className={cn("relative z-10 bg-background", className)} onClick={(e) => e.stopPropagation()} />;
 }
 
 /** A confirm step for a destructive bulk action. Render it with `open` set while the action waits. */
