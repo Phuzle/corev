@@ -15,6 +15,9 @@ import {
   FolderGit2,
   GitBranch,
   Inbox,
+  GitPullRequest,
+  LayoutDashboard,
+  Layers,
   KeyRound,
   Loader,
   Lock,
@@ -77,6 +80,11 @@ interface NavItem {
   badge?: string;
 }
 
+const pulls: NavItem[] = [
+  { id: "prs-overview", label: "Overview", icon: LayoutDashboard },
+  { id: "prs", label: "Pull requests", icon: GitPullRequest, badge: "3" },
+  { id: "pr-groups", label: "PR groups", icon: Layers },
+];
 const engine: NavItem[] = [
   { id: "agents", label: "Agents", icon: Bot },
   { id: "groups", label: "Agent groups", icon: Workflow },
@@ -298,6 +306,7 @@ function AppSidebar({ active }: { active?: string }) {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        <NavGroup label="Pull requests" items={pulls} active={active} />
         <NavGroup label="Review engine" items={engine} active={active} />
         <NavGroup label="Connections" items={connect} active={active} />
         <NavGroup label="Governance" items={govern} active={active} />
