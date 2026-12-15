@@ -5,14 +5,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   Activity,
+  Building2,
   CircleAlert,
   CirclePause,
   Clock,
   Cpu,
   Database,
+  Download,
   Gauge,
   History,
   Inbox,
+  ListFilter,
   ListOrdered,
   Monitor,
   RotateCcw,
@@ -21,13 +24,17 @@ import {
   Search,
   Server,
   ShieldAlert,
+  UserRound,
   Wrench,
 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
 import { BrandIcon } from "@/components/brand-icon";
-import { Locked, PageHeader } from "@/components/kit";
+import { type Column, DataTable } from "@/components/data/data-table";
+import { MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { BulkBar } from "@/components/data/view-toggle";
+import { Locked, Monogram, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,7 +46,6 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ago, api } from "@/lib/client";
 import { DatabaseTab } from "./system/database";
@@ -372,18 +378,109 @@ function CapacityForm() {
 
 // ───────────────────────── Audit log ─────────────────────────
 
+const auditFamily = (action: string) => action.split(".")[0] ?? action;
+
+function csvCell(v: unknown) {
+  const t = v === null || v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v);
+  // Defuse spreadsheet formulas, then quote.
+  const safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadCsv(rows: InstanceAuditRow[], names: Map<string, string>) {
+  const head = ["at", "action", "target", "workspace", "actor", "ip", "detail"];
+  const lines = rows.map((r) => [new Date(r.at).toISOString(), r.action, r.target, r.tenant ? (names.get(r.tenant) ?? r.tenant) : "instance", r.actor, r.ip, r.detail].map(csvCell).join(","));
+  const url = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\r\n")], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `corev-instance-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function AuditTab() {
   const [limit, setLimit] = useState("200");
   const [q, setQ] = useState("");
+  const [actions, setActions] = useState<string[]>([]);
+  const [places, setPlaces] = useState<string[]>([]);
+  const [actors, setActors] = useState<string[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const meta = useMeta();
+  const word = meta?.tenant_word ?? "workspace";
   const names = useMemo(() => new Map(meta?.workspaces.map((w) => [w.id, w.name]) ?? []), [meta]);
   const audit = useQuery({ queryKey: ["instance", "audit", limit], queryFn: ({ signal }) => api<InstanceAuditRow[]>(`/api/instance/audit?limit=${limit}`, { signal }), refetchInterval: 15_000 });
+  const all = useMemo(() => audit.data ?? [], [audit.data]);
+  const placeOf = (r: InstanceAuditRow) => r.tenant ?? "";
+  const count = (key: (r: InstanceAuditRow) => string) => {
+    const m = new Map<string, number>();
+    for (const r of all) m.set(key(r), (m.get(key(r)) ?? 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1]);
+  };
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const all = audit.data ?? [];
-    if (!needle) return all;
-    return all.filter((r) => [r.action, r.target, r.actor, r.tenant, r.tenant ? names.get(r.tenant) : ""].some((v) => v?.toLowerCase().includes(needle)));
-  }, [audit.data, q, names]);
+    return all.filter(
+      (r) =>
+        (!actions.length || actions.includes(auditFamily(r.action))) &&
+        (!places.length || places.includes(r.tenant ?? "")) &&
+        (!actors.length || actors.includes(r.actor)) &&
+        (!needle || [r.action, r.target, r.actor, r.tenant, r.tenant ? names.get(r.tenant) : "", r.detail ? JSON.stringify(r.detail) : ""].some((v) => v?.toLowerCase().includes(needle))),
+    );
+  }, [all, q, actions, places, actors, names]);
+  const picked = all.filter((r) => selected.has(String(r.id)));
+  const Word = word[0]!.toUpperCase() + word.slice(1);
+
+  const columns: Column<InstanceAuditRow>[] = [
+    {
+      id: "at",
+      header: "When",
+      sortValue: (r) => r.at,
+      className: "whitespace-nowrap",
+      cell: (r) => (
+        <time className="text-muted-foreground" dateTime={new Date(r.at).toISOString()} title={new Date(r.at).toLocaleString()}>
+          {ago(r.at)}
+        </time>
+      ),
+    },
+    {
+      id: "action",
+      header: "Action",
+      sortValue: (r) => r.action,
+      className: "max-w-56",
+      cell: (r) => (
+        <>
+          <span className="block truncate font-mono text-xs">{r.action}</span>
+          {r.target && <span className="block truncate text-xs text-muted-foreground">{r.target}</span>}
+        </>
+      ),
+    },
+    { id: "place", header: Word, sortValue: (r) => (r.tenant ? (names.get(r.tenant) ?? r.tenant) : null), hideBelow: "@xl", cell: (r) => (r.tenant ? (names.get(r.tenant) ?? r.tenant) : <span className="text-muted-foreground">Instance</span>) },
+    {
+      id: "actor",
+      header: "Actor",
+      sortValue: (r) => r.actor,
+      hideBelow: "@2xl",
+      cell: (r) => (
+        <>
+          {r.actor}
+          {r.ip && <span className="block font-mono text-xs text-muted-foreground">{r.ip}</span>}
+        </>
+      ),
+    },
+    {
+      id: "detail",
+      header: "Detail",
+      hideBelow: "@4xl",
+      className: "max-w-72",
+      cell: (r) => {
+        const detail = r.detail === null || r.detail === undefined ? "" : JSON.stringify(r.detail);
+        return (
+          <span className="block truncate font-mono text-xs text-muted-foreground" title={detail}>
+            {detail || "—"}
+          </span>
+        );
+      },
+    },
+  ];
 
   return (
     <Card className="min-w-0 gap-0 pb-0">
@@ -391,34 +488,40 @@ function AuditTab() {
         <CardTitle className="flex items-center gap-2">
           <History className="size-4 text-muted-foreground" /> Instance audit log
         </CardTitle>
-        <CardDescription>Unlocks, passphrase and capacity changes, workspaces created and deleted. Each workspace keeps its own log too.</CardDescription>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <CardDescription>Unlocks, passphrase and capacity changes, {word}s created and deleted, worker restarts, drains and maintenance. Each {word} keeps its own log too.</CardDescription>
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
           <Field className="sm:max-w-xs">
             <FieldLabel htmlFor="audit-q" className="sr-only">
-              Filter
+              Search
             </FieldLabel>
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input id="audit-q" type="search" placeholder="Filter by action, workspace or target" value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" />
+              <Input id="audit-q" type="search" placeholder="Search actions, targets, details" value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" />
             </div>
           </Field>
-          <Field orientation="horizontal" className="w-fit">
-            <FieldLabel htmlFor="audit-limit" className="shrink-0 font-normal text-muted-foreground">
-              Show
-            </FieldLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            <MultiSelectFilter label="Action" icon={ListFilter} options={count((r) => auditFamily(r.action)).map(([v, n]) => ({ value: v, label: v, count: n }))} value={actions} onChange={setActions} />
+            <MultiSelectFilter
+              label={Word}
+              icon={Building2}
+              options={count(placeOf).map(([v, n]) => ({ value: v, label: v ? (names.get(v) ?? v) : "Instance", icon: v ? <Monogram text={(names.get(v) ?? v).slice(0, 2).toUpperCase()} size="sm" /> : <Server className="size-4" />, count: n }))}
+              value={places}
+              onChange={setPlaces}
+            />
+            <MultiSelectFilter label="Actor" icon={UserRound} options={count((r) => r.actor).map(([v, n]) => ({ value: v, label: v === "system" ? "corev" : v, count: n }))} value={actors} onChange={setActors} />
             <Select value={limit} onValueChange={setLimit}>
-              <SelectTrigger id="audit-limit" className="w-28">
+              <SelectTrigger size="sm" className="w-32" aria-label="How many entries to load">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {["50", "200", "1000"].map((n) => (
                   <SelectItem key={n} value={n}>
-                    Last {n}
+                    <History /> Last {n}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </Field>
+          </div>
         </div>
       </CardHeader>
       {audit.error ? (
@@ -431,58 +534,24 @@ function AuditTab() {
             <Skeleton key={n} className="h-8" />
           ))}
         </div>
-      ) : !rows.length ? (
+      ) : !all.length ? (
         <Empty className="border-0">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <History />
             </EmptyMedia>
-            <EmptyTitle>{q ? "Nothing matches" : "Nothing logged yet"}</EmptyTitle>
-            <EmptyDescription>{q ? "Try another filter." : "Instance-level changes show up here as they happen."}</EmptyDescription>
+            <EmptyTitle>Nothing logged yet</EmptyTitle>
+            <EmptyDescription>Instance-level changes show up here as they happen.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-4">When</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead className="hidden sm:table-cell">Workspace</TableHead>
-                <TableHead className="hidden md:table-cell">Actor</TableHead>
-                <TableHead className="hidden pr-4 lg:table-cell">Detail</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r) => {
-                const detail = r.detail === null || r.detail === undefined ? "" : JSON.stringify(r.detail);
-                return (
-                  <TableRow key={r.id}>
-                    <TableCell className="pl-4 whitespace-nowrap text-muted-foreground">
-                      <time dateTime={new Date(r.at).toISOString()} title={new Date(r.at).toLocaleString()}>
-                        {ago(r.at)}
-                      </time>
-                    </TableCell>
-                    <TableCell className="max-w-48">
-                      <span className="block truncate font-mono text-xs">{r.action}</span>
-                      {r.target && <span className="block truncate text-xs text-muted-foreground">{r.target}</span>}
-                      {detail && <span className="block truncate font-mono text-xs text-muted-foreground lg:hidden">{detail}</span>}
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">{r.tenant ? (names.get(r.tenant) ?? r.tenant) : <span className="text-muted-foreground">Instance</span>}</TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      {r.actor}
-                      {r.ip && <span className="block font-mono text-xs text-muted-foreground">{r.ip}</span>}
-                    </TableCell>
-                    <TableCell className="hidden max-w-72 pr-4 lg:table-cell">
-                      <span className="block truncate font-mono text-xs text-muted-foreground" title={detail}>
-                        {detail || "—"}
-                      </span>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+        <div className="overflow-x-auto px-2 pb-2">
+          <DataTable label="Instance audit log" rows={rows} columns={columns} rowId={(r) => String(r.id)} selected={selected} onSelectedChange={setSelected} defaultSort={{ id: "at", dir: "desc" }} empty="Nothing matches. Try other filters." />
+          <BulkBar count={picked.length} onClear={() => setSelected(new Set())} noun={picked.length === 1 ? "entry" : "entries"}>
+            <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => downloadCsv(picked, names)}>
+              <Download data-icon="inline-start" /> Download CSV
+            </Button>
+          </BulkBar>
         </div>
       )}
     </Card>
