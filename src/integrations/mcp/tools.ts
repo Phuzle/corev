@@ -2,10 +2,11 @@ import { can, type Actor, type Perm } from "../../auth/rbac";
 import { EFFORTS } from "../../config";
 import { HttpError } from "../../exec";
 import type { McpInfo, McpSettings } from "../../shared/mcp";
+import { PR_TOOLS } from "./pr-tools";
 
 // corev's MCP tools (plan §7b). Each maps onto worker methods, called as the member behind
 // the token (http.ts checks the method's rule, the worker checks repos, limits and budgets).
-// No tool deletes anything or touches secrets, members, roles or policies. The two tools that
+// No tool deletes anything but a PR group (delete_pr_group, which says so) or touches secrets, members, roles or policies. The two tools that
 // write to a git host are listed only when their switch is on (Integrations → MCP).
 
 export interface McpCtx {
@@ -26,7 +27,7 @@ export interface ToolResult {
 
 type Switch = "post_review" | "apply_description";
 
-interface Tool {
+export interface Tool {
   name: string;
   title: string;
   description: string;
@@ -463,6 +464,8 @@ export const TOOLS: Tool[] = [
       return { running: active.filter((r) => r.state !== "queued").map((r) => ({ id: r.id, title: r.title, state: r.state, created: r.created })), queued: active.filter((r) => r.state === "queued").map((r, i) => ({ id: r.id, title: r.title, position: i + 1, created: r.created })) };
     },
   },
+  // ---- T-02: pull requests and PR groups (pr-tools.ts)
+  ...PR_TOOLS,
 ];
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);

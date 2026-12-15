@@ -29,6 +29,11 @@ export async function refreshHostMembers(force = false): Promise<void> {
 /** The member behind a host login, or null. */
 export const hostMember = (u: HostUser): Actor | null => members.get(keyOf(u)) ?? null;
 
+/** T-02: the host logins ("github:octocat") of one member, for "my PRs". */
+export function hostLoginsOf(actorId: string): string[] {
+  return [...members].filter(([, who]) => who.id === actorId).map(([k]) => k);
+}
+
 const logged = new Map<string, number>();
 function refuse(u: HostUser, repo: string | undefined, reason: string) {
   // The poller asks twice per event (would it start, then start): log once.

@@ -3,6 +3,7 @@ import type { Workspace } from "../config";
 import { HttpError, run } from "../exec";
 import { nextLink, tailText } from "./github";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
+import { gitlabPulls, gitlabPullsByRef } from "./gitlab-pulls";
 
 /**
  * GitLab over its REST API (v4). The token is your `glab` login or a pasted
@@ -14,7 +15,7 @@ const DEFAULT_LOG_BYTES = 64 * 1024;
 
 const glabTokens = new Map<string, { token: string; at: number }>();
 
-async function token(w: Workspace): Promise<string> {
+export async function token(w: Workspace): Promise<string> {
   if (w.gitlab.actor === "token") {
     if (!w.gitlab.token) throw new HttpError(400, "no GitLab token saved in this workspace");
     return w.gitlab.token;
@@ -69,10 +70,10 @@ export async function glRest(host: string, tok: string, method: string, path: st
   return opts.raw ? res.text() : res.status === 204 ? null : res.json();
 }
 
-const api = async (w: Workspace, method: string, path: string, opts: GlOpts = {}) => glRest(w.gitlab.host, await token(w), method, path, opts);
+export const api = async (w: Workspace, method: string, path: string, opts: GlOpts = {}) => glRest(w.gitlab.host, await token(w), method, path, opts);
 
 /** Every page of a list (`Link: rel="next"`, which also covers keyset pagination), up to `maxPages`. */
-async function glPaged(w: Workspace, path: string, maxPages = 10, stop?: (rows: any[]) => boolean): Promise<{ rows: any[]; more: boolean }> {
+export async function glPaged(w: Workspace, path: string, maxPages = 10, stop?: (rows: any[]) => boolean): Promise<{ rows: any[]; more: boolean }> {
   const tok = await token(w);
   const rows: any[] = [];
   let url: string | null = path;
@@ -102,7 +103,7 @@ export function parseGitLabRef(input: string, defaultHost: string): { host: stri
 export const glRef = (host: string, project: string, iid: number) => `${host}/${project}!${iid}`;
 const enc = encodeURIComponent;
 
-function forRef(w: Workspace, input: string) {
+export function forRef(w: Workspace, input: string) {
   const r = parseGitLabRef(input, w.gitlab.host);
   if (!r) throw new HttpError(400, `not a GitLab MR reference: ${input}`);
   const ws = r.host === w.gitlab.host ? w : { ...w, gitlab: { ...w.gitlab, host: r.host } };
@@ -110,7 +111,7 @@ function forRef(w: Workspace, input: string) {
 }
 
 /** "group/sub/project", or "host/group/project" when the first part has a dot. */
-function forProject(w: Workspace, repo: string) {
+export function forProject(w: Workspace, repo: string) {
   const parts = repo.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "").split("/");
   let host = w.gitlab.host;
   if (parts.length >= 3 && parts[0].includes(".")) host = parts.shift()!;
@@ -259,7 +260,7 @@ function job(j: any): CheckRun {
 }
 
 /** Jobs of the given pipelines (newest first), one per job name, plus external commit statuses. */
-async function jobsOf(ws: Workspace, proj: string, sha: string, pipelines: any[]): Promise<CheckRun[]> {
+export async function jobsOf(ws: Workspace, proj: string, sha: string, pipelines: any[]): Promise<CheckRun[]> {
   const byName = new Map<string, CheckRun>();
   for (const pl of pipelines) {
     const where = pl.project_id ? `/projects/${pl.project_id}` : proj;
@@ -534,6 +535,11 @@ export const gitlab: Provider = {
   parseWebhook(headers, body, secret) {
     return parseGitLabWebhook(headers, body, secret);
   },
+
+  // ---- T-02 PR pages (gitlab-pulls.ts; read only)
+  pulls: (w, q) => gitlabPulls(w, q),
+  pullsByRef: (w, refs) => gitlabPullsByRef(w, refs),
+  prGaps: ["lines added and removed (files changed only)", "whether a check is required"],
 };
 
 // ---------------------------------------------------------------- webhooks

@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
 import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import { ciOf, isBot } from "../prs/next";
+import type { PrInfo, PrReviewer } from "../shared/prs";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
@@ -777,4 +779,130 @@ export const bitbucket: HostProvider = {
     }
     return null;
   },
+
+  // ---- T-02 PR pages (read only)
+  prGaps: ["unresolved review threads", "whether a check is required", "labels (Bitbucket has none)"],
+
+  async pulls(acc, q, f) {
+    if (!q.repo) {
+      if (q.state !== "open" || !q.who) return [];
+      if (q.who === "requested" && !this.lists(acc).some((l) => l.id === "requested")) return [];
+      const items = await this.list(acc, q.who, f);
+      return this.pullsByRef!(acc, items.slice(0, q.limit).map((i) => i.ref), f);
+    }
+    const r = repoRef(acc, q.repo);
+    const state = { open: "OPEN", merged: "MERGED", closed: "DECLINED" }[q.state];
+    const rows: any[] = [];
+    if (isDataCenter(acc)) {
+      for (let start = 0, i = 0; i < MAX_PAGES && rows.length < q.limit; i++) {
+        const page = await call(acc, f, `${dcRepoPath(r.owner, r.repo)}/pull-requests?state=${state}&order=NEWEST&limit=50&start=${start}`, { scope: SCOPE.dc.read, what: `repo ${q.repo}` });
+        rows.push(...(page?.values ?? []));
+        if (page?.isLastPage !== false || page?.nextPageStart == null) break;
+        start = page.nextPageStart;
+      }
+    } else {
+      let path: string | null = `${cloudRepo(r)}/pullrequests?state=${state}&pagelen=50&sort=-updated_on`;
+      for (let i = 0; path && i < MAX_PAGES && rows.length < q.limit; i++) {
+        const page = await call(acc, f, path, { scope: SCOPE.cloud.read, what: `repo ${q.repo}` });
+        rows.push(...(page?.values ?? []));
+        path = nextPath(acc, page?.next);
+      }
+    }
+    return pool(rows.slice(0, q.limit), 4, (x) => bitbucketPr(acc, f, { ...r, number: x.id, ref: bitbucketRef(r.host, r.owner, r.repo, x.id) }, x, false));
+  },
+
+  async pullsByRef(acc, refs, f) {
+    const out = await pool(refs, 4, async (ref) => {
+      const r = parseBitbucketRef(ref, [acc]);
+      if (!r) return null;
+      const x = await call(acc, f, prPath(acc, r), { scope: isDataCenter(acc) ? SCOPE.dc.read : SCOPE.cloud.read, what: `pull request ${r.ref}` }).catch(() => null);
+      return x ? bitbucketPr(acc, f, r, x, true) : null;
+    });
+    return out.filter((x): x is PrInfo => !!x);
+  },
+
 };
+
+// ---------------------------------------------------------------- T-02 PR pages
+
+const iso = (ms: unknown) => (typeof ms === "number" ? new Date(ms).toISOString() : null);
+
+/**
+ * One Bitbucket PR → PrInfo. On Cloud an open PR also reads itself in full (the list leaves
+ * out participants), its diffstat (size and conflicts) and its build statuses; Data Center's
+ * list already carries reviewers and counts.
+ */
+async function bitbucketPr(acc: HostAccount, f: Fetch, r: HostRef, x: any, full: boolean): Promise<PrInfo> {
+  const dc = isDataCenter(acc);
+  const open = String(x.state).toUpperCase() === "OPEN";
+  const sha: string = dc ? (x.fromRef?.latestCommit ?? "") : (x.source?.commit?.hash ?? "");
+  const what = `pull request ${r.ref}`;
+  let pr = x;
+  let stat: any[] | null = null;
+  let checks: CheckRun[] = [];
+  if (open) {
+    [pr, stat, checks] = await Promise.all([
+      dc || full ? Promise.resolve(x) : call(acc, f, prPath(acc, r), { scope: SCOPE.cloud.read, what }).catch(() => x),
+      dc ? Promise.resolve(null) : call(acc, f, `${prPath(acc, r)}/diffstat?pagelen=500`, { scope: SCOPE.cloud.read, what }).then((p) => (p?.values ?? []) as any[]).catch(() => null),
+      sha ? statuses(acc, f, r, sha).catch(() => [] as CheckRun[]) : Promise.resolve([] as CheckRun[]),
+    ]);
+  }
+  const reviewers: PrReviewer[] = [];
+  if (dc) {
+    for (const v of pr.reviewers ?? []) {
+      const login = v.user?.slug ?? v.user?.name;
+      if (login) reviewers.push({ login, state: v.status === "APPROVED" ? "approved" : v.status === "NEEDS_WORK" ? "changes" : "requested" });
+    }
+  } else {
+    for (const v of pr.participants ?? []) {
+      const login = v.user?.nickname ?? v.user?.display_name;
+      if (!login) continue;
+      const state = v.state === "changes_requested" ? "changes" : v.approved || v.state === "approved" ? "approved" : v.role === "REVIEWER" ? "requested" : null;
+      if (state) reviewers.push({ login, avatar: v.user?.links?.avatar?.href ?? null, state });
+    }
+    for (const u of pr.reviewers ?? []) {
+      const login = u?.nickname ?? u?.display_name;
+      if (login && !reviewers.some((v) => v.login === login)) reviewers.push({ login, avatar: u?.links?.avatar?.href ?? null, state: "requested" });
+    }
+  }
+  const review = reviewers.some((v) => v.state === "changes") ? "changes" : reviewers.some((v) => v.state === "approved") ? "approved" : reviewers.length ? "required" : "none";
+  const author = dc ? (pr.author?.user?.slug ?? pr.author?.user?.name ?? "") : (pr.author?.nickname ?? pr.author?.display_name ?? "");
+  const state = String(pr.state).toUpperCase();
+  const updated = dc ? (iso(pr.updatedDate) ?? "") : (pr.updated_on ?? "");
+  const conflicts = dc ? undefined : stat?.some((d) => String(d.status).includes("conflict"));
+  const sum = (k: string) => (stat ? stat.reduce((n, d) => n + (Number(d[k]) || 0), 0) : null);
+  const headRepo = dc ? pr.fromRef?.repository?.slug : pr.source?.repository?.full_name;
+  const sameRepo = dc ? headRepo === pr.toRef?.repository?.slug : !headRepo || headRepo.toLowerCase() === `${r.owner}/${r.repo}`.toLowerCase();
+  return {
+    ref: r.ref,
+    key: `bitbucket:${repoIdOf(r.ref)}`,
+    host: "bitbucket",
+    host_name: r.host,
+    repo: `${r.owner}/${r.repo}`,
+    number: r.number,
+    title: pr.title ?? "",
+    url: dc ? (pr.links?.self?.[0]?.href ?? null) : (pr.links?.html?.href ?? null),
+    author,
+    author_avatar: dc ? null : (pr.author?.links?.avatar?.href ?? null),
+    bot: isBot(author),
+    draft: !!pr.draft,
+    state: state === "MERGED" ? "merged" : state === "OPEN" ? "open" : "closed",
+    created: dc ? (iso(pr.createdDate) ?? "") : (pr.created_on ?? ""),
+    updated,
+    merged_at: state === "MERGED" ? updated || null : null,
+    closed_at: state === "OPEN" ? null : updated || null,
+    base: dc ? (pr.toRef?.displayId ?? "") : (pr.destination?.branch?.name ?? ""),
+    head: dc ? (pr.fromRef?.displayId ?? "") : (pr.source?.branch?.name ?? ""),
+    head_repo: sameRepo ? null : (headRepo ?? null),
+    head_sha: sha,
+    labels: [],
+    additions: sum("lines_added"),
+    deletions: sum("lines_removed"),
+    files: stat ? stat.length : null,
+    mergeable: conflicts === undefined || !open ? "unknown" : conflicts ? "conflicts" : "yes",
+    review: { state: review, reviewers },
+    ci: ciOf(checks.map(({ id: _id, ...c }) => c)),
+    comments: dc ? (pr.properties?.commentCount ?? null) : (pr.comment_count ?? null),
+    threads: null,
+  };
+}

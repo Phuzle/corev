@@ -356,3 +356,41 @@ export const mcp_calls = table(
   },
   (t) => [index("mcp_calls_at").on(desc(t.at))],
 );
+
+// T-02: PR groups, dismissed group suggestions, repositories added to the PR pages.
+export const pr_groups = table("pr_groups", {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  description: text().notNull().default(""),
+  archived: integer().notNull().default(0),
+  created_at: integer().notNull(),
+  updated_at: integer().notNull(),
+  created_by: text(),
+  data: text().notNull().default("{}"),
+});
+
+export const pr_group_members = table(
+  "pr_group_members",
+  {
+    group_id: text()
+      .notNull()
+      .references(() => pr_groups.id, { onDelete: "cascade" }),
+    ref: text().notNull(),
+    ref_key: text().notNull(),
+    repo_key: text().notNull(),
+    added_at: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.group_id, t.ref_key] }), index("pr_group_members_ref").on(t.ref_key)],
+);
+
+export const pr_dismissed = table("pr_dismissed", {
+  key: text().primaryKey(),
+  at: integer().notNull(),
+  dismissed_by: text(),
+});
+
+export const pr_repos = table("pr_repos", {
+  key: text().primaryKey(),
+  added_at: integer().notNull(),
+  added_by: text(),
+});

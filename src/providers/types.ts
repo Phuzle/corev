@@ -1,5 +1,17 @@
 import type { Workspace } from "../config";
+import type { PrInfo, PrState } from "../shared/prs";
 import type { HostKind } from "./host";
+
+/** T-02: which PRs the PR pages ask a host for. Read only. */
+export interface PullQuery {
+  /** One repo ("owner/repo", "group/project", "host/owner/repo"). Without it: across the host, by `who`. */
+  repo?: string;
+  /** Without `repo`: the account's own PRs, or the ones asking for its review. */
+  who?: "mine" | "requested";
+  state: PrState;
+  /** At most this many, most recently updated first. */
+  limit: number;
+}
 
 export type ProviderId = HostKind;
 
@@ -168,4 +180,12 @@ export interface Provider {
   branchChecks?(w: Workspace, repo: string, branch: string, commits: number): Promise<{ sha: string; checks: CheckRun[] }[]>;
   /** Verifies the signature with `secret`, then maps the payload; null for events corev ignores. Throws on a bad signature. */
   parseWebhook?(headers: Record<string, string>, body: string, secret: string): WebhookEvent | null;
+
+  // ---- T-02 PR pages (optional per host; read only: nothing here writes to a host)
+  /** PRs with review, CI (latest run per check), threads and merge state. */
+  pulls?(w: Workspace, q: PullQuery): Promise<PrInfo[]>;
+  /** The same for PRs by corev ref, any state. Refs the host can't find, or the account can't see, are left out. */
+  pullsByRef?(w: Workspace, refs: string[]): Promise<PrInfo[]>;
+  /** What this host can't tell the PR pages ("unresolved review threads"); shown where the value would be. */
+  prGaps?: string[];
 }

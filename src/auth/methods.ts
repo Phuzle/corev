@@ -20,6 +20,11 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
     "github.installations", "github.login.state", "governance.guardrails.try",
   ]),
   ...of("review.view", ["reviews.list", "reviews.get", "reviews.diff", "reviews.cost", "reviews.markdown", "governance.guardrails.events"]),
+  // T-02 PR pages: reads need review.view (the worker keeps members to their teams' repos);
+  // PR groups are changed, and bundle-reviewed, with review.run; repos are added with repos.manage.
+  ...of("review.view", ["prs.list", "prs.overview", "prs.get", "prs.repos.list", "prs.groups.list", "prs.groups.get", "prs.groups.suggestions"]),
+  ...of("review.run", ["prs.groups.create", "prs.groups.update", "prs.groups.delete", "prs.groups.bulk", "prs.groups.suggestions.dismiss", "prs.groups.review"]),
+  ...of("repos.manage", ["prs.repos.add", "prs.repos.remove"]),
   ...of("review.run", ["reviews.start", "reviews.cancel", "reviews.estimate", "reviews.finding", "preview"]),
   ...of("review.post", ["reviews.post", "reviews.description.post", "ci.post"]),
   ...of("review.edit_description", ["reviews.description.apply"]),

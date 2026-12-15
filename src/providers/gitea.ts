@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
 import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, repoIdOf, type WebhookEvent } from "./host";
+import { ciOf, isBot } from "../prs/next";
+import type { PrInfo, PrReviewer } from "../shared/prs";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
@@ -573,4 +575,97 @@ export const gitea: HostProvider = {
     }
     return null;
   },
+
+  // ---- T-02 PR pages (read only)
+  prGaps: ["unresolved review threads", "whether a check is required"],
+
+  async pulls(acc, q, f) {
+    if (!q.repo) {
+      if (q.state !== "open" || !q.who) return [];
+      const items = await this.list(acc, q.who, f);
+      return this.pullsByRef!(acc, items.slice(0, q.limit).map((i) => i.ref), f);
+    }
+    const r = repoRef(acc, q.repo);
+    const rows: any[] = [];
+    // Gitea lists merged PRs as closed: read closed ones and sort them out.
+    for (let page = 1; page <= OPEN_PAGES && rows.length < q.limit * (q.state === "open" ? 1 : 3); page++) {
+      const batch: any[] = (await call(acc, f, `${repoApi(r)}/pulls?state=${q.state === "open" ? "open" : "closed"}&sort=recentupdate&limit=50&page=${page}`, { scope: SCOPE.read, what: `repo ${q.repo}` })) ?? [];
+      rows.push(...batch);
+      if (batch.length < 50) break;
+    }
+    const want = rows.filter((x) => (q.state === "open" ? true : q.state === "merged" ? !!x.merged : !x.merged)).slice(0, q.limit);
+    return pool(want, 4, (x) => giteaPr(acc, f, r, x));
+  },
+
+  async pullsByRef(acc, refs, f) {
+    const out = await pool(refs, 4, async (ref) => {
+      const r = parseGiteaRef(ref, [acc]);
+      if (!r) return null;
+      const x = await call(acc, f, `${repoApi(r)}/pulls/${r.number}`, { scope: SCOPE.read, what: `pull request ${r.ref}` }).catch(() => null);
+      return x ? giteaPr(acc, f, r, x) : null;
+    });
+    return out.filter((x): x is PrInfo => !!x);
+  },
+
 };
+
+// ---------------------------------------------------------------- T-02 PR pages
+
+const GITEA_REVIEW: Record<string, PrReviewer["state"]> = { APPROVED: "approved", REQUEST_CHANGES: "changes", COMMENT: "commented" };
+
+/** One Gitea PR → PrInfo; an open one also reads its reviews and commit statuses. */
+async function giteaPr(acc: HostAccount, f: Fetch, r: HostRef, x: any): Promise<PrInfo> {
+  const open = x.state === "open";
+  const sha: string = x.head?.sha ?? "";
+  const [reviews, checks] = open
+    ? await Promise.all([
+        call(acc, f, `${repoApi(r)}/pulls/${x.number}/reviews?limit=50`, { scope: SCOPE.read, what: `pull request ${r.ref}` }).catch(() => [] as any[]),
+        sha ? statuses(acc, f, r, sha).catch(() => [] as CheckRun[]) : Promise.resolve([] as CheckRun[]),
+      ])
+    : [[] as any[], [] as CheckRun[]];
+  // The latest review per person that still counts.
+  const byUser = new Map<string, PrReviewer>();
+  for (const v of (reviews ?? []) as any[]) {
+    const state = GITEA_REVIEW[v.state];
+    const login = v.user?.login;
+    if (!state || !login || v.dismissed || v.stale) continue;
+    byUser.set(login, { login, avatar: v.user?.avatar_url ?? null, state });
+  }
+  for (const u of x.requested_reviewers ?? []) if (u?.login && !byUser.has(u.login)) byUser.set(u.login, { login: u.login, avatar: u.avatar_url ?? null, state: "requested" });
+  const reviewers = [...byUser.values()];
+  const review = reviewers.some((v) => v.state === "changes") ? "changes" : reviewers.some((v) => v.state === "approved") ? "approved" : reviewers.some((v) => v.state === "requested") ? "required" : reviewers.length ? "commented" : "none";
+  const login: string = x.user?.login ?? "";
+  const headRepo: string | undefined = x.head?.repo?.full_name;
+  return {
+    ref: giteaRef(r.host, r.owner, r.repo, x.number),
+    key: `gitea:${repoIdOf(r.ref)}`,
+    host: "gitea",
+    host_name: r.host,
+    repo: `${r.owner}/${r.repo}`,
+    number: x.number,
+    title: x.title ?? "",
+    url: x.html_url ?? null,
+    author: login,
+    author_avatar: x.user?.avatar_url ?? null,
+    bot: isBot(login),
+    draft: isDraft(x),
+    state: x.merged ? "merged" : open ? "open" : "closed",
+    created: x.created_at ?? "",
+    updated: x.updated_at ?? "",
+    merged_at: x.merged_at ?? null,
+    closed_at: x.closed_at ?? null,
+    base: x.base?.ref ?? "",
+    head: x.head?.ref ?? "",
+    head_repo: headRepo && headRepo.toLowerCase() !== `${r.owner}/${r.repo}`.toLowerCase() ? headRepo : null,
+    head_sha: sha,
+    labels: (x.labels ?? []).map((l: any) => l?.name).filter(Boolean),
+    additions: typeof x.additions === "number" ? x.additions : null,
+    deletions: typeof x.deletions === "number" ? x.deletions : null,
+    files: typeof x.changed_files === "number" ? x.changed_files : null,
+    mergeable: !open ? "unknown" : x.mergeable === false ? "conflicts" : x.mergeable === true ? "yes" : "unknown",
+    review: { state: review, reviewers },
+    ci: ciOf(checks.map(({ id: _id, ...c }) => c)),
+    comments: typeof x.comments === "number" ? x.comments : null,
+    threads: null,
+  };
+}

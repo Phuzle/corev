@@ -96,6 +96,10 @@ export function bindAccount(acc: HostAccount, accounts: HostAccount[] = [acc]): 
   if (checkLog) p.checkLog = async (_w, ref, id, max) => checkLog.call(hp, acc, ref, id, await hostFetch(), max);
   if (branchChecks) p.branchChecks = async (_w, repo, branch, n) => branchChecks.call(hp, acc, repo, branch, n, await hostFetch());
   if (parseWebhook) p.parseWebhook = parseWebhook.bind(hp);
+  const { pulls, pullsByRef } = hp;
+  if (pulls) p.pulls = async (_w, q) => pulls.call(hp, acc, q, await hostFetch());
+  if (pullsByRef) p.pullsByRef = async (_w, refs) => pullsByRef.call(hp, acc, refs, await hostFetch());
+  if (hp.prGaps) p.prGaps = hp.prGaps;
   return p;
 }
 

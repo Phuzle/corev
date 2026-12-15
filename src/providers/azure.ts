@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
 import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import { ciOf, isBot } from "../prs/next";
+import type { PrInfo, PrReviewer } from "../shared/prs";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
@@ -973,6 +975,39 @@ export const azure: HostProvider = {
     }
     return null;
   },
+
+  // ---- T-02 PR pages (read only)
+  prGaps: ["lines added and removed", "whether a check is required", "when a PR was last updated (corev uses its latest comment)"],
+
+  async pulls(acc, q, f) {
+    if (!q.repo) {
+      if (q.state !== "open" || !q.who) return [];
+      const items = await this.list(acc, q.who, f);
+      return this.pullsByRef!(acc, items.slice(0, q.limit).map((i) => i.ref), f);
+    }
+    const r = repoRef(acc, q.repo);
+    const { repoBase } = prParts(acc, r);
+    const status = { open: "active", merged: "completed", closed: "abandoned" }[q.state];
+    const rows: any[] = [];
+    for (let page = 0; page < OPEN_PAGES && rows.length < q.limit; page++) {
+      const batch: any[] = (await call(acc, f, `${repoBase}/pullrequests?searchCriteria.status=${status}&$top=100&$skip=${page * 100}&${API}`, { scope: SCOPE.read, what: `repo ${q.repo}` }))?.value ?? [];
+      rows.push(...batch);
+      if (batch.length < 100) break;
+    }
+    const { org, project } = splitOwner(r.owner);
+    return pool(rows.slice(0, q.limit), 4, (x) => azurePr(this, acc, f, { ...r, number: x.pullRequestId, ref: azureRef(r.host, org, project, r.repo, x.pullRequestId) }, x));
+  },
+
+  async pullsByRef(acc, refs, f) {
+    const out = await pool(refs, 4, async (ref) => {
+      const r = parseAzureRef(ref, [acc]);
+      if (!r) return null;
+      const x = await call(acc, f, `${prParts(acc, r).prBase}?${API}`, { scope: SCOPE.read, what: `pull request ${r.ref}` }).catch(() => null);
+      return x ? azurePr(this, acc, f, r, x) : null;
+    });
+    return out.filter((x): x is PrInfo => !!x);
+  },
+
 };
 
 /** The ref of a service-hook PR resource, from its web link or its repository's URL. */
@@ -988,4 +1023,87 @@ function hookRef(pr: any): string | null {
     return project ? azureRef(parsed.host, org, project, parsed.repo, parsed.number) : parsed.ref;
   }
   return null;
+}
+
+// ---------------------------------------------------------------- T-02 PR pages
+
+/**
+ * One Azure DevOps PR → PrInfo. An open one also reads its threads (comments and unresolved
+ * ones) and its checks (PR statuses and Azure Pipelines builds, as `checks` does). Votes:
+ * 10 and 5 approve, -5 (waiting for author) and -10 (rejected) ask for changes.
+ */
+async function azurePr(hp: HostProvider, acc: HostAccount, f: Fetch, r: HostRef, x: any): Promise<PrInfo> {
+  const open = x.status === "active";
+  const sha: string = x.lastMergeSourceCommit?.commitId ?? "";
+  const what = `pull request ${r.ref}`;
+  const [threads, checks] = open
+    ? await Promise.all([
+        call(acc, f, `${prParts(acc, r).prBase}/threads?${API}`, { scope: SCOPE.read, what }).then((t) => (t?.value ?? []) as any[]).catch(() => null),
+        sha && hp.checks ? hp.checks(acc, r.ref, sha, f).catch(() => [] as CheckRun[]) : Promise.resolve([] as CheckRun[]),
+      ])
+    : [null, [] as CheckRun[]];
+  const text = (threads ?? []).filter((t) => !t.isDeleted && (t.comments ?? []).some((c: any) => !c.isDeleted && (c.commentType === "text" || c.commentType === 1)));
+  const unresolved = text.filter((t) => t.status === "active" || t.status === "pending" || t.status === 1 || t.status === 6).length;
+  const comments = text.reduce((n, t) => n + (t.comments ?? []).filter((c: any) => !c.isDeleted).length, 0);
+  const lastComment = text
+    .flatMap((t) => (t.comments ?? []).map((c: any) => c.lastUpdatedDate ?? c.publishedDate))
+    .filter(Boolean)
+    .sort()
+    .at(-1);
+  const reviewers: PrReviewer[] = [];
+  for (const v of x.reviewers ?? []) {
+    const login = v.uniqueName ?? v.displayName;
+    if (!login) continue;
+    const vote = Number(v.vote) || 0;
+    const state: PrReviewer["state"] = vote >= 5 ? "approved" : vote <= -5 ? "changes" : "requested";
+    reviewers.push({ login, avatar: v.imageUrl ?? null, state, ...(v.isContainer ? { team: true } : {}) });
+  }
+  const required = (x.reviewers ?? []).filter((v: any) => v.isRequired);
+  const review = reviewers.some((v) => v.state === "changes")
+    ? "changes"
+    : required.some((v: any) => (Number(v.vote) || 0) < 5)
+      ? "required"
+      : reviewers.some((v) => v.state === "approved")
+        ? "approved"
+        : reviewers.length
+          ? "required"
+          : "none";
+  const author: string = x.createdBy?.uniqueName ?? x.createdBy?.displayName ?? "";
+  const branch = (ref: unknown) => String(ref ?? "").replace(/^refs\/heads\//, "");
+  const created: string = x.creationDate ?? "";
+  const closed: string | null = x.closedDate ?? null;
+  const updated = [created, closed, lastComment].filter(Boolean).sort().at(-1) ?? created;
+  const forked = x.forkSource?.repository?.name;
+  return {
+    ref: r.ref,
+    key: `azure:${repoIdOf(r.ref)}`,
+    host: "azure",
+    host_name: r.host,
+    repo: repoIdOf(r.ref).split("/").slice(1).join("/"),
+    number: r.number,
+    title: x.title ?? "",
+    url: prParts(acc, r).web,
+    author,
+    author_avatar: x.createdBy?.imageUrl ?? null,
+    bot: isBot(author),
+    draft: !!x.isDraft,
+    state: x.status === "completed" ? "merged" : open ? "open" : "closed",
+    created,
+    updated,
+    merged_at: x.status === "completed" ? closed : null,
+    closed_at: open ? null : closed,
+    base: branch(x.targetRefName),
+    head: branch(x.sourceRefName),
+    head_repo: forked ?? null,
+    head_sha: sha,
+    labels: (x.labels ?? []).filter((l: any) => l?.active !== false).map((l: any) => l?.name).filter(Boolean),
+    additions: null,
+    deletions: null,
+    files: null,
+    mergeable: x.mergeStatus === "conflicts" ? "conflicts" : x.mergeStatus === "succeeded" ? "yes" : "unknown",
+    review: { state: review, reviewers },
+    ci: ciOf(checks.map(({ id: _id, ...c }) => c)),
+    comments: threads ? comments : null,
+    threads: threads ? { total: text.length, unresolved } : open ? null : { total: 0, unresolved: 0 },
+  };
 }

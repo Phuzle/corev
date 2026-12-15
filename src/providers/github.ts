@@ -2,6 +2,7 @@ import { createHmac, createSign, randomBytes, timingSafeEqual } from "node:crypt
 import { type GitHubApp, type Workspace, updateWorkspace } from "../config";
 import { HttpError, run } from "../exec";
 import { inWorker, tenant } from "../worker/context";
+import { githubPulls, githubPullsByRef } from "./github-pulls";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 
 /**
@@ -111,6 +112,11 @@ export function forgetAppTokens() {
   installIds.clear();
 }
 
+/** The token the workspace's GitHub actor uses (for an app: the installation's for `owner`). */
+export async function githubToken(w: Workspace, owner?: string, repo?: string): Promise<string> {
+  return token(w, owner, repo);
+}
+
 async function token(w: Workspace, owner?: string, repo?: string): Promise<string> {
   switch (w.github.actor) {
     case "gh":
@@ -153,7 +159,7 @@ export async function send(host: string, auth: string | null, method: string, pa
   }
 }
 
-async function failure(res: Response, method: string, path: string): Promise<HttpError> {
+export async function failure(res: Response, method: string, path: string): Promise<HttpError> {
   let msg = res.statusText;
   try {
     const j: any = await res.json();
@@ -358,7 +364,7 @@ async function userLogin(w: Workspace): Promise<string> {
   return logins.get(key)!;
 }
 
-const scopeQuery = (w: Workspace) => w.orgs.filter((o) => !o.includes("/")).map((o) => `user:${o}`).join(" ");
+export const scopeQuery = (w: Workspace) => w.orgs.filter((o) => !o.includes("/")).map((o) => `user:${o}`).join(" ");
 
 function item(w: Workspace, p: any, repoFull: string): ListItem {
   const [owner, repo] = repoFull.split("/");
@@ -665,6 +671,11 @@ export const github: Provider = {
   parseWebhook(headers, body, secret) {
     return parseGitHubWebhook(headers, body, secret);
   },
+
+  // ---- T-02 PR pages (github-pulls.ts; read only)
+  pulls: (w, q) => githubPulls(w, q),
+  pullsByRef: (w, refs) => githubPullsByRef(w, refs),
+  prGaps: [],
 };
 
 // ---------------------------------------------------------------- webhooks

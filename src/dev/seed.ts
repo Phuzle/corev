@@ -4,6 +4,7 @@ import type { Finding, Job } from "../review";
 import type { ControlStore } from "../store/control";
 import { TenantStore } from "../store/tenant";
 import { createTenant } from "../store/tenants";
+import { seedPrs } from "./prs-seed";
 import type { Vault } from "../vault";
 
 // `corev dev seed`: a Demo workspace with finished reviews, so every screen has
@@ -105,6 +106,7 @@ export function seed(control: ControlStore, vault: Vault): string {
         finding(0, "web/src/Checkout.tsx", 8, "minor", "reliability", "A failed payment leaves the button stuck", "If `api.pay` throws, nothing catches it, so the error state is never set and the spinner never stops."),
       ]));
     seedHistory(store, now);
+    seedPrs(store, now);
     store.audit({ actor: "cli", action: "dev.seed" });
   } finally {
     store.close();

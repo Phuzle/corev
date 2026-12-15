@@ -1,4 +1,5 @@
-import type { Change, ChangeComment, CheckRun, DescriptionUpdate, ListInfo, ListItem, OpenChange, PostInput, PostResult, WebhookEvent } from "./types";
+import type { PrInfo } from "../shared/prs";
+import type { Change, ChangeComment, CheckRun, DescriptionUpdate, ListInfo, ListItem, OpenChange, PostInput, PostResult, PullQuery, WebhookEvent } from "./types";
 
 export type { WebhookEvent } from "./types";
 
@@ -65,6 +66,11 @@ export interface HostProvider {
   checks?(acc: HostAccount, ref: string, sha: string, f: Fetch): Promise<CheckRun[]>;
   checkLog?(acc: HostAccount, ref: string, checkId: string, f: Fetch, maxBytes?: number): Promise<string | null>;
   branchChecks?(acc: HostAccount, repo: string, branch: string, commits: number, f: Fetch): Promise<{ sha: string; checks: CheckRun[] }[]>;
+
+  // ---- T-02 PR pages (optional; same meaning as on Provider in types.ts; read only)
+  pulls?(acc: HostAccount, q: PullQuery, f: Fetch): Promise<PrInfo[]>;
+  pullsByRef?(acc: HostAccount, refs: string[], f: Fetch): Promise<PrInfo[]>;
+  prGaps?: string[];
 }
 
 /** How a v2 change names its repo: its ref without "#n" ("codeberg.org/acme/widgets", "dev.azure.com/org/project/repo"). */

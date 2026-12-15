@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LEGACY_MIGRATIONS as CONTROL_LEGACY } from "../../src/store/control";
 import { sqliteStructure } from "../../src/store/introspect";
+import { MIGRATIONS } from "../../src/store/migrations";
 import * as pgControl from "../../src/store/schema/pg/control";
 import * as pgTenant from "../../src/store/schema/pg/tenant";
 import * as sqliteControl from "../../src/store/schema/sqlite/control";
@@ -64,8 +65,16 @@ describe("the SQLite and Postgres schemas", () => {
 describe("the Drizzle baseline", () => {
   const dir = mkdtempSync(join(tmpdir(), "corev-baseline-"));
   for (const [kind, legacy] of [["control", CONTROL_LEGACY], ["tenant", TENANT_LEGACY]] as const) {
+    // A file the hand-written migrations built, then opened by today's corev: the baseline is
+    // recorded rather than run and the later migrations apply. It must equal a fresh file,
+    // which runs the baseline, so the baseline must equal the hand-written end state.
+    const upgraded = (file: string, from = legacy) => {
+      openDb(file, from).close();
+      return openStoreDb(file, kind, legacy);
+    };
+
     test(`${kind}: builds the same database as the hand-written migrations`, () => {
-      const old = openDb(join(dir, `${kind}-legacy.db`), legacy);
+      const old = upgraded(join(dir, `${kind}-legacy.db`));
       const fresh = openStoreDb(join(dir, `${kind}-fresh.db`), kind, legacy);
       try {
         expect(sqliteStructure(fresh)).toEqual(sqliteStructure(old));
@@ -75,7 +84,7 @@ describe("the Drizzle baseline", () => {
       }
     });
 
-    test(`${kind}: a database made before Drizzle keeps its rows and records the baseline`, () => {
+    test(`${kind}: a database made before Drizzle keeps its rows and records the migrations`, () => {
       const file = join(dir, `${kind}-upgrade.db`);
       const old = openDb(file, legacy);
       if (kind === "tenant") old.query("INSERT INTO kv (key, value, updated_at) VALUES ('k', '\"v\"', 1)").run();
@@ -85,7 +94,7 @@ describe("the Drizzle baseline", () => {
       for (let i = 0; i < 2; i++) {
         const db = openStoreDb(file, kind, legacy);
         try {
-          expect(appliedSqlite(db)).toHaveLength(1);
+          expect(appliedSqlite(db)).toHaveLength(MIGRATIONS[`sqlite_${kind}`].length);
           expect(db.query(`SELECT value FROM ${kind === "tenant" ? "kv" : "settings"} WHERE key = 'k'`).get()).toEqual({ value: '"v"' });
           // AUTOINCREMENT carries on from the old rows.
           db.query("INSERT INTO audit (at, actor, action) VALUES (2, 'a', 'b')").run();
@@ -98,9 +107,8 @@ describe("the Drizzle baseline", () => {
 
     test(`${kind}: an older database is brought up to the baseline first`, () => {
       const file = join(dir, `${kind}-older.db`);
-      openDb(file, legacy.slice(0, 1)).close();
-      const db = openStoreDb(file, kind, legacy);
-      const ref = openDb(join(dir, `${kind}-ref.db`), legacy);
+      const db = upgraded(file, legacy.slice(0, 1));
+      const ref = openStoreDb(join(dir, `${kind}-ref.db`), kind, legacy);
       try {
         expect(sqliteStructure(db)).toEqual(sqliteStructure(ref));
       } finally {
