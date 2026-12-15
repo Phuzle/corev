@@ -7,6 +7,7 @@ import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
 import { paths } from "./paths";
 import { selfCommand } from "./self";
 import { createApp } from "./server";
+import { dbConfig } from "./store/config";
 import { ControlStore } from "./store/control";
 import { TenantStore } from "./store/tenant";
 import { ensureDefaultTenant } from "./store/tenants";
@@ -26,6 +27,8 @@ Usage:
   corev dev seed            add a Demo workspace with finished reviews (source checkouts)
   corev review <PR URL>…    review from CI or a terminal (corev review --help)
   corev mcp                 corev's MCP server over stdio, for Claude Code and other agents (corev mcp --help)
+  corev db migrate|check    the database: migrations, health, SQLite → PostgreSQL (corev db --help)
+  corev backup              a consistent copy of all data, as SQLite files
   corev version
 
 Options:
@@ -193,6 +196,8 @@ const inContainer = () => process.env.COREV_IN_CONTAINER === "1" || existsSync("
 /** Opens control.db and the vault, turning setup problems into one clear line. */
 function openStores() {
   try {
+    // Phase 1 of T-03: corev db and corev backup run on PostgreSQL; the server's stores move in phase 2.
+    if (dbConfig()) die("COREV_DATABASE_URL is set, but the server doesn't run on PostgreSQL yet: corev db migrate, db check and backup work with it. Unset it to use SQLite.");
     const control = new ControlStore();
     return { control, vault: new Vault(control) };
   } catch (e) {
@@ -283,6 +288,7 @@ async function main() {
 // `corev review` and `corev mcp` read their own flags (and their own --help).
 const sub = process.argv[2];
 if (sub === "review") process.exitCode = await (await import("./cli/review")).runReviewCli(process.argv.slice(3));
+else if (sub === "db" || sub === "backup") process.exitCode = await (await import("./cli/db")).runDbCli(sub, process.argv.slice(3));
 else if (sub === "mcp") process.exitCode = await (await import("./integrations/mcp/stdio")).runMcpStdio(process.argv.slice(3));
 else if (process.argv.includes("--help") || process.argv.includes("-h")) console.log(HELP);
 else await main();

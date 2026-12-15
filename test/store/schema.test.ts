@@ -1,4 +1,3 @@
-import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { getTableName, is } from "drizzle-orm";
 import { getTableConfig as pgConfig, PgTable } from "drizzle-orm/pg-core";
@@ -7,6 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LEGACY_MIGRATIONS as CONTROL_LEGACY } from "../../src/store/control";
+import { sqliteStructure } from "../../src/store/introspect";
 import * as pgControl from "../../src/store/schema/pg/control";
 import * as pgTenant from "../../src/store/schema/pg/tenant";
 import * as sqliteControl from "../../src/store/schema/sqlite/control";
@@ -61,32 +61,6 @@ describe("the SQLite and Postgres schemas", () => {
   });
 });
 
-/** A SQLite database's structure from its pragmas, without names SQLite makes up. */
-function introspect(db: Database) {
-  const tables = (db.query("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_migrations', '__drizzle_migrations') ORDER BY name").all() as { name: string; sql: string }[]);
-  const out: Record<string, unknown> = {};
-  for (const t of tables) {
-    const q = (s: string) => db.query(s).all() as any[];
-    const columns = q(`PRAGMA table_xinfo("${t.name}")`).map((c) => ({
-      name: c.name,
-      type: String(c.type).toUpperCase(),
-      notNull: !!c.notnull,
-      default: c.dflt_value === null ? null : String(c.dflt_value).replace(/^'(.*)'$/, "$1"),
-      pk: c.pk,
-      nocase: new RegExp(`[\`"]?${c.name}[\`"]?\\s+text[^,]*COLLATE NOCASE`, "i").test(t.sql),
-    }));
-    const indexes = q(`PRAGMA index_list("${t.name}")`).map((i) => {
-      const cols = q(`PRAGMA index_xinfo("${i.name}")`).filter((x) => x.key).map((x) => `${x.name}${x.desc ? " desc" : ""}${x.coll !== "BINARY" ? ` ${x.coll}` : ""}`);
-      // Unique constraints and primary keys get made-up names (sqlite_autoindex_…); compare them by columns.
-      return { name: i.origin === "c" ? i.name : `(${i.origin})`, unique: !!i.unique, cols };
-    });
-    indexes.sort((a, b) => `${a.name}${a.cols}`.localeCompare(`${b.name}${b.cols}`));
-    const fks = q(`PRAGMA foreign_key_list("${t.name}")`).map((f) => ({ table: f.table, from: f.from, to: f.to, onDelete: f.on_delete }));
-    out[t.name] = { columns, indexes, fks, autoincrement: /AUTOINCREMENT/i.test(t.sql), checks: (t.sql.match(/CHECK\s*\(/gi) ?? []).length };
-  }
-  return out;
-}
-
 describe("the Drizzle baseline", () => {
   const dir = mkdtempSync(join(tmpdir(), "corev-baseline-"));
   for (const [kind, legacy] of [["control", CONTROL_LEGACY], ["tenant", TENANT_LEGACY]] as const) {
@@ -94,7 +68,7 @@ describe("the Drizzle baseline", () => {
       const old = openDb(join(dir, `${kind}-legacy.db`), legacy);
       const fresh = openStoreDb(join(dir, `${kind}-fresh.db`), kind, legacy);
       try {
-        expect(introspect(fresh)).toEqual(introspect(old));
+        expect(sqliteStructure(fresh)).toEqual(sqliteStructure(old));
       } finally {
         old.close();
         fresh.close();
@@ -128,7 +102,7 @@ describe("the Drizzle baseline", () => {
       const db = openStoreDb(file, kind, legacy);
       const ref = openDb(join(dir, `${kind}-ref.db`), legacy);
       try {
-        expect(introspect(db)).toEqual(introspect(ref));
+        expect(sqliteStructure(db)).toEqual(sqliteStructure(ref));
       } finally {
         db.close();
         ref.close();

@@ -1,0 +1,228 @@
+import { Database } from "bun:sqlite";
+import type { SQL } from "bun";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { CiHistory } from "../../src/ci/history";
+import { backup, checkDatabase, copySqliteToPg, migrateAll, pgTenantIds } from "../../src/store/admin";
+import { type DbConfig, dbConfigFromEnv, schemaName } from "../../src/store/config";
+import { ControlStore } from "../../src/store/control";
+import { MIGRATIONS } from "../../src/store/migrations";
+import { appliedPg, connectPg, migratePg, quoteIdent } from "../../src/store/pg";
+import { createTenant } from "../../src/store/tenants";
+import { TenantStore } from "../../src/store/tenant";
+import { Vault } from "../../src/vault";
+import { tempHome } from "../helpers";
+
+// The PostgreSQL backend against a real server. Runs only with COREV_TEST_DATABASE_URL
+// (postgres://user:password@host:port/db); every run uses its own schema prefix and
+// drops its schemas afterwards. Locally: docker run -d -p 55432:5432 -e POSTGRES_PASSWORD=corev postgres:17
+
+const URL = process.env.COREV_TEST_DATABASE_URL;
+const token = ["ghp", "fake", "pg"].join("_");
+
+describe.skipIf(!URL)("PostgreSQL", () => {
+  const prefix = `cvt${Math.random().toString(36).slice(2, 8)}`;
+  let cfg: DbConfig;
+  let home: string;
+  let done: () => void;
+  let ids: string[];
+  let keys: Record<string, Buffer>;
+  const clients: SQL[] = [];
+  const client = async (schema: string) => {
+    const c = await connectPg(cfg, schema, 2);
+    clients.push(c);
+    return c;
+  };
+
+  beforeAll(async () => {
+    cfg = dbConfigFromEnv({ COREV_DATABASE_URL: URL, COREV_DATABASE_PREFIX: prefix, COREV_DATABASE_SSLMODE: process.env.COREV_TEST_DATABASE_SSLMODE })!;
+    // A SQLite install with two workspaces, data and a secret, to copy in.
+    ({ dir: home, done } = tempHome("corev-pg-"));
+    const control = new ControlStore();
+    const vault = new Vault(control);
+    ids = [createTenant(control, vault, "Acme"), createTenant(control, vault, "Globex")];
+    keys = Object.fromEntries(ids.map((id) => [id, vault.tenantKey(id)]));
+    for (const id of ids) {
+      const t = new TenantStore(id, keys[id]);
+      t.setSecret("token", `${token}_${id}`);
+      t.set("who", id);
+      for (let i = 0; i < 3; i++) t.audit({ actor: id, action: `a${i}` });
+      t.close();
+    }
+    control.close();
+  });
+
+  afterAll(async () => {
+    for (const c of clients) await c.close().catch(() => {});
+    const sql = await connectPg(cfg, "public", 1);
+    try {
+      const schemas = (await sql`SELECT nspname FROM pg_namespace WHERE nspname LIKE ${`${prefix}%`}`) as { nspname: string }[];
+      for (const s of schemas) await sql.unsafe(`DROP SCHEMA ${quoteIdent(s.nspname)} CASCADE`);
+    } finally {
+      await sql.close();
+    }
+    done?.();
+  });
+
+  test("migrations create a schema per store and run once", async () => {
+    const schema = schemaName(cfg, "tenant", "scratch-0001");
+    expect(schema).toBe(`${prefix}_t_scratch_0001`);
+    expect((await migratePg(cfg, schema, "tenant")).applied).toEqual(MIGRATIONS.pg_tenant.map((m) => m.name));
+    expect((await migratePg(cfg, schema, "tenant")).applied).toEqual([]);
+    const sql = await client(schema);
+    expect(await appliedPg(sql, schema)).toEqual(MIGRATIONS.pg_tenant.map((m) => m.name));
+    // The migrations table is in the tenant's own schema, not a shared one.
+    expect((await sql`SELECT table_schema FROM information_schema.tables WHERE table_name = '__drizzle_migrations' AND table_schema = ${schema}`).length).toBe(1);
+    // COLLATE NOCASE columns compare without case, as in SQLite.
+    const c = schemaName(cfg, "control", "");
+    await migratePg(cfg, c, "control");
+    const ctl = await client(c);
+    await ctl`INSERT INTO users (id, email, created_at) VALUES ('u1', 'Ann@Example.com', 1)`;
+    expect((await ctl`SELECT id FROM users WHERE email = 'ann@example.com'`).length).toBe(1);
+    await expect(ctl`INSERT INTO users (id, email, created_at) VALUES ('u2', 'ANN@example.com', 1)`).rejects.toThrow();
+    await ctl`DELETE FROM users`;
+  });
+
+  test("two replicas migrating one schema at once don't collide", async () => {
+    const schema = schemaName(cfg, "tenant", "race-0001");
+    const r = await Promise.all([migratePg(cfg, schema, "tenant"), migratePg(cfg, schema, "tenant"), migratePg(cfg, schema, "tenant")]);
+    expect(r.flatMap((x) => x.applied)).toEqual(MIGRATIONS.pg_tenant.map((m) => m.name));
+  });
+
+  test("db migrate --from copies a SQLite folder into Postgres with matching counts", async () => {
+    const r = await copySqliteToPg(cfg, home);
+    expect(r.stores.map((s) => s.store)).toEqual(["control", ...ids.map((id) => `tenant ${id}`)]);
+    for (const s of r.stores.slice(1)) {
+      expect(s.rows.secrets).toBe(1);
+      expect(s.rows.audit).toBe(4); // tenant.created + 3
+    }
+    expect(await pgTenantIds(cfg)).toEqual(ids);
+    // Into schemas that already have data: refused, nothing half-copied.
+    await expect(copySqliteToPg(cfg, home)).rejects.toThrow(/already has data/);
+  });
+
+  test("a tenant's connection sees only its own schema", async () => {
+    const [a, b] = ids;
+    const sa = await client(schemaName(cfg, "tenant", a));
+    const sb = await client(schemaName(cfg, "tenant", b));
+    expect(((await sa`SELECT value FROM kv WHERE key = 'who'`) as { value: string }[])[0].value).toBe(JSON.stringify(a));
+    expect(((await sb`SELECT value FROM kv WHERE key = 'who'`) as { value: string }[])[0].value).toBe(JSON.stringify(b));
+    expect(((await sa`SHOW search_path`) as { search_path: string }[])[0].search_path).toBe(`"${prefix}_t_${a.replace(/-/g, "_")}"`);
+    // Writes through one tenant's handle never show up in the other's.
+    await new CiHistory(sa).record("github:acme/web", "abc", [{ name: "test", state: "failed" }], { branch: "main" });
+    expect([...(await new CiHistory(sa).commit("github:acme/web", "abc"))]).toEqual([["test", "failed"]]);
+    expect([...(await new CiHistory(sb).commit("github:acme/web", "abc"))]).toEqual([]);
+  });
+
+  test("secrets stay sealed with the tenant's key", async () => {
+    const id = ids[0];
+    const sql = await client(schemaName(cfg, "tenant", id));
+    const rows = (await sql`SELECT name, sealed FROM secrets`) as { name: string; sealed: string }[];
+    expect(rows.map((r) => r.name)).toEqual(["token"]);
+    expect(rows[0].sealed).not.toContain(token);
+  });
+
+  test("CiHistory behaves as on SQLite", async () => {
+    const h = new CiHistory(await client(schemaName(cfg, "tenant", ids[1])));
+    const r = (name: string, state: string) => ({ name, state }) as never;
+    await h.record("r", "abc", [r("test", "failed"), r("lint", "running")], { branch: "feature" });
+    await h.record("r", "abc", [r("test", "passed")]);
+    expect((await h.commit("r", "abc")).get("test")).toBe("flaky");
+    await h.record("r", "abc", [r("lint", "passed")]);
+    await h.record("r", "abc", [r("lint", "cancelled")]);
+    expect((await h.commit("r", "abc")).get("lint")).toBe("passed");
+    await h.record("r", "old", [r("t", "passed")], { branch: "main", at: 1 });
+    await h.record("r", "new", [r("t", "failed")], { branch: "main", at: 3 });
+    const b = await h.branch("r", "main", 10);
+    expect(b.map((x) => x.sha)).toEqual(["new", "old"]);
+    expect(typeof b[0].at).toBe("number");
+    await h.prune(0);
+    expect((await h.commit("r", "abc")).size).toBe(0);
+  });
+
+  test("db check: ok, then pending and drift", async () => {
+    const ok = await checkDatabase(cfg, home);
+    expect(ok.error).toBeUndefined();
+    expect(ok.server?.version).toMatch(/^\d+/);
+    expect(ok.stores.map((s) => [s.store, s.pending.length, s.drift.length])).toEqual([["control", 0, 0], ...ids.map((id) => [`tenant ${id}`, 0, 0])]);
+    expect(ok.ok).toBe(true);
+
+    const schema = schemaName(cfg, "tenant", ids[0]);
+    const sql = await client(schema);
+    await sql`ALTER TABLE kv ADD COLUMN extra text`;
+    const drifted = await checkDatabase(cfg, home);
+    expect(drifted.ok).toBe(false);
+    expect(drifted.stores.find((s) => s.store === `tenant ${ids[0]}`)!.drift).toEqual(["table kv: columns differ"]);
+    await sql`ALTER TABLE kv DROP COLUMN extra`;
+
+    const saved = (await sql.unsafe(`SELECT * FROM ${quoteIdent(schema)}.__drizzle_migrations`)) as Record<string, unknown>[];
+    await sql.unsafe(`DELETE FROM ${quoteIdent(schema)}.__drizzle_migrations`);
+    const pending = await checkDatabase(cfg, home);
+    expect(pending.stores.find((s) => s.store === `tenant ${ids[0]}`)!.pending).toEqual(MIGRATIONS.pg_tenant.map((m) => m.name));
+    await expect(backup(cfg, home, join(home, "refused"))).rejects.toThrow(/pending migrations/);
+    for (const r of saved) await sql.unsafe(`INSERT INTO ${quoteIdent(schema)}.__drizzle_migrations (id, hash, created_at, name, applied_at) VALUES ($1, $2, $3, $4, $5)`, [r.id, r.hash, r.created_at, r.name, r.applied_at]);
+    expect((await checkDatabase(cfg, home)).ok).toBe(true);
+    expect((await migrateAll(cfg, home)).stores.every((s) => !s.applied.length)).toBe(true);
+  });
+
+  test("backup from Postgres, then restore into fresh schemas", async () => {
+    const out = join(home, "pg-backup");
+    const r = await backup(cfg, home, out);
+    expect(r.backend).toBe("postgres");
+    const tenantRows = r.stores.find((s) => s.store === `tenant ${ids[0]}`)!.rows;
+    expect(tenantRows.secrets).toBe(1);
+    expect(tenantRows.ci_history).toBe(1);
+    // The backup is a working SQLite data folder: the secret opens with the tenant's key.
+    const t = new TenantStore(ids[0], keys[ids[0]], join(out, "tenants", ids[0], "tenant.db"));
+    try {
+      expect(t.secret("token")).toBe(`${token}_${ids[0]}`);
+    } finally {
+      t.close();
+    }
+    // Restore into another prefix; identity columns carry on after the copied ids.
+    const other = { ...cfg, prefix: `${prefix}r` };
+    const restored = await copySqliteToPg(other, out);
+    expect(restored.stores.find((s) => s.store === `tenant ${ids[0]}`)!.rows).toEqual(tenantRows);
+    const sql = await client(schemaName(other, "tenant", ids[0]));
+    const [{ id }] = (await sql`INSERT INTO audit (at, actor, action) VALUES (1, 'x', 'y') RETURNING id`) as { id: number }[];
+    expect(Number(id)).toBe(5);
+    // A backup file made from Postgres is also a plain SQLite database.
+    const raw = new Database(join(out, "control.db"), { readonly: true });
+    expect((raw.query("SELECT COUNT(*) AS n FROM tenants").get() as { n: number }).n).toBe(2);
+    raw.close();
+  });
+
+  test("an unreachable server gets an error that says what to check", async () => {
+    const bad = dbConfigFromEnv({ COREV_DATABASE_URL: "postgres://corev:secret-pw@127.0.0.1:1/corev", COREV_DATABASE_CONNECT_TIMEOUT: "3" })!;
+    const err = await connectPg(bad, "x").catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/can't use PostgreSQL at 127\.0\.0\.1:1\/corev: the connection was refused/);
+    expect((err as Error).message).not.toContain("secret-pw");
+    const c = await checkDatabase(bad, home);
+    expect(c.ok).toBe(false);
+    expect(c.error).toMatch(/refused/);
+  });
+});
+
+describe("database settings", () => {
+  test("TLS defaults: verify-full off this machine, prefer on it, verify-full with a CA file", () => {
+    const url = (host: string) => `postgres://u:p@${host}:5432/db`;
+    expect(dbConfigFromEnv({ COREV_DATABASE_URL: url("db.example.com") })!.sslmode).toBe("verify-full");
+    expect(dbConfigFromEnv({ COREV_DATABASE_URL: url("localhost") })!.sslmode).toBe("prefer");
+    expect(dbConfigFromEnv({ COREV_DATABASE_URL: `${url("localhost")}?sslmode=require` })!.sslmode).toBe("require");
+    const ca = dbConfigFromEnv({ COREV_DATABASE_URL: `${url("10.0.0.5")}?sslrootcert=/etc/rds.pem` })!;
+    expect([ca.sslmode, ca.caFile, ca.url]).toEqual(["verify-full", "/etc/rds.pem", url("10.0.0.5")]);
+    expect(() => dbConfigFromEnv({ COREV_DATABASE_URL: `${url("x")}?sslmode=sometimes` })).toThrow(/sslmode/);
+    expect(() => dbConfigFromEnv({ COREV_DATABASE_URL: "mysql://x/y" })).toThrow(/postgres:\/\//);
+    expect(dbConfigFromEnv({})).toBeNull();
+  });
+
+  test("schema names: one per tenant, never shared, within Postgres's 63 bytes", () => {
+    const cfg = dbConfigFromEnv({ COREV_DATABASE_URL: "postgres://u:p@localhost/db" })!;
+    expect(schemaName(cfg, "control", "")).toBe("corev_control");
+    expect(schemaName(cfg, "tenant", "acme-ab12")).toBe("corev_t_acme_ab12");
+    const long = schemaName(cfg, "tenant", `a${"b".repeat(63)}`);
+    expect(long.length).toBeLessThanOrEqual(63);
+    expect(long).not.toBe(schemaName(cfg, "tenant", `a${"b".repeat(62)}c`));
+    expect(() => schemaName(cfg, "tenant", "Bad_Id")).toThrow();
+  });
+});
