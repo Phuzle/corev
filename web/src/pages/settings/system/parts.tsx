@@ -47,3 +47,19 @@ export function Stepper({ id, value, min, max, onChange, disabled, label }: { id
     </ButtonGroup>
   );
 }
+
+/** A labelled row with an action on the right (Maintenance, Database). */
+export function ActionRow({ icon, title, detail, children }: { icon: ReactNode; title: ReactNode; detail: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 gap-3">
+        <span className="mt-0.5 text-muted-foreground [&_svg]:size-4">{icon}</span>
+        <div className="min-w-0">
+          <p className="text-sm font-medium">{title}</p>
+          <div className="text-xs text-muted-foreground">{detail}</div>
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap gap-2 pl-7 sm:pl-0">{children}</div>
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+// Data for the System page: instance info, capacity, database (src/api/system.ts, src/server.ts).
+import type { InstanceCapacity, InstanceDatabase, InstanceInfo } from "@shared/connections";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/client";
+
+export const capacityKey = ["instance", "capacity"];
+export const infoKey = ["instance", "info"];
+export const databaseKey = ["instance", "database"];
+
+export const useCapacity = () => useQuery({ queryKey: capacityKey, queryFn: ({ signal }) => api<InstanceCapacity>("/api/instance/capacity", { signal }), refetchInterval: 5000 });
+export const useInfo = () => useQuery({ queryKey: infoKey, queryFn: ({ signal }) => api<InstanceInfo>("/api/instance/info", { signal }), refetchInterval: 5000 });
+export const useDatabase = () => useQuery({ queryKey: databaseKey, queryFn: ({ signal }) => api<InstanceDatabase>("/api/instance/database", { signal }), refetchInterval: 30_000 });
+
+export const deployLabel: Record<InstanceInfo["deploy"]["kind"], string> = { binary: "This machine", docker: "Docker", kubernetes: "Kubernetes" };

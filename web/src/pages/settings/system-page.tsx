@@ -1,34 +1,33 @@
 // System: where this corev runs and how it's doing (instance-level, not per workspace).
 // Built from the mockup's screens/system.tsx and system/host.tsx (BinaryTab).
-import type { InstanceAuditRow, InstanceCapacity, InstanceInfo } from "@shared/connections";
+import type { InstanceAuditRow, InstanceInfo } from "@shared/connections";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   Activity,
   CircleAlert,
+  CirclePause,
   Clock,
-  Container,
-  Copy,
   Cpu,
+  Database,
   Gauge,
-  HardDrive,
   History,
+  Inbox,
   ListOrdered,
-  MemoryStick,
   Monitor,
-  Play,
   RotateCcw,
   RotateCw,
   Save,
   Search,
   Server,
+  ShieldAlert,
   Wrench,
 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
 import { BrandIcon } from "@/components/brand-icon";
-import { Kv, Locked, Monogram, PageHeader, StatusDot } from "@/components/kit";
+import { Locked, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,42 +41,96 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ago, api } from "@/lib/client";
-import { fmtBytes, fmtDuration } from "./system/format";
+import { DatabaseTab } from "./system/database";
+import { fmtDuration } from "./system/format";
+import { MachineTab } from "./system/machine";
+import { MaintenanceTab } from "./system/maintenance";
 import { Section, Stepper } from "./system/parts";
+import { capacityKey, deployLabel, useCapacity, useDatabase, useInfo } from "./system/queries";
 
-type TabId = "overview" | "machine" | "audit";
+type TabId = "overview" | "machine" | "database" | "maintenance" | "audit";
 type Kind = "workers" | "concurrency" | "sandboxes";
 
-const capacityKey = ["instance", "capacity"];
-const infoKey = ["instance", "info"];
-
-const useCapacity = () => useQuery({ queryKey: capacityKey, queryFn: ({ signal }) => api<InstanceCapacity>("/api/instance/capacity", { signal }), refetchInterval: 5000 });
-const useInfo = () => useQuery({ queryKey: infoKey, queryFn: ({ signal }) => api<InstanceInfo>("/api/instance/info", { signal }), refetchInterval: 5000 });
+const deployIcon = (kind: InstanceInfo["deploy"]["kind"] | undefined) => (kind === "docker" ? <BrandIcon brand="docker" /> : kind === "kubernetes" ? <BrandIcon brand="kubernetes" /> : <Monitor />);
 
 export default function SystemPage() {
   const [tab, setTab] = useState<TabId>("overview");
+  const meta = useMeta();
+  const info = useInfo();
+  const enterprise = meta?.edition === "enterprise";
+  const kind = info.data?.deploy.kind;
+  const error = (e: Error) => <LoadError error={e} what="the system status" />;
+
+  // Enterprise: instance admins only (the API refuses everyone else too).
+  if (enterprise && meta && !meta.me?.instance_admin) {
+    return (
+      <>
+        <PageHeader title="System" />
+        <Empty className="border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ShieldAlert />
+            </EmptyMedia>
+            <EmptyTitle>Only instance admins see System</EmptyTitle>
+            <EmptyDescription>Ask an instance admin about capacity, workers or maintenance.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </>
+    );
+  }
+
   return (
     <>
-      <PageHeader title="System" description="This install: processes, memory, the data folder, capacity and the instance audit log." />
+      <PageHeader
+        title="System"
+        description={
+          enterprise
+            ? "Where corev runs, how it's doing, and the controls for it. Instance admins only; every change goes in the instance audit log."
+            : "This install: processes, memory, the data folder, the database and maintenance."
+        }
+      />
+      {info.data?.drain && (
+        <Alert className="mb-4">
+          <CirclePause />
+          <AlertTitle>corev is draining</AlertTitle>
+          <AlertDescription>
+            New reviews are refused. {info.data.drain.jobs ? `${info.data.drain.jobs} still queued or running.` : "Nothing is running."}{" "}
+            <Button variant="link" className="h-auto p-0" onClick={() => setTab("maintenance")}>
+              Open Maintenance
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
       <Tabs value={tab} onValueChange={(v) => setTab(v as TabId)} className="gap-4">
         <TabsList className="no-scrollbar w-full justify-start overflow-x-auto overflow-y-hidden sm:w-fit">
           <TabsTrigger value="overview" className="flex-none">
             <Activity /> Overview
           </TabsTrigger>
           <TabsTrigger value="machine" className="flex-none">
-            <Monitor /> This machine
+            {deployIcon(kind)} {kind ? deployLabel[kind] : "This machine"}
+          </TabsTrigger>
+          <TabsTrigger value="database" className="flex-none">
+            <Database /> Database
+          </TabsTrigger>
+          <TabsTrigger value="maintenance" className="flex-none">
+            <Wrench /> Maintenance
           </TabsTrigger>
           <TabsTrigger value="audit" className="flex-none">
             <History /> Audit log
           </TabsTrigger>
         </TabsList>
         <TabsContent value="overview">
-          <Overview onMachine={() => setTab("machine")} />
+          <Overview onTab={setTab} />
         </TabsContent>
         <TabsContent value="machine">
-          <MachineTab />
+          <MachineTab onCapacity={() => setTab("overview")} error={error} />
+        </TabsContent>
+        <TabsContent value="database">
+          <DatabaseTab error={error} />
+        </TabsContent>
+        <TabsContent value="maintenance">
+          <MaintenanceTab onDatabase={() => setTab("database")} error={error} />
         </TabsContent>
         <TabsContent value="audit">
           <AuditTab />
@@ -116,24 +169,31 @@ function Stat({ icon, label, value, detail, tone }: { icon: ReactNode; label: st
   );
 }
 
-function Overview({ onMachine }: { onMachine: () => void }) {
+function Overview({ onTab }: { onTab: (t: TabId) => void }) {
   const cap = useCapacity();
   const info = useInfo();
+  const db = useDatabase();
+  const meta = useMeta();
   const c = cap.data;
   const i = info.data;
   const waiting = c ? c.usage.model.waiting + c.usage.sandbox.waiting : 0;
+  const running = c ? c.workers_alive.reduce((n, w) => n + w.jobs, 0) : 0;
+  const week = i ? i.restarts.filter((r) => r.action === "worker.exited" && i.started_at + i.uptime_s * 1000 - r.at < 7 * 86_400_000).length : 0;
+  const names = new Map(meta?.workspaces.map((w) => [w.id, w.name]) ?? []);
 
   return (
     <div className="flex flex-col gap-4">
       {(cap.error || info.error) && <LoadError error={(cap.error ?? info.error)!} what="the instance status" />}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {!c || !i ? (
-          Array.from({ length: 4 }, (_, n) => <Skeleton key={n} className="h-24 rounded-xl" />)
+          Array.from({ length: 8 }, (_, n) => <Skeleton key={n} className="h-24 rounded-xl" />)
         ) : (
           <>
             <Stat icon={<Server />} label="Version" value={i.version} detail={`${i.edition === "personal" ? "Personal" : "Enterprise"} · ${i.runtime}`} />
             <Stat icon={<Clock />} label="Uptime" value={fmtDuration(i.uptime_s)} detail={`since ${new Date(i.started_at).toLocaleString()}`} tone="ok" />
-            <Stat icon={<Cpu />} label="Workers alive" value={`${c.workers_alive.length} of ${c.workers.value}`} detail={`${c.workers_alive.reduce((n, w) => n + w.jobs, 0)} reviews running`} />
+            <Stat icon={deployIcon(i.deploy.kind)} label="Runs on" value={deployLabel[i.deploy.kind]} detail={`${i.platform} · ${i.arch}`} />
+            <Stat icon={<Database />} label="Database" value={db.data?.version ?? "SQLite"} detail={db.data ? `journal ${db.data.journal_mode} · ${db.data.tenants.length + 1} files` : "loading"} tone="ok" />
+            <Stat icon={<Inbox />} label="Reviews" value={running ? `${running} running` : "None running"} detail={i.drain ? "draining: new ones refused" : "queued or running in workers"} tone={i.drain ? "warn" : undefined} />
             <Stat
               icon={<ListOrdered />}
               label="Queue"
@@ -141,6 +201,8 @@ function Overview({ onMachine }: { onMachine: () => void }) {
               detail={`${c.usage.model.used} model call${c.usage.model.used === 1 ? "" : "s"} · ${c.usage.sandbox.used} sandbox${c.usage.sandbox.used === 1 ? "" : "es"} running`}
               tone={waiting ? "warn" : "ok"}
             />
+            <Stat icon={<Cpu />} label="Workers alive" value={`${c.workers_alive.length} of ${c.workers.value}`} detail={`one per ${meta?.tenant_word ?? "workspace"} in use`} tone="ok" />
+            <Stat icon={<RotateCw />} label="Restarts" value={week ? `${week} this week` : "None this week"} detail="workers that exited by themselves" tone={week ? "warn" : undefined} />
           </>
         )}
       </div>
@@ -149,10 +211,10 @@ function Overview({ onMachine }: { onMachine: () => void }) {
         <Section
           title="Capacity use"
           icon={<Gauge />}
-          description="Right now, against the limits below."
+          description="Right now, against the limits in Capacity."
           action={
-            <Button variant="ghost" size="sm" onClick={onMachine}>
-              <Monitor data-icon="inline-start" /> Processes
+            <Button variant="ghost" size="sm" onClick={() => onTab("machine")}>
+              {deployIcon(i?.deploy.kind)} Processes
             </Button>
           }
         >
@@ -184,12 +246,40 @@ function Overview({ onMachine }: { onMachine: () => void }) {
           )}
         </Section>
 
-        <CapacityForm />
+        <Section title="Recent restarts" icon={<RotateCw />} description="Worker exits, restarts and drains, from the instance audit log.">
+          {!i ? (
+            <Skeleton className="h-24" />
+          ) : !i.restarts.length ? (
+            <p className="text-sm text-muted-foreground">Nothing restarted yet.</p>
+          ) : (
+            <ul className="divide-y">
+              {i.restarts.map((r) => (
+                <li key={`${r.at}-${r.action}-${r.tenant}`} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
+                  {r.action === "system.drain" ? <CirclePause className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <RotateCw className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm">{restartText(r, names)}</p>
+                    <p className="text-xs text-muted-foreground">{r.actor === "system" ? "corev" : r.actor}</p>
+                  </div>
+                  <span className="shrink-0 text-xs text-muted-foreground">{ago(r.at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
       </div>
 
-      <ComingSoon />
+      <CapacityForm />
     </div>
   );
+}
+
+function restartText(r: InstanceInfo["restarts"][number], names: Map<string, string>) {
+  const d = (r.detail ?? {}) as { code?: number; on?: boolean; stopped?: string[]; waiting?: string[] };
+  const who = r.tenant ? (names.get(r.tenant) ?? r.tenant) : "";
+  if (r.action === "worker.exited") return `${who} worker exited${d.code !== undefined ? ` (code ${d.code})` : ""}`;
+  if (r.action === "system.drain") return d.on ? "Draining started" : "Draining stopped";
+  const n = (d.stopped?.length ?? 0) + (d.waiting?.length ?? 0);
+  return `Restarted ${n} worker${n === 1 ? "" : "s"}`;
 }
 
 const CAPACITY: { kind: Kind; label: string; hint: string; max: number }[] = [
@@ -277,196 +367,6 @@ function CapacityForm() {
         </form>
       )}
     </Section>
-  );
-}
-
-function ComingSoon() {
-  const items = [
-    { icon: <BrandIcon brand="docker" />, title: "Docker", body: "Container limits, health and restarts when corev runs in Docker." },
-    { icon: <BrandIcon brand="kubernetes" />, title: "Kubernetes", body: "Deployments, pods, autoscaling and rolling restarts." },
-    { icon: <Wrench />, title: "Maintenance", body: "Backups, cache cleanup, database checks and support bundles." },
-    { icon: <RotateCw />, title: "Updates", body: "New versions, release notes and one-click updates." },
-  ];
-  return (
-    <section aria-labelledby="system-next" className="space-y-3">
-      <h2 id="system-next" className="text-sm font-medium text-muted-foreground">
-        Coming in M8
-      </h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {items.map((x) => (
-          <Card key={x.title} size="sm" className="min-w-0 border-dashed bg-muted/30 shadow-none">
-            <CardHeader className="gap-1">
-              <CardTitle className="flex items-center gap-2 text-sm [&_svg]:size-4 [&_svg]:text-muted-foreground">
-                {x.icon} {x.title}
-                <Badge variant="outline" className="ml-auto font-normal text-muted-foreground">
-                  M8
-                </Badge>
-              </CardTitle>
-              <CardDescription className="text-xs">{x.body}</CardDescription>
-            </CardHeader>
-          </Card>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-// ───────────────────────── This machine ─────────────────────────
-
-function copy(text: string, what: string) {
-  void navigator.clipboard?.writeText(text).then(
-    () => toast.success(`Copied the ${what}`),
-    () => toast.error(`Couldn't copy the ${what}`),
-  );
-}
-
-function MachineTab() {
-  const cap = useCapacity();
-  const info = useInfo();
-  const meta = useMeta();
-  const c = cap.data;
-  const i = info.data;
-  const names = new Map(meta?.workspaces.map((w) => [w.id, w.name]) ?? []);
-
-  if (cap.error || info.error) return <LoadError error={(cap.error ?? info.error)!} what="this machine's details" />;
-  if (!c || !i) {
-    return (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-64 rounded-xl" />
-        <Skeleton className="h-48 rounded-xl" />
-      </div>
-    );
-  }
-
-  const data = i.data;
-  // The server's clock at the last refresh, so ages tick with the poll.
-  const now = i.started_at + i.uptime_s * 1000;
-
-  return (
-    <div className="flex flex-col gap-4">
-      <Section title="Processes" icon={<Server />} description="The server and one worker per workspace. Idle workers stop by themselves and start again on the next review.">
-        <div className="-mx-4 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-4">Process</TableHead>
-                <TableHead className="hidden sm:table-cell">PID</TableHead>
-                <TableHead>State</TableHead>
-                <TableHead className="text-right">Memory</TableHead>
-                <TableHead className="hidden pr-4 md:table-cell">Uptime</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <TableRow>
-                <TableCell className="pl-4">
-                  <span className="flex items-center gap-2">
-                    <Server className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="font-mono text-xs">corev serve</span>
-                  </span>
-                </TableCell>
-                <TableCell className="hidden font-mono text-xs sm:table-cell">{i.pid}</TableCell>
-                <TableCell>
-                  <span className="flex items-center gap-1.5 text-xs">
-                    <StatusDot status="ok" /> running
-                  </span>
-                </TableCell>
-                <TableCell className="text-right font-mono text-xs">{fmtBytes(i.rss_bytes)}</TableCell>
-                <TableCell className="hidden pr-4 text-muted-foreground md:table-cell">{fmtDuration(i.uptime_s)}</TableCell>
-              </TableRow>
-              {c.workers_alive.map((w) => {
-                const name = names.get(w.tenant) ?? w.tenant;
-                const busy = w.jobs > 0 || w.inflight > 0;
-                return (
-                  <TableRow key={w.tenant}>
-                    <TableCell className="max-w-0 pl-4 sm:max-w-none">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Monogram text={name.slice(0, 2).toUpperCase()} size="sm" />
-                        <span className="min-w-0">
-                          <span className="block truncate">{name}</span>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {w.jobs ? `${w.jobs} review${w.jobs === 1 ? "" : "s"} running` : w.last_used ? `last used ${ago(w.last_used)}` : "worker"}
-                          </span>
-                        </span>
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden font-mono text-xs sm:table-cell">{w.pid}</TableCell>
-                    <TableCell>
-                      <span className="flex items-center gap-1.5 text-xs">
-                        {busy ? <Play className="size-3.5 text-emerald-600 dark:text-emerald-400" /> : <StatusDot status="untested" />}
-                        {busy ? "running" : "idle"}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span tabIndex={0}>—</span>
-                        </TooltipTrigger>
-                        <TooltipContent>Worker memory isn't measured yet</TooltipContent>
-                      </Tooltip>
-                    </TableCell>
-                    <TableCell className="hidden pr-4 text-muted-foreground md:table-cell">{w.started ? fmtDuration((now - w.started) / 1000) : "—"}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-        {!c.workers_alive.length && <p className="mt-3 text-sm text-muted-foreground">No workers running. One starts when a workspace is opened or a review runs.</p>}
-        <div className="mt-4 space-y-1.5">
-          <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span className="flex items-center gap-2">
-              <MemoryStick className="size-4 text-muted-foreground" /> Server memory
-            </span>
-            <span className="text-muted-foreground tabular-nums">
-              {fmtBytes(i.rss_bytes)} of {fmtBytes(i.total_memory_bytes)}
-            </span>
-          </div>
-          <Progress value={(i.rss_bytes / i.total_memory_bytes) * 100} className="h-1.5" aria-label="Server memory, share of this machine's memory" />
-        </div>
-      </Section>
-
-      <Section
-        title="Data folder"
-        icon={<HardDrive />}
-        description={
-          <span className="break-all">
-            <span className="font-mono text-xs">{data.path}</span> · {fmtBytes(data.total_bytes)} used{data.free_bytes !== null ? ` · ${fmtBytes(data.free_bytes)} free on the disk` : ""}
-          </span>
-        }
-        footer={
-          <Button size="sm" variant="outline" onClick={() => copy(data.path, "folder path")}>
-            <Copy data-icon="inline-start" /> Copy path
-          </Button>
-        }
-      >
-        <ul className="space-y-3">
-          {data.parts.map((x) => (
-            <li key={x.label} className="space-y-1">
-              <div className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0">
-                  {x.label} {x.path && <span className="hidden font-mono text-xs text-muted-foreground sm:inline">{x.path}</span>}
-                  {x.note && <span className="block text-xs text-muted-foreground">{x.note}</span>}
-                </span>
-                <span className="shrink-0 tabular-nums">{fmtBytes(x.bytes)}</span>
-              </div>
-              <Progress value={data.total_bytes ? (x.bytes / data.total_bytes) * 100 : 0} className="h-1.5" aria-label={`${x.label}, share of the data folder`} />
-            </li>
-          ))}
-        </ul>
-      </Section>
-
-      <Section title="Runtime" icon={<Container />}>
-        <div className="divide-y">
-          <Kv k="Version">{i.version}</Kv>
-          <Kv k="Edition">{i.edition === "personal" ? "Personal" : "Enterprise"}</Kv>
-          <Kv k="Runtime">{i.runtime}</Kv>
-          <Kv k="Platform">
-            {i.platform} · {i.arch}
-          </Kv>
-          <Kv k="Started">{new Date(i.started_at).toLocaleString()}</Kv>
-        </div>
-      </Section>
-    </div>
   );
 }
 
