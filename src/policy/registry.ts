@@ -70,6 +70,8 @@ const defs: SettingDef[] = [
   { key: "posting.enabled", group: "posting", label: "Posting allowed", help: "Whether reviews may be posted to the PR at all.", type: "boolean", default: true, merge: "override", layers: ADMIN },
   { key: "posting.autopost_allowed", group: "posting", label: "Auto-post allowed", help: "Whether a run may post without a human approving it.", type: "boolean", default: false, merge: "override", layers: ADMIN },
   { key: "posting.min_severity", group: "posting", label: "Lowest severity to post", help: "Findings below this stay in corev.", type: "enum", options: ["nit", "minor", "major", "critical"], default: "nit", merge: "max", layers: ALL },
+  { key: "mcp.post_review", group: "posting", label: "MCP clients may post reviews", help: "Lists corev's post_review tool to MCP clients (Claude Code, Cursor…). The member still needs review.post, and the client asks before each call.", type: "boolean", default: false, merge: "override", layers: ["instance", "tenant", "team"] },
+  { key: "mcp.apply_description", group: "posting", label: "MCP clients may change PR descriptions", help: "Lists corev's apply_description tool to MCP clients. The member still needs review.edit_description, and the review.edit_description policy must be on.", type: "boolean", default: false, merge: "override", layers: ["instance", "tenant", "team"] },
   { key: "posting.max_comments", group: "posting", label: "Most comments per PR", help: "Extra findings go into the summary.", type: "number", min: 1, max: 500, integer: true, default: 50, merge: "min", layers: ALL },
 
   // ---- limits (null: no limit)

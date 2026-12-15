@@ -29,7 +29,8 @@ describe("MCP in an organization", () => {
   let e: ReturnType<typeof enterprise>;
   let ws = "";
   let other = "";
-  let owner: TestUser, rev: TestUser, scoped: TestUser, viewer: TestUser;
+  let owner: TestUser, rev: TestUser, scoped: TestUser, viewer: TestUser, root: TestUser;
+  let teamId = "";
 
   const makeToken = async (as: TestUser, scopes: string[], org = ws) => {
     const r = await e.req("POST", `/api/w/${org}/tokens`, { as, body: { name: `mcp ${scopes.join(" ")}`, scopes } });
@@ -39,7 +40,7 @@ describe("MCP in an organization", () => {
 
   beforeAll(async () => {
     e = enterprise();
-    const root = e.user("root@corp.dev", { admin: true });
+    root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     rev = e.user("rita@acme.dev");
     scoped = e.user("sam@acme.dev");
@@ -52,6 +53,7 @@ describe("MCP in an organization", () => {
     // Sam's team sees acme/web only.
     const team = await e.req("POST", `/api/w/${ws}/teams`, { as: owner, body: { name: "Web", repos: ["github:acme/web"], members: [scoped.id] } });
     expect(team.status).toBe(201);
+    teamId = team.body.id;
     const store = new TenantStore(ws, e.inst.vault.tenantKey(ws));
     store.saveReview(job(ORDERS, "acme/orders", 42, "Orders change"));
     store.saveReview(job(WEB, "acme/web", 17, "Web change"));
@@ -126,6 +128,31 @@ describe("MCP in an organization", () => {
       const rt = await makeToken(rev, ["mcp.use", "review.view"]);
       names = (await rpc(e.inst.app, "tools/list", {}, { token: rt })).body.result.tools.map((x: any) => x.name);
       expect(names).not.toContain("post_review");
+      await e.req("PUT", `/api/w/${ws}/mcp/settings`, { as: owner, body: { post_review: false } });
+    });
+
+    test("posting switches are policies: a team's lock keeps its members off; an instance lock refuses the switch", async () => {
+      const names = async (t: string) => (await rpc(e.inst.app, "tools/list", {}, { token: t })).body.result.tools.map((x: any) => x.name);
+      const sam = await makeToken(scoped, ["mcp.use", "review.view", "review.post"]);
+      const rita = await makeToken(rev, ["mcp.use", "review.view", "review.post"]);
+      expect((await e.req("PUT", `/api/w/${ws}/mcp/settings`, { as: owner, body: { post_review: true } })).body).toMatchObject({ post_review: true, source: { post_review: "tenant" } });
+      // The switch wrote the org's policy layer.
+      expect((await e.req("GET", `/api/w/${ws}/policy/tenant`, { as: owner })).body["mcp.post_review"]).toMatchObject({ value: true });
+      expect(await names(sam)).toContain("post_review");
+      const lock = await e.req("PUT", `/api/w/${ws}/policy`, { as: owner, body: { layer: "team", scope: teamId, key: "mcp.post_review", value: false, locked: true } });
+      expect(lock.status).toBe(200);
+      expect(await names(sam)).not.toContain("post_review");
+      expect(await names(rita)).toContain("post_review");
+      const samSees = (await e.req("GET", `/api/w/${ws}/mcp/settings`, { as: scoped })).body;
+      expect(samSees).toMatchObject({ post_review: false, locked: { post_review: { layer: "team", scope: teamId } } });
+      expect((await tool(e.inst.app, "post_review", { review_id: WEB }, { token: sam })).message).toContain("off in this workspace");
+      // The instance locks it off: the org's switch is refused and every member gets it off.
+      expect((await e.req("PUT", "/api/instance/policy/mcp.post_review", { as: root, body: { value: false, locked: true } })).status).toBe(200);
+      expect((await e.req("PUT", `/api/w/${ws}/mcp/settings`, { as: owner, body: { post_review: true } })).status).toBe(403);
+      expect((await e.req("GET", `/api/w/${ws}/mcp/settings`, { as: owner })).body).toMatchObject({ post_review: false, locked: { post_review: { layer: "instance" } } });
+      expect(await names(rita)).not.toContain("post_review");
+      await e.req("PUT", "/api/instance/policy/mcp.post_review", { as: root, body: { value: null } });
+      await e.req("PUT", `/api/w/${ws}/policy`, { as: owner, body: { layer: "team", scope: teamId, key: "mcp.post_review", value: null } });
       await e.req("PUT", `/api/w/${ws}/mcp/settings`, { as: owner, body: { post_review: false } });
     });
 

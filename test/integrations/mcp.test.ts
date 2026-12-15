@@ -5,6 +5,7 @@ import { makeBridge } from "../../src/integrations/mcp/stdio";
 import { DATA_NOTE } from "../../src/integrations/mcp/tools";
 import { localTokenFile } from "../../src/integrations/mcp/util";
 import { createApp } from "../../src/server";
+import { TenantStore } from "../../src/store/tenant";
 import { HOST, MAIN, tempHome, testInstance, W } from "../helpers";
 import { CLIENT, MODERN, rpc, tool } from "./mcp-helpers";
 
@@ -244,6 +245,21 @@ describe("tools", () => {
     r = await tool(inst.app, "post_review", { review_id: DEMO1 }, { token });
     expect(r.isError).toBe(true);
     expect(r.message).not.toContain("off in this workspace");
+    await api("PUT", `/api/w/${ws}/mcp/settings`, { post_review: false });
+  });
+
+  test("switches saved before they were policies move to the workspace's policy layer", async () => {
+    const store = new TenantStore(ws, inst.vault.tenantKey(ws));
+    try {
+      store.setPolicy("tenant", "", "mcp.post_review", null);
+      store.set("mcp.settings", { post_review: true, apply_description: false, updated_by: "user" });
+    } finally {
+      store.close();
+    }
+    expect((await api("GET", `/api/w/${ws}/mcp/settings`)).body).toMatchObject({ post_review: true, apply_description: false, source: { post_review: "tenant" } });
+    const layer = (await api("GET", `/api/w/${ws}/policy/tenant`)).body;
+    expect(layer["mcp.post_review"]).toMatchObject({ value: true, locked: false });
+    expect((await api("GET", `/api/w/${ws}/policy`)).body["mcp.post_review"]).toMatchObject({ value: true, source: "tenant" });
     await api("PUT", `/api/w/${ws}/mcp/settings`, { post_review: false });
   });
 });

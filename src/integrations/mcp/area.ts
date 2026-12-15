@@ -8,23 +8,47 @@ import { repoState } from "../../engine/setup";
 import { redactFromPolicy } from "../../engine/run";
 import { SEVERITIES } from "../../engine/types";
 import { HttpError } from "../../exec";
-import { resolveAll } from "../../policy/resolve";
+import { checkWrite, resolve, resolveAll } from "../../policy/resolve";
 import { getJob, type Job, listJobs } from "../../review";
-import { MCP_DEFAULT_SETTINGS, type McpCall, type McpCallLog, type McpSettings, type McpStatus } from "../../shared/mcp";
+import { MCP_SWITCH_POLICY, type McpCall, type McpCallLog, type McpSettings, type McpStatus, type McpSwitch } from "../../shared/mcp";
 import { policyLayers, tenant } from "../../worker/context";
 
 // Worker methods behind corev's MCP server (the tools that existing methods don't cover),
-// its settings (the posting switches) and its call log. The MCP server itself runs in the
+// its settings (the posting switches, policies mcp.post_review and mcp.apply_description) and its call log. The MCP server itself runs in the
 // main process (http.ts) and calls these as the member behind the token.
 
-const SETTINGS_KEY = "mcp.settings";
+/** Where the switches lived before they were policies: moved to the org's policy layer on first read. */
+const OLD_SETTINGS_KEY = "mcp.settings";
+const SWITCHES = Object.keys(MCP_SWITCH_POLICY) as McpSwitch[];
 const KEEP_CALLS = 5000;
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const strs = (v: unknown, max = 50) => (Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, max) : typeof v === "string" && v ? [v] : []);
 
-export function mcpSettings(): McpSettings {
-  return { ...MCP_DEFAULT_SETTINGS, ...(tenant().store.get<McpSettings>(SETTINGS_KEY) ?? {}) };
+function moveOldSettings() {
+  const store = tenant().store;
+  const old = store.get<Partial<Record<McpSwitch, unknown>> & { updated_by?: string }>(OLD_SETTINGS_KEY);
+  if (!old) return;
+  const org = store.policyLayer("tenant");
+  for (const k of SWITCHES) {
+    const key = MCP_SWITCH_POLICY[k];
+    if (typeof old[k] === "boolean" && !org[key]) store.setPolicy("tenant", "", key, { value: old[k] }, old.updated_by);
+  }
+  store.db.query("DELETE FROM kv WHERE key = ?").run(OLD_SETTINGS_KEY);
+}
+
+/** The posting switches for the current member: instance, org and their teams' policies. */
+export async function mcpSettings(): Promise<McpSettings> {
+  moveOldSettings();
+  const layers = await policyLayers();
+  const out: McpSettings = { post_review: false, apply_description: false, source: {}, locked: {} };
+  for (const k of SWITCHES) {
+    const r = resolve<boolean>(layers, MCP_SWITCH_POLICY[k]);
+    out[k] = r.value === true;
+    out.source![k] = r.source;
+    if (r.locked_by) out.locked![k] = r.locked_by;
+  }
+  return out;
 }
 
 const startOfDay = () => {
@@ -96,17 +120,21 @@ export const mcpArea: ApiArea = {
     // ---- settings and the log
 
     "mcp.settings.get": () => mcpSettings(),
-    "mcp.settings.set": (p) => {
-      const cur = mcpSettings();
-      const next: McpSettings = {
-        post_review: typeof p.post_review === "boolean" ? p.post_review : cur.post_review,
-        apply_description: typeof p.apply_description === "boolean" ? p.apply_description : cur.apply_description,
-        updated_at: Date.now(),
-        updated_by: actorOf(p),
-      };
-      tenant().store.set(SETTINGS_KEY, next);
-      tenant().store.audit({ actor: actorOf(p), action: "mcp.settings", detail: { post_review: next.post_review, apply_description: next.apply_description } });
-      return next;
+    /** Writes the org's policy layer, as the Policies page would; an instance lock refuses it (403). The org's own lock stays. */
+    "mcp.settings.set": async (p) => {
+      moveOldSettings();
+      const store = tenant().store;
+      const instance = (await policyLayers()).filter((l) => l.name === "instance");
+      const org = store.policyLayer("tenant");
+      const changed: Partial<Record<McpSwitch, boolean>> = {};
+      for (const k of SWITCHES) {
+        if (typeof p[k] !== "boolean") continue;
+        const key = MCP_SWITCH_POLICY[k];
+        store.setPolicy("tenant", "", key, { value: checkWrite(instance, "tenant", key, p[k]), locked: !!org[key]?.locked }, actorOf(p));
+        changed[k] = p[k];
+      }
+      store.audit({ actor: actorOf(p), action: "mcp.settings", detail: changed });
+      return mcpSettings();
     },
     /** Main writes one row per MCP request (never the arguments). */
     "mcp.log": (p) => {
@@ -132,11 +160,11 @@ export const mcpArea: ApiArea = {
       const calls: McpCall[] = rows.map((r) => ({ ...r, ok: !!r.ok, detail: r.detail ? JSON.parse(r.detail) : null }));
       return { calls, today: today.n, failed_today: today.f };
     },
-    "mcp.status": (): McpStatus => {
+    "mcp.status": async (): Promise<McpStatus> => {
       const db = tenant().store.db;
       const today = db.query("SELECT COUNT(*) AS n, COALESCE(SUM(ok = 0), 0) AS f FROM mcp_calls WHERE at >= ?").get(startOfDay()) as { n: number; f: number };
       const last = db.query("SELECT at, client, tool, ok FROM mcp_calls ORDER BY id DESC LIMIT 1").get() as { at: number; client: string | null; tool: string; ok: number } | null;
-      return { settings: mcpSettings(), calls_today: today.n, failed_today: today.f, last: last ? { ...last, ok: !!last.ok } : null };
+      return { settings: await mcpSettings(), calls_today: today.n, failed_today: today.f, last: last ? { ...last, ok: !!last.ok } : null };
     },
 
     // ---- findings across reviews (list_findings, get_finding, explain_finding)

@@ -89,10 +89,11 @@ export function tokenActor(c: Context, control: ControlStore): Actor | null {
     email: who.email,
     perms,
     ...(scope.repos ? { repos: scope.repos } : {}),
-    // Grants and budgets as for its creator (src/auth/grants.ts); `teams` marks the token's org.
+    // Grants and budgets as for its creator (src/auth/grants.ts). `teams` marks the token's org, then
+    // lists the creator's teams so their policy layers apply as they do to the creator.
     ...(extra.grants ? { grants: extra.grants } : {}),
     ...(extra.budgets ? { budgets: extra.budgets } : {}),
-    teams: [`tenant:${r.tenant}`],
+    teams: [`tenant:${r.tenant}`, ...(extra.teams ?? [])],
   };
 }
 

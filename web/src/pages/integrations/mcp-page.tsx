@@ -1,4 +1,4 @@
-import type { McpCallLog, McpGrantRow, McpInfo, McpSettings, McpStatus, McpTokenCreated, McpTokenRow } from "@shared/mcp";
+import { type McpCallLog, type McpGrantRow, type McpInfo, type McpSettings, type McpStatus, type McpSwitch, MCP_SWITCH_POLICY, type McpTokenCreated, type McpTokenRow } from "@shared/mcp";
 import { Link, useParams } from "@tanstack/react-router";
 import { Activity, AppWindow, CircleCheck, CircleX, Copy, Globe, Info, KeyRound, Lock, Plug, Plus, RefreshCw, ScrollText, ShieldAlert, SquareTerminal, Trash2, TriangleAlert, Unplug, Wrench } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -368,34 +368,60 @@ function AppsCard({ ws }: { ws: string }) {
   );
 }
 
-const SWITCHES: { key: "post_review" | "apply_description"; tool: string; label: string; perm: string }[] = [
+const SWITCHES: { key: McpSwitch; tool: string; label: string; perm: string }[] = [
   { key: "post_review", tool: "post_review", label: "Post reviews to pull requests", perm: "review.post" },
   { key: "apply_description", tool: "apply_description", label: "Change pull request descriptions", perm: "review.edit_description" },
 ];
 
+/** Why the switch (the org's policy layer) can't change what this member gets, if it can't. */
+function lockNote(s: McpSettings | undefined, key: McpSwitch, word: string): string | null {
+  const lock = s?.locked?.[key];
+  const where = (layer: string) => (layer === "instance" ? "the instance" : layer === "team" ? "your team" : `this ${word}`);
+  if (lock) return `Locked by ${where(lock.layer)}${lock.by ? ` (${lock.by})` : ""}.`;
+  if (s?.source?.[key] === "team") return "Set by your team's policy.";
+  return null;
+}
+
 function ToolsCard({ ws, info }: { ws: string; info: McpInfo }) {
   const settings = useWsQuery<McpSettings>(ws, "/mcp/settings", { key: ["mcp", "settings"] });
   const can = useCan(ws);
-  const save = useWsMutation(ws, (patch: Partial<McpSettings>) => api<McpSettings>(wsPath(ws, "/mcp/settings"), { method: "PUT", body: patch }), { invalidate: [["mcp", "settings"], ["mcp", "status"]], success: "Saved" });
+  const word = useMeta()?.tenant_word ?? "workspace";
+  const save = useWsMutation(ws, (patch: Partial<McpSettings>) => api<McpSettings>(wsPath(ws, "/mcp/settings"), { method: "PUT", body: patch }), { invalidate: [["mcp", "settings"], ["mcp", "status"], ["policy"]], success: "Saved" });
   const s = settings.data;
   return (
     <Section title="Tools" icon={<Wrench />} description="What agents can do through corev. Each call runs as the member behind the token, within their permissions, repos, limits and guardrails. No tool deletes anything or changes secrets, members or policies.">
       <div className="space-y-3">
-        {SWITCHES.map((w) => (
-          <div key={w.key} className="flex items-start justify-between gap-4 rounded-md border p-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <ShieldAlert className="size-4 text-amber-600 dark:text-amber-400" />
-                {w.label}
-                <code className="text-xs text-muted-foreground">{w.tool}</code>
+        {SWITCHES.map((w) => {
+          const note = lockNote(s, w.key, word);
+          return (
+            <div key={w.key} className="flex items-start justify-between gap-4 rounded-md border p-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium">
+                  <ShieldAlert className="size-4 text-amber-600 dark:text-amber-400" />
+                  {w.label}
+                  <code className="text-xs text-muted-foreground">{w.tool}</code>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Writes to the git host. Off by default; also needs the member's {w.perm} permission, and the client asks before each call. Policy <code>{MCP_SWITCH_POLICY[w.key]}</code>.
+                </p>
+                {note && (
+                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Lock className="size-3.5 shrink-0" aria-hidden />
+                    <span>
+                      {note}{" "}
+                      <Link to="/w/$ws/policies" params={{ ws }} className="underline underline-offset-2 hover:text-foreground">
+                        Policies
+                      </Link>
+                    </span>
+                  </p>
+                )}
               </div>
-              <p className="text-xs text-muted-foreground">Writes to the git host. Off by default; also needs the member's {w.perm} permission, and the client asks before each call.</p>
+              <Need ws={ws} perm="policy.manage">
+                <Switch aria-label={w.label} checked={!!s?.[w.key]} disabled={!s || save.isPending || !can("policy.manage") || !!note} onCheckedChange={(v) => save.mutate({ [w.key]: v })} />
+              </Need>
             </div>
-            <Need ws={ws} perm="policy.manage">
-              <Switch aria-label={w.label} checked={!!s?.[w.key]} disabled={!s || save.isPending || !can("policy.manage")} onCheckedChange={(v) => save.mutate({ [w.key]: v })} />
-            </Need>
-          </div>
-        ))}
+          );
+        })}
         <div className="flex flex-wrap gap-1.5 pt-1">
           {info.tools
             .filter((t) => !t.switch)
