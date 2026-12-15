@@ -1,8 +1,12 @@
 name: Release
 
-# Two ways to cut a release:
+# Publishes both editions. It runs only when a maintainer cuts a release:
 #   1. Actions → Release → Run workflow → pick patch / minor / major
 #   2. git tag v1.2.3 && git push origin v1.2.3
+# It builds the archives of corev and corev-enterprise for 5 platforms, creates the GitHub
+# release, pushes ghcr.io/phuzle/corev and ghcr.io/phuzle/corev-enterprise, and commits the
+# Homebrew formulas (Formula/) and Scoop manifests (bucket/) of both to main.
+# Build.yml runs the same build on every pull request without publishing anything.
 on:
   push:
     tags: ["v*"]
@@ -24,7 +28,11 @@ concurrency:
 
 jobs:
   release:
+    # Forks get the workflow file too; only the main repository releases.
+    if: github.repository == 'phuzle/corev'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,10 +66,13 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build:web && bun run embed && bun test
 
-      - name: Build binaries
-        run: sh scripts/release-build.sh "${TAG#v}"
+      - name: Build archives (both editions)
+        run: SKIP_WEB=1 sh scripts/release-build.sh "${TAG#v}"
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+
+      - name: Smoke test (linux_amd64)
+        run: sh scripts/smoke-release.sh dist/release linux_amd64
 
       - name: Create GitHub release
         run: gh release create "$TAG" dist/release/*.tar.gz dist/release/*.zip dist/release/checksums.txt --title "$TAG" --generate-notes --verify-tag
@@ -69,6 +80,33 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Update Homebrew formulas and Scoop manifests
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
+          sh scripts/update-manifests.sh "$TAG" dist/release/checksums.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula bucket
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "chore(release): package manifests for $TAG"
+          git push origin main
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+
+  images:
+    needs: release
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { edition: personal, image: corev, licence: FSL-1.1-ALv2 }
+          - { edition: enterprise, image: corev-enterprise, licence: PolyForm-Noncommercial-1.0.0 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -80,31 +118,23 @@ jobs:
         id: img
         run: |
           v=${TAG#v}
-          echo "tags=ghcr.io/${{ github.repository }}:$v,ghcr.io/${{ github.repository }}:latest" >> "$GITHUB_OUTPUT"
+          echo "tags=ghcr.io/phuzle/$IMAGE:$v,ghcr.io/phuzle/$IMAGE:latest" >> "$GITHUB_OUTPUT"
           echo "version=$v" >> "$GITHUB_OUTPUT"
         env:
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
+          IMAGE: ${{ matrix.image }}
       - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.img.outputs.tags }}
-          build-args: VERSION=${{ steps.img.outputs.version }}
+          build-args: |
+            VERSION=${{ steps.img.outputs.version }}
+            EDITION=${{ matrix.edition }}
           labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.licenses=FSL-1.1-ALv2
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Update Homebrew formula and Scoop manifest
-        run: |
-          git fetch origin main
-          git checkout -B main origin/main
-          sh scripts/update-manifests.sh "${{ steps.tag.outputs.tag }}" dist/release/checksums.txt
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula bucket
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m "chore(release): package manifests for ${{ steps.tag.outputs.tag }}"
-          git push origin main
+            org.opencontainers.image.title=${{ matrix.image }}
+            org.opencontainers.image.version=${{ steps.img.outputs.version }}
+            org.opencontainers.image.licenses=${{ matrix.licence }}
+          cache-from: type=gha,scope=${{ matrix.edition }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.edition }}

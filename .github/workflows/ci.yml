@@ -35,14 +35,4 @@ jobs:
           for i in $(seq 1 40); do curl -fs http://127.0.0.1:4999/healthz && break; sleep 0.25; done
           curl -fs -H "Host: corev.localhost:4999" http://127.0.0.1:4999/ | grep -q '<div id="root">'
 
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  # The Docker images and the release binaries of both editions are built by build.yml.

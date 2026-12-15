@@ -1,0 +1,96 @@
+name: Build
+
+# Builds what a release would ship, without publishing anything: both editions for
+# 5 platforms, both Docker images, and the Homebrew and Scoop manifests.
+# Releases are cut only by the Release workflow.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["Formula/**", "bucket/**", "**.md"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  binaries:
+    name: binaries (both editions, 5 platforms)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Build archives
+        run: sh scripts/release-build.sh "0.0.0-ci.${GITHUB_SHA::7}"
+      - name: Check the Homebrew formulas and Scoop manifests
+        run: |
+          out=$(mktemp -d)
+          sh scripts/update-manifests.sh "v0.0.0-ci.${GITHUB_SHA::7}" dist/release/checksums.txt "$out"
+          for f in "$out"/Formula/*.rb; do ruby -c "$f"; done
+          for f in "$out"/bucket/*.json; do jq -e '.version and .architecture."64bit".hash' "$f" > /dev/null; done
+          ls "$out"/Formula "$out"/bucket
+      - uses: actions/upload-artifact@v7
+        with:
+          name: corev-binaries
+          path: dist/release
+          retention-days: 7
+
+  smoke:
+    name: smoke (${{ matrix.platform }})
+    needs: binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux_amd64 }
+          - { os: ubuntu-24.04-arm, platform: linux_arm64 }
+          - { os: macos-latest, platform: darwin_arm64 }
+          - { os: windows-latest, platform: windows_amd64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: corev-binaries
+          path: dist/release
+      - name: Run both editions
+        shell: bash
+        run: sh scripts/smoke-release.sh dist/release ${{ matrix.platform }}
+
+  docker:
+    name: docker (${{ matrix.edition }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [personal, enterprise]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          tags: corev-ci:${{ matrix.edition }}
+          build-args: |
+            EDITION=${{ matrix.edition }}
+            VERSION=0.0.0-ci
+          cache-from: type=gha,scope=${{ matrix.edition }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.edition }}
+      - name: Run the image
+        env:
+          EDITION: ${{ matrix.edition }}
+        run: |
+          key=()
+          if [ "$EDITION" = enterprise ]; then key=(-e "COREV_MASTER_KEY=$(openssl rand -base64 32)"); fi
+          docker run -d --name corev -p 127.0.0.1:4999:4985 "${key[@]}" "corev-ci:$EDITION"
+          for _ in $(seq 1 80); do curl -fs http://127.0.0.1:4999/healthz && break; sleep 0.25; done
+          curl -fs http://127.0.0.1:4999/healthz
+          want=corev; [ "$EDITION" = enterprise ] && want=corev-enterprise
+          docker exec corev corev --version | tee /dev/stderr | grep -q "^$want "
+          docker logs corev

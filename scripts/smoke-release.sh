@@ -1,0 +1,53 @@
+#!/bin/sh
+# Unpacks this platform's archives of both editions from a release-build.sh folder and checks
+# that each binary reports its edition and serves /healthz.
+# usage: scripts/smoke-release.sh <dist/release> <os>_<arch>   (e.g. linux_amd64, windows_amd64)
+set -eu
+dir=$1
+plat=$2
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+port=4990
+
+for bin in corev corev-enterprise; do
+  name=${bin}_$plat
+  mkdir -p "$tmp/$name"
+  case $plat in
+    windows_*)
+      exe=$bin.exe
+      powershell -NoProfile -Command "Expand-Archive -Path '$dir/$name.zip' -DestinationPath '$tmp/$name'"
+      ;;
+    *)
+      exe=$bin
+      tar -xzf "$dir/$name.tar.gz" -C "$tmp/$name"
+      ;;
+  esac
+  b=$tmp/$name/$exe
+
+  v=$("$b" --version)
+  echo "$v"
+  case $v in
+    "$bin "*) ;;
+    *) echo "expected \"$bin …\" from $exe --version" >&2; exit 1 ;;
+  esac
+  [ -f "$tmp/$name/LICENSE" ] || { echo "$name has no LICENSE" >&2; exit 1; }
+  if [ "$bin" = corev-enterprise ]; then
+    [ -f "$tmp/$name/LICENSE-ENTERPRISE" ] || { echo "$name has no LICENSE-ENTERPRISE" >&2; exit 1; }
+    export COREV_MASTER_KEY="$(openssl rand -base64 32)"
+  fi
+
+  COREV_HOME="$tmp/home-$bin" "$b" serve --port=$port &
+  pid=$!
+  ok=
+  for _ in $(seq 1 80); do
+    if curl -fs "http://127.0.0.1:$port/healthz"; then ok=1; break; fi
+    sleep 0.25
+  done
+  echo
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  unset COREV_MASTER_KEY
+  [ -n "$ok" ] || { echo "$exe serve didn't answer /healthz" >&2; exit 1; }
+  port=$((port + 1))
+done
+echo "both editions run on $plat"
