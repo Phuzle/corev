@@ -47,7 +47,10 @@ function Gate() {
 
 export function App() {
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+    // next-themes renders an inline <script> meant for server rendering. React never runs scripts it renders
+    // on the client and logs "Encountered a script tag" for each; a data block (non-JS type) is skipped.
+    // The theme class is set by ThemeProvider's effect, as before.
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange scriptProps={{ type: "application/json" }}>
       <QueryClientProvider client={qc}>
         <TooltipProvider delayDuration={200}>
           <AccentSync />

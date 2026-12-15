@@ -16,7 +16,7 @@ function Root() {
     return () => removeEventListener("hashchange", on);
   }, []);
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem forcedTheme={forced} storageKey="corev-mockups-theme" disableTransitionOnChange>
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem forcedTheme={forced} storageKey="corev-mockups-theme" disableTransitionOnChange scriptProps={{ type: "application/json" }}>
       <TooltipProvider delayDuration={200}>
         <NavProvider>
           <AccentSync />
