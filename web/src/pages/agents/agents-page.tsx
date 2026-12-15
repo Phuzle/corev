@@ -1,80 +1,181 @@
 import type { AgentStats } from "@shared/engine";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { BookOpen, Bot, Code, Copy, Database, FilePlus, History, Languages, LayoutGrid, type LucideIcon, Pencil, Plus, PowerOff, Search, ShieldCheck, Wrench } from "lucide-react";
+import { BookOpen, Bot, Code, Copy, Cpu, Database, FilePlus, FilterX, History, Languages, type LucideIcon, Pencil, Plus, Power, PowerOff, Search, ShieldCheck, Trash2, Wrench } from "lucide-react";
 import { type FormEvent, type ReactNode, useMemo, useState } from "react";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useBulk, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { PageHeader } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { type AgentDef, fmtTokens, fmtUsd } from "@/lib/client";
+import { useCan } from "@/lib/can";
+import { type AgentDef, api, fmtTokens, fmtUsd, wsPath } from "@/lib/client";
 import { type AgentKind, kindLabel, kindOf, slugify, useAgents, useAgentStats, useSaveAgent, useWs } from "./lib";
 import { CardsSkeleton, LoadError, ModelText } from "./parts";
 
-type Filter = "all" | "core" | "language" | "verify" | "custom" | "off";
-
-const filters: { id: Filter; label: string; icon: LucideIcon }[] = [
-  { id: "all", label: "All", icon: LayoutGrid },
+type KindFilter = "core" | "language" | "verify" | "custom";
+const kinds: { id: KindFilter; label: string; icon: LucideIcon }[] = [
   { id: "core", label: "Core", icon: Bot },
   { id: "language", label: "Language", icon: Languages },
   { id: "verify", label: "Verify", icon: ShieldCheck },
   { id: "custom", label: "Custom", icon: Wrench },
-  { id: "off", label: "Off", icon: PowerOff },
 ];
-
-function inFilter(a: AgentDef, f: Filter) {
+const kindGroup = (a: AgentDef): KindFilter => {
   const k = kindOf(a);
-  switch (f) {
-    case "all":
-      return true;
-    case "core":
-      return k === "lead" || k === "specialist";
-    case "language":
-      return k === "language";
-    case "verify":
-      return k === "verify";
-    case "custom":
-      return k === "custom";
-    case "off":
-      return !a.enabled;
-  }
-}
+  return k === "lead" || k === "specialist" ? "core" : k;
+};
+const KIND_ORDER: AgentKind[] = ["lead", "specialist", "verify", "language", "custom"];
 
 const keptShare = (s?: AgentStats) => (s && s.findings > 0 ? Math.round((s.kept / s.findings) * 100) : undefined);
 
+/** A language agent's mark, else the agent icon. */
+function AgentIcon({ agent, className }: { agent: AgentDef; className?: string }) {
+  if (kindOf(agent) !== "language") return <Bot className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
+  return <BrandIcon brand={guessBrand(agent.languages[0] ?? agent.name)} fallback={agent.languages[0] === "sql" ? Database : Code} tone="mono" className={className} />;
+}
+
 export default function AgentsPage() {
   const ws = useWs();
+  const navigate = useNavigate();
+  const can = useCan(ws);
   const q = useAgents(ws);
   const stats = useAgentStats(ws);
   const save = useSaveAgent(ws);
-  const [filter, setFilter] = useState<Filter>("all");
+  const bulk = useBulk(ws);
   const [query, setQuery] = useState("");
+  const [kindF, setKindF] = useUrlList("kind");
+  const [statusF, setStatusF] = useUrlList("status");
+  const [modelF, setModelF] = useUrlList("model");
+  const clearUrl = useClearUrl();
+  const [view, setView] = useViewMode("agents", "cards");
+  const [sort, setSort] = useState<SortState | null>({ id: "kind", dir: "asc" });
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const agents = useMemo(() => q.data?.agents ?? [], [q.data]);
+  const groups = q.data?.groups ?? [];
   const edited = new Set(stats.data?.edited.agents ?? []);
+  const days = stats.data?.days ?? 30;
   const needle = query.trim().toLowerCase();
+  const statusOf = (a: AgentDef) => (a.enabled ? "on" : "off");
   const visible = agents.filter(
-    (a) => inFilter(a, filter) && (!needle || a.name.toLowerCase().includes(needle) || a.description.toLowerCase().includes(needle) || a.id.includes(needle) || a.skills.some((s) => s.includes(needle))),
+    (a) =>
+      (!kindF.length || kindF.includes(kindGroup(a))) &&
+      (!statusF.length || statusF.includes(statusOf(a))) &&
+      (!modelF.length || modelF.includes(a.model)) &&
+      (!needle || a.name.toLowerCase().includes(needle) || a.description.toLowerCase().includes(needle) || a.id.includes(needle) || a.skills.some((s) => s.includes(needle))),
   );
-  const cards = visible.filter((a) => kindOf(a) !== "language");
-  const langs = visible.filter((a) => kindOf(a) === "language");
-  const counts = Object.fromEntries(filters.map((f) => [f.id, agents.filter((a) => inFilter(a, f.id)).length])) as Record<Filter, number>;
+  const { selected, setSelected, toggle: pick, clear } = useSelection(visible.map((a) => a.id));
+  const picked = visible.filter((a) => selected.has(a.id));
+  const filtered = !!(needle || kindF.length || statusF.length || modelF.length);
+  const resetFilters = () => {
+    setQuery("");
+    clearUrl(["kind", "status", "model"]);
+  };
+
+  const kindCount = countBy(agents, kindGroup);
+  const kindOpts: FilterOption[] = kinds.map((k) => ({ value: k.id, label: k.label, icon: <k.icon />, count: kindCount.get(k.id) ?? 0 }));
+  const statusCount = countBy(agents, statusOf);
+  const statusOpts: FilterOption[] = [
+    { value: "on", label: "On", icon: <Power className="text-emerald-600 dark:text-emerald-400" />, count: statusCount.get("on") ?? 0 },
+    { value: "off", label: "Off", icon: <PowerOff />, count: statusCount.get("off") ?? 0 },
+  ];
+  const modelCount = countBy(agents, (a) => a.model);
+  const modelOpts: FilterOption[] = [...modelCount].map(([m, n]) => ({
+    value: m,
+    label: m ? m.slice(m.indexOf("/") + 1) : "Workspace default",
+    hint: m ? m.slice(0, Math.max(0, m.indexOf("/"))) || undefined : undefined,
+    icon: m ? <BrandIcon brand={guessBrand(m)} fallback={Cpu} tone="mono" /> : <Cpu />,
+    count: n,
+  }));
 
   const toggle = (a: AgentDef, on: boolean) => save.mutate({ ...a, enabled: on });
   const enabledSwitch = (a: AgentDef) => (
     <Switch checked={a.enabled} disabled={save.isPending && save.variables?.id === a.id} onCheckedChange={(v) => toggle(a, v)} aria-label={`${a.name} enabled`} />
   );
+
+  // Bulk: turn on or off (one save per agent), delete custom agents. Built-ins can't be deleted, only reset in the editor.
+  const turnOn = picked.filter((a) => !a.enabled);
+  const turnOff = picked.filter((a) => a.enabled);
+  const deletable = picked.filter((a) => !a.builtin);
+  const usedIn = groups.filter((g) => g.nodes.some((n) => deletable.some((a) => a.id === n.agent)));
+  const setEnabled = (list: AgentDef[], on: boolean) =>
+    void bulk
+      .run(list, (a) => api(wsPath(ws, `/agents/${encodeURIComponent(a.id)}`), { method: "PUT", body: { ...a, enabled: on } }), { done: (n) => `Turned ${on ? "on" : "off"} ${countOf(n, "agent")}`, invalidate: [["agents"]], name: (a) => a.name })
+      .then(clear);
+  const deleteAll = () =>
+    void bulk
+      .run(deletable, (a) => api(wsPath(ws, `/agents/${encodeURIComponent(a.id)}`), { method: "DELETE" }), { done: (n) => `Deleted ${countOf(n, "agent")}`, invalidate: [["agents"]], name: (a) => a.name })
+      .then(clear);
+
+  const columns: Column<AgentDef>[] = [
+    {
+      id: "name",
+      header: "Agent",
+      sortValue: (a) => a.name,
+      className: "w-full max-w-0",
+      cell: (a) => (
+        <div className={cn("flex min-w-0 items-center gap-2", !a.enabled && "text-muted-foreground")}>
+          <AgentIcon agent={a} />
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-medium">{a.name}</span>
+              {edited.has(a.id) && (
+                <Badge variant="outline">
+                  <Pencil /> Edited
+                </Badge>
+              )}
+            </div>
+            <div className="truncate text-xs text-muted-foreground">{a.description || "No description."}</div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "kind", header: "Kind", hideBelow: "@2xl", sortValue: (a) => KIND_ORDER.indexOf(kindOf(a)), cell: (a) => <Badge variant={kindOf(a) === "custom" ? "outline" : "secondary"}>{kindLabel[kindOf(a)]}</Badge> },
+    { id: "model", header: "Model", hideBelow: "@3xl", sortValue: (a) => a.model || null, className: "max-w-56", cell: (a) => <ModelText value={a.model} /> },
+    {
+      id: "skills",
+      header: "Skills",
+      hideBelow: "@5xl",
+      sortValue: (a) => a.skills.length,
+      cell: (a) =>
+        a.skills.length ? (
+          <span className="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
+            <BookOpen className="size-3.5 shrink-0" /> {a.skills[0]}
+            {a.skills.length > 1 && <span>+{a.skills.length - 1}</span>}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    { id: "runs", header: `Runs · ${days} d`, align: "right", hideBelow: "@xl", sortValue: (a) => stats.data?.agents[a.id]?.runs ?? 0, className: "tabular-nums", cell: (a) => stats.data?.agents[a.id]?.runs ?? 0 },
+    {
+      id: "kept",
+      header: "Kept",
+      align: "right",
+      hideBelow: "@2xl",
+      sortValue: (a) => keptShare(stats.data?.agents[a.id]) ?? null,
+      className: "text-muted-foreground tabular-nums",
+      cell: (a) => {
+        const k = keptShare(stats.data?.agents[a.id]);
+        return k === undefined ? "—" : `${k}%`;
+      },
+    },
+    { id: "enabled", header: <span className="sr-only">Enabled</span>, align: "right", cell: (a) => <span onClick={(e) => e.stopPropagation()}>{enabledSwitch(a)}</span> },
+  ];
 
   return (
     <div className="pb-28">
@@ -84,28 +185,36 @@ export default function AgentsPage() {
         actions={<NewAgentDialog agents={agents} />}
       />
 
-      <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={(v) => v && setFilter(v as Filter)} className="flex-wrap" aria-label="Filter by kind">
-          {filters.map((f) => (
-            <ToggleGroupItem key={f.id} value={f.id} className="gap-1.5">
-              <f.icon />
-              {f.label}
-              <span className="text-xs text-muted-foreground tabular-nums">{q.data ? counts[f.id] : ""}</span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <InputGroup className="w-full lg:w-64">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <InputGroup className="h-8 w-full sm:w-64">
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
           <InputGroupInput placeholder="Search agents or skills" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search agents" />
         </InputGroup>
+        <MultiSelectFilter label="Kind" icon={Bot} options={kindOpts} value={kindF} onChange={setKindF} />
+        <MultiSelectFilter label="Status" icon={Power} options={statusOpts} value={statusF} onChange={setStatusF} />
+        <MultiSelectFilter label="Model" icon={Cpu} options={modelOpts} value={modelF} onChange={setModelF} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          {q.data && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {visible.length} of {agents.length}
+            </span>
+          )}
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
       </div>
 
       {q.error && <LoadError what="agents" error={q.error} />}
       {q.isLoading && <CardsSkeleton />}
 
-      {q.data && visible.length === 0 && (
+      {q.data && visible.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -114,87 +223,72 @@ export default function AgentsPage() {
             <EmptyTitle>No agents match</EmptyTitle>
             <EmptyDescription>Try another filter or search term.</EmptyDescription>
           </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" size="sm" onClick={resetFilters}>
+              <FilterX data-icon="inline-start" /> Clear filters
+            </Button>
+          </EmptyContent>
         </Empty>
-      )}
-
-      {cards.length > 0 && (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {cards.map((a) => (
-            <AgentCard key={a.id} ws={ws} agent={a} edited={edited.has(a.id)} control={enabledSwitch(a)} stats={stats.data?.agents[a.id]} days={stats.data?.days ?? 30} />
-          ))}
-        </div>
-      )}
-
-      {langs.length > 0 && (
-        <Card className={cn("gap-0 pb-0", cards.length > 0 && "mt-8")}>
-          <CardHeader className="border-b">
-            <CardTitle className="flex items-center gap-2">
-              <Languages className="size-4 text-muted-foreground" /> Language agents
-            </CardTitle>
-            <CardDescription>The language router runs these only for languages present in the change, and each gets only its own files.</CardDescription>
-            <CardAction>
-              <Badge variant="secondary">{langs.length}</Badge>
-            </CardAction>
-          </CardHeader>
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4">Language</TableHead>
-                <TableHead className="hidden md:table-cell">Model</TableHead>
-                <TableHead className="hidden sm:table-cell">Skill</TableHead>
-                <TableHead className="text-right">Runs · 30 d</TableHead>
-                <TableHead className="hidden text-right sm:table-cell">Kept</TableHead>
-                <TableHead className="w-14 pr-4 text-right">
-                  <span className="sr-only">Enabled</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {langs.map((a) => {
-                const s = stats.data?.agents[a.id];
-                const kept = keptShare(s);
-                return (
-                  <TableRow key={a.id} className={cn(!a.enabled && "text-muted-foreground")}>
-                    <TableCell className="max-w-48 pl-4 font-medium">
-                      <Link to="/w/$ws/agents/$id" params={{ ws, id: a.id }} className="flex min-w-0 items-center gap-2 underline-offset-4 hover:underline">
-                        <BrandIcon brand={guessBrand(a.languages[0] ?? a.name)} fallback={a.languages[0] === "sql" ? Database : Code} tone="mono" />
-                        <span className="truncate">{a.name.replace(/ edge cases$/, "")}</span>
-                        {edited.has(a.id) && <Badge variant="outline">Edited</Badge>}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="hidden max-w-56 md:table-cell">
-                      <ModelText value={a.model} />
-                    </TableCell>
-                    <TableCell className="hidden font-mono text-xs text-muted-foreground sm:table-cell">
-                      {a.skills[0] && (
-                        <span className="flex items-center gap-1.5">
-                          <BookOpen className="size-3.5" /> {a.skills[0]}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{s?.runs ?? 0}</TableCell>
-                    <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">{kept === undefined ? "—" : `${kept}%`}</TableCell>
-                    <TableCell className="pr-4 text-right">{enabledSwitch(a)}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+      ) : q.data && view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable
+            label="Agents"
+            rows={visible}
+            columns={columns}
+            rowId={(a) => a.id}
+            rowLabel={(a) => a.name}
+            selected={selected}
+            onSelectedChange={setSelected}
+            sort={sort}
+            onSortChange={setSort}
+            onRowClick={(a) => void navigate({ to: "/w/$ws/agents/$id", params: { ws, id: a.id } })}
+          />
         </Card>
+      ) : (
+        q.data && (
+          <CardGrid>
+            {sortRows(visible, columns, sort).map((a) => (
+              <AgentCard key={a.id} ws={ws} agent={a} edited={edited.has(a.id)} control={enabledSwitch(a)} stats={stats.data?.agents[a.id]} days={days} selected={selected.has(a.id)} onSelect={(v) => pick(a.id, v)} />
+            ))}
+          </CardGrid>
+        )
       )}
+
+      <BulkBar count={picked.length} onClear={clear}>
+        {can("agents.manage") && (
+          <>
+            <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!turnOn.length || bulk.pending} onClick={() => setEnabled(turnOn, true)}>
+              {bulk.pending ? <Spinner /> : <Power />} Turn on{turnOn.length < picked.length ? ` (${turnOn.length})` : ""}
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!turnOff.length || bulk.pending} onClick={() => setEnabled(turnOff, false)}>
+              <PowerOff /> Turn off{turnOff.length < picked.length ? ` (${turnOff.length})` : ""}
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!deletable.length || bulk.pending} onClick={() => setConfirmDelete(true)}>
+              <Trash2 /> Delete{deletable.length < picked.length ? ` (${deletable.length})` : ""}
+            </Button>
+          </>
+        )}
+      </BulkBar>
+      <ConfirmBulk open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete ${countOf(deletable.length, "custom agent")}?`} confirm="Delete" onConfirm={deleteAll}>
+        {usedIn.length
+          ? `${usedIn.map((g) => g.name).join(", ")} ${usedIn.length === 1 ? "uses" : "use"} ${deletable.length === 1 ? "it" : "some of them"}: remove them from ${usedIn.length === 1 ? "that group" : "those groups"} first, or their runs will fail.`
+          : `${deletable.length === 1 ? "The agent is" : "The agents are"} removed from this workspace. Run history stays.`}
+        {deletable.length < picked.length ? " Built-in agents in the selection aren't affected." : ""}
+      </ConfirmBulk>
     </div>
   );
 }
 
-function AgentCard({ ws, agent, edited, control, stats, days }: { ws: string; agent: AgentDef; edited: boolean; control: ReactNode; stats?: AgentStats; days: number }) {
+function AgentCard({ ws, agent, edited, control, stats, days, selected, onSelect }: { ws: string; agent: AgentDef; edited: boolean; control: ReactNode; stats?: AgentStats; days: number; selected: boolean; onSelect: (on: boolean) => void }) {
   const kind: AgentKind = kindOf(agent);
   const extra = agent.skills.length - 3;
   const kept = keptShare(stats);
   return (
-    <Card className={cn("relative transition-colors hover:bg-muted/40", !agent.enabled && "opacity-70")}>
+    <Card className={cn("relative transition-colors hover:bg-muted/40", !agent.enabled && "opacity-70", selected && "border-primary ring-1 ring-primary/30")}>
       <CardHeader>
         <CardTitle className="flex min-w-0 flex-wrap items-center gap-2">
-          <Bot className="size-4 shrink-0 text-muted-foreground" />
+          <CardCheck checked={selected} onChange={onSelect} label={agent.name} className="relative z-10" />
+          <AgentIcon agent={agent} />
           <Link to="/w/$ws/agents/$id" params={{ ws, id: agent.id }} className="truncate outline-none after:absolute after:inset-0 after:content-[''] focus-visible:underline">
             {agent.name}
           </Link>

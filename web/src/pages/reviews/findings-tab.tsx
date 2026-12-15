@@ -1,9 +1,11 @@
 import { cn } from "cn";
-import { Bot, Brain, Check, CircleCheck, Copy, FileDiff, FilePlus2, History, Info, ListFilter, MoreHorizontal, Pencil, RotateCw, ShieldCheck, ThumbsUp, Undo2, X } from "lucide-react";
+import { Bot, Brain, Check, CircleCheck, Copy, FileDiff, FilePlus2, History, Info, ListFilter, MoreHorizontal, Pencil, RotateCw, ShieldCheck, ThumbsUp, TriangleAlert, Undo2, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy } from "@/components/data/use-collection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,7 +20,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type Finding, type Review, type Severity, useWsMutation, wsPath } from "@/lib/client";
 import { useCan } from "@/lib/can";
@@ -431,7 +432,9 @@ export function FindingsTab({
   onPost?: () => void;
   active: boolean;
 }) {
-  const [sev, setSev] = useState<"all" | Severity>("all");
+  const [sevs, setSevs] = useState<string[]>([]);
+  const [cats, setCats] = useState<string[]>([]);
+  const [agents, setAgents] = useState<string[]>([]);
   const [groupBy, setGroupBy] = useState<GroupBy>("severity");
   const [showRejected, setShowRejected] = useState(true);
   const [showDropped, setShowDropped] = useState(false);
@@ -441,9 +444,21 @@ export function FindingsTab({
   const running = !["done", "error", "cancelled"].includes(review.state);
   const posted = !!review.changes[change]?.posted;
   const all = review.findings.filter((f) => f.change === change);
-  const shown = all.filter((f) => (sev === "all" || f.severity === sev) && (showRejected || f.state !== "rejected"));
+  const shown = all.filter(
+    (f) =>
+      (!sevs.length || sevs.includes(f.severity)) &&
+      (!cats.length || cats.includes(f.category)) &&
+      (!agents.length || f.agents.some((a) => agents.includes(a))) &&
+      (showRejected || f.state !== "rejected"),
+  );
   const dropped = (review.dropped ?? []).filter((d) => d.finding.change === change);
-  const counts = Object.fromEntries(SEVERITIES.map((s) => [s, all.filter((f) => f.severity === s).length])) as Record<Severity, number>;
+  const sevOpts: FilterOption[] = SEVERITIES.map((s) => ({ value: s, label: s[0]!.toUpperCase() + s.slice(1), icon: <SeverityIcon severity={s} />, count: all.filter((f) => f.severity === s).length }));
+  const catOpts: FilterOption[] = [...countBy(all, (f) => f.category)].map(([c, n]) => {
+    const Icon = categoryIcon[c as Finding["category"]] ?? Info;
+    return { value: c, label: c[0]!.toUpperCase() + c.slice(1), icon: <Icon />, count: n };
+  });
+  const agentOpts: FilterOption[] = [...countBy(all, (f) => f.agents)].map(([a, n]) => ({ value: a, label: a, icon: <Bot />, count: n }));
+  const filtered = !!(sevs.length || cats.length || agents.length);
   const c = review.changes[change];
   // The bulk action files the findings ticked for posting.
   const picked = all.filter((f) => f.state !== "rejected" && (drafts[f.id] ?? defaultDraft(f)).on);
@@ -493,15 +508,18 @@ export function FindingsTab({
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="-mx-1 overflow-x-auto px-1">
-          <ToggleGroup type="single" size="sm" variant="outline" value={sev} onValueChange={(v) => v && setSev(v as typeof sev)} aria-label="Severity">
-            <ToggleGroupItem value="all">All {all.length}</ToggleGroupItem>
-            {SEVERITIES.map((s) => (
-              <ToggleGroupItem key={s} value={s} className="capitalize" disabled={!counts[s]}>
-                <SeverityIcon severity={s} /> {s} <span className="text-muted-foreground">{counts[s]}</span>
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+        <div className="flex flex-wrap items-center gap-2">
+          <MultiSelectFilter label="Severity" icon={TriangleAlert} options={sevOpts} value={sevs} onChange={setSevs} />
+          {catOpts.length > 1 && <MultiSelectFilter label="Category" icon={Info} options={catOpts} value={cats} onChange={setCats} />}
+          {agentOpts.length > 1 && <MultiSelectFilter label="Agent" icon={Bot} options={agentOpts} value={agents} onChange={setAgents} />}
+          {filtered && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={() => (setSevs([]), setCats([]), setAgents([]))}>
+              Reset
+            </Button>
+          )}
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {shown.length} of {all.length}
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Select value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>

@@ -7,10 +7,13 @@ import {
   CircleX,
   Clock,
   Eye,
+  FilterX,
+  FolderGit2,
   GitBranch,
   GitCommitHorizontal,
   History,
   Hourglass,
+  Layers,
   ListChecks,
   LoaderCircle,
   type LucideIcon,
@@ -18,18 +21,28 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
+  Search,
+  SearchX,
   Send,
   Tag,
+  Trash2,
+  UserRound,
   Workflow,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type HostId, hostMeta, type Lane, queue, type QueuePR, recent, type RecentReview, repos, running, type RunningReview, type RunState, severities, taskMeta } from "../data";
 import { HostIcon, HostTile, Meter, PageHeader } from "../kit";
@@ -52,17 +65,44 @@ function prefillFor(q: QueuePR): RunPrefill {
   return { change, group };
 }
 
+/** Filters live in the address, several values each: ?host=github,azure&outcome=posted */
+function useFilters() {
+  const { go, screen, params } = useNav();
+  const get = (k: string) => listParam(params, k);
+  const set = (k: string) => (v: string[]) => go(screen, { ...params, [k]: joinParam(v) });
+  const clear = (keys: string[]) => go(screen, { ...params, ...Object.fromEntries(keys.map((k) => [k, ""])) });
+  return { get, set, clear };
+}
+
+function NoMatch({ what, onReset }: { what: string; onReset: () => void }) {
+  return (
+    <Card>
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <SearchX />
+          </EmptyMedia>
+          <EmptyTitle>No {what} match</EmptyTitle>
+          <EmptyDescription>Try other filters.</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button variant="outline" size="sm" onClick={onReset}>
+            <FilterX data-icon="inline-start" /> Clear filters
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </Card>
+  );
+}
+
+const hostOpts = (count: Map<string, number>): FilterOption[] => [...count].map(([h, n]) => ({ value: h, label: hostMeta[h as HostId].name, icon: <HostIcon host={h as HostId} />, count: n }));
+
 export default function Queue() {
   return <QueueScreen />;
 }
 
 export function QueueScreen({ openNewReview = false, attachedSkill, prefill }: { openNewReview?: boolean; attachedSkill?: string; prefill?: RunPrefill }) {
-  const { href } = useNav();
   const [dialog, setDialog] = useState<{ open: boolean; prefill?: RunPrefill }>({ open: openNewReview, prefill });
-  const [host, setHost] = useState<"all" | HostId>("all");
-  const all = [payments482Queued, ...queue];
-  const hosts = [...new Set(all.map((q) => q.host))];
-  const shown = all.filter((q) => host === "all" || q.host === host);
 
   return (
     <>
@@ -81,6 +121,7 @@ export function QueueScreen({ openNewReview = false, attachedSkill, prefill }: {
         }
       />
 
+      {/* Live runs stay full-width cards: each shows its agents' progress, which has no table form. */}
       <section className="mb-8 space-y-3">
         <div className="flex items-center gap-2">
           <h2 className="flex items-center gap-1.5 text-sm font-medium">
@@ -99,104 +140,208 @@ export function QueueScreen({ openNewReview = false, attachedSkill, prefill }: {
         </div>
       </section>
 
-      <section className="mb-8 space-y-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="flex items-center gap-1.5 text-sm font-medium">
-            <Clock className="size-4 text-muted-foreground" /> Waiting for review <span className="text-muted-foreground">· {all.length}</span>
-          </h2>
-          <div className="-mx-1 overflow-x-auto px-1">
-            <ToggleGroup type="single" size="sm" variant="outline" value={host} onValueChange={(v) => v && setHost(v as typeof host)}>
-              <ToggleGroupItem value="all">All</ToggleGroupItem>
-              {hosts.map((h) => (
-                <Tooltip key={h}>
-                  <TooltipTrigger asChild>
-                    <ToggleGroupItem value={h} aria-label={hostMeta[h].name}>
-                      <HostIcon host={h} /> <span className="hidden sm:inline">{hostMeta[h].name.split(" ")[0]}</span>
-                    </ToggleGroupItem>
-                  </TooltipTrigger>
-                  <TooltipContent>{hostMeta[h].name}</TooltipContent>
-                </Tooltip>
-              ))}
-            </ToggleGroup>
-          </div>
-        </div>
-        <Card className="py-0">
-          <ul className="divide-y">
-            {shown.map((q) => {
-              const nc = newCommitsSince[q.id];
-              const action = nc ? { icon: History, label: "Follow-up" } : q.state === "reviewed" ? { icon: RotateCw, label: "Rerun" } : { icon: Play, label: "Review" };
-              return (
-                <li key={q.id} className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:p-4">
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <HostTile host={q.host} />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="min-w-0 truncate font-medium">{q.title}</span>
-                        {q.draft && (
-                          <Badge variant="outline">
-                            <CircleDashed /> Draft
-                          </Badge>
-                        )}
-                        {nc ? (
-                          <Badge asChild className="bg-amber-500/15 text-amber-700 hover:underline dark:text-amber-400">
-                            <a href={href("review-followup")} title={`Commits after ${nc.since}, the last commit corev reviewed`}>
-                              <GitCommitHorizontal /> {plural(nc.count, "new commit")}
-                            </a>
-                          </Badge>
-                        ) : (
-                          q.state === "changed since review" && (
-                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
-                              <GitCommitHorizontal /> Changed since review
-                            </Badge>
-                          )
-                        )}
-                        {q.state === "reviewed" && (
-                          <Badge variant="secondary">
-                            <CircleCheck /> Reviewed
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                        <span className="font-mono">{changeOf(q)}</span>
-                        <span className="inline-flex min-w-0 items-center gap-1">
-                          <GitBranch className="size-3 shrink-0" />
-                          <span className="max-w-40 truncate">{q.branch}</span>
-                        </span>
-                        <span>@{q.author}</span>
-                        <span>{q.updated}</span>
-                        <span className="font-mono">
-                          <span className="text-emerald-600 dark:text-emerald-400">+{q.additions}</span> <span className="text-destructive">−{q.deletions}</span> · {q.files} files
-                        </span>
-                        <CiStatus ci={q.ci} />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 pl-10 sm:pl-0">
-                    {q.labels.map((l) => (
-                      <Badge key={l} variant="outline" className="hidden md:inline-flex">
-                        <Tag /> {l}
-                      </Badge>
-                    ))}
-                    <Button size="sm" variant={q.state === "new" ? "default" : "outline"} onClick={() => setDialog({ open: true, prefill: prefillFor(q) })}>
-                      <action.icon /> {action.label}
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      </section>
+      <Waiting onOpen={(p) => setDialog({ open: true, prefill: p })} />
 
       <section className="space-y-3">
         <h2 className="flex items-center gap-1.5 text-sm font-medium">
           <ListChecks className="size-4 text-muted-foreground" /> Recent results
         </h2>
-        <RecentTable />
+        <Recent />
       </section>
 
       <NewReviewDialog open={dialog.open} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} attachedSkill={attachedSkill} prefill={dialog.prefill} />
     </>
+  );
+}
+
+function Waiting({ onOpen }: { onOpen: (p?: RunPrefill) => void }) {
+  const { href } = useNav();
+  const f = useFilters();
+  const [view, setView] = useViewMode("queue-waiting", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "updated", dir: "asc" });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const all = [payments482Queued, ...queue];
+  const hosts = f.get("host");
+  const repoF = f.get("repo");
+  const authors = f.get("author");
+  const shown = all.filter((q) => (!hosts.length || hosts.includes(q.host)) && (!repoF.length || repoF.includes(q.repo)) && (!authors.length || authors.includes(q.author)));
+  const picked = shown.filter((q) => selected.has(q.id));
+  const toggle = (id: string, on: boolean) => setSelected((s) => (on ? new Set(s).add(id) : new Set([...s].filter((x) => x !== id))));
+  const filtered = !!(hosts.length || repoF.length || authors.length);
+  const reset = () => f.clear(["host", "repo", "author"]);
+
+  const repoOpts: FilterOption[] = [...countBy(all, (q) => q.repo)].map(([r, n]) => {
+    const h = all.find((q) => q.repo === r)!.host;
+    return { value: r, label: r, icon: <HostIcon host={h} />, hint: hostMeta[h].name, count: n };
+  });
+  const authorOpts: FilterOption[] = [...countBy(all, (q) => q.author)].map(([a, n]) => ({ value: a, label: `@${a}`, avatar: { initials: a.slice(0, 2).toUpperCase() }, count: n }));
+
+  const badges = (q: QueuePR) => {
+    const nc = newCommitsSince[q.id];
+    return (
+      <>
+        {q.draft && (
+          <Badge variant="outline">
+            <CircleDashed /> Draft
+          </Badge>
+        )}
+        {nc ? (
+          <Badge asChild className="bg-amber-500/15 text-amber-700 hover:underline dark:text-amber-400">
+            <a href={href("review-followup")} title={`Commits after ${nc.since}, the last commit corev reviewed`}>
+              <GitCommitHorizontal /> {plural(nc.count, "new commit")}
+            </a>
+          </Badge>
+        ) : (
+          q.state === "changed since review" && (
+            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+              <GitCommitHorizontal /> Changed since review
+            </Badge>
+          )
+        )}
+        {q.state === "reviewed" && (
+          <Badge variant="secondary">
+            <CircleCheck /> Reviewed
+          </Badge>
+        )}
+      </>
+    );
+  };
+  const meta = (q: QueuePR) => (
+    <>
+      <span className="inline-flex min-w-0 items-center gap-1">
+        <GitBranch className="size-3 shrink-0" />
+        <span className="max-w-40 truncate">{q.branch}</span>
+      </span>
+      <span className="font-mono">
+        <span className="text-emerald-600 dark:text-emerald-400">+{q.additions}</span> <span className="text-destructive">−{q.deletions}</span> · {q.files} files
+      </span>
+      <CiStatus ci={q.ci} />
+    </>
+  );
+  const action = (q: QueuePR) => {
+    const nc = newCommitsSince[q.id];
+    const a = nc ? { icon: History, label: "Follow-up" } : q.state === "reviewed" ? { icon: RotateCw, label: "Rerun" } : { icon: Play, label: "Review" };
+    return (
+      <Button size="sm" variant={q.state === "new" ? "default" : "outline"} onClick={() => onOpen(prefillFor(q))} aria-label={`${a.label} ${changeOf(q)}`}>
+        <a.icon /> {a.label}
+      </Button>
+    );
+  };
+
+  const columns: Column<QueuePR>[] = [
+    {
+      id: "title",
+      header: "Change",
+      sortValue: (q) => q.title,
+      className: "w-full max-w-0",
+      cell: (q) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <HostTile host={q.host} size="sm" />
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-medium">{q.title}</span>
+              {badges(q)}
+            </div>
+            <div className="flex min-w-0 items-center gap-x-3 truncate text-xs text-muted-foreground">
+              <span className="font-mono">{changeOf(q)}</span>
+              <span className="hidden items-center gap-x-3 @4xl:flex">{meta(q)}</span>
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "labels",
+      header: "Labels",
+      hideBelow: "@5xl",
+      cell: (q) => (
+        <div className="flex gap-1">
+          {q.labels.map((l) => (
+            <Badge key={l} variant="outline">
+              <Tag /> {l}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
+    { id: "author", header: "Author", hideBelow: "@3xl", sortValue: (q) => q.author, className: "text-muted-foreground", cell: (q) => `@${q.author}` },
+    // The mockup's times are words ("6 min ago"); the list is already newest first.
+    { id: "updated", header: "Updated", hideBelow: "@xl", sortValue: (q) => all.indexOf(q), className: "whitespace-nowrap text-muted-foreground", cell: (q) => q.updated },
+    { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: action },
+  ];
+
+  return (
+    <section className="mb-8 space-y-3">
+      <h2 className="flex items-center gap-1.5 text-sm font-medium">
+        <Clock className="size-4 text-muted-foreground" /> Waiting for review <span className="text-muted-foreground">· {all.length}</span>
+      </h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <MultiSelectFilter label="Host" icon={Layers} options={hostOpts(countBy(all, (q) => q.host))} value={hosts} onChange={f.set("host")} />
+        <MultiSelectFilter label="Repository" icon={FolderGit2} options={repoOpts} value={repoF} onChange={f.set("repo")} />
+        <MultiSelectFilter label="Author" icon={UserRound} options={authorOpts} value={authors} onChange={f.set("author")} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={reset}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {shown.length} of {all.length}
+          </span>
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
+      </div>
+      {shown.length === 0 ? (
+        <NoMatch what="changes" onReset={reset} />
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Waiting for review" rows={shown} columns={columns} rowId={(q) => q.id} rowLabel={changeOf} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+        </Card>
+      ) : (
+        <CardGrid>
+          {sortRows(shown, columns, sort).map((q) => {
+            const on = selected.has(q.id);
+            return (
+              <Card key={q.id} size="sm" className={cn(on && "border-primary ring-1 ring-primary/30")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2.5">
+                    <CardCheck checked={on} onChange={(v) => toggle(q.id, v)} label={changeOf(q)} />
+                    <HostTile host={q.host} size="sm" />
+                    <span className="truncate">{q.title}</span>
+                  </CardTitle>
+                  <CardDescription className="truncate font-mono text-xs">{changeOf(q)}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    {badges(q)}
+                    <span>@{q.author}</span>
+                    <span>{q.updated}</span>
+                    {meta(q)}
+                  </div>
+                  <div className="flex justify-end">{action(q)}</div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </CardGrid>
+      )}
+      <BulkBar count={picked.length} onClear={() => setSelected(new Set())}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-full"
+          disabled={picked.every((q) => q.draft)}
+          onClick={() => {
+            toast(`New bundle review of ${countOf(picked.filter((q) => !q.draft).length, "change")}`);
+            onOpen();
+            setSelected(new Set());
+          }}
+        >
+          <Play /> Review together
+        </Button>
+      </BulkBar>
+    </section>
   );
 }
 
@@ -324,70 +469,183 @@ function Counts({ r }: { r: RecentReview }) {
   );
 }
 
-const statusMeta: Record<RecentReview["status"], { className: string; icon: LucideIcon }> = {
-  posted: { className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400", icon: Send },
-  "ready to post": { className: "bg-sky-500/15 text-sky-700 dark:text-sky-400", icon: Clock },
-  "review only": { className: "bg-muted text-muted-foreground", icon: Eye },
-  failed: { className: "bg-destructive/10 text-destructive", icon: CircleX },
-  "post blocked": { className: "bg-destructive/10 text-destructive", icon: Ban },
+const statusMeta: Record<RecentReview["status"], { className: string; icon: LucideIcon; tone: string }> = {
+  posted: { className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400", icon: Send, tone: "text-emerald-600 dark:text-emerald-400" },
+  "ready to post": { className: "bg-sky-500/15 text-sky-700 dark:text-sky-400", icon: Clock, tone: "text-sky-600 dark:text-sky-400" },
+  "review only": { className: "bg-muted text-muted-foreground", icon: Eye, tone: "text-muted-foreground" },
+  failed: { className: "bg-destructive/10 text-destructive", icon: CircleX, tone: "text-destructive" },
+  "post blocked": { className: "bg-destructive/10 text-destructive", icon: Ban, tone: "text-destructive" },
 };
+const STATUSES = Object.keys(statusMeta) as RecentReview["status"][];
+const total = (r: RecentReview) => severities.reduce((n, s) => n + r.counts[s], 0);
 
-function RecentTable() {
-  const { go, href } = useNav();
+function StatusBadge({ status }: { status: RecentReview["status"] }) {
+  const st = statusMeta[status];
   return (
-    <Card className="py-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="pl-4">Change</TableHead>
-            <TableHead className="hidden lg:table-cell">Group</TableHead>
-            <TableHead>Findings</TableHead>
-            <TableHead className="hidden md:table-cell">Cost</TableHead>
-            <TableHead className="hidden sm:table-cell">Status</TableHead>
-            <TableHead className="hidden xl:table-cell pr-4 text-right">Finished</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {recent.map((r) => {
-            const st = statusMeta[r.status];
+    <Badge className={`capitalize ${st.className}`}>
+      <st.icon /> {status}
+    </Badge>
+  );
+}
+
+function Recent() {
+  const { go, href } = useNav();
+  const f = useFilters();
+  const [q, setQ] = useState("");
+  const [view, setView] = useViewMode("queue-results", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "finished", dir: "asc" });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState(false);
+  const outcomes = f.get("outcome");
+  const groups = f.get("group");
+  const hosts = f.get("run_host");
+  const needle = q.trim().toLowerCase();
+  const shown = recent.filter(
+    (r) =>
+      (!outcomes.length || outcomes.includes(r.status)) &&
+      (!groups.length || groups.includes(r.group)) &&
+      (!hosts.length || hosts.includes(r.host)) &&
+      (!needle || `${r.title} ${r.repo}${r.ref}`.toLowerCase().includes(needle)),
+  );
+  const picked = shown.filter((r) => selected.has(r.id));
+  const toggle = (id: string, on: boolean) => setSelected((s) => (on ? new Set(s).add(id) : new Set([...s].filter((x) => x !== id))));
+  const filtered = !!(needle || outcomes.length || groups.length || hosts.length);
+  const reset = () => {
+    setQ("");
+    f.clear(["outcome", "group", "run_host"]);
+  };
+
+  const statusCount = countBy(recent, (r) => r.status);
+  const statusOpts: FilterOption[] = STATUSES.map((s) => {
+    const M = statusMeta[s];
+    return { value: s, label: s[0]!.toUpperCase() + s.slice(1), icon: <M.icon className={M.tone} />, count: statusCount.get(s) ?? 0 };
+  });
+  const groupOpts: FilterOption[] = [...countBy(recent, (r) => r.group)].map(([g, n]) => ({ value: g, label: g, icon: <Workflow />, count: n }));
+
+  const columns: Column<RecentReview>[] = [
+    {
+      id: "change",
+      header: "Change",
+      sortValue: (r) => r.title,
+      className: "w-full max-w-0",
+      cell: (r) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <HostTile host={r.host} size="sm" />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{r.title}</div>
+            <div className="truncate font-mono text-xs text-muted-foreground">
+              {r.repo}
+              {/^[#!]/.test(r.ref) ? r.ref : ` ${r.ref}`}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "group",
+      header: "Group",
+      hideBelow: "@4xl",
+      sortValue: (r) => r.group,
+      cell: (r) => (
+        <Badge variant="outline">
+          <Workflow /> {r.group}
+        </Badge>
+      ),
+    },
+    { id: "findings", header: "Findings", sortValue: total, cell: (r) => <Counts r={r} /> },
+    { id: "cost", header: "Cost", hideBelow: "@2xl", sortValue: (r) => Number.parseFloat(r.cost.slice(1)), className: "font-mono text-xs", cell: (r) => r.cost },
+    { id: "status", header: "Status", hideBelow: "@xl", sortValue: (r) => STATUSES.indexOf(r.status), cell: (r) => <StatusBadge status={r.status} /> },
+    // Already newest first in the mockup data.
+    { id: "finished", header: "Finished", hideBelow: "@3xl", align: "right", sortValue: (r) => recent.indexOf(r), className: "whitespace-nowrap text-xs text-muted-foreground", cell: (r) => `${r.finished} · ${r.by}` },
+  ];
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="h-8 w-full sm:w-56">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput placeholder="Search results" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search results" />
+        </InputGroup>
+        <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={outcomes} onChange={f.set("outcome")} />
+        <MultiSelectFilter label="Group" icon={Workflow} options={groupOpts} value={groups} onChange={f.set("group")} />
+        <MultiSelectFilter label="Host" icon={Layers} options={hostOpts(countBy(recent, (r) => r.host))} value={hosts} onChange={f.set("run_host")} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={reset}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {shown.length} of {recent.length}
+          </span>
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
+      </div>
+
+      {shown.length === 0 ? (
+        <NoMatch what="results" onReset={reset} />
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Recent results" rows={shown} columns={columns} rowId={(r) => r.id} rowLabel={(r) => r.title} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} onRowClick={() => go("review")} />
+        </Card>
+      ) : (
+        <CardGrid>
+          {sortRows(shown, columns, sort).map((r) => {
+            const on = selected.has(r.id);
             return (
-              <TableRow key={r.id} className="cursor-pointer" onClick={() => go("review")}>
-                <TableCell className="max-w-0 pl-4">
-                  <div className="flex items-center gap-2">
+              <Card key={r.id} size="sm" className={cn("relative transition-colors hover:border-primary/40", on && "border-primary ring-1 ring-primary/30")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2.5">
+                    <CardCheck checked={on} onChange={(v) => toggle(r.id, v)} label={r.title} className="relative z-10" />
                     <HostTile host={r.host} size="sm" />
-                    <div className="min-w-0">
-                      <a href={href("review")} className="block truncate font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
-                        {r.title}
-                      </a>
-                      <div className="truncate font-mono text-xs text-muted-foreground">
-                        {r.repo}
-                        {/^[#!]/.test(r.ref) ? r.ref : ` ${r.ref}`}
-                      </div>
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="hidden lg:table-cell">
-                  <Badge variant="outline">
-                    <Workflow /> {r.group}
-                  </Badge>
-                </TableCell>
-                <TableCell>
+                    <a href={href("review")} className="min-w-0 truncate after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                      {r.title}
+                    </a>
+                  </CardTitle>
+                  <CardDescription className="truncate font-mono text-xs">
+                    {r.repo}
+                    {/^[#!]/.test(r.ref) ? r.ref : ` ${r.ref}`}
+                  </CardDescription>
+                  <CardAction>
+                    <StatusBadge status={r.status} />
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <Workflow className="size-3.5" /> {r.group}
+                  </span>
                   <Counts r={r} />
-                </TableCell>
-                <TableCell className="hidden font-mono text-xs md:table-cell">{r.cost}</TableCell>
-                <TableCell className="hidden sm:table-cell">
-                  <Badge className={`capitalize ${st.className}`}>
-                    <st.icon /> {r.status}
-                  </Badge>
-                </TableCell>
-                <TableCell className="hidden pr-4 text-right text-xs text-muted-foreground xl:table-cell">
-                  {r.finished} · {r.by}
-                </TableCell>
-              </TableRow>
+                  <span className="font-mono">{r.cost}</span>
+                  <span className="ml-auto">
+                    {r.finished} · {r.by}
+                  </span>
+                </CardContent>
+              </Card>
             );
           })}
-        </TableBody>
-      </Table>
-    </Card>
+        </CardGrid>
+      )}
+
+      <BulkBar count={picked.length} onClear={() => setSelected(new Set())}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" onClick={() => setConfirm(true)}>
+          <Trash2 /> Delete
+        </Button>
+      </BulkBar>
+      <ConfirmBulk
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={`Delete ${countOf(picked.length, "review")}?`}
+        confirm="Delete"
+        onConfirm={() => {
+          toast.success(`Deleted ${countOf(picked.length, "review")}`);
+          setSelected(new Set());
+        }}
+      >
+        {picked.length === 1 ? "The review and its findings are" : "These reviews and their findings are"} removed from corev. Comments already posted stay on the host.
+      </ConfirmBulk>
+    </>
   );
 }

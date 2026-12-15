@@ -8,6 +8,7 @@ import {
   Copy,
   Database,
   FilePlus,
+  FilterX,
   FileText,
   FolderGit2,
   Gauge,
@@ -16,10 +17,12 @@ import {
   ListTree,
   type LucideIcon,
   MousePointerClick,
+  Package,
   Play,
   Plus,
   Save,
   ScanSearch,
+  Search,
   Server,
   ShieldCheck,
   Split,
@@ -30,23 +33,29 @@ import {
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Item, ItemContent, ItemDescription } from "@/components/ui/item";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { agentGroups, agents, dryRun, type FlowNode, languageNames, modelOptions, tasks, type TaskType, taskMeta } from "../data";
+import { type AgentGroup, agentGroups, agents, dryRun, type FlowNode, languageNames, modelOptions, tasks, type TaskType, taskMeta } from "../data";
 import { Kv, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
@@ -200,50 +209,8 @@ export default function GroupsScreen() {
         }
       />
 
-      {/* Group picker */}
-      <div className="mb-4 hidden gap-3 lg:grid lg:grid-cols-4">
-        {agentGroups.map((g) => {
-          const active = g.id === groupId;
-          const count = graphs[g.id].reduce((n, s) => n + s.nodes.length, 0);
-          return (
-            <Item
-              key={g.id}
-              asChild
-              variant="outline"
-              className={cn("cursor-pointer bg-card text-left hover:bg-muted/50", active && "border-primary bg-primary/5 hover:bg-primary/5 dark:bg-primary/10")}
-            >
-              <button type="button" onClick={() => pickGroup(g.id)} aria-pressed={active}>
-                <Workflow className="size-4 shrink-0 self-start text-muted-foreground" />
-                <ItemContent className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate font-medium">{g.name}</span>
-                    {g.builtin ? <Badge variant="secondary">Built-in</Badge> : <Badge variant="outline">Custom</Badge>}
-                  </div>
-                  <ItemDescription className="text-xs">
-                    {count} {count === 1 ? "node" : "nodes"} · {g.avgCost} · {g.avgTime}
-                  </ItemDescription>
-                </ItemContent>
-              </button>
-            </Item>
-          );
-        })}
-      </div>
-      <div className="mb-4 lg:hidden">
-        <Select value={groupId} onValueChange={pickGroup}>
-          <SelectTrigger className="w-full" aria-label="Agent group">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {agentGroups.map((g) => (
-              <SelectItem key={g.id} value={g.id}>
-                <Workflow className="text-muted-foreground" />
-                {g.name}
-                <span className="text-xs text-muted-foreground">{g.builtin ? "built-in" : "custom"}</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      {/* The groups as a collection, like the real groups page; picking one opens it in the editor below. */}
+      <GroupList groupId={groupId} graphs={graphs} onPick={pickGroup} />
 
       {/* Group header */}
       <Card className="mb-4">
@@ -319,6 +286,173 @@ export default function GroupsScreen() {
 
       <Legend />
     </>
+  );
+}
+
+function GroupList({ groupId, graphs, onPick }: { groupId: string; graphs: Record<string, GStage[]>; onPick: (id: string) => void }) {
+  const { go, screen, params } = useNav();
+  const [query, setQuery] = useState("");
+  const [view, setView] = useViewMode("agent-groups", "cards");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  // Filters live in the address: ?type=custom&task=router
+  const typeF = listParam(params, "type");
+  const taskF = listParam(params, "task");
+  const set = (k: string) => (v: string[]) => go(screen, { ...params, [k]: joinParam(v) });
+  const typeOf = (g: AgentGroup) => (g.builtin ? "builtin" : "custom");
+  const nodesOf = (g: AgentGroup) => graphs[g.id].flatMap((s) => s.nodes);
+  const tasksOf = (g: AgentGroup) => tasks.filter((t) => nodesOf(g).some((n) => n.task === t));
+  const needle = query.trim().toLowerCase();
+  const visible = agentGroups.filter(
+    (g) => (!typeF.length || typeF.includes(typeOf(g))) && (!taskF.length || tasksOf(g).some((t) => taskF.includes(t))) && (!needle || `${g.name} ${g.description}`.toLowerCase().includes(needle)),
+  );
+  const picked = visible.filter((g) => selected.has(g.id));
+  const deletable = picked.filter((g) => !g.builtin);
+  const pick = (id: string, on: boolean) => setSelected((s) => (on ? new Set(s).add(id) : new Set([...s].filter((x) => x !== id))));
+  const filtered = !!(needle || typeF.length || taskF.length);
+  const reset = () => {
+    setQuery("");
+    go(screen, { ...params, type: "", task: "" });
+  };
+
+  const typeCount = countBy(agentGroups, typeOf);
+  const typeOpts: FilterOption[] = [
+    { value: "builtin", label: "Built-in", icon: <Package />, count: typeCount.get("builtin") ?? 0 },
+    { value: "custom", label: "Custom", icon: <Workflow />, count: typeCount.get("custom") ?? 0 },
+  ];
+  const taskCount = countBy(agentGroups, tasksOf);
+  const taskOpts: FilterOption[] = tasks.map((t) => {
+    const M = taskStyle[t].icon;
+    return { value: t, label: taskMeta[t].label, hint: taskMeta[t].hint, icon: <M />, count: taskCount.get(t) ?? 0 };
+  });
+  const typeBadge = (g: AgentGroup) => (g.builtin ? <Badge variant="secondary">Built-in</Badge> : <Badge variant="outline">Custom</Badge>);
+
+  const columns: Column<AgentGroup>[] = [
+    {
+      id: "name",
+      header: "Group",
+      sortValue: (g) => g.name,
+      className: "w-full max-w-0",
+      cell: (g) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <Workflow className="size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{g.name}</div>
+            <div className="truncate text-xs text-muted-foreground">{g.description}</div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "type", header: "Type", hideBelow: "@2xl", sortValue: typeOf, cell: typeBadge },
+    { id: "stages", header: "Stages", align: "right", hideBelow: "@3xl", sortValue: (g) => graphs[g.id].length, className: "tabular-nums", cell: (g) => graphs[g.id].length },
+    { id: "nodes", header: "Nodes", align: "right", hideBelow: "@xl", sortValue: (g) => nodesOf(g).length, className: "tabular-nums", cell: (g) => nodesOf(g).length },
+    { id: "effort", header: "Effort", hideBelow: "@4xl", sortValue: (g) => g.effort, className: "capitalize text-muted-foreground", cell: (g) => g.effort },
+    {
+      id: "tasks",
+      header: "Tasks",
+      hideBelow: "@6xl",
+      cell: (g) => (
+        <div className="flex flex-wrap gap-1">
+          {tasksOf(g).map((t) => (
+            <TaskBadge key={t} task={t} />
+          ))}
+        </div>
+      ),
+    },
+    { id: "cost", header: "Avg cost", align: "right", hideBelow: "@5xl", sortValue: (g) => Number.parseFloat(g.avgCost.slice(1)), className: "font-mono text-xs", cell: (g) => g.avgCost },
+    { id: "used", header: "Used by", align: "right", hideBelow: "@5xl", sortValue: (g) => g.usedBy, className: "tabular-nums text-muted-foreground", cell: (g) => `${g.usedBy} repos` },
+  ];
+
+  return (
+    <section className="mb-4 space-y-3" aria-label="Agent groups">
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="h-8 w-full sm:w-64">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput placeholder="Search groups" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search groups" />
+        </InputGroup>
+        <MultiSelectFilter label="Type" icon={Package} options={typeOpts} value={typeF} onChange={set("type")} />
+        <MultiSelectFilter label="Task" icon={ListTree} options={taskOpts} value={taskF} onChange={set("task")} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={reset}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {visible.length} of {agentGroups.length}
+          </span>
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
+      </div>
+
+      {visible.length === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Search />
+            </EmptyMedia>
+            <EmptyTitle>No groups match</EmptyTitle>
+            <EmptyDescription>Try another filter or search term.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" size="sm" onClick={reset}>
+              <FilterX data-icon="inline-start" /> Clear filters
+            </Button>
+          </EmptyContent>
+        </Empty>
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Agent groups" rows={visible} columns={columns} rowId={(g) => g.id} rowLabel={(g) => g.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} onRowClick={(g) => onPick(g.id)} />
+        </Card>
+      ) : (
+        <CardGrid className="lg:grid-cols-3 2xl:grid-cols-4">
+          {sortRows(visible, columns, sort).map((g) => {
+            const on = selected.has(g.id);
+            const active = g.id === groupId;
+            return (
+              <Card key={g.id} size="sm" className={cn("relative transition-colors hover:bg-muted/40", active && "border-primary bg-primary/5 dark:bg-primary/10", on && "ring-1 ring-primary/30")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2">
+                    <CardCheck checked={on} onChange={(v) => pick(g.id, v)} label={g.name} className="relative z-10" />
+                    <Workflow className="size-4 shrink-0 text-muted-foreground" />
+                    <button type="button" onClick={() => onPick(g.id)} aria-pressed={active} className="min-w-0 truncate text-left after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                      {g.name}
+                    </button>
+                    {typeBadge(g)}
+                  </CardTitle>
+                  <CardDescription className="line-clamp-2 text-xs">{g.description}</CardDescription>
+                </CardHeader>
+                <CardContent className="text-xs text-muted-foreground">
+                  {nodesOf(g).length} {nodesOf(g).length === 1 ? "node" : "nodes"} · {g.avgCost} · {g.avgTime}
+                </CardContent>
+              </Card>
+            );
+          })}
+        </CardGrid>
+      )}
+
+      <BulkBar count={picked.length} onClear={() => setSelected(new Set())}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!deletable.length} onClick={() => setConfirmDelete(true)}>
+          <Trash2 /> Delete{deletable.length < picked.length ? ` (${deletable.length})` : ""}
+        </Button>
+      </BulkBar>
+      <ConfirmBulk
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`Delete ${countOf(deletable.length, "group")}?`}
+        confirm="Delete"
+        onConfirm={() => {
+          toast.success(`Deleted ${countOf(deletable.length, "group")}`);
+          setSelected(new Set());
+        }}
+      >
+        Repos and reviews that pick {deletable.length === 1 ? "this group" : "these groups"} fall back to the default group. Past reviews keep their results.{deletable.length < picked.length ? " Built-in groups in the selection aren't affected." : ""}
+      </ConfirmBulk>
+    </section>
   );
 }
 

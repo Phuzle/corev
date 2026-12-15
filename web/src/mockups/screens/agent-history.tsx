@@ -40,13 +40,18 @@ import { type ReactNode, useMemo, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { BrandIcon, type BrandId, guessBrand } from "@/components/brand-icon";
+import { SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
-import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -63,14 +68,16 @@ import { agentSubject, type Change, DAY, dayOf, editionRuns, groupSubject, type 
 type Period = "7" | "30" | "90";
 const periods: Period[] = ["7", "30", "90"];
 
+// Local state, as on the real page (the agent route keeps only ?tab in the address).
 interface Filters {
-  repo: string;
-  lang: string;
-  model: string;
-  effort: string;
-  team: string;
+  repo: string[];
+  lang: string[];
+  model: string[];
+  effort: string[];
+  team: string[];
+  status: string[];
 }
-const noFilters: Filters = { repo: "all", lang: "all", model: "all", effort: "all", team: "all" };
+const noFilters: Filters = { repo: [], lang: [], model: [], effort: [], team: [], status: [] };
 
 export default function AgentHistoryScreen() {
   const { screen, params } = useNav();
@@ -91,10 +98,10 @@ function HistoryView({ subject, empty }: { subject: Subject; empty: boolean }) {
   const all = useMemo(() => editionRuns(subject, edition), [subject, edition]);
   const opts = useMemo(() => filterOptions(all), [all]);
   // Teams exist only in Enterprise; a team picked there doesn't follow you into Personal.
-  const applied = useMemo(() => (enterprise ? f : { ...f, team: "all" }), [enterprise, f]);
+  const applied = useMemo(() => (enterprise ? f : { ...f, team: [] }), [enterprise, f]);
   const m = useMemo(() => measure(all, subject.changes, applied, days), [all, subject.changes, applied, days]);
-  const active = Object.values(applied).some((v) => v !== "all");
-  const set = (k: keyof Filters) => (v: string) => {
+  const active = Object.values(applied).some((v) => v.length > 0);
+  const set = (k: keyof Filters) => (v: string[]) => {
     setF((x) => ({ ...x, [k]: v }));
     setShown(10);
   };
@@ -193,49 +200,22 @@ function HistoryView({ subject, empty }: { subject: Subject; empty: boolean }) {
             ))}
           </ToggleGroup>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <FilterSelect
-            label="Repository"
-            all="All repos"
-            icon={FolderGit2}
-            value={f.repo}
-            onChange={set("repo")}
-            options={opts.repos.map((r) => ({ value: r.name, label: r.name, icon: <BrandIcon brand={hostBrand[r.host]} fallback={FolderGit2} /> }))}
+        <div className="flex flex-wrap items-center gap-2">
+          <MultiSelectFilter label="Repository" icon={FolderGit2} value={f.repo} onChange={set("repo")} options={opts.repos.map((r) => ({ value: r.name, label: r.name, icon: <BrandIcon brand={hostBrand[r.host]} fallback={FolderGit2} tone="mono" />, count: r.n }))} />
+          <MultiSelectFilter label="Language" icon={Languages} value={f.lang} onChange={set("lang")} options={opts.langs.map(([l, n]) => ({ value: l, label: l, icon: <LangIcon lang={l} tone="mono" />, count: n }))} />
+          <MultiSelectFilter label="Model" icon={Bot} value={f.model} onChange={set("model")} options={opts.models.map(([v, n]) => ({ value: v, label: modelName(v), hint: modelWhere(v), icon: <BrandIcon brand={guessBrand(v)} tone="mono" />, count: n }))} />
+          <MultiSelectFilter label="Effort" icon={Gauge} value={f.effort} onChange={set("effort")} options={opts.efforts.map(([e, n]) => ({ value: e, label: e[0].toUpperCase() + e.slice(1), icon: <Gauge />, count: n }))} />
+          <MultiSelectFilter
+            label="Status"
+            icon={CircleCheck}
+            value={f.status}
+            onChange={set("status")}
+            options={(Object.keys(statusMeta) as RunStatus[]).map((k) => {
+              const M = statusMeta[k];
+              return { value: k, label: M.label, icon: <M.icon className={M.className} />, count: opts.statuses.get(k) ?? 0 };
+            })}
           />
-          <FilterSelect
-            label="Language"
-            all="All languages"
-            icon={Languages}
-            value={f.lang}
-            onChange={set("lang")}
-            options={opts.langs.map((l) => ({ value: l, label: l, icon: <LangIcon lang={l} /> }))}
-          />
-          <FilterSelect
-            label="Model"
-            all="All models"
-            icon={Bot}
-            value={f.model}
-            onChange={set("model")}
-            options={opts.models.map((v) => ({ value: v, label: modelName(v), hint: modelWhere(v), icon: <BrandIcon brand={guessBrand(v)} /> }))}
-          />
-          <FilterSelect
-            label="Effort"
-            all="Any effort"
-            icon={Gauge}
-            value={f.effort}
-            onChange={set("effort")}
-            options={opts.efforts.map((e) => ({ value: e, label: e[0].toUpperCase() + e.slice(1), icon: <Gauge className="text-muted-foreground" /> }))}
-          />
-          {enterprise && (
-            <FilterSelect
-              label="Team"
-              all="All teams"
-              icon={Users}
-              value={f.team}
-              onChange={set("team")}
-              options={opts.teams.map((t) => ({ value: t, label: t, icon: <Users className="text-muted-foreground" /> }))}
-            />
-          )}
+          {enterprise && <MultiSelectFilter label="Team" icon={Users} value={f.team} onChange={set("team")} options={opts.teams.map(([t, n]) => ({ value: t, label: t, icon: <Users />, count: n }))} />}
         </div>
         {active && (
           <Button variant="ghost" size="sm" className="w-fit" onClick={() => setF(noFilters)}>
@@ -415,44 +395,6 @@ function SubjectMeta({ subject }: { subject: Subject }) {
       </Badge>
       <span className="text-xs text-muted-foreground">Runs in Standard, Deep and Payments strict</span>
     </div>
-  );
-}
-
-function FilterSelect({
-  label,
-  all,
-  icon: Icon,
-  value,
-  onChange,
-  options,
-}: {
-  label: string;
-  all: string;
-  icon: LucideIcon;
-  value: string;
-  onChange: (v: string) => void;
-  options: { value: string; label: string; hint?: string; icon: ReactNode }[];
-}) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size="sm" className="w-full min-w-0 sm:w-auto sm:max-w-60 *:data-[slot=select-value]:min-w-0" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="all">
-          <Icon className="text-muted-foreground" />
-          <span className="min-w-0 truncate">{all}</span>
-        </SelectItem>
-        <SelectSeparator />
-        {options.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.icon}
-            <span className="min-w-0 truncate">{o.label}</span>
-            {o.hint && <span className="text-xs text-muted-foreground">{o.hint}</span>}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }
 
@@ -913,107 +855,149 @@ const statusMeta: Record<RunStatus, { label: string; icon: LucideIcon; className
   error: { label: "Error", icon: CircleX, className: "text-destructive" },
 };
 
-function RecentRuns({ runs, shown, onMore, days, filtered, limit }: { runs: HistoryRun[]; shown: number; onMore: () => void; days: number; filtered: boolean; limit: number }) {
-  const { href } = useNav();
-  const rows = runs.slice(0, shown);
+const runLabel = (r: HistoryRun) => `${r.repo}${r.host === "local" ? " " : ""}${r.ref}`;
+const keptValue = (r: HistoryRun) => (r.status !== "done" || r.found - r.kept - r.dismissed === r.found ? null : r.kept);
+
+function RunStatusIcon({ r }: { r: HistoryRun }) {
+  const st = statusMeta[r.status];
   return (
-    <Card className="min-w-0 gap-0 pb-0">
-      <CardHeader className="border-b">
-        <CardTitle>Recent runs</CardTitle>
-        <CardDescription>
-          {plural(runs.length, "run")} in the last {days} days{filtered ? " matching the filters" : ""}. Open one to see its findings. Runs stop at the {limit / 60} min limit.
-        </CardDescription>
-      </CardHeader>
-      <Table>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="w-0 pl-4">
-              <span className="sr-only sm:not-sr-only">Status</span>
-            </TableHead>
-            <TableHead>Pull request</TableHead>
-            <TableHead className="hidden lg:table-cell">Model</TableHead>
-            <TableHead className="hidden xl:table-cell">Effort</TableHead>
-            <TableHead className="hidden text-right sm:table-cell">Tokens</TableHead>
-            <TableHead className="hidden text-right sm:table-cell">Time</TableHead>
-            <TableHead className="text-right">Cost</TableHead>
-            <TableHead className="pr-4 text-right">
-              Kept<span className="hidden sm:inline"> / found</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((r) => {
-            const st = statusMeta[r.status];
-            const pending = r.found - r.kept - r.dismissed;
-            return (
-              <TableRow key={r.id}>
-                <TableCell className="pl-4">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span tabIndex={0} className={cn("inline-flex items-center gap-1.5 text-xs font-medium", st.className)}>
-                        <st.icon className="size-4" />
-                        <span className="sr-only sm:not-sr-only">{st.label}</span>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>{r.reason ?? `Finished ${fmtWhen(r.at)}`}</TooltipContent>
-                  </Tooltip>
-                </TableCell>
-                <TableCell className="w-full max-w-0">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <BrandIcon brand={hostBrand[r.host]} fallback={FolderGit2} tone="mono" />
-                    <div className="min-w-0">
-                      <a href={href("review")} className="block truncate font-medium underline-offset-4 hover:underline">
-                        {r.repo}
-                        {r.host === "local" ? " " : ""}
-                        {r.ref}
-                      </a>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {fmtWhen(r.at)} · {r.title}
-                      </div>
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="hidden lg:table-cell">
-                  <span className="flex items-center gap-1.5">
-                    <BrandIcon brand={guessBrand(r.model)} tone="mono" />
-                    <span className="max-w-44 truncate font-mono text-xs">{modelName(r.model)}</span>
-                  </span>
-                </TableCell>
-                <TableCell className="hidden text-muted-foreground capitalize xl:table-cell">{r.effort}</TableCell>
-                <TableCell className="hidden text-right font-mono tabular-nums sm:table-cell">{fmtTokens(r.tokens)}</TableCell>
-                <TableCell className="hidden text-right tabular-nums sm:table-cell">{fmtDur(r.seconds)}</TableCell>
-                <TableCell className="text-right font-mono tabular-nums">{usd(r.cost)}</TableCell>
-                <TableCell className="pr-4 text-right tabular-nums">
-                  {r.status !== "done" ? (
-                    <span className="text-muted-foreground">—</span>
-                  ) : pending === r.found && r.found > 0 ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span tabIndex={0} className="text-muted-foreground">
-                          — / {r.found}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent>Nobody has kept or dismissed these yet</TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    <>
-                      {r.kept} <span className="text-muted-foreground">/ {r.found}</span>
-                    </>
-                  )}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className={cn("inline-flex items-center gap-1.5 text-xs font-medium", st.className)}>
+          <st.icon className="size-4" />
+          <span>{st.label}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{r.reason ?? `Finished ${fmtWhen(r.at)}`}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function KeptCell({ r }: { r: HistoryRun }) {
+  const pending = r.found - r.kept - r.dismissed;
+  if (r.status !== "done") return <span className="text-muted-foreground">—</span>;
+  if (pending === r.found && r.found > 0)
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} className="text-muted-foreground">
+            — / {r.found}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>Nobody has kept or dismissed these yet</TooltipContent>
+      </Tooltip>
+    );
+  return (
+    <>
+      {r.kept} <span className="text-muted-foreground">/ {r.found}</span>
+    </>
+  );
+}
+
+// Runs have no bulk action (nothing to delete or rerun per run), so the views have no checkboxes.
+function RecentRuns({ runs, shown, onMore, days, filtered, limit }: { runs: HistoryRun[]; shown: number; onMore: () => void; days: number; filtered: boolean; limit: number }) {
+  const { href, go } = useNav();
+  const [view, setView] = useViewMode("agent-runs", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "when", dir: "desc" });
+  const columns: Column<HistoryRun>[] = [
+    { id: "status", header: "Status", sortValue: (r) => r.status, cell: (r) => <RunStatusIcon r={r} /> },
+    {
+      id: "pr",
+      header: "Pull request",
+      sortValue: runLabel,
+      className: "w-full max-w-0",
+      cell: (r) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <BrandIcon brand={hostBrand[r.host]} fallback={FolderGit2} tone="mono" />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{runLabel(r)}</div>
+            <div className="truncate text-xs text-muted-foreground">{r.title}</div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "when", header: "When", hideBelow: "@2xl", sortValue: (r) => r.at, className: "whitespace-nowrap text-xs text-muted-foreground", cell: (r) => fmtWhen(r.at) },
+    {
+      id: "model",
+      header: "Model",
+      hideBelow: "@4xl",
+      sortValue: (r) => modelName(r.model),
+      cell: (r) => (
+        <span className="flex items-center gap-1.5">
+          <BrandIcon brand={guessBrand(r.model)} tone="mono" />
+          <span className="max-w-44 truncate font-mono text-xs">{modelName(r.model)}</span>
+        </span>
+      ),
+    },
+    { id: "effort", header: "Effort", hideBelow: "@5xl", sortValue: (r) => efforts.indexOf(r.effort), className: "capitalize text-muted-foreground", cell: (r) => r.effort },
+    { id: "tokens", header: "Tokens", align: "right", hideBelow: "@xl", sortValue: (r) => r.tokens, className: "font-mono tabular-nums", cell: (r) => fmtTokens(r.tokens) },
+    { id: "time", header: "Time", align: "right", hideBelow: "@xl", sortValue: (r) => r.seconds, className: "tabular-nums", cell: (r) => fmtDur(r.seconds) },
+    { id: "cost", header: "Cost", align: "right", sortValue: (r) => r.cost, className: "font-mono tabular-nums", cell: (r) => usd(r.cost) },
+    { id: "kept", header: "Kept / found", align: "right", hideBelow: "@xl", sortValue: keptValue, className: "tabular-nums", cell: (r) => <KeptCell r={r} /> },
+  ];
+  const rows = sortRows(runs, columns, sort).slice(0, shown);
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-labelledby="recent-runs-h">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id="recent-runs-h" className="flex items-center gap-1.5 text-sm font-medium">
+            <History className="size-4 text-muted-foreground" /> Recent runs
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {plural(runs.length, "run")} in the last {days} days{filtered ? " matching the filters" : ""}. Open one to see its findings. Runs stop at the {limit / 60} min limit.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
+      </div>
+      {view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Recent runs" rows={rows} columns={columns} rowId={(r) => r.id} rowLabel={runLabel} sort={sort} onSortChange={setSort} onRowClick={() => go("review")} />
+        </Card>
+      ) : (
+        <CardGrid>
+          {rows.map((r) => (
+            <Card key={r.id} size="sm" className="relative transition-colors hover:border-primary/40">
+              <CardHeader>
+                <CardTitle className="flex min-w-0 items-center gap-2">
+                  <BrandIcon brand={hostBrand[r.host]} fallback={FolderGit2} tone="mono" />
+                  <a href={href("review")} className="min-w-0 truncate after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                    {runLabel(r)}
+                  </a>
+                </CardTitle>
+                <CardDescription className="truncate text-xs">
+                  {fmtWhen(r.at)} · {r.title}
+                </CardDescription>
+                <CardAction className="relative z-10">
+                  <RunStatusIcon r={r} />
+                </CardAction>
+              </CardHeader>
+              <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <BrandIcon brand={guessBrand(r.model)} tone="mono" />
+                  <span className="max-w-40 truncate font-mono">{modelName(r.model)}</span>
+                </span>
+                <span className="font-mono">{fmtTokens(r.tokens)} tokens</span>
+                <span>{fmtDur(r.seconds)}</span>
+                <span className="font-mono">{usd(r.cost)}</span>
+                <span className="relative z-10 ml-auto tabular-nums">
+                  Kept <KeptCell r={r} />
+                </span>
+              </CardContent>
+            </Card>
+          ))}
+        </CardGrid>
+      )}
       {runs.length > shown && (
-        <div className="border-t p-2 text-center">
+        <div className="text-center">
           <Button variant="ghost" size="sm" onClick={onMore}>
             <ChevronDown /> Show {Math.min(10, runs.length - shown)} more
           </Button>
         </div>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -1092,11 +1076,12 @@ function summarize(runs: HistoryRun[]): Summary {
 
 function matches(r: HistoryRun, f: Filters) {
   return (
-    (f.repo === "all" || r.repo === f.repo) &&
-    (f.lang === "all" || r.langs.includes(f.lang)) &&
-    (f.model === "all" || r.model === f.model) &&
-    (f.effort === "all" || r.effort === f.effort) &&
-    (f.team === "all" || r.team === f.team)
+    (!f.repo.length || f.repo.includes(r.repo)) &&
+    (!f.lang.length || r.langs.some((l) => f.lang.includes(l))) &&
+    (!f.model.length || f.model.includes(r.model)) &&
+    (!f.effort.length || f.effort.includes(r.effort)) &&
+    (!f.team.length || (!!r.team && f.team.includes(r.team))) &&
+    (!f.status.length || f.status.includes(r.status))
   );
 }
 
@@ -1153,14 +1138,15 @@ function filterOptions(runs: HistoryRun[]) {
   const count = <T,>(xs: T[]) => {
     const c = new Map<T, number>();
     for (const x of xs) c.set(x, (c.get(x) ?? 0) + 1);
-    return [...c.entries()].sort((a, b) => b[1] - a[1]).map(([x]) => x);
+    return [...c.entries()].sort((a, b) => b[1] - a[1]);
   };
   return {
-    repos: count(runs.map((r) => r.repo)).map((name) => ({ name, host: repos.find((x) => x.name === name)?.host ?? ("github" as HostId) })),
+    repos: count(runs.map((r) => r.repo)).map(([name, n]) => ({ name, n, host: repos.find((x) => x.name === name)?.host ?? ("github" as HostId) })),
     langs: count(runs.flatMap((r) => r.langs)),
     models: count(runs.map((r) => r.model)),
-    efforts: efforts.filter((e) => runs.some((r) => r.effort === e)),
+    efforts: efforts.map((e) => [e, runs.filter((r) => r.effort === e).length] as const).filter(([, n]) => n > 0),
     teams: count(runs.flatMap((r) => (r.team ? [r.team] : []))),
+    statuses: countBy(runs, (r) => r.status),
   };
 }
 

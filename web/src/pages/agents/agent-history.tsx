@@ -1,18 +1,22 @@
 import type { ModelPrice } from "@shared/engine";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { Binary, Bot, CalendarRange, ChevronDown, ChevronUp, CircleCheck, CircleX, Coins, FolderGit2, FunnelX, Gauge, Hash, History, type LucideIcon, Minus, Play, SkipForward, ThumbsUp, Timer, TrendingDown, TrendingUp, TriangleAlert } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { useNewReview } from "@/app/new-review-context";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type AgentDef, fmtMs, fmtTokens, fmtUsd, type HistoryRow, useWsQuery } from "@/lib/client";
@@ -21,8 +25,9 @@ import { LoadError } from "./parts";
 
 type Period = "7" | "30" | "90";
 const PERIODS: Period[] = ["7", "30", "90"];
-type Filters = { repo: string; model: string; effort: string };
-const NONE: Filters = { repo: "all", model: "all", effort: "all" };
+// Local state, not the address: the agent route's search only keeps ?tab.
+type Filters = { repo: string[]; model: string[]; effort: string[]; state: string[] };
+const NONE: Filters = { repo: [], model: [], effort: [], state: [] };
 
 const DAY = 86_400_000;
 const tokensOf = (r: HistoryRow) => r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
@@ -185,10 +190,11 @@ export function AgentHistory({ agent }: { agent: AgentDef }) {
 
   const rows = useMemo(() => q.data ?? [], [q.data]);
   const opts = useMemo(() => {
-    const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort();
-    return { repos: uniq(rows.map((r) => r.repo)), models: uniq(rows.map((r) => r.model)), efforts: uniq(rows.map((r) => r.effort)) };
+    const counts = (key: (r: HistoryRow) => string) => [...countBy(rows, (r) => key(r) || null)].sort((a, b) => a[0].localeCompare(b[0]));
+    return { repos: counts((r) => r.repo), models: counts((r) => r.model), efforts: counts((r) => r.effort), states: countBy(rows, (r) => r.state) };
   }, [rows]);
-  const match = rows.filter((r) => (f.repo === "all" || r.repo === f.repo) && (f.model === "all" || r.model === f.model) && (f.effort === "all" || r.effort === f.effort));
+  const has = (vs: string[], v: string) => !vs.length || vs.includes(v);
+  const match = rows.filter((r) => has(f.repo, r.repo) && has(f.model, r.model) && has(f.effort, r.effort) && has(f.state, r.state));
   const from = now - days * DAY;
   const cur = match.filter((r) => r.at >= from);
   const prev = match.filter((r) => r.at < from);
@@ -199,10 +205,10 @@ export function AgentHistory({ agent }: { agent: AgentDef }) {
   const lines = markers.length <= MAX_LINES;
   const listed = allMarkers ? markers : markers.slice(-MAX_LISTED);
   const buckets = bucketsOf(cur, from, days, prices, markers);
-  const active = f.repo !== "all" || f.model !== "all" || f.effort !== "all";
+  const active = Object.values(f).some((v) => v.length > 0);
   const compare = `vs previous ${days} days`;
   const per = days > 30 ? "by week" : "by day";
-  const set = (k: keyof Filters) => (v: string) => {
+  const set = (k: keyof Filters) => (v: string[]) => {
     setF((x) => ({ ...x, [k]: v }));
     setShown(15);
   };
@@ -253,10 +259,17 @@ export function AgentHistory({ agent }: { agent: AgentDef }) {
             ))}
           </ToggleGroup>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <FilterSelect label="Repository" all="All repos" value={f.repo} onChange={set("repo")} options={opts.repos.map((r) => ({ value: r, label: r.split(/[\\/]/).slice(-2).join("/"), icon: <FolderGit2 className="text-muted-foreground" /> }))} />
-          <FilterSelect label="Model" all="All models" value={f.model} onChange={set("model")} options={opts.models.map((m) => ({ value: m, label: m, icon: <BrandIcon brand={guessBrand(m)} fallback={Bot} tone="mono" /> }))} />
-          <FilterSelect label="Effort" all="Any effort" value={f.effort} onChange={set("effort")} options={opts.efforts.map((e) => ({ value: e, label: e[0].toUpperCase() + e.slice(1), icon: <Gauge className="text-muted-foreground" /> }))} />
+        <div className="flex flex-wrap items-center gap-2">
+          <MultiSelectFilter label="Repository" icon={FolderGit2} value={f.repo} onChange={set("repo")} options={opts.repos.map(([r, n]) => ({ value: r, label: r.split(/[\\/]/).slice(-2).join("/"), hint: r, icon: <FolderGit2 />, count: n }))} />
+          <MultiSelectFilter label="Model" icon={Bot} value={f.model} onChange={set("model")} options={opts.models.map(([m, n]) => ({ value: m, label: m, icon: <BrandIcon brand={guessBrand(m)} fallback={Bot} tone="mono" />, count: n }))} />
+          <MultiSelectFilter label="Effort" icon={Gauge} value={f.effort} onChange={set("effort")} options={opts.efforts.map(([e, n]) => ({ value: e, label: e[0].toUpperCase() + e.slice(1), icon: <Gauge />, count: n }))} />
+          <MultiSelectFilter
+            label="Status"
+            icon={CircleCheck}
+            value={f.state}
+            onChange={set("state")}
+            options={Object.entries(stateMeta).map(([k, m]) => ({ value: k, label: m.label, icon: <m.icon className={m.className} />, count: opts.states.get(k) ?? 0 }))}
+          />
         </div>
         {active && (
           <Button variant="ghost" size="sm" className="w-fit" onClick={() => setF(NONE)}>
@@ -355,26 +368,6 @@ export function AgentHistory({ agent }: { agent: AgentDef }) {
         </>
       )}
     </div>
-  );
-}
-
-function FilterSelect({ label, all, value, onChange, options }: { label: string; all: string; value: string; onChange: (v: string) => void; options: { value: string; label: string; icon: ReactNode }[] }) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size="sm" className="w-full min-w-0 sm:w-auto sm:max-w-60 *:data-[slot=select-value]:min-w-0" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="all">{all}</SelectItem>
-        {options.length > 0 && <SelectSeparator />}
-        {options.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.icon}
-            <span className="truncate">{o.label}</span>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }
 
@@ -500,93 +493,151 @@ const stateMeta: Record<string, { icon: LucideIcon; label: string; className: st
   skipped: { icon: SkipForward, label: "Skipped", className: "text-muted-foreground" },
 };
 
-function RecentRuns({ ws, runs, shown, onMore, days, filtered, prices }: { ws: string; runs: HistoryRow[]; shown: number; onMore: () => void; days: number; filtered: boolean; prices: Record<string, ModelPrice | null> }) {
-  const rows = runs.slice(0, shown);
+const when = (r: HistoryRow) => new Date(r.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const repoName = (r: HistoryRow) => r.repo.split(/[\\/]/).slice(-2).join("/") || r.review_id;
+const keptOf = (r: HistoryRow) => (r.state !== "done" || r.task !== "review" ? null : r.kept);
+
+function RunState({ r }: { r: HistoryRow }) {
+  const st = stateMeta[r.state] ?? stateMeta.skipped;
   return (
-    <Card className="min-w-0 gap-0 pb-0">
-      <CardHeader className="border-b">
-        <CardTitle>Recent runs</CardTitle>
-        <CardDescription>
-          {plural(runs.length, "run")} in the last {days} days{filtered ? " matching the filters" : ""}. Open one to see its findings.
-        </CardDescription>
-      </CardHeader>
-      <Table>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="w-0 pl-4">
-              <span className="sr-only sm:not-sr-only">Status</span>
-            </TableHead>
-            <TableHead>Review</TableHead>
-            <TableHead className="hidden lg:table-cell">Model</TableHead>
-            <TableHead className="hidden xl:table-cell">Effort</TableHead>
-            <TableHead className="hidden text-right sm:table-cell">Tokens</TableHead>
-            <TableHead className="hidden text-right sm:table-cell">Time</TableHead>
-            <TableHead className="text-right">Cost</TableHead>
-            <TableHead className="pr-4 text-right">
-              Kept<span className="hidden sm:inline"> / found</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className={cn("inline-flex items-center gap-1.5 text-xs font-medium", st.className)}>
+          <st.icon className="size-4" />
+          <span>{st.label}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        {st.label} {new Date(r.at).toLocaleString()} · node {r.node}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+// Runs have no bulk action in the API (nothing to delete or rerun per run), so the views have no checkboxes.
+function RecentRuns({ ws, runs, shown, onMore, days, filtered, prices }: { ws: string; runs: HistoryRow[]; shown: number; onMore: () => void; days: number; filtered: boolean; prices: Record<string, ModelPrice | null> }) {
+  const navigate = useNavigate();
+  const [view, setView] = useViewMode("agent-runs", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "when", dir: "desc" });
+  const kept = (r: HistoryRow) => {
+    const k = keptOf(r);
+    return k === null ? (
+      <span className="text-muted-foreground">—</span>
+    ) : (
+      <>
+        {k} <span className="text-muted-foreground">/ {r.findings}</span>
+      </>
+    );
+  };
+  const columns: Column<HistoryRow>[] = [
+    { id: "state", header: "Status", sortValue: (r) => r.state, cell: (r) => <RunState r={r} /> },
+    {
+      id: "review",
+      header: "Review",
+      sortValue: repoName,
+      className: "w-full max-w-0",
+      cell: (r) => (
+        <div className="min-w-0">
+          <div className="truncate font-medium">{repoName(r)}</div>
+          <div className="truncate text-xs text-muted-foreground">
+            {plural(r.files, "file")} · {plural(r.lines, "line")}
+          </div>
+        </div>
+      ),
+    },
+    { id: "when", header: "When", hideBelow: "@2xl", sortValue: (r) => r.at, className: "whitespace-nowrap text-xs text-muted-foreground", cell: when },
+    {
+      id: "model",
+      header: "Model",
+      hideBelow: "@4xl",
+      sortValue: (r) => r.model || null,
+      cell: (r) => (
+        <span className="flex items-center gap-1.5">
+          <BrandIcon brand={guessBrand(r.model)} fallback={Bot} tone="mono" />
+          <span className="max-w-44 truncate font-mono text-xs">{r.model || "—"}</span>
+        </span>
+      ),
+    },
+    { id: "effort", header: "Effort", hideBelow: "@5xl", sortValue: (r) => r.effort || null, className: "capitalize text-muted-foreground", cell: (r) => r.effort || "—" },
+    { id: "tokens", header: "Tokens", align: "right", hideBelow: "@xl", sortValue: tokensOf, className: "font-mono tabular-nums", cell: (r) => fmtTokens(tokensOf(r)) },
+    { id: "time", header: "Time", align: "right", hideBelow: "@xl", sortValue: (r) => r.ms || null, className: "tabular-nums", cell: (r) => (r.ms ? fmtMs(r.ms) : "—") },
+    {
+      id: "cost",
+      header: "Cost",
+      align: "right",
+      sortValue: (r) => costOf(r, prices),
+      className: "font-mono tabular-nums",
+      cell: (r) => {
+        const c = costOf(r, prices);
+        return c === null ? "—" : fmtUsd(c);
+      },
+    },
+    { id: "kept", header: "Kept / found", align: "right", hideBelow: "@xl", sortValue: keptOf, className: "tabular-nums", cell: kept },
+  ];
+  const rows = sortRows(runs, columns, sort).slice(0, shown);
+  const open = (r: HistoryRow) => void navigate({ to: "/w/$ws/reviews/$id", params: { ws, id: r.review_id } });
+
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-labelledby="recent-runs-h">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <h2 id="recent-runs-h" className="flex items-center gap-1.5 text-sm font-medium">
+            <History className="size-4 text-muted-foreground" /> Recent runs
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {plural(runs.length, "run")} in the last {days} days{filtered ? " matching the filters" : ""}. Open one to see its findings.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
+      </div>
+      {view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Recent runs" rows={rows} columns={columns} rowId={(r) => String(r.id)} rowLabel={(r) => `${repoName(r)}, ${when(r)}`} sort={sort} onSortChange={setSort} onRowClick={open} />
+        </Card>
+      ) : (
+        <CardGrid>
           {rows.map((r) => {
-            const st = stateMeta[r.state] ?? stateMeta.skipped;
             const cost = costOf(r, prices);
             return (
-              <TableRow key={r.id}>
-                <TableCell className="pl-4">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span tabIndex={0} className={cn("inline-flex items-center gap-1.5 text-xs font-medium", st.className)}>
-                        <st.icon className="size-4" />
-                        <span className="sr-only sm:not-sr-only">{st.label}</span>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {st.label} {new Date(r.at).toLocaleString()} · node {r.node}
-                    </TooltipContent>
-                  </Tooltip>
-                </TableCell>
-                <TableCell className="w-full max-w-0">
-                  <div className="min-w-0">
-                    <Link to="/w/$ws/reviews/$id" params={{ ws, id: r.review_id }} className="block truncate font-medium underline-offset-4 hover:underline">
-                      {r.repo.split(/[\\/]/).slice(-2).join("/") || r.review_id}
+              <Card key={r.id} size="sm" className="relative transition-colors hover:border-primary/40">
+                <CardHeader>
+                  <CardTitle className="min-w-0 truncate">
+                    <Link to="/w/$ws/reviews/$id" params={{ ws, id: r.review_id }} className="after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                      {repoName(r)}
                     </Link>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {new Date(r.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {plural(r.files, "file")} · {plural(r.lines, "line")}
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="hidden lg:table-cell">
-                  <span className="flex items-center gap-1.5">
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    {when(r)} · {plural(r.files, "file")} · {plural(r.lines, "line")}
+                  </CardDescription>
+                  <CardAction className="relative z-10">
+                    <RunState r={r} />
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-1.5">
                     <BrandIcon brand={guessBrand(r.model)} fallback={Bot} tone="mono" />
-                    <span className="max-w-44 truncate font-mono text-xs">{r.model || "—"}</span>
+                    <span className="max-w-40 truncate font-mono">{r.model || "—"}</span>
                   </span>
-                </TableCell>
-                <TableCell className="hidden text-muted-foreground capitalize xl:table-cell">{r.effort || "—"}</TableCell>
-                <TableCell className="hidden text-right font-mono tabular-nums sm:table-cell">{fmtTokens(tokensOf(r))}</TableCell>
-                <TableCell className="hidden text-right tabular-nums sm:table-cell">{r.ms ? fmtMs(r.ms) : "—"}</TableCell>
-                <TableCell className="text-right font-mono tabular-nums">{cost === null ? "—" : fmtUsd(cost)}</TableCell>
-                <TableCell className="pr-4 text-right tabular-nums">
-                  {r.state !== "done" || r.task !== "review" ? (
-                    <span className="text-muted-foreground">—</span>
-                  ) : (
-                    <>
-                      {r.kept} <span className="text-muted-foreground">/ {r.findings}</span>
-                    </>
-                  )}
-                </TableCell>
-              </TableRow>
+                  <span className="font-mono">{fmtTokens(tokensOf(r))} tokens</span>
+                  <span>{r.ms ? fmtMs(r.ms) : "—"}</span>
+                  <span className="font-mono">{cost === null ? "No price" : fmtUsd(cost)}</span>
+                  <span className="ml-auto tabular-nums">Kept {kept(r)}</span>
+                </CardContent>
+              </Card>
             );
           })}
-        </TableBody>
-      </Table>
+        </CardGrid>
+      )}
       {runs.length > shown && (
-        <div className="border-t p-2 text-center">
+        <div className="text-center">
           <Button variant="ghost" size="sm" onClick={onMore}>
-            Show {Math.min(15, runs.length - shown)} more
+            <ChevronDown /> Show {Math.min(15, runs.length - shown)} more
           </Button>
         </div>
       )}
-    </Card>
+    </section>
   );
 }
