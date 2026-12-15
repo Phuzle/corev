@@ -5,6 +5,7 @@ import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { cn } from "cn";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { sortRows } from "./use-collection";
 
 export type SortDir = "asc" | "desc";
 export interface SortState {
@@ -41,6 +42,8 @@ export interface DataTableProps<T> {
   className?: string;
   /** Accessible name for the table. */
   label?: string;
+  /** What a row is called, for its checkbox and (with onRowClick) the row itself: "acme/api". Defaults to its id. */
+  rowLabel?: (row: T) => string;
 }
 
 const hidden: Record<NonNullable<Column<unknown>["hideBelow"]>, string> = {
@@ -52,13 +55,6 @@ const hidden: Record<NonNullable<Column<unknown>["hideBelow"]>, string> = {
   "@6xl": "hidden @6xl:table-cell",
 };
 
-function compare(a: string | number | null | undefined, b: string | number | null | undefined) {
-  if (a == null && b == null) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
-}
 
 /** asc → desc → off. */
 function nextSort(cur: SortState | null | undefined, id: string): SortState | null {
@@ -66,23 +62,12 @@ function nextSort(cur: SortState | null | undefined, id: string): SortState | nu
   return cur.dir === "asc" ? { id, dir: "desc" } : null;
 }
 
-export function DataTable<T>({ rows, columns, rowId, selected, onSelectedChange, sort: sortProp, onSortChange, defaultSort = null, groupBy, onRowClick, empty, className, label }: DataTableProps<T>) {
+export function DataTable<T>({ rows, columns, rowId, selected, onSelectedChange, sort: sortProp, onSortChange, defaultSort = null, groupBy, onRowClick, empty, className, label, rowLabel }: DataTableProps<T>) {
   const [own, setOwn] = useState<SortState | null>(defaultSort);
   const sort = sortProp === undefined ? own : sortProp;
   const setSort = (s: SortState | null) => (onSortChange ? onSortChange(s) : setOwn(s));
 
-  const sorted = useMemo(() => {
-    const col = sort && columns.find((c) => c.id === sort.id);
-    if (!col?.sortValue) return rows;
-    const get = col.sortValue;
-    const flip = sort!.dir === "desc" ? -1 : 1;
-    // Nulls go last in both directions.
-    return [...rows].sort((a, b) => {
-      const va = get(a);
-      const vb = get(b);
-      return va == null || vb == null ? compare(va, vb) : flip * compare(va, vb);
-    });
-  }, [rows, columns, sort]);
+  const sorted = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
 
   const groups = useMemo(() => {
     if (!groupBy) return [{ key: "", rows: sorted }];
@@ -173,11 +158,29 @@ export function DataTable<T>({ rows, columns, rowId, selected, onSelectedChange,
               {g.rows.map((r) => {
                 const id = rowId(r);
                 const on = selectable && selected!.has(id);
+                const name = rowLabel?.(r) ?? id;
                 return (
-                  <TableRow key={id} data-state={on ? "selected" : undefined} className={cn(onRowClick && "cursor-pointer")} onClick={onRowClick ? () => onRowClick(r) : undefined}>
+                  <TableRow
+                    key={id}
+                    data-state={on ? "selected" : undefined}
+                    className={cn(onRowClick && "cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none")}
+                    onClick={onRowClick ? () => onRowClick(r) : undefined}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    aria-label={onRowClick ? `Open ${name}` : undefined}
+                    onKeyDown={
+                      onRowClick
+                        ? (e) => {
+                            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              onRowClick(r);
+                            }
+                          }
+                        : undefined
+                    }
+                  >
                     {selectable && (
                       <TableCell className="w-10 pr-0" onClick={(e) => e.stopPropagation()}>
-                        <Checkbox checked={on} onCheckedChange={(v) => toggle(id, v === true)} aria-label={`Select ${id}`} />
+                        <Checkbox checked={on} onCheckedChange={(v) => toggle(id, v === true)} aria-label={`Select ${name}`} />
                       </TableCell>
                     )}
                     {columns.map((c) => (
