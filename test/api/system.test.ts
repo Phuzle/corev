@@ -216,6 +216,13 @@ describe("System API", () => {
     expect(pr.tenants.every((t: any) => !t.error)).toBe(true);
   });
 
+  test("maintenance can name the workspaces it runs in", async () => {
+    const one = (await (await post("/api/instance/system/check", { tenants: [ws] })).json()) as any;
+    expect(one.tenants.map((t: any) => t.tenant)).toEqual([ws]);
+    const none = (await (await post("/api/instance/system/prune", { days: 30, tenants: [] })).json()) as any;
+    expect(none.tenants).toEqual([]);
+  });
+
   test("restarting workers stops idle ones now; they start again on the next call", async () => {
     await getJson(`/api/w/${ws}/usage`); // make sure the worker runs
     const before = inst.sup.status().find((w) => w.tenant === ws)!.pid;

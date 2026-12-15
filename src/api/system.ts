@@ -160,10 +160,15 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
     return c.json(out);
   });
 
-  /** Runs a system.* method in every workspace's worker, one at a time; a failure is reported, not thrown. */
-  const eachTenant = async <T>(method: string, params: Record<string, unknown> = {}) => {
+  /** The workspaces a maintenance request names (`tenants`), or all of them. */
+  const picked = (b: { tenants?: unknown }) => (Array.isArray(b.tenants) ? new Set(b.tenants.map(String)) : null);
+  const body = (c: Context) => c.req.json<{ tenants?: unknown; days?: number; on?: boolean }>().catch(() => ({}) as { tenants?: unknown; days?: number; on?: boolean });
+
+  /** Runs a system.* method in each workspace's worker, one at a time; a failure is reported, not thrown. */
+  const eachTenant = async <T>(method: string, params: Record<string, unknown> = {}, only: Set<string> | null = null) => {
     const out: { tenant: string; name: string; result?: T; error?: string }[] = [];
     for (const t of control.tenants()) {
+      if (only && !only.has(t.id)) continue;
       try {
         out.push({ tenant: t.id, name: t.name, result: await sup.call<T>(t.id, method, { ...params, actor: "system" }, 10 * 60_000) });
       } catch (e) {
@@ -174,19 +179,21 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
   };
 
   app.post("/api/instance/system/check", async (c) => {
+    const only = picked(await body(c));
     const control_check = (control.db.query("PRAGMA quick_check").all() as { quick_check: string }[]).map((r) => r.quick_check);
-    const tenants = await eachTenant<TenantDbCheck>("system.check");
+    const tenants = await eachTenant<TenantDbCheck>("system.check", {}, only);
     const ok = control_check.join() === "ok" && tenants.every((t) => t.result?.ok);
     d.audit(c, "system.check", undefined, { ok });
     return c.json({ ok, control: control_check, tenants });
   });
 
   app.post("/api/instance/system/vacuum", async (c) => {
+    const only = picked(await body(c));
     const before = dbBytes(paths.control);
     control.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     control.db.exec("VACUUM");
     const controlResult = { before, after: dbBytes(paths.control) };
-    const tenants = await eachTenant<{ before: number; after: number }>("system.vacuum");
+    const tenants = await eachTenant<{ before: number; after: number }>("system.vacuum", {}, only);
     const freed = [controlResult, ...tenants.map((t) => t.result).filter((r) => !!r)].reduce((n, r) => n + Math.max(0, r!.before - r!.after), 0);
     const result: MaintenanceResult = { freed_bytes: freed, control: controlResult, tenants };
     d.audit(c, "system.vacuum", undefined, { freed_bytes: freed, failed: tenants.filter((t) => t.error).length });
@@ -194,10 +201,10 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
   });
 
   app.post("/api/instance/system/prune", async (c) => {
-    const b = await c.req.json<{ days?: number }>().catch(() => ({}) as { days?: number });
+    const b = await body(c);
     const days = Math.floor(Number(b.days ?? 30));
     if (!Number.isFinite(days) || days < 1 || days > 3650) throw new HttpError(400, "days must be between 1 and 3650");
-    const tenants = await eachTenant<{ rows: number }>("system.prune", { days });
+    const tenants = await eachTenant<{ rows: number }>("system.prune", { days }, picked(b));
     const rows = tenants.reduce((n, t) => n + (t.result?.rows ?? 0), 0);
     d.audit(c, "system.prune", undefined, { days, rows });
     return c.json({ days, rows, tenants });

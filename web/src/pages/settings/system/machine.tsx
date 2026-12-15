@@ -2,11 +2,15 @@
 // Built from the mockup's system/host.tsx (BinaryTab, DockerTab) and system/kubernetes.tsx.
 import type { InstanceCapacity, InstanceInfo } from "@shared/connections";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Container, Copy, Cpu, Gauge, HardDrive, Hourglass, MemoryStick, Play, RotateCw, Server } from "lucide-react";
+import { Activity, Container, Copy, Cpu, Gauge, HardDrive, Hourglass, MemoryStick, Play, RotateCw, Server } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
 import { BrandIcon } from "@/components/brand-icon";
+import { type Column, DataTable } from "@/components/data/data-table";
+import { MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Code, Kv, Monogram, StatusDot } from "@/components/kit";
 import {
   AlertDialog,
@@ -20,11 +24,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ago, api } from "@/lib/client";
 import { fmtBytes, fmtDuration } from "./format";
@@ -120,16 +125,49 @@ function ContainerSection({ info, onCapacity }: { info: InstanceInfo; onCapacity
   );
 }
 
+type WorkerRow = InstanceCapacity["workers_alive"][number] & { name: string; state: "running" | "idle" | "restarting"; uptime_s: number | null };
+
+const STATES: { value: WorkerRow["state"]; label: string; icon: React.ReactNode }[] = [
+  { value: "running", label: "Running", icon: <Play className="size-3.5 text-emerald-600 dark:text-emerald-400" /> },
+  { value: "idle", label: "Idle", icon: <StatusDot status="untested" /> },
+  { value: "restarting", label: "Restarts after its reviews", icon: <Hourglass className="size-3.5 text-amber-600 dark:text-amber-400" /> },
+];
+const stateOf = (v: WorkerRow["state"]) => STATES.find((x) => x.value === v)!;
+
+function StateLabel({ state }: { state: WorkerRow["state"] }) {
+  const s = stateOf(state);
+  return (
+    <span className="flex items-center gap-1.5 text-xs whitespace-nowrap">
+      {s.icon} {state === "restarting" ? "restarting" : state}
+    </span>
+  );
+}
+
 function Processes({ info: i, cap: c }: { info: InstanceInfo; cap: InstanceCapacity }) {
   const qc = useQueryClient();
   const meta = useMeta();
+  const word = meta?.tenant_word ?? "workspace";
   const names = new Map(meta?.workspaces.map((w) => [w.id, w.name]) ?? []);
+  const [view, setView] = useViewMode("system-workers", "table");
+  const [states, setStates] = useState<string[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<{ tenants?: string[]; label: string } | null>(null);
   // The server's clock at the last refresh, so ages tick with the poll.
   const now = i.started_at + i.uptime_s * 1000;
+  const all: WorkerRow[] = c.workers_alive.map((w) => ({
+    ...w,
+    name: names.get(w.tenant) ?? w.tenant,
+    state: w.restart_pending ? "restarting" : w.jobs > 0 || w.inflight > 0 ? "running" : "idle",
+    uptime_s: w.started ? (now - w.started) / 1000 : null,
+  }));
+  const rows = states.length ? all.filter((w) => states.includes(w.state)) : all;
+  const live = new Set(all.map((w) => w.tenant));
+  const picked = [...selected].filter((t) => live.has(t));
+
   const restart = useMutation({
     mutationFn: (tenants?: string[]) => api<{ stopped: string[]; waiting: string[] }>("/api/instance/system/restart-workers", { method: "POST", body: { tenants } }),
     onSuccess: async (r) => {
+      setSelected(new Set());
       await qc.invalidateQueries({ queryKey: capacityKey });
       await qc.invalidateQueries({ queryKey: infoKey });
       const n = (x: string[]) => `${x.length} worker${x.length === 1 ? "" : "s"}`;
@@ -140,109 +178,145 @@ function Processes({ info: i, cap: c }: { info: InstanceInfo; cap: InstanceCapac
     onError: (e) => toast.error("Couldn't restart workers", { description: e.message }),
   });
 
+  const restartButton = (w: WorkerRow) => (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`Restart ${w.name}'s worker`} disabled={restart.isPending || w.state === "restarting"} onClick={() => setConfirm({ tenants: [w.tenant], label: `${w.name}'s worker` })}>
+          <RotateCw />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>Restart this worker</TooltipContent>
+    </Tooltip>
+  );
+  const note = (w: WorkerRow) => (w.jobs ? `${w.jobs} review${w.jobs === 1 ? "" : "s"} running` : w.background?.length ? `kept running: ${w.background.join(", ")}` : w.last_used ? `last used ${ago(w.last_used)}` : "worker");
+
+  const columns: Column<WorkerRow>[] = [
+    {
+      id: "name",
+      header: word[0]!.toUpperCase() + word.slice(1),
+      sortValue: (w) => w.name,
+      cell: (w) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <Monogram text={w.name.slice(0, 2).toUpperCase()} size="sm" />
+          <span className="min-w-0">
+            <span className="block truncate">{w.name}</span>
+            <span className="block truncate text-xs text-muted-foreground">{note(w)}</span>
+          </span>
+        </span>
+      ),
+    },
+    { id: "state", header: "State", sortValue: (w) => w.state, cell: (w) => <StateLabel state={w.state} /> },
+    { id: "jobs", header: "Reviews", align: "right", sortValue: (w) => w.jobs, cell: (w) => <span className="tabular-nums">{w.jobs}</span>, hideBelow: "@xl" },
+    { id: "pid", header: "PID", sortValue: (w) => w.pid, cell: (w) => <span className="font-mono text-xs">{w.pid}</span>, hideBelow: "@2xl" },
+    { id: "uptime", header: "Uptime", sortValue: (w) => w.uptime_s, cell: (w) => <span className="text-muted-foreground">{w.uptime_s === null ? "—" : fmtDuration(w.uptime_s)}</span>, hideBelow: "@2xl" },
+    { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: restartButton, className: "w-0" },
+  ];
+
   return (
     <Section
       title="Processes"
       icon={<Server />}
-      description={`The server and one worker per ${meta?.tenant_word ?? "workspace"}. Idle workers stop by themselves and start again on the next review.`}
+      description={`The server and one worker per ${word}. Idle workers stop by themselves and start again on the next review.`}
+      action={<ViewToggle value={view} onChange={setView} />}
       footer={
-        <Button size="sm" variant="outline" disabled={!c.workers_alive.length || restart.isPending} onClick={() => setConfirm({ label: "all workers" })}>
-          {restart.isPending ? <Spinner data-icon="inline-start" /> : <RotateCw data-icon="inline-start" />} Restart workers
+        <Button size="sm" variant="outline" disabled={!all.length || restart.isPending} onClick={() => setConfirm({ label: "all workers" })}>
+          {restart.isPending ? <Spinner data-icon="inline-start" /> : <RotateCw data-icon="inline-start" />} Restart all workers
         </Button>
       }
     >
-      <div className="-mx-4 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="pl-4">Process</TableHead>
-              <TableHead className="hidden sm:table-cell">PID</TableHead>
-              <TableHead>State</TableHead>
-              <TableHead className="hidden text-right sm:table-cell">Memory</TableHead>
-              <TableHead className="hidden md:table-cell">Uptime</TableHead>
-              <TableHead className="w-0 pr-4">
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow>
-              <TableCell className="pl-4">
-                <span className="flex items-center gap-2">
-                  <Server className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="font-mono text-xs">corev serve</span>
-                </span>
-              </TableCell>
-              <TableCell className="hidden font-mono text-xs sm:table-cell">{i.pid}</TableCell>
-              <TableCell>
-                <span className="flex items-center gap-1.5 text-xs">
-                  <StatusDot status="ok" /> running
-                </span>
-              </TableCell>
-              <TableCell className="hidden text-right font-mono text-xs sm:table-cell">{fmtBytes(i.rss_bytes)}</TableCell>
-              <TableCell className="hidden text-muted-foreground md:table-cell">{fmtDuration(i.uptime_s)}</TableCell>
-              <TableCell className="pr-4" />
-            </TableRow>
-            {c.workers_alive.map((w) => {
-              const name = names.get(w.tenant) ?? w.tenant;
-              const busy = w.jobs > 0 || w.inflight > 0;
-              return (
-                <TableRow key={w.tenant}>
-                  <TableCell className="max-w-0 pl-4 sm:max-w-none">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Monogram text={name.slice(0, 2).toUpperCase()} size="sm" />
-                      <span className="min-w-0">
-                        <span className="block truncate">{name}</span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {w.jobs ? `${w.jobs} review${w.jobs === 1 ? "" : "s"} running` : w.background?.length ? `kept running: ${w.background.join(", ")}` : w.last_used ? `last used ${ago(w.last_used)}` : "worker"}
-                        </span>
-                      </span>
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden font-mono text-xs sm:table-cell">{w.pid}</TableCell>
-                  <TableCell>
-                    <span className="flex items-center gap-1.5 text-xs whitespace-nowrap">
-                      {w.restart_pending ? <Hourglass className="size-3.5 text-amber-600 dark:text-amber-400" /> : busy ? <Play className="size-3.5 text-emerald-600 dark:text-emerald-400" /> : <StatusDot status="untested" />}
-                      {w.restart_pending ? "restarts after its reviews" : busy ? "running" : "idle"}
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden text-right font-mono text-xs text-muted-foreground sm:table-cell">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span tabIndex={0}>—</span>
-                      </TooltipTrigger>
-                      <TooltipContent>Worker memory isn't measured yet</TooltipContent>
-                    </Tooltip>
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">{w.started ? fmtDuration((now - w.started) / 1000) : "—"}</TableCell>
-                  <TableCell className="pr-4 text-right">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Restart ${name}'s worker`} disabled={restart.isPending || w.restart_pending} onClick={() => setConfirm({ tenants: [w.tenant], label: `${name}'s worker` })}>
-                          <RotateCw />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Restart this worker</TooltipContent>
-                    </Tooltip>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
-      {!c.workers_alive.length && <p className="mt-3 text-sm text-muted-foreground">No workers running. One starts when a {meta?.tenant_word ?? "workspace"} is opened or a review runs.</p>}
-      <div className="mt-4 space-y-1.5">
-        <div className="flex items-baseline justify-between gap-3 text-sm">
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border px-3 py-2 text-sm">
           <span className="flex items-center gap-2">
-            <MemoryStick className="size-4 text-muted-foreground" /> Server memory
+            <Server className="size-4 text-muted-foreground" />
+            <span className="font-mono text-xs">corev serve</span>
+            <StatusDot status="ok" /> <span className="text-xs">running</span>
           </span>
-          <span className="text-muted-foreground tabular-nums">
-            {fmtBytes(i.rss_bytes)} of {fmtBytes(i.total_memory_bytes)}
+          <span className="text-xs text-muted-foreground">
+            PID <span className="font-mono">{i.pid}</span> · {fmtBytes(i.rss_bytes)} · up {fmtDuration(i.uptime_s)}
           </span>
         </div>
-        <Progress value={(i.rss_bytes / i.total_memory_bytes) * 100} className="h-1.5" aria-label="Server memory, share of this machine's memory" />
+
+        <div className="flex flex-wrap items-center gap-2">
+          <MultiSelectFilter
+            label="State"
+            icon={Activity}
+            options={STATES.map((x) => ({ value: x.value, label: x.label, icon: x.icon, count: all.filter((w) => w.state === x.value).length }))}
+            value={states}
+            onChange={setStates}
+          />
+          <span className="text-xs text-muted-foreground">
+            {all.length} of {c.workers.value} worker{c.workers.value === 1 ? "" : "s"} alive
+          </span>
+        </div>
+
+        {view === "table" ? (
+          <div className="-mx-4 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
+            <DataTable
+              label="Workers"
+              rows={rows}
+              columns={columns}
+              rowId={(w) => w.tenant}
+              selected={selected}
+              onSelectedChange={setSelected}
+              defaultSort={{ id: "name", dir: "asc" }}
+              empty={all.length ? "No workers in this state." : `No workers running. One starts when a ${word} is opened or a review runs.`}
+            />
+          </div>
+        ) : !rows.length ? (
+          <p className="text-sm text-muted-foreground">{all.length ? "No workers in this state." : `No workers running. One starts when a ${word} is opened or a review runs.`}</p>
+        ) : (
+          <CardGrid>
+            {rows.map((w) => (
+              <Card key={w.tenant} size="sm" className="min-w-0" data-state={selected.has(w.tenant) ? "selected" : undefined}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2">
+                    <Checkbox
+                      checked={selected.has(w.tenant)}
+                      onCheckedChange={(v) => {
+                        const next = new Set(selected);
+                        if (v === true) next.add(w.tenant);
+                        else next.delete(w.tenant);
+                        setSelected(next);
+                      }}
+                      aria-label={`Select ${w.name}`}
+                    />
+                    <Monogram text={w.name.slice(0, 2).toUpperCase()} size="sm" />
+                    <span className="truncate">{w.name}</span>
+                  </CardTitle>
+                  <CardDescription className="truncate">{note(w)}</CardDescription>
+                  <CardAction>{restartButton(w)}</CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <StateLabel state={w.state} />
+                  <span>
+                    PID <span className="font-mono">{w.pid}</span>
+                  </span>
+                  <span>up {w.uptime_s === null ? "—" : fmtDuration(w.uptime_s)}</span>
+                </CardContent>
+              </Card>
+            ))}
+          </CardGrid>
+        )}
+
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between gap-3 text-sm">
+            <span className="flex items-center gap-2">
+              <MemoryStick className="size-4 text-muted-foreground" /> Server memory
+            </span>
+            <span className="text-muted-foreground tabular-nums">
+              {fmtBytes(i.rss_bytes)} of {fmtBytes(i.total_memory_bytes)}
+            </span>
+          </div>
+          <Progress value={(i.rss_bytes / i.total_memory_bytes) * 100} className="h-1.5" aria-label="Server memory, share of this machine's memory" />
+          <p className="text-xs text-muted-foreground">Worker memory isn't measured yet.</p>
+        </div>
       </div>
+
+      <BulkBar count={picked.length} onClear={() => setSelected(new Set())} noun={picked.length === 1 ? "worker" : "workers"}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={restart.isPending} onClick={() => setConfirm({ tenants: picked, label: `${picked.length} worker${picked.length === 1 ? "" : "s"}` })}>
+          <RotateCw data-icon="inline-start" /> Restart
+        </Button>
+      </BulkBar>
 
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
