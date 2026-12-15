@@ -9,7 +9,7 @@ import { metricsAccess, type Metrics } from "../metrics";
 import { paths } from "../paths";
 import type { InstanceDatabase, InstanceInfo, MaintenanceResult, TenantDbCheck } from "../shared/connections";
 import type { ControlStore } from "../store/control";
-import { schemaVersion } from "../store/sqlite";
+import { lastMigratedAt, schemaVersion } from "../store/sqlite";
 import { tenantDbFile } from "../store/tenant";
 import { CiHistory } from "../ci/history";
 import { tenant } from "../worker/context";
@@ -149,12 +149,11 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
     const db = control.db;
     const version = (db.query("SELECT sqlite_version() AS v").get() as { v: string }).v;
     const journal = (db.query("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
-    const last = db.query("SELECT version, applied_at FROM _migrations ORDER BY version DESC LIMIT 1").get() as { version: number; applied_at: number } | null;
     const out: InstanceDatabase = {
       backend: "sqlite",
       version: `SQLite ${version}`,
       journal_mode: journal,
-      control: { path: paths.control, bytes: dbBytes(paths.control), schema: schemaVersion(db), migrated_at: last?.applied_at ?? null },
+      control: { path: paths.control, bytes: dbBytes(paths.control), schema: schemaVersion(db), migrated_at: lastMigratedAt(db) },
       tenants: control.tenants().map((t) => ({ id: t.id, name: t.name, path: tenantDbFile(t.id), bytes: dbBytes(tenantDbFile(t.id)) })),
     };
     return c.json(out);

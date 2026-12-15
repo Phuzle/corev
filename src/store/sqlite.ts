@@ -60,8 +60,22 @@ export function openDb(file: string, migrations: string[]): Database {
   return db;
 }
 
+/** How many migrations a store has applied: drizzle-kit ones, or the hand-written ones on a file not yet moved to Drizzle. */
 export function schemaVersion(db: Database): number {
-  return (db.query("SELECT MAX(version) AS v FROM _migrations").get() as { v: number | null }).v ?? 0;
+  if (hasTable(db, "__drizzle_migrations")) return (db.query("SELECT COUNT(*) AS n FROM __drizzle_migrations").get() as { n: number }).n;
+  if (hasTable(db, "_migrations")) return (db.query("SELECT MAX(version) AS v FROM _migrations").get() as { v: number | null }).v ?? 0;
+  return 0;
+}
+
+/** When the store's latest migration was applied (epoch ms), or null when none was. */
+export function lastMigratedAt(db: Database): number | null {
+  if (hasTable(db, "__drizzle_migrations")) {
+    const r = db.query("SELECT applied_at FROM __drizzle_migrations ORDER BY id DESC LIMIT 1").get() as { applied_at: string | number | null } | null;
+    const t = r?.applied_at == null ? NaN : typeof r.applied_at === "number" ? r.applied_at : Date.parse(r.applied_at);
+    return Number.isFinite(t) ? t : null;
+  }
+  if (hasTable(db, "_migrations")) return (db.query("SELECT MAX(applied_at) AS t FROM _migrations").get() as { t: number | null }).t;
+  return null;
 }
 
 /**
