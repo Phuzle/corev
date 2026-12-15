@@ -43,6 +43,8 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
   ]),
   ...of("audit.view", ["audit.list"]),
   ...of("webhook", ["triggers.webhook", "alerts.raise", "worker.ping"]),
+  // System → Maintenance (src/api/system.ts): main runs these in every worker; no person calls them directly.
+  ...of("webhook", ["system.check", "system.vacuum", "system.prune"]),
   // M7 integrations: each part lists its own methods (src/integrations/areas.ts).
   ...INTEGRATION_PERMS,
 };

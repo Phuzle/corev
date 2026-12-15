@@ -17,6 +17,8 @@ export interface TenantContext {
   main: Endpoint;
   emit(name: string, data: unknown): void;
   setBusy(jobs: number): void;
+  /** Reports a metric to main (src/metrics.ts). Optional so tests can build a context without it. */
+  metric?(kind: "review" | "alert", data: unknown): void;
 }
 
 let ctx: TenantContext | null = null;

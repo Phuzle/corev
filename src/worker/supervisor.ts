@@ -3,6 +3,7 @@ import { chatMainHandlers } from "../integrations/chat/main";
 import type { Subprocess } from "bun";
 import { EventEmitter } from "node:events";
 import type { Capacity } from "../capacity";
+import type { AlertMetric, Metrics, ReviewMetric } from "../metrics";
 import { HttpError } from "../exec";
 import { safeId } from "../paths";
 import type { Layer } from "../policy/resolve";
@@ -37,6 +38,14 @@ export interface SupervisorOptions {
   idleMs?: number;
   /** Overrides how workers start (tests). */
   command?: string[];
+  /** Prometheus metrics (src/metrics.ts): worker starts, restarts and what workers report. */
+  metrics?: Metrics;
+}
+
+/** Draining: no new reviews start in any workspace; running and queued ones finish. */
+export interface DrainState {
+  since: number;
+  by: string;
 }
 
 export class Supervisor {
@@ -46,6 +55,9 @@ export class Supervisor {
   private waiters: (() => void)[] = [];
   private sweep: ReturnType<typeof setInterval>;
   private idleMs: number;
+  private drainState: DrainState | null = null;
+  /** Workers to stop once their reviews finish (a graceful restart; the next call starts them again). */
+  private restartWhenIdle = new Set<string>();
 
   constructor(private o: SupervisorOptions) {
     this.idleMs = o.idleMs ?? 15 * 60_000;
@@ -65,15 +77,67 @@ export class Supervisor {
       return await w.ep.call<T>(method, params, timeoutMs);
     } finally {
       w.lastUsed = Date.now();
-      if (this.isIdle(w)) this.wake();
+      if (this.isIdle(w)) this.idleNow(w);
     }
   }
 
   status() {
     return [...this.workers.values()].map((w) => ({
       tenant: w.tenant, pid: w.proc.pid, jobs: w.jobs, inflight: w.ep.inflight, held: w.held,
-      started: w.startedAt, last_used: w.lastUsed,
+      started: w.startedAt, last_used: w.lastUsed, background: w.background, restart_pending: this.restartWhenIdle.has(w.tenant),
     }));
+  }
+
+  /** Where worker starts, restarts and reports go (src/metrics.ts); set by createApp. */
+  useMetrics(m: Metrics) {
+    this.o.metrics = m;
+  }
+
+  /** Draining (System → Maintenance): new reviews are refused until it's turned off or corev restarts. */
+  get drain(): DrainState | null {
+    return this.drainState;
+  }
+
+  setDrain(on: boolean, by: string) {
+    this.drainState = on ? (this.drainState ?? { since: Date.now(), by }) : null;
+    return this.drainState;
+  }
+
+  /** Reviews the live workers hold (queued or running). */
+  get jobs() {
+    return [...this.workers.values()].reduce((n, w) => n + w.jobs, 0);
+  }
+
+  /**
+   * Restarts workers without cutting reviews short: idle ones stop now, busy ones once their
+   * reviews finish. Each starts again on its next call (or by itself when it has background duties).
+   */
+  async restart(tenants?: string[]) {
+    const pick = [...this.workers.values()].filter((w) => !tenants || tenants.includes(w.tenant));
+    const stopped: string[] = [];
+    const waiting: string[] = [];
+    await Promise.all(
+      pick.map(async (w) => {
+        if (this.isIdle(w)) {
+          stopped.push(w.tenant);
+          await this.stop(w.tenant);
+        } else {
+          waiting.push(w.tenant);
+          this.restartWhenIdle.add(w.tenant);
+        }
+      }),
+    );
+    if (stopped.length) setTimeout(() => void this.revive(), 1000).unref();
+    return { stopped, waiting };
+  }
+
+  /** A worker just went idle: stop it if a restart waits on it, and let waiting callers in. */
+  private idleNow(w: WorkerHandle) {
+    if (this.restartWhenIdle.has(w.tenant) && !w.dead) {
+      this.restartWhenIdle.delete(w.tenant);
+      void this.stop(w.tenant).then(() => this.revive());
+    }
+    this.wake();
   }
 
   /** Stops a tenant's worker (after a settings change that needs a fresh environment, or a delete). */
@@ -81,6 +145,7 @@ export class Supervisor {
     const w = this.workers.get(tenant);
     if (!w) return;
     this.workers.delete(tenant);
+    this.restartWhenIdle.delete(tenant);
     w.dead = true;
     w.proc.kill();
     await Promise.race([w.proc.exited, Bun.sleep(5000)]);
@@ -197,12 +262,17 @@ export class Supervisor {
         if (m.t === "ready") onReady();
         else if (m.t === "busy") {
           w.jobs = m.jobs;
-          if (this.isIdle(w)) this.wake();
+          if (this.isIdle(w)) this.idleNow(w);
         } else if (m.t === "bg") {
           w.background = m.reasons;
           this.o.control.setSetting(`background.${tenant}`, m.reasons);
-        } else if (m.t === "evt") this.events.emit("event", { tenant, name: m.name, data: m.data });
-        else void w.ep.receive(m);
+        } else if (m.t === "evt") {
+          this.o.metrics?.onEvent(tenant, m.name, m.data);
+          this.events.emit("event", { tenant, name: m.name, data: m.data });
+        } else if (m.t === "metric") {
+          if (m.kind === "review") this.o.metrics?.onReview(tenant, m.data as ReviewMetric);
+          else if (m.kind === "alert") this.o.metrics?.onAlert(tenant, m.data as AlertMetric);
+        } else void w.ep.receive(m);
       },
     });
     w = {
@@ -216,12 +286,14 @@ export class Supervisor {
       if (this.workers.get(tenant) === w) this.workers.delete(tenant);
       if (!w.dead) {
         w.dead = true;
+        this.o.metrics?.workerCrashes.inc();
         this.o.control.audit({ tenant, actor: "system", action: "worker.exited", detail: { code } });
         this.events.emit("event", { tenant, name: "worker.exited", data: { code } });
       }
       onFail(new HttpError(503, `the ${tenant} worker exited (${code})`));
       this.cleanup(w, `the ${tenant} worker exited`);
     });
+    this.o.metrics?.workerStarts.inc();
     proc.send({ t: "init", tenant, key: key.toString("base64"), host_credentials: t.host_credentials } satisfies Msg);
     key.fill(0);
     const timer = setTimeout(() => onFail(new HttpError(503, `the ${tenant} worker didn't start`)), 20_000);
@@ -240,6 +312,7 @@ export class Supervisor {
 
   private cleanup(w: WorkerHandle, why: string) {
     w.ep.failAll(why);
+    this.o.metrics?.onEvent(w.tenant, "worker.exited", {});
     this.o.capacity.model.release(w.held.model);
     this.o.capacity.sandbox.release(w.held.sandbox);
     w.held = { model: 0, sandbox: 0 };
@@ -274,6 +347,8 @@ export class Supervisor {
         }
         return { ok: true };
       },
+      /** Asked before each review starts (src/review.ts startReview). */
+      "system.draining": () => this.drainState !== null,
       "policy.upper": (): Layer[] => [{ name: "instance", entries: this.o.control.policyLayer("instance") }],
       /** Enterprise: the org's members by host login, for comment commands (src/auth/hosts.ts). */
       "members.hosts": () => hostMembers(this.o.control, self().tenant),

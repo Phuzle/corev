@@ -40,6 +40,7 @@ export function runWorker(tenantId: string) {
         main: ep,
         emit: (name, data) => send({ t: "evt", name, data }),
         setBusy: (jobs) => send({ t: "busy", jobs }),
+        metric: (kind, data) => send({ t: "metric", kind, data }),
       });
       ep.setHandlers(withWho(handlers()));
       setBackgroundSender((reasons) => send({ t: "bg", reasons }));

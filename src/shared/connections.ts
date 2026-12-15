@@ -213,6 +213,7 @@ export interface InstanceInfo {
   uptime_s: number;
   pid: number;
   platform: string;
+  os_release: string;
   arch: string;
   runtime: string;
   rss_bytes: number;
@@ -223,6 +224,50 @@ export interface InstanceInfo {
     free_bytes: number | null;
     parts: { label: string; path: string; bytes: number; note?: string }[];
   };
+  /** Where corev runs, detected at startup. Kubernetes details come with the Helm chart. */
+  deploy: {
+    kind: "binary" | "docker" | "kubernetes";
+    /** Linux containers: limits from cgroups (null when unlimited or unreadable). */
+    container: { hostname: string; memory_limit_bytes: number | null; memory_used_bytes: number | null; cpus: number | null } | null;
+  };
+  /** Draining: new reviews are refused; `jobs` are the reviews still queued or running. */
+  drain: { since: number; by: string; jobs: number } | null;
+  /** /metrics: on with COREV_METRICS=1, guarded by a bearer token and/or an address allowlist. */
+  metrics: { enabled: boolean; token: boolean; allow: number; tenant_labels: boolean };
+  /** Worker exits, restarts and drains from the instance audit log, newest first. */
+  restarts: { at: number; action: string; tenant: string | null; actor: string; detail: unknown }[];
+}
+
+/** GET /api/instance/database. PostgreSQL (T-03) adds its own backend shape. */
+export interface InstanceDatabase {
+  backend: "sqlite";
+  version: string;
+  journal_mode: string;
+  control: { path: string; bytes: number; schema: number; migrated_at: number | null };
+  tenants: { id: string; name: string; path: string; bytes: number }[];
+}
+
+/** One workspace database's check (system.check). */
+export interface TenantDbCheck {
+  ok: boolean;
+  messages: string[];
+  schema: number;
+  bytes: number;
+}
+
+/** A maintenance action's outcome, per workspace. */
+export interface PerTenant<T> {
+  tenant: string;
+  name: string;
+  result?: T;
+  error?: string;
+}
+
+/** POST /api/instance/system/vacuum */
+export interface MaintenanceResult {
+  freed_bytes: number;
+  control: { before: number; after: number };
+  tenants: PerTenant<{ before: number; after: number }>[];
 }
 
 /** GET /api/instance/capacity */
@@ -237,7 +282,7 @@ export interface InstanceCapacity {
   concurrency: CapacityValue;
   sandboxes: CapacityValue;
   usage: { model: { size: number; used: number; waiting: number }; sandbox: { size: number; used: number; waiting: number } };
-  workers_alive: { tenant: string; pid: number; jobs: number; inflight: number; held?: { model: number; sandbox: number }; started?: number; last_used?: number }[];
+  workers_alive: { tenant: string; pid: number; jobs: number; inflight: number; held?: { model: number; sandbox: number }; started?: number; last_used?: number; background?: string[]; restart_pending?: boolean }[];
 }
 
 /** GET /api/instance/audit: newest first. */

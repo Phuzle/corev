@@ -81,6 +81,12 @@ export function alerts(): Alerts {
   if (current) return current;
   const t = tenant();
   const store = new SqlAlertStore(t.store.db, t.id, t.store);
+  // Each delivery attempt also counts in main's /metrics (src/metrics.ts).
+  const appendLog = store.appendLog.bind(store);
+  store.appendLog = (r) => {
+    t.metric?.("alert", { status: r.status, event: r.event_type });
+    return appendLog(r);
+  };
   const bus = createAlertBus({
     store,
     channels: (id) => withSmtp(store.channel(id)),

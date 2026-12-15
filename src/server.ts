@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { matchedRoutes } from "hono/route";
 import { streamSSE } from "hono/streaming";
 import { AREAS } from "./api";
 import { METHOD_PERMS } from "./auth/methods";
@@ -10,7 +11,9 @@ import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/requ
 import { enterpriseAuth, userTenants } from "./enterprise/auth";
 import { ENTERPRISE_ROUTES } from "./enterprise/routes";
 import { INTEGRATION_ROUTES, MACHINE_PATHS } from "./integrations/main-routes";
-import { clientIp } from "./enterprise/signin/ip";
+import { clientIp, ipAllowed } from "./enterprise/signin/ip";
+import { systemRoutes } from "./api/system";
+import { checkMetricsAccess, Metrics, metricsAccess } from "./metrics";
 import { signInMeta } from "./enterprise/signin/routes";
 import { setupNeeded } from "./enterprise/signin/setup";
 import { assets } from "./assets.gen";
@@ -39,6 +42,8 @@ export interface AppDeps {
   vault: Vault;
   sup: Supervisor;
   capacity: Capacity;
+  /** Prometheus metrics (src/metrics.ts); one is made when not given. */
+  metrics?: Metrics;
 }
 
 /** Only the local UI may talk to corev: requests must name a known host (stops
@@ -58,6 +63,9 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   const hosts = allowedHosts(o);
   const app = new Hono();
   const ent = EDITION === "enterprise" ? enterpriseAuth(control) : null;
+  const metrics = d.metrics ?? new Metrics();
+  sup.useMetrics(metrics);
+  metrics.attach({ workers: () => sup.status(), workersMax: () => capacity.get("workers").value, capacity: () => capacity.stats(), draining: () => !!sup.drain });
 
   // Personal edition with a passphrase: unlocking gives the browser a session.
   const sessions = new Map<string, number>();
@@ -94,7 +102,29 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     return c.json({ error: `${err.name}: ${err.message}` }, 500);
   });
 
+  // Every request, by method, route pattern (never the raw path: no ids or names) and status.
+  const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+  app.use("*", async (c, next) => {
+    await next();
+    // The first matched route that isn't middleware (app.use) is the one that answered.
+    const route = matchedRoutes(c).find((r) => r.method !== "ALL")?.path ?? "unmatched";
+    metrics.onHttp(METHODS.has(c.req.method) ? c.req.method : "OTHER", route, c.res.status);
+  });
+
   app.get("/healthz", (c) => c.json({ ok: true, version: VERSION }));
+
+  // Prometheus scrapes (src/metrics.ts): off unless COREV_METRICS=1. Before the Host check, which it
+  // does itself: a bearer token or an IP-literal Host can't come from a DNS-rebinding page.
+  app.get("/metrics", (c) => {
+    const access = metricsAccess();
+    const host = c.req.header("host") ?? "";
+    const ipHost = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])(:\d+)?$/i.test(host);
+    if (!access.token && !ipHost && !hosts.has(host)) return c.json({ error: `open corev at http://corev.localhost:${o.publicPort}` }, 403);
+    const denied = checkMetricsAccess(access, { authorization: c.req.header("authorization"), ip: clientIp(c) }, { enterprise: EDITION === "enterprise", ipAllowed });
+    if (denied) return c.json({ error: denied.error }, denied.status);
+    c.header("Cache-Control", "no-store");
+    return c.body(metrics.render(), 200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+  });
 
   app.use("*", async (c, next) => {
     // Git host webhooks come from the host's servers, on whatever public name points here.
@@ -470,6 +500,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   // ---------------------------------------------------------------- the page
 
+  // System page: info, database, maintenance and drain (src/api/system.ts).
+  systemRoutes(app, { control, sup, metrics, audit });
   for (const area of AREAS) area.routes(app, call);
 
   app.get("*", async (c) => {

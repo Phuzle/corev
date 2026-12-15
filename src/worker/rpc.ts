@@ -13,7 +13,9 @@ export type Msg =
   | { t: "evt"; name: string; data: unknown }
   | { t: "busy"; jobs: number }
   /** The worker's background duties (src/worker/background.ts); empty when it has none. */
-  | { t: "bg"; reasons: string[] };
+  | { t: "bg"; reasons: string[] }
+  /** Prometheus counters for main (src/metrics.ts): a review's end, an alert delivery attempt. */
+  | { t: "metric"; kind: "review" | "alert"; data: unknown };
 
 export type Handler = (params: any) => Promise<unknown> | unknown;
 

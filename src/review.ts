@@ -359,6 +359,11 @@ async function checkLimits(ws: string): Promise<number | null> {
 
 export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}): Promise<Job> {
   const w = getWorkspace(ws);
+  // Draining (System → Maintenance): no new reviews; queued and running ones finish.
+  // A main without the handler (older test harnesses) means not draining.
+  if (await tenant().main.call<boolean>("system.draining", {}).catch(() => false)) {
+    throw new HttpError(503, "corev is draining for a restart: new reviews are paused, running ones are finishing");
+  }
   const options = cleanOptions(rawOptions);
   const uniq = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
   if (!uniq.length) throw new HttpError(400, "nothing to review");
@@ -676,6 +681,37 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
   } finally {
     save(job);
     running.delete(job.id);
+    reportMetric(job);
+  }
+}
+
+/** Tells main how a run ended, for /metrics: state, duration, tokens and cost by model. */
+function reportMetric(job: Job) {
+  try {
+    const by = new Map<string, { input: number; output: number; cache_read: number; cache_write: number }>();
+    const add = (model: string, u: { input_tokens: number; output_tokens: number; cache_read_tokens?: number; cache_write_tokens?: number }) => {
+      const m = by.get(model) ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+      m.input += u.input_tokens;
+      m.output += u.output_tokens;
+      m.cache_read += u.cache_read_tokens ?? 0;
+      m.cache_write += u.cache_write_tokens ?? 0;
+      by.set(model, m);
+    };
+    for (const r of job.runs ?? []) if (r.usage) add(r.model || job.model || "unknown", r.usage);
+    // Usage outside the agent runs (PR description suggestions) goes to the run's main model.
+    if (job.usage) {
+      const runs = [...by.values()].reduce((n, m) => ({ i: n.i + m.input, o: n.o + m.output }), { i: 0, o: 0 });
+      const rest = { input_tokens: Math.max(0, job.usage.input_tokens - runs.i), output_tokens: Math.max(0, job.usage.output_tokens - runs.o) };
+      if (rest.input_tokens || rest.output_tokens) add(job.model || "unknown", rest);
+    }
+    const models = [...by].map(([model, u]) => {
+      const p = priceOf(model);
+      return { model, ...u, cost_usd: p ? costOf(u, p) : null };
+    });
+    const state = job.state === "done" || job.state === "cancelled" ? job.state : "error";
+    tenant().metric?.("review", { state, seconds: ((job.finished ?? Date.now()) - job.created) / 1000, models });
+  } catch (e) {
+    console.error("[metrics] review:", (e as Error).message);
   }
 }
 
