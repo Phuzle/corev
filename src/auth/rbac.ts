@@ -117,6 +117,17 @@ export function can(a: Actor | null | undefined, perm: Perm, repo?: string): boo
   return true;
 }
 
+/**
+ * Does a `limit.warning` event reach `a`? Org-wide warnings reach everyone; a team budget's
+ * reach that team's members, and a member's own budget reaches only that member.
+ */
+export function budgetReaches(a: Actor, data: unknown): boolean {
+  const d = (data ?? {}) as { scope?: unknown; id?: unknown };
+  if (d.scope === "team") return !!a.teams?.includes(String(d.id));
+  if (d.scope === "member") return a.id === d.id;
+  return true;
+}
+
 export function requirePerm(a: Actor | null | undefined, perm: Perm, repo?: string): void {
   if (can(a, perm, repo)) return;
   if (!a) throw new HttpError(401, "sign in first");

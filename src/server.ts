@@ -5,7 +5,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { AREAS } from "./api";
 import { METHOD_PERMS } from "./auth/methods";
-import { type Actor, can, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
+import { type Actor, budgetReaches, can, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
 import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/request";
 import { enterpriseAuth, userTenants } from "./enterprise/auth";
 import { ENTERPRISE_ROUTES } from "./enterprise/routes";
@@ -357,6 +357,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
         // Reviews of repos outside the member's teams don't reach them: review events name their repos (src/review.ts).
         const repos = (e.data as { repos?: unknown } | null)?.repos;
         if (ent && who.repos && Array.isArray(repos) && !repos.every((r) => can(who, "review.view", String(r)))) return;
+        // A team's or member's budget warning reaches only the people that budget counts (src/review.ts checkLimits).
+        if (ent && e.name === "limit.warning" && !budgetReaches(who, e.data)) return;
         void stream.writeSSE({ event: e.name, data: JSON.stringify(e.data) });
       };
       sup.events.on("event", onEvent);

@@ -282,9 +282,20 @@ if (isEnterprise)
       const r = await req("alice", "POST", `/api/w/${A}/reviews`, { refs: [`local:${vault}::uncommitted`], options: { group: "quick", fresh: true } });
       expect(r.status).toBe(202);
       await waitDone("alice", A, r.json.id);
+      const text = (s: { got: string[] }) => s.got.join("");
+      // Budget warnings as the worker emits them (src/review.ts checkLimits): a team's reach its members only.
+      const warn = (data: object) => inst.sup.events.emit("event", { tenant: A, name: "limit.warning", data: { used: 4, limit: 5, ...data } });
+      warn({ key: "team.reviews_per_day", scope: "team", id: teamId });
+      warn({ key: "member.daily_tokens", scope: "member", id: u.alice.id });
+      warn({ key: "limits.monthly_cost_usd" });
       await Bun.sleep(200);
       for (const s of [rita, alice, bob]) s.stop();
-      const text = (s: { got: string[] }) => s.got.join("");
+      expect(text(rita)).toContain("team.reviews_per_day");
+      expect(text(alice)).not.toContain("team.reviews_per_day");
+      expect(text(alice)).toContain("member.daily_tokens");
+      expect(text(rita)).not.toContain("member.daily_tokens");
+      for (const s of [rita, alice]) expect(text(s)).toContain("limits.monthly_cost_usd");
+      expect(text(bob)).not.toContain("limit.warning");
       expect(text(alice)).toContain(r.json.id);
       expect(text(rita)).not.toContain(r.json.id);
       expect(slash(text(rita))).not.toContain(slash(vault));
