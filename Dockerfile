@@ -12,8 +12,9 @@ RUN bun install --frozen-lockfile --ignore-scripts
 COPY . .
 ARG VERSION=0.0.0-docker
 ARG EDITION=personal
+ARG SITE_URL=
 RUN bun run build:web && bun run embed \
- && COREV_BUILD_VERSION=$VERSION COREV_BUILD_EDITION=$EDITION COREV_BUILD_YEAR=$(date +%Y) \
+ && COREV_BUILD_VERSION=$VERSION COREV_BUILD_EDITION=$EDITION COREV_BUILD_SITE_URL=$SITE_URL COREV_BUILD_YEAR=$(date +%Y) \
     bun build src/main.ts --compile --minify --env='COREV_BUILD_*' --outfile /out/corev
 
 FROM debian:bookworm-slim

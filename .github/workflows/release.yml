@@ -22,6 +22,10 @@ permissions:
   contents: write
   packages: write
 
+env:
+  # The public site's address, inlined into the binaries. Unset: the default in src/edition.ts.
+  COREV_BUILD_SITE_URL: ${{ vars.COREV_SITE_URL }}
+
 concurrency:
   group: release
   cancel-in-progress: false
@@ -132,6 +136,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.img.outputs.version }}
             EDITION=${{ matrix.edition }}
+            SITE_URL=${{ vars.COREV_SITE_URL }}
           labels: |
             org.opencontainers.image.title=${{ matrix.image }}
             org.opencontainers.image.version=${{ steps.img.outputs.version }}

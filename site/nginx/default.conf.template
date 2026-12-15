@@ -1,0 +1,62 @@
+# corev's public site. The official nginx image fills in ${COREV_SITE_HOST} and ${COREV_OLD_HOSTS}
+# from the environment at start (site/Dockerfile sets the defaults). TLS ends at the proxy in front.
+
+# Old addresses (space-separated in COREV_OLD_HOSTS) move to the site's address, keeping the path.
+server {
+    listen 8080;
+    server_name ${COREV_OLD_HOSTS};
+    return 301 https://${COREV_SITE_HOST}$request_uri;
+}
+
+server {
+    listen 8080 default_server;
+    server_name ${COREV_SITE_HOST};
+    root /usr/share/nginx/html;
+    index index.html;
+    absolute_redirect off;
+    server_tokens off;
+    charset utf-8;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options DENY always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Release files. Only corev's own archive names and vX.Y.Z[-pre] versions are accepted,
+    # so these can't send anyone anywhere but this repository's releases.
+    location ~ "^/download/latest/((?:corev|corev-enterprise)_(?:(?:darwin|linux)_(?:amd64|arm64)\.tar\.gz|windows_amd64\.zip)|checksums\.txt)$" {
+        return 302 https://github.com/phuzle/corev/releases/latest/download/$1;
+    }
+    location ~ "^/download/(v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-[0-9A-Za-z][0-9A-Za-z.]{0,31})?)/((?:corev|corev-enterprise)_(?:(?:darwin|linux)_(?:amd64|arm64)\.tar\.gz|windows_amd64\.zip)|checksums\.txt)$" {
+        return 302 https://github.com/phuzle/corev/releases/download/$1/$2;
+    }
+    location /download/ {
+        return 404;
+    }
+
+    # curl -fsSL <site>/install | sh
+    location = /install {
+        default_type text/plain;
+        try_files /install.sh =404;
+    }
+    location ~ "^/install\.(sh|ps1)$" {
+        default_type text/plain;
+        add_header Cache-Control "no-cache" always;
+    }
+
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+    }
+
+    location / {
+        add_header Cache-Control "no-cache" always;
+        try_files $uri $uri/ =404;
+    }
+
+    error_page 404 /404.html;
+}

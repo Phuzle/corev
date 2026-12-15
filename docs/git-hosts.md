@@ -1,0 +1,271 @@
+# Git hosts
+
+How corev connects to GitHub, GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps and local git repos: what each one needs, how corev posts its reviews there, how reviews start on their own (polling and webhooks), and how CI results feed into a review. All of it is set up per workspace (per organization in Enterprise) on the **Git hosts** page.
+
+## What corev does on a git host
+
+corev reads the change (title, description, diff, files at the base and head commits) and, when you post, writes comments. On every host it:
+
+- posts comments only. It never approves, requests changes, votes, merges, or touches reviewers, labels or state.
+- starts the review with a line saying an AI agent wrote it, and which model.
+- puts comments the host refuses as line comments into the summary, so nothing is dropped silently.
+- makes one other edit, and only when you click **Apply to PR** on a suggested description: it replaces the title and description. The **Allow Apply to PR** policy (`review.edit_description`) must be on; it is off by default.
+
+| Host | Sign-in | Posts | Triggers | CI-aware |
+| --- | --- | --- | --- | --- |
+| GitHub, GitHub Enterprise Server | `gh` CLI, token, or your own GitHub App | one comment-only review | polling, webhooks | checks, statuses, Actions logs |
+| GitLab, self-managed GitLab | `glab` CLI or token | discussion threads and a summary note | polling, webhooks | pipelines, job logs |
+| Gitea, Forgejo, Codeberg | token, or user name and password | one comment-only review | polling, webhooks | commit statuses (no logs) |
+| Bitbucket Cloud and Data Center | access token, or user name and password/API token | inline comments and a summary comment | polling, webhooks | Cloud Pipelines logs; commit statuses |
+| Azure DevOps Services and Server | personal access token (Server: basic auth too) | one thread per comment and a summary thread | polling, webhooks | Azure Pipelines logs; statuses |
+| Local git repo | none | nothing: copy the review as Markdown | none | none |
+
+A workspace's **Allowed orgs and groups** (on the **Repositories** page) apply on every host: corev refuses to fetch, review or post anything owned by someone else.
+
+## GitHub
+
+Open **Git hosts → GitHub** and pick **Who acts on GitHub**:
+
+| Actor | Posts as | Needs |
+| --- | --- | --- |
+| **gh CLI** (default) | you | a `gh` login. Works where the org blocks third-party apps. |
+| **Token** | you | a fine-grained token: Pull requests read & write, Contents read. |
+| **GitHub App** | `<app>[bot]` | your own app, created from this page and installed on the repos to review. |
+| **Off** | | GitHub isn't used in this workspace. |
+
+### gh CLI
+
+Each workspace runs `gh` with its own home folder, so it doesn't see the `gh` login in your terminal. Click **Log in with GitHub**: corev runs `gh auth login --web` for that workspace, shows a one-time code, and you approve it on GitHub. If you're logged in to several accounts, set **gh account**.
+
+In corev Personal you can instead turn on **Settings → Use this computer's logins**. The workspace then uses the `gh` and `glab` logins you already have on this computer, plus `GH_TOKEN`, `GITHUB_TOKEN`, `GITLAB_TOKEN` and `GL_TOKEN` if set. Organizations in Enterprise can't use the server's own logins.
+
+`gh` must be installed on the computer running corev. In Docker there is no `gh` login: use a token or a GitHub App.
+
+### Token
+
+Paste a fine-grained personal access token with:
+
+| Permission | Access | For |
+| --- | --- | --- |
+| Pull requests | Read and write | reading PRs, posting reviews |
+| Contents | Read | files and the repo tree |
+| Checks, Commit statuses, Actions | Read | CI-aware reviews (optional) |
+
+The token is stored encrypted and never shown again.
+
+### GitHub App
+
+Click **Create GitHub App**. corev uses GitHub's [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest): GitHub creates a private app in your account, or in the org you name under **Create it in**, and hands its private key back to your corev. No corev server sits in between. GitHub then sends you on to install the app; pick the repos it may see.
+
+The app asks for these permissions:
+
+| Permission | Access |
+| --- | --- |
+| Pull requests | Read and write |
+| Contents, Metadata | Read |
+| Checks, Commit statuses, Actions | Read |
+
+The app's own webhook is off. Reviews start when you ask, by polling, or through a repo webhook you add (see [Triggers](#triggers)). Under **Repos corev reviews** you can narrow which of the app's repos show up in your lists and can be polled.
+
+An app made with an older corev may lack the Checks, Commit statuses and Actions permissions. Add them to the app on GitHub to get CI-aware reviews.
+
+### GitHub Enterprise Server
+
+Set **Host** to your server's name. corev then calls `https://<host>/api/v3`. All three actors work there.
+
+### How posting works
+
+corev posts one review with GitHub's `COMMENT` event, with the findings as line comments. If GitHub refuses the review because a line isn't in the diff, corev posts the summary again with every comment listed in it.
+
+## GitLab
+
+Open **Git hosts → GitLab** and pick:
+
+| Actor | Posts as | Needs |
+| --- | --- | --- |
+| **glab CLI** (default) | you | a `glab auth login` |
+| **Token** | you | a personal, group or project access token with the `api` scope |
+| **Off** | | GitLab isn't used in this workspace |
+
+As with `gh`, a workspace's `glab` runs with its own home folder. Paste a token, or in Personal turn on **Settings → Use this computer's logins**. Saving a token switches GitLab to it.
+
+For self-managed GitLab, set **Host**. corev calls `https://<host>/api/v4`.
+
+### How posting works
+
+GitLab has no review object. Each finding becomes a discussion thread on its line in the diff, and the summary is one note. Before posting, corev checks that the merge request's head, base and start commits still match the reviewed ones; if someone pushed in between, it posts nothing and asks you to re-run. A line comment GitLab refuses becomes a general thread saying where it belongs.
+
+## Gitea and Forgejo
+
+Under **Git hosts → Gitea / Forgejo**, add an account. Codeberg (`codeberg.org`) is known without setup; for your own server enter its **Host**.
+
+| Field | |
+| --- | --- |
+| Host | e.g. `codeberg.org`, `git.example.com:3000` |
+| API base | only when it isn't `https://<host>/api/v1`: plain http, another port, or a sub-path install |
+| Access token | Settings → Applications → Generate token |
+| User name and password or token | basic auth, if you don't use a token |
+
+Token scopes:
+
+| Scope | For |
+| --- | --- |
+| `read:user` | the account check |
+| `read:issue` | the review lists |
+| `read:repository` | reading PRs and files |
+| `write:repository` | posting |
+
+corev posts one review with the `COMMENT` event. Gitea takes a review's comments all or none: if it refuses them, corev posts the summary with every comment listed in it.
+
+Links like `https://codeberg.org/owner/repo/pulls/12` and short forms like `codeberg.org/owner/repo#12` both work.
+
+## Bitbucket
+
+Under **Git hosts → Bitbucket**, add an account. Leave **Server URL** empty for Bitbucket Cloud; for Data Center, set it to the server's base URL.
+
+| | Cloud | Data Center |
+| --- | --- | --- |
+| Access token | a workspace, project or repository access token with Pull requests: Write | an HTTP access token |
+| Basic auth | your Atlassian email and an API token, or user name and app password | user name and password or token |
+
+Cloud permissions corev uses: Account: Read, Repositories: Read, Pull requests: Read and Write. Data Center needs Repository read, and Repository write (or being the author) for **Apply to PR**.
+
+Bitbucket has no review object. corev posts each inline comment on its own, then one summary comment. Each inline comment starts with an AI-agent marker, since it stands alone. Comments Bitbucket refuses are listed in the summary.
+
+## Azure DevOps
+
+Under **Git hosts → Azure DevOps**, add an account.
+
+| Field | |
+| --- | --- |
+| Host | `dev.azure.com`, `<org>.visualstudio.com`, or your server |
+| Organization URL | `https://dev.azure.com/your-org`, or the collection URL on Azure DevOps Server. Needed for the review lists and to tell organizations apart. |
+| Personal access token | see the scopes below |
+| User name and password | Azure DevOps Server with basic auth turned on. Services takes a personal access token only. |
+
+PAT scopes:
+
+| Scope | For |
+| --- | --- |
+| Code (Read) | reading PRs and files |
+| Code (Read & write) | posting |
+| User Profile (Read) | the account check, when Organization URL is empty |
+| Build (Read) | CI-aware reviews (optional) |
+
+corev posts one active thread per inline comment, then a summary thread with no status, so it never blocks a "resolve all comments" branch policy. It never sets a reviewer vote. Azure DevOps refuses descriptions over 4,000 characters, so **Apply to PR** stops there.
+
+Azure has no single diff for a pull request, so corev builds one from the last iteration's files. It reads at most 300 files and 512 KB per file; files past that are named in the diff with a note.
+
+## Local git repos
+
+Any git repo on the computer running corev, from any host. Add it on **Repositories → Add local repo** (an absolute path, or one starting with `~/`). corev reviews either its uncommitted changes, or its branch against the base (origin's default branch, else `main` or `master`).
+
+Nothing is posted for local repos. Use **Copy as Markdown** on the review and paste it anywhere. In Docker, corev only sees folders you mount into the container.
+
+## Several accounts and self-hosted servers
+
+Gitea, Bitbucket and Azure DevOps take several accounts each, for example Codeberg plus your own Forgejo. corev picks the account whose host matches the change (for Azure, also its organization). Use **Test** on an account to ask the host who it acts as.
+
+Every call to these hosts goes through the instance's outbound policy. corev Personal may reach private addresses and plain `http://`; Enterprise refuses both unless an instance admin allows them under **Limits & guardrails** (Allow private addresses, Private ranges allowed, Allow plain http). See [configuration](configuration.md).
+
+## Triggers
+
+By default a review starts only when someone asks: from the queue, a review link or ⌘K. Triggers start reviews on their own. Set them per repo: **Repositories**, open a repo (or **Add hosted repo** for one corev hasn't reviewed yet), then its Triggers section. Every trigger starts off.
+
+| Trigger | Starts a review |
+| --- | --- |
+| When a PR opens | for every new pull request, and for a draft when it's marked ready. Tick the drafts box to review drafts too. |
+| On new commits | on every push to an open pull request. Follow-up runs review what changed since the last run. |
+| @corev comment | when someone on the allowlist comments `@corev review`, optionally `quick`, `standard` or `deep`, on a line of its own |
+| Label | when the label you name is added to a pull request |
+
+Each repo also sets the agent group, effort and mode for these runs: **Review only**, **Post after approval**, or **Auto-post**. Auto-post needs the **Auto-post allowed** policy; without it, triggered reviews wait for someone to post them.
+
+When triggers are first turned on, corev notes the pull requests already open and reviews only what changes after that. Every decision (started, skipped and why, or denied) goes in the repo's trigger log.
+
+### Who may use `@corev review`
+
+- **Personal**: only host users on the repo's allowlist, added as `@username` in the Triggers section. The list holds `<host>:<login>` entries and applies in every repo of the workspace. Anyone else's command is logged as denied.
+- **Enterprise**: the commenter's host login must belong to a member through a sign-in identity with that host, and that member needs `review.run` on the repo. The run then counts against that member's teams and budgets. Refusals go in the audit log.
+
+corev ignores its own comments and quoted lines, so replying to a command doesn't repeat it.
+
+### Polling
+
+Polling works without a public address. corev lists the repo's open pull requests every few minutes (1 to 1,440, default 5) and sends the host's ETag, so an unchanged list costs the host nothing. Failed polls back off. Polling reads comments only when the comment trigger is on.
+
+### Webhooks
+
+Webhooks are instant, but the host must reach corev. Turn on **Webhook** for the repo, click **Make one** for a secret (shown once), and give the host:
+
+- the **Webhook URL**: `https://<corev's public address>/hooks/<workspace>/<host>`, where `<host>` is `github`, `gitlab`, `gitea`, `bitbucket` or `azure`
+- the secret
+- content type `application/json`
+
+**Rotate** makes a new secret; the old one stops working at once. Deliveries without a valid signature are refused (401) and logged. Redeliveries of the same delivery id are ignored. Bodies over 1 MiB are refused.
+
+How each host's delivery is checked:
+
+| Host | Header | Check |
+| --- | --- | --- |
+| GitHub | `X-Hub-Signature-256` | `sha256=` + hex HMAC-SHA256 of the raw body with the secret |
+| GitLab | `X-Gitlab-Token` | equals the secret |
+| Gitea, Forgejo | `X-Gitea-Signature` or `X-Forgejo-Signature` | hex HMAC-SHA256 of the raw body |
+| Bitbucket Cloud and Data Center | `X-Hub-Signature` | `sha256=` + hex HMAC-SHA256 of the raw body |
+| Azure DevOps | `Authorization` (basic auth) | the service hook's password equals the secret. A secret containing `:` must equal the whole `user:password`. |
+
+All comparisons are constant-time. A delivery must also be about the repo whose secret verified it.
+
+Events corev acts on:
+
+| Host | Events |
+| --- | --- |
+| GitHub | Pull requests (opened, reopened, ready for review, synchronize, labeled), Issue comments and Pull request review comments (created), Check suites and Workflow runs (completed) |
+| GitLab | Merge request events (open, reopen, update with new commits, label added, draft to ready), Comments, Pipeline events |
+| Gitea, Forgejo | Pull request (opened, reopened, synchronized, label updated), Issue comment on a pull request |
+| Bitbucket Cloud | `pullrequest:created`, `pullrequest:updated`, `pullrequest:comment_created` |
+| Bitbucket Data Center | `pr:opened`, `pr:from_ref_updated`, `pr:comment:added` |
+| Azure DevOps | Pull request created, Pull request updated, Pull request commented on |
+
+GitHub's check suite and workflow run events and GitLab's pipeline events end a [wait for CI](#ci-aware-reviews) early. On the other hosts polling covers it.
+
+### Reply when fixed
+
+With the **review.reply_when_fixed** policy on (off by default), when a follow-up run finds an earlier finding fixed, corev replies under the comment it posted for it: "looks fixed in `<sha>`". It's still only a comment, and corev replies at most once per comment.
+
+## CI-aware reviews
+
+corev can wait for a pull request's CI, tell failures the change caused from ones it inherited, and give failed logs to its agents and to a CI doctor.
+
+### Wait for CI
+
+| Policy | Default | |
+| --- | --- | --- |
+| Wait for CI (`ci.wait`) | wait | triggered reviews start when the head commit's checks finish |
+| Wait for CI at most (`ci.wait_timeout_min`) | 30 minutes | then the review starts with what finished |
+
+Manual runs wait only when **Wait for CI** is ticked in the run dialog. A lock on the policy decides for every run. While it waits, the review shows **Waiting for CI** and holds no review slot; a new push restarts the wait on the new head. If no checks show up within 90 seconds of a push, corev treats the repo as having no CI. A host that can't report CI doesn't make anything wait.
+
+### Known failing and flaky checks
+
+corev reads the results of the base branch's latest commits:
+
+- **Known failing**: the check failed on the base's last 3 commits that ran it (`ci.known_failing_after`). With **Skip known-failing checks** on (default), corev doesn't wait for it and doesn't blame the change.
+- **Flaky**: the check passed and failed on one commit.
+- **This change broke it**: everything else that failed.
+
+### CI doctor
+
+For each failed check, the CI doctor reads the end of the log (secrets redacted; up to 12 checks, and the logs of at most 8) and the diff, and says what is breaking and how to fix it, with file and line when the log shows them. Its suggestions appear on the review's **CI** tab. They are not findings: they go to the pull request as their own comment, depending on **Post CI suggestions** (`ci.post_suggestions`): with the review (default), only from the CI tab, or never.
+
+Where logs come from:
+
+| Host | Logs |
+| --- | --- |
+| GitHub | Actions job logs; for other check runs, the check's own output |
+| GitLab | job traces |
+| Bitbucket Cloud | Pipelines step logs |
+| Azure DevOps | Azure Pipelines build logs (needs Build (Read)) |
+| Gitea, Forgejo, Bitbucket Data Center | none: commit statuses only |
+
+To run corev itself from a CI pipeline instead, see [CI](ci.md).

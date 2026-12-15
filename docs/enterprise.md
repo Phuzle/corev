@@ -1,0 +1,316 @@
+# corev-enterprise
+
+How to run `corev-enterprise` for a team: the master key, the first admin, sign-in methods, sessions, organizations, teams, roles, policies, the IP allowlist, API tokens and the audit log. For what the two editions include and how they are licensed, see [editions](editions.md). Install steps for each method apply once corev is released; see [install](install.md).
+
+## The master key
+
+Every organization has its own data key. The master key wraps those data keys and seals the instance's own secrets (sign-in client secrets and the SMTP password). `corev-enterprise` won't start without one.
+
+Give it one of these:
+
+| Variable | Value |
+| --- | --- |
+| `COREV_MASTER_KEY` | 32 bytes, as base64 or as 64 hex characters |
+| `COREV_MASTER_KEY_FILE` | path to a file holding the same |
+
+Create a key:
+
+```bash
+openssl rand -base64 32 > master.key
+chmod 600 master.key
+```
+
+```bash
+COREV_MASTER_KEY_FILE=/etc/corev-enterprise/master.key corev-enterprise serve
+```
+
+With Docker, mount the key as a secret:
+
+```bash
+docker run -p 4985:4985 -v corev:/data \
+  -e COREV_MASTER_KEY_FILE=/run/secrets/corev_master_key \
+  ghcr.io/phuzle/corev-enterprise
+```
+
+The Homebrew service for `corev-enterprise` reads the key from `$(brew --prefix)/etc/corev-enterprise/master.key` and keeps its data in `$(brew --prefix)/var/corev-enterprise`. Create the key file before you start the service.
+
+Keep the key safe and keep it the same:
+
+- Without it, corev can't open any organization's secrets. With a different key, corev starts but can't open any organization.
+- corev has no command to change the master key. A passphrase can't replace it in Enterprise.
+- Back the key up apart from the data folder. See [backup](backup.md).
+
+## First run and the first admin
+
+While there is no instance admin, corev prints a one-time setup link when it starts:
+
+```text
+corev: no instance admin yet. Open this one-time setup link to set up sign-in and become the admin:
+  http://corev.localhost:4985/setup/<token>
+```
+
+The link uses the public URL once one is set (see [sign-in settings](#sign-in-settings)). A new link is printed at each start and the old one stops working. A link expires after 7 days.
+
+On the setup page you add at least one sign-in method (and the instance email, for email sign-in), then sign in. Whoever signs in through the link becomes the instance admin and the link stops working. Run the first start somewhere only you can read the log: anyone with the link can claim the instance.
+
+Instance admins manage the instance from the **Instance** group in the sidebar: **Organizations**, **Sign-in providers** and **Instance email**, plus the **System** page (capacity and the instance audit log). Instance admins are not members of an organization unless someone adds them.
+
+## Sign-in methods
+
+There are no passwords. People sign in with a provider or an email link or code. Set them up in **Instance → Sign-in providers**.
+
+Each redirect provider needs a client ID and client secret from the provider, and the provider needs corev's callback URL:
+
+```text
+<public URL>/api/auth/<provider id>/callback
+```
+
+The page shows the exact callback URL for each provider. The provider id is `github`, `gitlab` or `slack` for those three, and the id you choose for an OpenID Connect provider (2 to 32 lowercase letters, digits or dashes). Every redirect sign-in uses PKCE with S256.
+
+| Method | Where to create the app | Scopes corev asks for | Options |
+| --- | --- | --- | --- |
+| GitHub | An OAuth app on github.com or GitHub Enterprise Server | `read:user user:email`, plus `read:org` when you limit sign-in to orgs | GitHub Enterprise URL; allowed GitHub orgs (only their members may sign in) |
+| GitLab | An OAuth application on gitlab.com or a self-managed GitLab | `read_user` | GitLab URL |
+| Slack | A Slack app with Sign in with Slack (OpenID Connect) | `openid email profile` | Slack team ID, to allow only one workspace |
+| OpenID Connect | Any issuer with discovery, the authorization code flow and PKCE | `openid email profile` by default; `openid` and `email` are always included | Issuer URL, scopes, trust email |
+| Email | The instance's SMTP server (**Instance → Instance email**) | none | A link, a 6-digit code, or both; expiry 5 to 60 minutes (default 15) |
+
+OpenID Connect has presets that fill in the issuer pattern and scopes:
+
+| Preset | Issuer | Notes |
+| --- | --- | --- |
+| Google Workspace | `https://accounts.google.com` | Create an OAuth client (Web application) in Google Cloud. |
+| Okta | `https://<your-org>.okta.com` | An OIDC Web App integration; the org or a custom authorization server URL. The preset asks for `groups` too. |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | A Web platform app. Entra sends no `email_verified` claim, so the preset turns on "trust email". |
+| Keycloak | `https://<host>/realms/<realm>` | A confidential client with the standard flow on. |
+| Authentik | `https://<host>/application/o/<slug>/` | A confidential OAuth2/OpenID provider and an application for it. |
+
+Use **Test** on an OpenID Connect or Slack provider to check that corev can read the issuer's discovery document before anyone signs in. Provider URLs must use `https` (plain `http` only to this machine).
+
+What a sign-in checks:
+
+- The email must be verified by the provider. "Trust email" accepts the `email` claim without `email_verified`; turn it on only for an issuer whose directory controls every address.
+- A sign-in finds the person by provider and subject, else by the same verified email (and links the new method to that account), else creates an account if sign-up allows it.
+- Sign-up is **restricted** by default: a new account needs an invite, an email domain that auto-joins an org, or the setup link. **Open** lets anyone with a verified email in, with no org until someone adds them.
+
+Email sign-in sends a one-time link and/or code. A new request ends the old ones, a link or code works once, and five wrong codes end a code. Sign-in is rate-limited: 30 sign-in requests and 20 failures per IP per 10 minutes, 5 emails and 10 wrong codes per address per 15 minutes.
+
+## Sign-in settings
+
+In **Instance → Sign-in providers**:
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| Public URL | the address the request came in on | scheme and host only, like `https://corev.example.com` |
+| Session lifetime | 7 days | 1 to 90 days |
+| Idle timeout | 12 hours | 1 hour to 30 days |
+| Sign-up | restricted | restricted or open |
+
+Set the public URL when corev runs behind a proxy or on a public name. Callback URLs, invite links and email links are built from it.
+
+## Sessions and cookies
+
+A session is a random token in the `corev_sid` cookie: `HttpOnly`, `SameSite=Lax`, and `Secure` when corev is served over TLS (directly, behind a trusted proxy, or when the public URL starts with `https`). corev stores only the token's SHA-256. A session ends at its lifetime, after the idle timeout, at sign-out, or when revoked. Signing in replaces the browser's previous session.
+
+Each person sees their sessions under **My sessions** in the user menu (device, IP, method, last seen) and can end any of them, or all but the current one. When someone signs in from a browser corev hasn't seen for them, corev records it in the audit log, raises the `auth.signin.new_device` alert in their orgs, and emails them if instance email is set up.
+
+Writes from the page also need the `X-Corev: 1` header, which another site can't send. See [threat model](threat-model.md).
+
+## Behind a TLS proxy
+
+Run corev on plain HTTP behind a reverse proxy that terminates TLS, and tell corev three things:
+
+```bash
+COREV_TRUST_PROXY=1 corev-enterprise serve \
+  --host=0.0.0.0 \
+  --public-port=443 \
+  --allow-host=corev.example.com
+```
+
+- `COREV_TRUST_PROXY=1`: take the client's IP from the rightmost `X-Forwarded-For` entry (the one your proxy adds) and treat `X-Forwarded-Proto: https` as TLS, so cookies get `Secure`. Set it only when every request reaches corev through that proxy: otherwise clients can choose their own IP.
+- `--allow-host` (or `COREV_ALLOWED_HOSTS`, comma-separated): corev answers only requests whose `Host` header it knows. The proxy must pass the original `Host` header.
+- `--public-port=443` (or `COREV_PUBLIC_PORT`): the port browsers use, so a `Host` without a port is accepted.
+
+Also set the public URL in the sign-in settings to `https://corev.example.com`. See [running](running.md) and [configuration](configuration.md) for the other flags.
+
+## Organizations
+
+An organization is a tenant: its own database, data key and worker process, its own connectors, git hosts, agents, skills, memory, reviews and audit log.
+
+- **Create**: instance admins only, in **Instance → Organizations**. Name it and pick the first Owner: an existing user, an email address (they join when they first sign in with it), or yourself.
+- **Rename**: instance admins, or the org's Owners.
+- **Delete**: instance admins (type the org's name to confirm), or the org's Owners. Deleting removes the org's folder and everything in it.
+
+An org's access settings:
+
+| Setting | Where | Who can change it |
+| --- | --- | --- |
+| Allowed email domains (a domain also covers its subdomains) | **Organization → Invites** | `members.manage` |
+| Auto-join role for those domains (never Owner) | **Organization → Invites** | `members.manage` |
+| Required sign-in method | **Organization → Sign-in** | Owners (`org.manage`) |
+| IP allowlist | **Organization → Sign-in** | Owners (`org.manage`) |
+| Team-scoped repos | **Organization → Sign-in** | Owners (`org.manage`) |
+
+With allowed domains set, invites and auto-join only accept those domains. Auto-join adds anyone who signs in with a verified email in those domains (and with the required method, if set) at the auto-join role.
+
+With a required sign-in method, a session that signed in another way can't open the org; the person sees which method to use. API tokens aren't affected. corev refuses to save a required method other than the one you signed in with.
+
+## Members and invites
+
+Everyone in an org can see its members and teams. People with `members.manage` also see each member's sign-in identities and can:
+
+- change a member's role, suspend or restore them, or remove them;
+- invite by email: one person, one use, valid 7 days. Without instance email, corev returns the links to share yourself. A new invite to the same address replaces the pending one;
+- make an invite link: a role, teams, a label, a use limit (default 25, 0 for none) and an expiry (default 7 days, or never).
+
+corev keeps only a hash of each invite, so a link is shown once. Accepting happens after sign-in at `/invite/<token>`. An email invite only works for that address.
+
+Rules that always apply:
+
+- You can give a role only if you hold every permission it has. Only Owners can make Owners or change an Owner.
+- An org always keeps at least one active Owner.
+- Nobody changes their own role, except an Owner stepping down while another Owner remains. Nobody suspends themselves. Anyone can leave.
+- Removing or suspending someone revokes their API tokens in that org.
+
+## Teams
+
+A team sits on top of roles inside an org. Create and edit teams in **Organization → Teams** (`members.manage`). A team can grant:
+
+- **Repo patterns** like `github:acme/*` or `gitlab:acme/**`. `*` stays within one path segment; `**` crosses segments. Repo keys look like `github:owner/repo`, `gitlab:group/project`, `gitea:host/owner/repo` and `local:/path/to/repo`.
+- **Agent groups** and **model connectors** its members may use (or all).
+- **Budgets**: tokens per day, cost per month (USD) and reviews per day.
+
+How they combine for a member:
+
+- Owners and Admins see every repo and aren't limited by team grants.
+- Everyone else sees the repos of all their teams' patterns. A member in no team, or only in teams without patterns, sees every repo unless the org turned on **team-scoped repos**, which leaves them none.
+- Agent groups and connectors are the union across the member's teams; one team without a limit means no limit.
+- Budgets apply to everyone, Owners included: each team's budget and the member's own budget (set on the member, `policy.manage`), beside the org's limits.
+- Each team is also a policy layer. See [policies](#policies).
+
+## Roles and permissions
+
+Each org member has one role. The roles nest: each one has everything the one below it has. **Organization → Roles** shows the same matrix.
+
+| Permission | Owner | Admin | Maintainer | Reviewer | Viewer |
+| --- | :-: | :-: | :-: | :-: | :-: |
+| `review.view` | yes | yes | yes | yes | yes |
+| `memory.view` | yes | yes | yes | yes | yes |
+| `review.run` | yes | yes | yes | yes | |
+| `review.post` | yes | yes | yes | yes | |
+| `mcp.use` | yes | yes | yes | yes | |
+| `cori.use` | yes | yes | yes | yes | |
+| `review.autopost` | yes | yes | yes | | |
+| `review.edit_description` | yes | yes | yes | | |
+| `repos.manage` | yes | yes | yes | | |
+| `agents.manage` | yes | yes | yes | | |
+| `skills.manage` | yes | yes | yes | | |
+| `memory.manage` | yes | yes | yes | | |
+| `memory.approve` | yes | yes | yes | | |
+| `members.manage` | yes | yes | | | |
+| `policy.manage` | yes | yes | | | |
+| `connectors.manage` | yes | yes | | | |
+| `integrations.manage` | yes | yes | | | |
+| `audit.view` | yes | yes | | | |
+| `skills.publish` | yes | yes | | | |
+| `slack.manage` | yes | yes | | | |
+| `org.manage` | yes | | | | |
+
+What each permission allows:
+
+| Permission | Allows |
+| --- | --- |
+| `review.view` | See reviews, findings, diffs, costs and guardrail events for repos in your teams |
+| `review.run` | Start, estimate and cancel reviews; preview a change; mark findings |
+| `review.post` | Post reviews, suggested descriptions and CI comments to the PR; file issues from findings |
+| `review.autopost` | Start runs that post without a person approving (the `posting.autopost_allowed` policy must allow it too) |
+| `review.edit_description` | Apply corev's suggested title and description to the PR (the `review.edit_description` policy must allow it too) |
+| `memory.view` | Read and export memory |
+| `memory.manage` | Add, edit, delete and import memory |
+| `memory.approve` | Approve or dismiss memory proposals |
+| `repos.manage` | Repo setup, local repos, triggers (webhooks and polling), delete reviews |
+| `agents.manage` | Agents and agent groups |
+| `skills.manage` | The org's skill library |
+| `connectors.manage` | Org settings, model connectors and prices, git host accounts, the GitHub App |
+| `integrations.manage` | Alert channels and subscriptions, org email, chat apps, issue trackers, the MCP call log |
+| `policy.manage` | Policies at org, team and repo level; member budgets; MCP settings |
+| `members.manage` | Members, teams, invites, allowed domains and auto-join; see and revoke anyone's API tokens |
+| `audit.view` | The org audit log |
+| `mcp.use` | corev's MCP server |
+| `org.manage` | Rename or delete the org; its required sign-in method, IP allowlist and team-scoped repos |
+| `skills.publish`, `slack.manage`, `cori.use` | In the matrix; no feature checks them yet |
+
+Checks that take a repo (`review.*`, setup, triggers) also need the repo to be in the member's teams. Every call into an org's worker is checked against a table of methods and the permission each needs; a method missing from the table is refused.
+
+Instance admin is not a role: it is a flag on the person, for the instance settings above.
+
+## Policies
+
+Policies set the defaults and limits of reviews, posting, models, guardrails and data. They resolve through layers, highest first:
+
+```text
+instance → organization → team → repo → run
+```
+
+- At each layer a value is a default (lower layers may change it) or **locked** (lower layers can't, and writes below are refused).
+- Values from different layers combine per setting: the lower value wins, lists add up, text adds up, or the smallest or largest wins. A team can't raise an org's cap, and a repo can't lower an org's floor.
+- Each setting lists the layers that may set it. Some are instance-only (capacity, outbound requests), some stop at the org (memory auto-accept, data retention).
+- The team layer applies to the acting member's teams, in team-name order.
+- The run layer is what someone picks in the run dialog.
+
+Edit them on **Governance → Policies** (`policy.manage`), with a scope switch for org, team and repo. The instance layer is shown there read-only; instance admins set it through the API (`PUT /api/instance/policy/<key>`) and capacity on the **System** page. Every change is audited. The full list of settings is in [configuration](configuration.md).
+
+## Limits and guardrails
+
+**Governance → Limits & guardrails** holds the policy keys that cap spend and protect code. In Enterprise they work at the instance, org, team and repo layers like any policy.
+
+| Group | Keys | What they do |
+| --- | --- | --- |
+| Budgets | `limits.daily_tokens`, `limits.monthly_cost_usd`, `limits.reviews_per_day` | A run doesn't start once one is reached; a warning at 80%. Team and member budgets apply too. |
+| Run size | `limits.run_budget_tokens`, `limits.max_files`, `limits.max_bundle`, `limits.max_agents` | Caps per run |
+| Concurrency | `limits.concurrent_reviews`, `limits.concurrent_model_calls`, `limits.concurrent_sandboxes` | Per org, within the instance's capacity |
+| Redaction | `guardrails.redact_secrets` (on), `guardrails.redact_emails` (off), `guardrails.redact_patterns` | Masks values in diffs and files before a model sees them |
+| Never send | `guardrails.never_send_paths` | Files never read or sent to a model, on top of the built-in list (`.env*`, keys, certificates, credential files) |
+| Suggestions | `guardrails.forbidden_suggestions` | Findings whose suggestion matches a pattern are dropped |
+| Repo scope | `guardrails.repo_scope` | Repos posting is allowed for; empty means any |
+| Posting | `posting.enabled`, `posting.autopost_allowed` (off), `posting.min_severity`, `posting.max_comments` | What may be posted, and whether without approval |
+| Models | `models.local_only`, `models.allowed_connectors`, `models.default` | Which connectors and models may run |
+| Outbound | `guardrails.outbound_allow_private` (off), `guardrails.outbound_private_ranges`, `guardrails.outbound_allow_http` (off) | Instance only. Whether connectors, git hosts and webhooks may reach private networks or plain `http`. Cloud metadata addresses are always refused. |
+
+In Enterprise the outbound settings start off: a connector at `http://10.0.0.5` is refused until an instance admin allows plain `http` and that range. See [threat model](threat-model.md) for what each guardrail covers and what it doesn't.
+
+## IP allowlist
+
+An org's Owners can limit where the org is opened from: a list of IPv4 and IPv6 addresses and CIDR ranges (up to 200), in **Organization → Sign-in**.
+
+- It applies to every request into the org: sessions, API tokens and MCP clients. Outside the list, the org is hidden from that session (it shows as blocked, with the reason).
+- corev refuses to save a list that doesn't contain your own current address.
+- Behind a proxy, set `COREV_TRUST_PROXY=1` (see [above](#behind-a-tls-proxy)); otherwise corev sees the proxy's address for everyone.
+
+## API tokens
+
+API tokens let CI, the CLI and MCP clients act in one org. Make them in **Organization → API tokens**.
+
+```bash
+export COREV_SERVER=https://corev.example.com
+export COREV_TOKEN=corev_<id>_<secret>
+corev review https://github.com/acme/web/pull/42
+```
+
+- A token has a name, scopes and an expiry (default 90 days, 1 to 3650, or never). Scopes are permission names from the table above, at most what you hold.
+- It acts as you, in that org only. What it can do is its scopes narrowed by your role today, within your teams' repos and grants, under your budgets. Demoting you narrows your tokens; removing or suspending you revokes them.
+- Only people make tokens; a token can't make another.
+- The token is shown once. corev stores its SHA-256 and shows only the `corev_<id>` prefix afterwards.
+- Everyone sees and revokes their own tokens; `members.manage` sees and revokes everyone's in the org.
+- Requests with a revoked or expired token are refused and logged as `token.rejected` (at most once a minute per token and reason).
+
+For CI setup see [ci](ci.md). MCP clients can use a token with the `mcp.use` scope, or sign in through corev's OAuth flow; see [mcp](mcp.md).
+
+## Audit log
+
+corev records who did what, with the actor, target, time and IP. Secret values never go into the log.
+
+- **Organization → Audit log** (`audit.view`): the org's sign-ins, members, teams, invites, tokens and settings, merged with its own log of connectors, agents, policies, reviews started and posted, memory changes and guardrail events. Filter by person, action, time and text, and download it as CSV.
+- **System → Audit log** (instance admins): the instance's log, across orgs: sign-ins and failed sign-ins, instance settings, organizations created and deleted, capacity changes and worker exits.
+
+corev never prunes either log.

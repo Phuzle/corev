@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Category, Finding, Review, Severity } from "../shared/api";
+import { SITE_URL } from "../edition";
 
 // What `corev review` prints and writes: plain text for the log, JSON for scripts, SARIF
 // for GitHub code scanning (Markdown comes from the server's own /markdown route). Pure
@@ -138,7 +139,7 @@ export function toSarif(r: Review, opts: { version: string; url?: string | null 
     name: c[0]!.toUpperCase() + c.slice(1),
     shortDescription: { text: `corev: ${c}` },
     fullDescription: { text: CATEGORY_HELP[c] ?? c },
-    helpUri: "https://corev.phuzle.com",
+    helpUri: SITE_URL,
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["corev", c, ...(c === "security" ? ["security"] : [])], precision: "medium" },
   }));
@@ -163,7 +164,7 @@ export function toSarif(r: Review, opts: { version: string; url?: string | null 
     version: "2.1.0" as const,
     runs: [
       {
-        tool: { driver: { name: "corev", version: opts.version, informationUri: "https://corev.phuzle.com", rules } },
+        tool: { driver: { name: "corev", version: opts.version, informationUri: SITE_URL, rules } },
         // A stable category, so code scanning closes alerts a later run no longer reports.
         automationDetails: { id: "corev/" },
         originalUriBaseIds: { "%SRCROOT%": { description: { text: "The repository root" } } },

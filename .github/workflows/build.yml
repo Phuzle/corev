@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
 
+env:
+  COREV_BUILD_SITE_URL: ${{ vars.COREV_SITE_URL }}
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -94,3 +97,26 @@ jobs:
           want=corev; [ "$EDITION" = enterprise ] && want=corev-enterprise
           docker exec corev corev --version | tee /dev/stderr | grep -q "^$want "
           docker logs corev
+
+  site:
+    name: site image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: site/Dockerfile
+          push: false
+          load: true
+          tags: corev-site:ci
+          build-args: SITE_URL=${{ vars.COREV_SITE_URL }}
+          cache-from: type=gha,scope=site
+          cache-to: type=gha,mode=max,scope=site
+      - name: Check pages, install scripts and redirects
+        run: |
+          docker run -d --name site -p 127.0.0.1:8080:8080 \
+            -e COREV_SITE_HOST=corev.example.test -e COREV_OLD_HOSTS=old.example.test corev-site:ci
+          for _ in $(seq 1 40); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 0.25; done
+          sh scripts/site-check.sh http://127.0.0.1:8080 corev.example.test old.example.test

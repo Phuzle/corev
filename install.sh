@@ -1,11 +1,16 @@
 #!/bin/sh
 # Install corev from the latest GitHub release (macOS, Linux).
-#   curl -fsSL https://raw.githubusercontent.com/phuzle/corev/main/install.sh | sh
-# Options (env): COREV_VERSION=v0.1.0  COREV_INSTALL_DIR=~/.local/bin
+#   curl -fsSL https://corev.phuzle.com/install.sh | sh
+# Options (env): COREV_VERSION=v0.1.0  COREV_INSTALL_DIR=~/.local/bin  COREV_EDITION=enterprise
 set -eu
 
 REPO=phuzle/corev
 DIR=${COREV_INSTALL_DIR:-$HOME/.local/bin}
+case ${COREV_EDITION:-personal} in
+  personal) bin=corev ;;
+  enterprise) bin=corev-enterprise ;;
+  *) echo "corev: COREV_EDITION is personal or enterprise" >&2; exit 1 ;;
+esac
 
 case $(uname -s) in
   Darwin) os=darwin ;;
@@ -23,7 +28,7 @@ if [ -n "${COREV_VERSION:-}" ]; then
 else
   base="https://github.com/$REPO/releases/latest/download"
 fi
-file="corev_${os}_${arch}.tar.gz"
+file="${bin}_${os}_${arch}.tar.gz"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -40,13 +45,13 @@ else
 fi
 [ -n "$want" ] && [ "$want" = "$got" ] || { echo "corev: checksum mismatch for $file" >&2; exit 1; }
 
-tar -xzf "$tmp/$file" -C "$tmp" corev
+tar -xzf "$tmp/$file" -C "$tmp" "$bin"
 mkdir -p "$DIR"
-install -m 0755 "$tmp/corev" "$DIR/corev"
-echo "installed corev $("$DIR/corev" version) to $DIR/corev"
+install -m 0755 "$tmp/$bin" "$DIR/$bin"
+echo "installed $bin $("$DIR/$bin" version) to $DIR/$bin"
 
 case ":$PATH:" in
   *":$DIR:"*) ;;
   *) echo "note: $DIR is not on your PATH" ;;
 esac
-echo "start it with: corev"
+echo "start it with: $bin"

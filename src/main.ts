@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Capacity, type CapacityKind } from "./capacity";
 import { DEFAULT_PORT, readWorkspace, writeWorkspace } from "./config";
-import { COPYRIGHT, EDITION, IS_DEV, VERSION } from "./edition";
+import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
 import { paths } from "./paths";
 import { selfCommand } from "./self";
 import { createApp } from "./server";
@@ -15,7 +15,7 @@ import { runWorker } from "./worker/main";
 import { Supervisor } from "./worker/supervisor";
 
 const HELP = `corev${EDITION === "enterprise" ? "-enterprise" : ""} ${VERSION}: AI code review you run yourself, for GitHub, GitLab and plain git.
-${COPYRIGHT} · ${EDITION === "enterprise" ? "PolyForm Noncommercial, commercial licences from Phuzle Labs" : "FSL-1.1-ALv2"} · https://corev.phuzle.com
+${COPYRIGHT} · ${EDITION === "enterprise" ? "PolyForm Noncommercial, commercial licences from Phuzle Labs" : "FSL-1.1-ALv2"} · ${SITE_URL}
 
 Usage:
   corev [up]                start in the background and open the UI

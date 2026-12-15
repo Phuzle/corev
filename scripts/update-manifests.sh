@@ -11,7 +11,7 @@ OUT=${3:-.}
 VERSION=${TAG#v}
 REPO=phuzle/corev
 BASE="https://github.com/$REPO/releases/download/$TAG"
-HOME_PAGE="https://corev.phuzle.com"
+HOME_PAGE=${COREV_BUILD_SITE_URL:-https://corev.phuzle.com}
 
 sum() {
   s=$(awk -v f="$1" '$2 == f { print $1 }' "$SUMS")
