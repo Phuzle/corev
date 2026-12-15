@@ -187,23 +187,27 @@ describe("isolation (real worker processes)", () => {
   let repoA = "";
   let repoB = "";
 
+  // These tests start real worker processes, which take about a second each on Windows
+  // runners (2-3s when the runner is busy). Setup starts none: the tenants are made directly,
+  // and each test starts the workers it needs. SLOW is the budget for anything that spawns.
+  const SLOW = 30_000;
   beforeAll(async () => {
     home = tempHome();
     inst = testInstance({ workers: 1 });
     repoA = join(home.dir, "repos", "a");
     repoB = join(home.dir, "repos", "b");
-    for (const r of [repoA, repoB]) {
+    await Promise.all([repoA, repoB].map(async (r) => {
       mkdirSync(r, { recursive: true });
       await Bun.$`git init -q ${r} && git -C ${r} -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.quiet();
       writeFileSync(join(r, "x.txt"), "changed\n");
-    }
-    a = (await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Acme" }) })).json() as any).id;
-    b = (await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Beta" }) })).json() as any).id;
-  });
+    }));
+    a = createTenant(inst.control, inst.vault, "Acme");
+    b = createTenant(inst.control, inst.vault, "Beta");
+  }, SLOW);
   afterAll(async () => {
     await inst.close();
     home.done();
-  });
+  }, SLOW);
 
   test("secrets go in but never come out", async () => {
     const r = await inst.app.request(`/api/w/${a}`, { method: "PATCH", headers: W, body: JSON.stringify({ llm: { anthropic_key: "sk-ant-api03-SEEKRIT" }, github: { actor: "token", token: "ghp_SEEKRIT" } }) });
@@ -214,7 +218,7 @@ describe("isolation (real worker processes)", () => {
     expect(readFileSync(tenantDbFile(a)).includes("SEEKRIT")).toBe(false);
     const other = await (await inst.app.request(`/api/w/${b}`, { headers: HOST })).json() as any;
     expect(other.llm.has_anthropic_key).toBe(false);
-  });
+  }, SLOW);
 
   test("unknown tenants are 404", async () => {
     expect((await inst.app.request("/api/w/nope-1234", { headers: HOST })).status).toBe(404);
@@ -226,7 +230,7 @@ describe("isolation (real worker processes)", () => {
     expect(inst.sup.status().map((s) => s.tenant)).toEqual([a]);
     await inst.app.request(`/api/w/${b}/reviews`, { headers: HOST });
     expect(inst.sup.status().map((s) => s.tenant)).toEqual([b]);
-  });
+  }, SLOW);
 
   test("a worker refuses requests for another tenant", async () => {
     const control = inst.control;
@@ -238,15 +242,16 @@ describe("isolation (real worker processes)", () => {
       ipc: (m) => msgs.push(m),
     });
     proc.send({ t: "init", tenant: a, key: key.toString("base64"), host_credentials: false });
-    for (let i = 0; i < 100 && !msgs.some((m) => m.t === "ready"); i++) await Bun.sleep(50);
+    for (let i = 0; i < 400 && !msgs.some((m) => m.t === "ready"); i++) await Bun.sleep(50);
     proc.send({ t: "req", id: 1, tenant: b, method: "settings.get", params: {} });
-    for (let i = 0; i < 100 && !msgs.some((m) => m.t === "res"); i++) await Bun.sleep(50);
+    for (let i = 0; i < 400 && !msgs.some((m) => m.t === "res"); i++) await Bun.sleep(50);
     proc.kill();
+    await proc.exited;
     const res = msgs.find((m) => m.t === "res");
     expect(res.ok).toBe(false);
     expect(res.error.status).toBe(403);
     void control;
-  });
+  }, SLOW);
 
   test("local repos: only the ones added, no symlink escapes", async () => {
     let r = await inst.app.request(`/api/w/${a}/local`, { method: "POST", headers: W, body: JSON.stringify({ path: repoA }) });
@@ -261,7 +266,7 @@ describe("isolation (real worker processes)", () => {
     expect(r.status).toBe(403);
     r = await inst.app.request(`/api/w/${a}/preview`, { method: "POST", headers: W, body: JSON.stringify({ ref: `local:${repoA}/../b::uncommitted` }) });
     expect(r.status).toBe(403);
-  });
+  }, SLOW);
 
   test("policies: a tenant lock blocks the repo layer", async () => {
     let r = await inst.app.request(`/api/w/${a}/policy`, { method: "PUT", headers: W, body: JSON.stringify({ layer: "tenant", key: "review.mode", value: "review", locked: true }) });
@@ -273,7 +278,7 @@ describe("isolation (real worker processes)", () => {
     // Tenant B doesn't see A's policies.
     const other = await (await inst.app.request(`/api/w/${b}/policy`, { headers: HOST })).json() as any;
     expect(other["review.mode"].source).toBe("default");
-  });
+  }, SLOW);
 
   test("capacity from the dashboard; flags lock it", async () => {
     let r = await inst.app.request("/api/instance/capacity", { method: "PATCH", headers: W, body: JSON.stringify({ concurrency: 3, sandboxes: 2 }) });
@@ -289,5 +294,5 @@ describe("isolation (real worker processes)", () => {
     const log = await (await inst.app.request(`/api/w/${a}/audit`, { headers: HOST })).json() as any;
     expect(log.map((e: any) => e.action)).toContain("policy.set");
     expect(log.map((e: any) => e.action)).toContain("local_repo.add");
-  });
+  }, SLOW);
 });
