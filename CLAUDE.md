@@ -4,7 +4,7 @@ An AI code reviewer people run themselves, in two editions built from this one c
 
 ## Stack
 
-- **Server**: Bun 1.4, TypeScript, [Hono](https://hono.dev), `bun:sqlite`. One binary per edition, made by `bun build --compile` with the web page embedded.
+- **Server**: Bun 1.4, TypeScript, [Hono](https://hono.dev), `bun:sqlite` or PostgreSQL through [Drizzle](https://orm.drizzle.team). One binary per edition, made by `bun build --compile` with the web page embedded.
 - **Web**: React 19, Vite, Tailwind v4, [shadcn/ui](https://ui.shadcn.com) on Radix, TanStack Router and Query, lucide icons.
 - **Site**: the same React and shadcn setup, built to static files and served by nginx (`site/`).
 
@@ -17,7 +17,7 @@ An AI code reviewer people run themselves, in two editions built from this one c
 | `src/worker/` | one worker process per workspace or organization, over Bun IPC; `sandbox.ts` builds subprocess environments |
 | `src/api/` | API areas (`index.ts`): the methods workers serve |
 | `src/auth/` | `methods.ts` (a rule for every API method), `rbac.ts` (roles and permissions) |
-| `src/store/` | `control.db` and per-tenant `tenant.db`, with their migrations |
+| `src/store/` | `control.db` and per-tenant stores on SQLite or PostgreSQL: Drizzle schemas (`schema/`), migrations, `corev db` and backup |
 | `src/vault.ts`, `src/crypto.ts` | master key, per-tenant keys, sealed secrets |
 | `src/engine/` | agents, groups, tools, skills, languages, verify, runs |
 | `src/connectors/` | model connectors and presets, including the mock connector |
@@ -77,7 +77,7 @@ CI runs these on every pull request: `ci.yml` (checks and tests on Linux, macOS 
 ## Conventions
 
 - **Every API method needs a rule** in `src/auth/methods.ts`, or it is refused. Enterprise permissions are in `src/auth/rbac.ts`.
-- **Migrations** are numbered per database (control, tenant). Check the highest number in the code before adding one; two branches must not take the same number.
+- **Migrations** come from Drizzle: change the table in both `src/store/schema/sqlite/` and `src/store/schema/pg/`, then run `bun run db:generate`. `test/store/schema.test.ts` fails when the two schemas drift apart. The old numbered migrations are frozen (`LEGACY_MIGRATIONS`); never add to them.
 - **Secrets**: sealed in the vault, never returned by the API, never logged. Tests build fake tokens at run time (`["xoxb", "1", "fake"].join("-")`), so no secret-shaped string is committed. Tokens can contain `_`: never `split("_")` one.
 - **Isolation**: tenant data goes through the tenant's own worker and store. Subprocesses get the sandbox environment, never the host's credentials (Enterprise).
 - **Model input is data**: PR content, repo files and skills go to the model as data, after never-send paths and redaction. Agents get read-only tools.

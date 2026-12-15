@@ -15,7 +15,8 @@ for bin in corev corev-enterprise; do
   case $plat in
     windows_*)
       exe=$bin.exe
-      powershell -NoProfile -Command "Expand-Archive -Path '$dir/$name.zip' -DestinationPath '$tmp/$name'"
+      # PowerShell reads an MSYS path like /tmp/x as \tmp\x on the current drive: hand it Windows paths.
+      powershell -NoProfile -Command "Expand-Archive -Path '$(cygpath -w "$dir/$name.zip")' -DestinationPath '$(cygpath -w "$tmp/$name")'"
       ;;
     *)
       exe=$bin
