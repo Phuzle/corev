@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { tenantActor } from "../auth/request";
 import type { OrgAuditRow } from "../shared/orgs";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 import type { EnterpriseDeps } from "./routes";
 
 // One org's audit log for its Audit page: the main process's rows for that org (sign-ins,
@@ -33,7 +34,8 @@ export function auditRoutes(app: Hono, d: EnterpriseDeps) {
     const since = Number(q.since) || 0;
     const until = Number(q.until) || Number.MAX_SAFE_INTEGER;
 
-    const own = (control.db.query("SELECT * FROM audit WHERE tenant = ? AND at >= ? AND at <= ? ORDER BY id DESC LIMIT ?").all(ws, since, until, MAX) as any[]).map(
+    const a = control.orm.t.audit;
+    const own = (await control.orm.db.select().from(a).where(and(eq(a.tenant, ws), gte(a.at, since), lte(a.at, until))).orderBy(desc(a.id)).limit(MAX)).map(
       (r): OrgAuditRow => ({ id: `org:${r.id}`, at: r.at, actor: r.actor, action: r.action, target: r.target, detail: r.detail ? safeJson(r.detail) : null, ip: r.ip, source: "org" }),
     );
     const who = tenantActor(c)!;

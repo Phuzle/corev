@@ -4,6 +4,7 @@ import { requestActor } from "../../auth/request";
 import { HttpError } from "../../exec";
 import type { ProviderView, ProviderWrite, SignInSettingsView } from "../../shared/signin";
 import type { ControlStore } from "../../store/control";
+import { countDistinct } from "drizzle-orm";
 import { sendInstanceMail } from "../mail";
 import type { EnterpriseDeps } from "../routes";
 import { ProviderError } from "../signin/http";
@@ -33,7 +34,8 @@ const body = async (c: Context) => (await c.req.json<Record<string, unknown>>().
 export async function signInView(control: ControlStore, c: Context): Promise<SignInSettingsView> {
   const s = await signInSettings(control);
   const base = await instanceBaseUrl(control, c);
-  const counts = new Map((control.db.query("SELECT provider, COUNT(DISTINCT user_id) AS n FROM identities GROUP BY provider").all() as { provider: string; n: number }[]).map((r) => [r.provider, r.n]));
+  const i = control.orm.t.identities;
+  const counts = new Map((await control.orm.db.select({ provider: i.provider, n: countDistinct(i.user_id) }).from(i).groupBy(i.provider)).map((r) => [r.provider, Number(r.n)]));
   return {
     public_url: s.public_url,
     origin: base,

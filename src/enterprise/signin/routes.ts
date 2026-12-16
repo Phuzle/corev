@@ -7,6 +7,7 @@ import { IS_DEV } from "../../edition";
 import { HttpError } from "../../exec";
 import type { BlockedOrg, EmailProvider, ProviderKind, SignInOptions } from "../../shared/signin";
 import type { ControlStore } from "../../store/control";
+import { asc, desc, eq } from "drizzle-orm";
 import { instanceMailReady } from "../instance/email";
 import { callbackUrl, clientSecretName, enabledProvider, instanceBaseUrl, instanceSecret, provider as providerById, signInSettings } from "../instance/settings";
 import { sendInstanceMail } from "../mail";
@@ -108,7 +109,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
     const isNew = !known.includes(dh);
     if (isNew) {
       data.devices = [dh, ...known].slice(0, 20);
-      control.db.query("UPDATE users SET data = ? WHERE id = ?").run(JSON.stringify(data), user.id);
+      await control.orm.db.update(control.orm.t.users).set({ data: JSON.stringify(data) }).where(eq(control.orm.t.users.id, user.id));
     }
 
     await startSession(c, control, user.id, method, ip);
@@ -143,7 +144,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
     };
     const email = s.providers.find((p): p is EmailProvider => p.kind === "email" && p.enabled);
     if (email && await instanceMailReady(control)) out.email = { mode: email.mode, expires_min: email.expires_min };
-    if (IS_DEV) out.dev_users = devUsers(control);
+    if (IS_DEV) out.dev_users = await devUsers(control);
     return c.json(out);
   });
 
@@ -240,7 +241,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
     if (extras.setup && !await checkSetupToken(control, extras.setup)) throw new HttpError(403, "this setup link has expired or was already used");
     const out = { sent: true, mode: p.mode, expires_min: p.expires_min };
     // Only people who could sign in get an email; the answer is the same either way.
-    const existing = control.db.query("SELECT disabled FROM users WHERE email = ?").get(email) as { disabled: number } | null;
+    const [existing] = await control.orm.db.select({ disabled: control.orm.t.users.disabled }).from(control.orm.t.users).where(eq(control.orm.t.users.email, email));
     if (existing?.disabled || (!existing && !await maySignUp(control, email, "email", { setup: !!extras.setup, invite: extras.invite }))) {
       await log(c, "auth.signin_refused", email, { method: "email", reason: existing ? "account off" : "no account" }, email);
       return c.json(out);
@@ -376,16 +377,31 @@ function parseData(s: string): Record<string, any> {
   }
 }
 
-function devUsers(control: ControlStore): NonNullable<SignInOptions["dev_users"]> {
-  const rows = control.db.query("SELECT id, email, name, instance_admin, data FROM users WHERE disabled = 0 ORDER BY instance_admin DESC, email").all() as { id: string; email: string; name: string; instance_admin: number; data: string }[];
-  return rows
-    .filter((u) => parseData(u.data).seeded === true)
-    .map((u) => {
-      const roles = (control.db.query("SELECT m.role, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ? ORDER BY t.position").all(u.id) as { role: string; name: string }[])
-        .map((m) => `${m.role} in ${m.name}`)
-        .join(", ");
-      return { id: u.id, name: u.name || u.email, email: u.email, summary: [u.instance_admin ? "instance admin" : "", roles].filter(Boolean).join(" · ") || "no orgs" };
-    });
+async function devUsers(control: ControlStore): Promise<NonNullable<SignInOptions["dev_users"]>> {
+  const { db, t } = control.orm;
+  const u = t.users;
+  const rows = await db
+    .select({ id: u.id, email: u.email, name: u.name, instance_admin: u.instance_admin, data: u.data })
+    .from(u)
+    .where(eq(u.disabled, 0))
+    .orderBy(desc(u.instance_admin), asc(u.email));
+  const out: NonNullable<SignInOptions["dev_users"]> = [];
+  for (const p of rows.filter((r) => parseData(r.data).seeded === true)) {
+    const roles = (await orgsOf(control, p.id)).map((m) => `${m.role} in ${m.name}`).join(", ");
+    out.push({ id: p.id, name: p.name || p.email, email: p.email, summary: [p.instance_admin ? "instance admin" : "", roles].filter(Boolean).join(" · ") || "no orgs" });
+  }
+  return out;
+}
+
+/** A user's orgs with their role, in the orgs' display order. */
+async function orgsOf(control: ControlStore, userId: string) {
+  const { db, t } = control.orm;
+  return db
+    .select({ tenant: t.memberships.tenant, role: t.memberships.role, name: t.tenants.name })
+    .from(t.memberships)
+    .innerJoin(t.tenants, eq(t.tenants.id, t.memberships.tenant))
+    .where(eq(t.memberships.user_id, userId))
+    .orderBy(asc(t.tenants.position), asc(t.tenants.id));
 }
 
 function newDeviceMail(instance: string, base: string, device: string, ip: string | null, method: string, email: string) {
@@ -412,7 +428,7 @@ export async function signInMeta(control: ControlStore, c: Context, me: Actor | 
   const ip = clientIp(c);
   const blocked: BlockedOrg[] = [];
   if (me.kind === "user") {
-    for (const r of control.db.query("SELECT m.tenant, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ?").all(me.id) as { tenant: string; name: string }[]) {
+    for (const r of await orgsOf(control, me.id)) {
       const why = await orgBlock(control, r.tenant, method ?? undefined, ip);
       if (!why) continue;
       const req = (await orgSignInPolicy(control, r.tenant)).required_provider;
