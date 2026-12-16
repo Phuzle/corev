@@ -4,7 +4,7 @@ import { HttpError } from "../exec";
 import type { OrgSettings, OrgSummary } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
 import { createTenant, deleteTenant } from "../store/tenants";
-import { clientIp, ipAllowed, validCidr } from "./signin/ip";
+import { clientIp, ipAllowed, validCidr } from "../auth/client-ip";
 import { sessionMethod } from "./signin/session";
 import { body, EMAIL_RE, ensureUser, isRole, mustGrant, parseJson, userById } from "./org-util";
 import type { EnterpriseDeps } from "./routes";

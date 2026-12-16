@@ -208,7 +208,7 @@ The secret is at least 16 characters. Receivers should recompute the HMAC over t
 
 ## Audit
 
-Admin actions, sign-ins, posts, policy changes, secret changes (never values), guardrail events and isolation refusals are written to the instance or tenant audit log with actor, target, time and IP. See [enterprise](enterprise.md#audit-log).
+Admin actions, sign-ins, posts, policy changes, secret changes (never values), guardrail events and isolation refusals are written to the instance or tenant audit log with actor, target, time and IP. The IP is the connection's address; corev reads `X-Forwarded-For` only with `COREV_TRUST_PROXY=1`, and then stores only the last hop (the one your proxy added). Rate limits use the same address. See [enterprise](enterprise.md#audit-log).
 
 ## Known limits
 

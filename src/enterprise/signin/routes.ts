@@ -14,7 +14,7 @@ import { userTenants } from "../auth";
 import type { EnterpriseDeps } from "../routes";
 import { type FlowExtras, issueCodes, pruneCodes, REASONS, redeemCode, redeemLink, signInEmail } from "./email";
 import { ProviderError } from "./http";
-import { clientIp } from "./ip";
+import { clientIp } from "../../auth/client-ip";
 import { TokenError } from "./jwt";
 import { orgSignInPolicy } from "./policy";
 import { authorizeUrl, finish, isRedirect, newPending, type Pending } from "./providers";

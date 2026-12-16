@@ -7,7 +7,7 @@ import type { ApiTokenCreated, ApiTokenRow } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
 import { isSuspended } from "./members";
 import { body, DAY, isPerm, isRole, parseJson, sha256 } from "./org-util";
-import { clientIp } from "./signin/ip";
+import { clientIp } from "../auth/client-ip";
 import type { EnterpriseDeps } from "./routes";
 import { teamScope } from "./teams";
 import { memberGrants } from "../auth/grants";

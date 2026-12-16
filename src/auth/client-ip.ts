@@ -2,6 +2,8 @@ import type { Context } from "hono";
 import { isIP } from "node:net";
 
 // The client's IP, and allowlists of addresses and CIDR ranges ("10.0.0.0/8", "2001:db8::/32").
+// Everything that records or rate-limits by client address uses clientIp: X-Forwarded-For is the
+// client's to choose unless a proxy in front adds it.
 
 /**
  * The address the request came from: the socket's, or with COREV_TRUST_PROXY=1 (corev behind

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Context } from "hono";
+import { clientIp } from "../../auth/client-ip";
 import type { Actor } from "../../auth/rbac";
 import { HttpError } from "../../exec";
 import type { ControlStore } from "../../store/control";
@@ -231,7 +232,7 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
     const integration = c.req.param("integration") ?? "";
     if (!control.tenant(w) || !/^(teams|googlechat|mattermost)-[0-9a-f]{8}$/.test(integration)) return c.json({ error: "not found" }, 404);
     if (deps.vault.locked) return c.json({ error: "corev is locked" }, 503);
-    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "direct";
+    const ip = clientIp(c) ?? "direct";
     if (limited(`${w}|${integration}`, 600) || limited(`ip|${ip}`, 300)) return c.json({ error: "slow down" }, 429);
     const len = Number(c.req.header("content-length") ?? 0);
     if (len > CHAT_HOOK_MAX) return c.json({ error: "payload too large" }, 413);

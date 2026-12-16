@@ -1,6 +1,6 @@
 import { ROLES, type Role } from "../../auth/rbac";
 import type { ControlStore } from "../../store/control";
-import { validCidr } from "./ip";
+import { validCidr } from "../../auth/client-ip";
 
 // An org's sign-in policy, read from control.db `org_settings` (written by the orgs work).
 // Shape agreed in the M6 notes: { required_provider, allowed_domains, auto_join_role, ip_allowlist }.

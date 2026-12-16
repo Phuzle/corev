@@ -7,7 +7,7 @@ import type { ControlStore } from "../../store/control";
 import { sendInstanceMail } from "../mail";
 import type { EnterpriseDeps } from "../routes";
 import { ProviderError } from "../signin/http";
-import { clientIp } from "../signin/ip";
+import { clientIp } from "../../auth/client-ip";
 import { clearProviderCache, discover } from "../signin/providers";
 import { checkSetupToken } from "../signin/setup";
 import { ADDRESS, instanceEmail, instanceMailReady, instanceSmtp, removeInstanceEmail, saveInstanceEmail } from "./email";

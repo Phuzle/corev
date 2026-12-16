@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { isIP } from "node:net";
+import { clientIp } from "../../auth/client-ip";
 import { join } from "node:path";
 import type { Context } from "hono";
 import { paths } from "../../paths";
@@ -23,22 +23,8 @@ export function originOf(c: Context): string {
   return `${proto}//${host}`;
 }
 
-const stripV4Mapped = (ip: string) => (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(ip) ? ip.slice(7) : ip);
-
 /** The client's address (the socket's, or with COREV_TRUST_PROXY=1 the address the proxy saw); null in-process. */
-export function clientAddress(c: Context): string | null {
-  if (process.env.COREV_TRUST_PROXY === "1") {
-    const last = c.req.header("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean).pop();
-    if (last && isIP(stripV4Mapped(last))) return stripV4Mapped(last);
-  }
-  try {
-    const env = c.env as { requestIP?: (r: Request) => { address: string } | null } | undefined;
-    const a = env?.requestIP?.(c.req.raw)?.address;
-    return a ? stripV4Mapped(a) : null;
-  } catch {
-    return null;
-  }
-}
+export const clientAddress = clientIp;
 
 export const isLoopback = (ip: string) => ip === "::1" || /^127\.\d+\.\d+\.\d+$/.test(ip);
 

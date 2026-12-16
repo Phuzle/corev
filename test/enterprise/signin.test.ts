@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { constants, generateKeyPairSync, sign } from "node:crypto";
-import { ipAllowed, validCidr } from "../../src/enterprise/signin/ip";
+import { ipAllowed, validCidr } from "../../src/auth/client-ip";
 import { checkClaims, verifyJwt } from "../../src/enterprise/signin/jwt";
 import { RateLimiter } from "../../src/enterprise/signin/ratelimit";
 import { safeReturn } from "../../src/enterprise/signin/routes";

@@ -3,7 +3,7 @@ import type { Role } from "../../auth/rbac";
 import { HttpError } from "../../exec";
 import type { ControlStore } from "../../store/control";
 import { signInSettings } from "../instance/settings";
-import { ipAllowed } from "./ip";
+import { ipAllowed } from "../../auth/client-ip";
 import { autoJoinOrgs, emailDomain, orgSignInPolicy } from "./policy";
 
 // People and how they sign in. A sign-in finds the identity (provider + subject); else the

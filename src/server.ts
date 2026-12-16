@@ -11,7 +11,7 @@ import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/requ
 import { enterpriseAuth, userTenants } from "./enterprise/auth";
 import { ENTERPRISE_ROUTES } from "./enterprise/routes";
 import { INTEGRATION_ROUTES, MACHINE_PATHS } from "./integrations/main-routes";
-import { clientIp, ipAllowed } from "./enterprise/signin/ip";
+import { clientIp, ipAllowed } from "./auth/client-ip";
 import { systemRoutes } from "./api/system";
 import { checkMetricsAccess, Metrics, metricsAccess } from "./metrics";
 import { signInMeta } from "./enterprise/signin/routes";
@@ -94,7 +94,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   };
 
   const audit = (c: Context, action: string, target?: string, detail?: unknown, tenant?: string) =>
-    control.audit({ tenant, actor: requestActor(c)?.name ?? "user", action, target, detail, ip: c.req.header("x-forwarded-for") ?? null });
+    control.audit({ tenant, actor: requestActor(c)?.name ?? "user", action, target, detail, ip: clientIp(c) });
 
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status as any);
