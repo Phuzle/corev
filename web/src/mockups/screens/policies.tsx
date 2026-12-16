@@ -1,10 +1,20 @@
-import { ArrowDownToLine, ArrowRight, Bot, Briefcase, Building2, Check, CircleAlert, CircleDot, Cpu, Database, Eye, FolderGit2, Info, Lock, type LucideIcon, OctagonAlert, Play, RotateCcw, Send, Server, ShieldCheck, TriangleAlert, UserCheck, UsersRound, Workflow } from "lucide-react";
+import { ArrowDownToLine, ArrowRight, Bot, Briefcase, Building2, Check, CircleAlert, CircleDot, Cpu, Database, Eye, FilterX, FolderGit2, Info, Layers, Lock, LockKeyhole, type LucideIcon, OctagonAlert, Play, RotateCcw, Search, SearchX, Send, Server, ShieldCheck, TriangleAlert, UserCheck, UsersRound, Workflow } from "lucide-react";
 import { Fragment, useState } from "react";
+import { cn } from "cn";
+import { CardCheck, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useSelection } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -181,93 +191,131 @@ function Trail({ r, layerLabel }: { r: Resolved; layerLabel: (l: LayerId) => str
   );
 }
 
-function PolicyRow({ s, layer, scope, layers, ctx, edits, onEdit, edition, layerLabel }: {
+type State = Mode | "locked_above";
+const MODES: { value: Mode; label: string; icon: LucideIcon }[] = [
+  { value: "inherit", label: "Inherit", icon: ArrowDownToLine },
+  { value: "default", label: "Default", icon: Check },
+  { value: "lock", label: "Lock", icon: Lock },
+];
+const STATES: { value: State; label: string; icon: LucideIcon; tone?: string }[] = [
+  { value: "inherit", label: "Inherits", icon: ArrowDownToLine },
+  { value: "default", label: "Default here", icon: Check },
+  { value: "lock", label: "Locked here", icon: Lock },
+  { value: "locked_above", label: "Locked above", icon: LockKeyhole, tone: "text-muted-foreground" },
+];
+
+/** One setting at the chosen layer: what the table, the cards and the filters need. */
+interface Row {
   s: PolicySetting;
-  layer: LayerId;
-  scope: string;
-  layers: LayerId[];
-  ctx: Ctx;
-  edits: Edits;
-  onEdit: (k: string, e: Entry | null) => void;
-  edition: Edition;
-  layerLabel: (l: LayerId) => string;
-}) {
+  k: string;
+  mode: Mode;
+  value: string;
+  full: Resolved;
+  fixed: boolean;
+  lockedAbove?: Resolved["lock"];
+  ceiling?: Resolved["lock"];
+  states: State[];
+}
+
+function rowFor(s: PolicySetting, layer: LayerId, scope: string, layers: LayerId[], ctx: Ctx, edits: Edits): Row {
   const idx = layers.indexOf(layer);
   const parent = resolve(edits, s, layers.slice(0, idx), ctx);
   const full = resolve(edits, s, layers.slice(0, idx + 1), ctx);
   const here = entryAt(edits, s, layer, scope);
   const mode: Mode = here ? here.mode : "inherit";
-  const value = here ? here.value : parent.value;
-  const k = key(layer, scope, s.id);
-  const me = edition === "enterprise" ? currentUser.name : "you";
-
   const fixed = s.id === "ai-header";
   const lockedAbove = !fixed && parent.lock && !bounded.has(s.id) ? parent.lock : undefined;
-  const ceiling = parent.lock && bounded.has(s.id) ? parent.lock : undefined;
-  const disabled = fixed || !!lockedAbove;
+  return {
+    s,
+    k: key(layer, scope, s.id),
+    mode,
+    value: here ? here.value : parent.value,
+    full,
+    fixed,
+    lockedAbove,
+    ceiling: parent.lock && bounded.has(s.id) ? parent.lock : undefined,
+    states: [fixed ? "lock" : mode, ...(lockedAbove || fixed ? (["locked_above"] as const) : [])],
+  };
+}
 
+function Controls({ r, part, compact, edition, first, onEdit }: { r: Row; part: "mode" | "value" | "both"; compact?: boolean; edition: Edition; first: boolean; onEdit: (k: string, e: Entry | null) => void }) {
+  const me = edition === "enterprise" ? currentUser.name : "you";
+  const disabled = r.fixed || !!r.lockedAbove;
   const setMode = (m: string) => {
     if (!m) return;
-    if (m === "inherit") onEdit(k, null);
-    else onEdit(k, { mode: m as Entry["mode"], value, by: me });
+    if (m === "inherit") onEdit(r.k, null);
+    else onEdit(r.k, { mode: m as Entry["mode"], value: r.value, by: me });
   };
-
-  const controlsEl = (
-    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={fixed ? "lock" : mode} onValueChange={setMode} disabled={disabled} aria-label={`${s.label}: inherit, default or lock`}>
-        <ToggleGroupItem value="inherit">
-          {idx === 0 ? <CircleDot data-icon="inline-start" /> : <ArrowDownToLine data-icon="inline-start" />} {idx === 0 ? "corev" : "Inherit"}
-        </ToggleGroupItem>
-        <ToggleGroupItem value="default">
-          <Check data-icon="inline-start" /> Default
-        </ToggleGroupItem>
-        <ToggleGroupItem value="lock">
-          <Lock data-icon="inline-start" /> Lock
-        </ToggleGroupItem>
-      </ToggleGroup>
-      <ValueControl s={s} edition={edition} value={value} disabled={disabled || mode === "inherit"} onChange={(v) => onEdit(k, { mode: mode === "inherit" ? "default" : (mode as Entry["mode"]), value: v, by: me })} />
+  const modes = MODES.map((m) => (m.value === "inherit" && first ? { ...m, label: "corev", icon: CircleDot } : m));
+  const el = (
+    <div className={cn("flex gap-2", part === "both" && "w-full flex-col sm:w-auto sm:flex-row sm:flex-wrap sm:items-center")}>
+      {part !== "value" && (
+        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={r.fixed ? "lock" : r.mode} onValueChange={setMode} disabled={disabled} aria-label={`${r.s.label}: inherit, default or lock`}>
+          {modes.map((m) =>
+            compact ? (
+              <Tooltip key={m.value}>
+                <TooltipTrigger asChild>
+                  <ToggleGroupItem value={m.value} aria-label={m.label}>
+                    <m.icon />
+                  </ToggleGroupItem>
+                </TooltipTrigger>
+                <TooltipContent>{m.label}</TooltipContent>
+              </Tooltip>
+            ) : (
+              <ToggleGroupItem key={m.value} value={m.value}>
+                <m.icon data-icon="inline-start" /> {m.label}
+              </ToggleGroupItem>
+            ),
+          )}
+        </ToggleGroup>
+      )}
+      {part !== "mode" && <ValueControl s={r.s} edition={edition} value={r.value} disabled={disabled || r.mode === "inherit"} onChange={(v) => onEdit(r.k, { mode: r.mode === "inherit" ? "default" : (r.mode as Entry["mode"]), value: v, by: me })} />}
     </div>
   );
+  if (r.fixed)
+    return (
+      <Locked layer="corev · not configurable" className={part === "both" ? "w-full sm:w-auto" : undefined}>
+        {el}
+      </Locked>
+    );
+  if (r.lockedAbove)
+    return (
+      <Locked layer={lockLabel(r.lockedAbove.layer, r.lockedAbove.scope)} by={r.lockedAbove.by} className={part === "both" ? "w-full sm:w-auto" : undefined}>
+        {el}
+      </Locked>
+    );
+  return el;
+}
 
+function Notes({ r }: { r: Row }) {
   return (
-    <div className="space-y-2.5 px-4 py-3.5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="min-w-0 space-y-0.5 lg:max-w-sm">
-          <p className="text-sm font-medium">{s.label}</p>
-          <p className="text-xs text-muted-foreground">{s.description}</p>
-        </div>
-        {fixed ? (
-          <Locked layer="corev · not configurable" className="w-full sm:w-auto">
-            {controlsEl}
-          </Locked>
-        ) : lockedAbove ? (
-          <Locked layer={lockLabel(lockedAbove.layer, lockedAbove.scope)} by={lockedAbove.by} className="w-full sm:w-auto">
-            {controlsEl}
-          </Locked>
-        ) : (
-          controlsEl
-        )}
-      </div>
-      <Trail r={fixed ? { ...full, trail: [], value: "Always on" } : full} layerLabel={layerLabel} />
-      {ceiling && (
+    <>
+      {r.ceiling && (
         <p className="text-xs text-muted-foreground">
-          Can't go above {ceiling.value}, locked by {lockLabel(ceiling.layer, ceiling.scope)} · set by {ceiling.by}.
+          Can't go above {r.ceiling.value}, locked by {lockLabel(r.ceiling.layer, r.ceiling.scope)} · set by {r.ceiling.by}.
         </p>
       )}
-      {lockedAbove && (
+      {r.lockedAbove && (
         <p className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Lock className="size-3" /> Locked by {lockLabel(lockedAbove.layer, lockedAbove.scope)} · set by {lockedAbove.by}
+          <Lock className="size-3" /> Locked by {lockLabel(r.lockedAbove.layer, r.lockedAbove.scope)} · set by {r.lockedAbove.by}
         </p>
       )}
-      {fixed && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Lock className="size-3" /> Locked by corev on every post. Not configurable.</p>}
-    </div>
+      {r.fixed && (
+        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Lock className="size-3" /> Locked by corev on every post. Not configurable.
+        </p>
+      )}
+    </>
   );
 }
+
+const trailOf = (r: Row): Resolved => (r.fixed ? { ...r.full, trail: [], value: "Always on" } : r.full);
 
 // ───────────────────────── page ─────────────────────────
 
 export default function Screen() {
-  const { edition } = useNav();
+  const { edition, params, go, screen } = useNav();
+  const set = (k: string, v: string) => go(screen, { ...params, [k]: v });
   const layers = layerOrder[edition];
   const editionLayers = policyLayers.filter((l) => l.editions.includes(edition));
   const layerLabel = (l: LayerId) => policyLayers.find((x) => x.id === l)?.label ?? l;
@@ -278,6 +326,9 @@ export default function Screen() {
   const [saved, setSaved] = useState<Edits>({});
   const [previewRepo, setPreviewRepo] = useState("acme/payments");
   const [previewMember, setPreviewMember] = useState(members[4].id);
+  const [query, setQuery] = useState("");
+  const [view, setView] = useViewMode("policies", "table");
+  const [sort, setSort] = useState<SortState | null>(null);
 
   const activeLayer = layers.includes(layer) ? layer : layers[0];
   const visible = policies.filter((p) => edition === "enterprise" || p.personal);
@@ -291,6 +342,55 @@ export default function Screen() {
   const ctx = ctxFor(activeLayer);
 
   const dirty = [...new Set([...Object.keys(edits), ...Object.keys(saved)])].filter((k) => JSON.stringify(edits[k]) !== JSON.stringify(saved[k])).length;
+
+  const first = layers.indexOf(activeLayer) === 0;
+  const me = edition === "enterprise" ? currentUser.name : "you";
+  const onEdit = (k: string, e: Entry | null) => setEdits((cur) => ({ ...cur, [k]: e }));
+  const rows = groupOrder.flatMap((g) => visible.filter((p) => p.group === g)).map((s) => rowFor(s, activeLayer, scopes[activeLayer], layers, ctx, edits));
+  const q = query.trim().toLowerCase();
+  const cats = listParam(params, "category");
+  const srcs = listParam(params, "source");
+  const sts = listParam(params, "state");
+  const shown = rows.filter((r) => (!cats.length || cats.includes(r.s.group)) && (!srcs.length || srcs.includes(r.full.from)) && (!sts.length || r.states.some((x) => sts.includes(x))) && (r.s.label.toLowerCase().includes(q) || r.s.description.toLowerCase().includes(q)));
+  const { selected, setSelected, toggle, clear } = useSelection(shown.map((r) => r.s.id));
+  const picked = shown.filter((r) => selected.has(r.s.id));
+  const editable = picked.filter((r) => !r.fixed && !r.lockedAbove);
+  const filtered = !!(q || cats.length || srcs.length || sts.length);
+  const reset = () => (setQuery(""), go(screen, { ...params, category: "", source: "", state: "" }));
+  // Staged like single edits: nothing is saved until Save.
+  const setModeFor = (m: Mode) => {
+    setEdits((cur) => ({ ...cur, ...Object.fromEntries(editable.map((r) => [r.k, m === "inherit" ? null : { mode: m, value: r.value, by: me }])) }));
+    toast(`${countOf(editable.length, "setting")}: ${MODES.find((x) => x.value === m)!.label.toLowerCase()}`, { description: "Not saved yet. Save to apply." });
+    clear();
+  };
+
+  const catCount = countBy(rows, (r) => r.s.group);
+  const categoryOpts: FilterOption[] = groupOrder.filter((g) => catCount.has(g)).map((g) => ({ value: g, label: g, icon: <GroupIcon group={g} />, count: catCount.get(g) }));
+  const srcCount = countBy(rows, (r) => r.full.from);
+  const sourceOpts: FilterOption[] = (["corev", ...layers] as const).filter((l) => srcCount.has(l)).map((l) => ({ value: l, label: l === "corev" ? "corev default" : layerLabel(l), icon: l === "corev" ? <CircleDot /> : <LayerIcon layer={l} />, count: srcCount.get(l) }));
+  const stCount = countBy(rows, (r) => r.states);
+  const stateOpts: FilterOption[] = STATES.filter((x) => stCount.has(x.value)).map((x) => ({ value: x.value, label: x.label, icon: <x.icon className={x.tone} />, count: stCount.get(x.value) }));
+
+  const columns: Column<Row>[] = [
+    {
+      id: "setting",
+      header: "Setting",
+      sortValue: (r) => r.s.label,
+      className: "min-w-48 whitespace-normal",
+      cell: (r) => (
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-1.5 font-medium">
+            {r.s.label}
+            {(r.lockedAbove || r.fixed) && <Lock className="size-3.5 text-muted-foreground" aria-label="Locked above" />}
+          </div>
+          <p className="hidden max-w-md text-xs text-muted-foreground @5xl:block">{r.s.description}</p>
+        </div>
+      ),
+    },
+    { id: "mode", header: "Mode", sortValue: (r) => MODES.findIndex((m) => m.value === r.mode), cell: (r) => <Controls r={r} part="mode" compact edition={edition} first={first} onEdit={onEdit} /> },
+    { id: "value", header: "Value", sortValue: (r) => r.value, cell: (r) => <Controls r={r} part="value" edition={edition} first={first} onEdit={onEdit} /> },
+    { id: "source", header: "Set by", hideBelow: "@4xl", sortValue: (r) => (r.full.from === "corev" ? -1 : layers.indexOf(r.full.from as LayerId)), className: "whitespace-normal", cell: (r) => <Trail r={trailOf(r)} layerLabel={layerLabel} /> },
+  ];
 
   const previewCtx = ctxFor("repo", previewRepo);
   const member = members.find((m) => m.id === previewMember) ?? members[0];
@@ -323,7 +423,7 @@ export default function Screen() {
 
       <div className="mb-6 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <ToggleGroup type="single" variant="outline" size="sm" value={activeLayer} onValueChange={(v) => v && setLayer(v as LayerId)} className="flex-wrap" aria-label="Policy layer">
+          <ToggleGroup type="single" variant="outline" size="sm" value={activeLayer} onValueChange={(v) => v && (setLayer(v as LayerId), clear())} className="flex-wrap" aria-label="Policy layer">
             {editionLayers.map((l) => (
               <ToggleGroupItem key={l.id} value={l.id}>
                 <LayerIcon layer={l.id} /> {l.label}
@@ -375,35 +475,88 @@ export default function Screen() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-4">
-          {groupOrder.map((g) => {
-            const items = visible.filter((p) => p.group === g);
-            if (items.length === 0) return null;
-            return (
-              <Card key={g} className="gap-0 py-0">
-                <CardHeader className="border-b py-3">
-                  <CardTitle className="flex items-center gap-2">
-                    <GroupIcon group={g} className="size-4 text-muted-foreground" /> {g}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="divide-y px-0">
-                  {items.map((s) => (
-                    <PolicyRow
-                      key={s.id}
-                      s={s}
-                      layer={activeLayer}
-                      scope={scopes[activeLayer]}
-                      layers={layers}
-                      ctx={ctx}
-                      edits={edits}
-                      onEdit={(k, e) => setEdits({ ...edits, [k]: e })}
-                      edition={edition}
-                      layerLabel={layerLabel}
-                    />
-                  ))}
-                </CardContent>
-              </Card>
-            );
-          })}
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="h-8 w-full sm:w-56">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput placeholder="Search settings" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search settings" />
+            </InputGroup>
+            <MultiSelectFilter label="Category" icon={Layers} options={categoryOpts} value={listParam(params, "category")} onChange={(v) => set("category", joinParam(v))} />
+            <MultiSelectFilter label="Set by" icon={Briefcase} options={sourceOpts} value={listParam(params, "source")} onChange={(v) => set("source", joinParam(v))} />
+            <MultiSelectFilter label="State" icon={Lock} options={stateOpts} value={listParam(params, "state")} onChange={(v) => set("state", joinParam(v))} />
+            {filtered && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={reset}>
+                Reset
+              </Button>
+            )}
+            <div className="flex items-center gap-2 sm:ml-auto">
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {shown.length} of {rows.length}
+              </span>
+              {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+              <ViewToggle value={view} onChange={setView} />
+            </div>
+          </div>
+
+          {shown.length === 0 ? (
+            <Card>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <SearchX />
+                  </EmptyMedia>
+                  <EmptyTitle>No settings match</EmptyTitle>
+                  <EmptyDescription>Try another name, category, layer or state.</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={reset}>
+                    <FilterX data-icon="inline-start" /> Clear filters
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            </Card>
+          ) : view === "table" ? (
+            <Card className="gap-0 py-0">
+              <DataTable label="Policies" rows={shown} columns={columns} rowId={(r) => r.s.id} rowLabel={(r) => r.s.label} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} groupBy={(r) => r.s.group} />
+            </Card>
+          ) : (
+            <CardGrid className="sm:grid-cols-1 2xl:grid-cols-2">
+              {sortRows(shown, columns, sort).map((r) => {
+                const on = selected.has(r.s.id);
+                return (
+                  <Card key={r.s.id} size="sm" className={cn("min-w-0", on && "ring-2 ring-primary/40")}>
+                    <CardHeader>
+                      <CardTitle className="flex min-w-0 items-center gap-2.5">
+                        <CardCheck checked={on} onChange={(v) => toggle(r.s.id, v)} label={r.s.label} />
+                        <span className="truncate">{r.s.label}</span>
+                      </CardTitle>
+                      <CardDescription className="text-xs">{r.s.description}</CardDescription>
+                      <CardAction>
+                        <Badge variant="outline" className="text-muted-foreground">
+                          <GroupIcon group={r.s.group} /> {r.s.group}
+                        </Badge>
+                      </CardAction>
+                    </CardHeader>
+                    <CardContent className="space-y-2.5">
+                      <Controls r={r} part="both" edition={edition} first={first} onEdit={onEdit} />
+                      <Trail r={trailOf(r)} layerLabel={layerLabel} />
+                      <Notes r={r} />
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </CardGrid>
+          )}
+
+          <BulkBar count={picked.length} onClear={clear}>
+            {MODES.map((m) => (
+              <Button key={m.value} size="sm" variant="outline" className="h-7 rounded-full" disabled={!editable.length} onClick={() => setModeFor(m.value)}>
+                <m.icon /> {m.value === "inherit" && first ? "corev" : m.label}
+                {editable.length < picked.length ? ` (${editable.length})` : ""}
+              </Button>
+            ))}
+          </BulkBar>
         </div>
 
         <div className="min-w-0">

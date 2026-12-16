@@ -1,23 +1,32 @@
 import type { PolicyEntry, ResolvedSetting, SettingGroup, SettingMeta } from "@shared/governance";
-import { ArrowDownToLine, ArrowRight, Bot, Brain, Briefcase, Check, CircleAlert, CircleDot, Cpu, Database, Eye, FolderGit2, Gauge, Info, Lock, type LucideIcon, Play, RotateCcw, Send, Server, ShieldCheck, UsersRound } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
+import { ArrowDownToLine, ArrowRight, Bot, Brain, Briefcase, Check, CircleAlert, CircleDot, Cpu, Database, Eye, FilterX, FolderGit2, Gauge, Info, Layers, Lock, LockKeyhole, type LucideIcon, PencilLine, Play, RotateCcw, Search, SearchX, Send, Server, ShieldCheck, UsersRound } from "lucide-react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useMeta } from "@/app/meta";
+import { CardCheck, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Locked, PageHeader } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { api, wsPath } from "@/lib/client";
-import { useQueryClient } from "@tanstack/react-query";
-import { qk, useWsQuery } from "@/lib/client";
-import { useMeta } from "@/app/meta";
+import { useCan } from "@/lib/can";
 import { Need } from "@/lib/can-gate";
+import { api, qk, useWsQuery, wsPath } from "@/lib/client";
 import { formatValue, layerWord, plural, sameValue, useLayer, useRegistry, useResolved, useScopes, useWs } from "./hooks";
-import { LoadError, RowsSkeleton, SettingControl } from "./lib";
+import { LoadError, RowsSkeleton, SettingControl, Tip } from "./lib";
 
 // Policies (plan §6): every registry setting, per layer. A layer sets a default
 // (lower layers may change it) or locks a value (they can't). The instance layer
@@ -27,9 +36,25 @@ import { LoadError, RowsSkeleton, SettingControl } from "./lib";
 type View = "instance" | "tenant" | "team" | "repo";
 type Mode = "inherit" | "default" | "lock";
 type Edit = { value: unknown; locked: boolean } | null;
+type Source = ResolvedSetting["source"];
+type State = Mode | "locked_above" | "unsaved";
 
 const viewIcon: Record<View | "run", LucideIcon> = { instance: Server, tenant: Briefcase, team: UsersRound, repo: FolderGit2, run: Play };
 const groupIcon: Record<SettingGroup, LucideIcon> = { review: Play, memory: Brain, models: Cpu, posting: Send, limits: Gauge, guardrails: ShieldCheck, data: Database, capacity: Bot };
+const sourceOrder: Source[] = ["default", "instance", "tenant", "team", "repo", "run"];
+const sourceIcon: Record<Source, LucideIcon> = { default: CircleDot, instance: Server, tenant: Briefcase, team: UsersRound, repo: FolderGit2, run: Play };
+const MODES: { value: Mode; label: string; icon: LucideIcon }[] = [
+  { value: "inherit", label: "Inherit", icon: ArrowDownToLine },
+  { value: "default", label: "Default", icon: Check },
+  { value: "lock", label: "Lock", icon: Lock },
+];
+const STATES: { value: State; label: string; icon: LucideIcon; tone?: string }[] = [
+  { value: "inherit", label: "Inherits", icon: ArrowDownToLine },
+  { value: "default", label: "Default here", icon: Check },
+  { value: "lock", label: "Locked here", icon: Lock },
+  { value: "locked_above", label: "Locked above", icon: LockKeyhole, tone: "text-muted-foreground" },
+  { value: "unsaved", label: "Unsaved", icon: PencilLine, tone: "text-amber-600 dark:text-amber-400" },
+];
 
 function ViewIcon({ view, className }: { view: View | "run"; className?: string }) {
   const Icon = viewIcon[view];
@@ -70,96 +95,126 @@ function Trail({ def, instance, tenant, team, repo, resolved, showRepo }: { def:
   );
 }
 
-function PolicyRow({
-  def,
-  view,
-  here,
-  edit,
-  parentValue,
-  lockedAbove,
-  error,
-  onEdit,
-  trail,
-}: {
+/** One setting at the chosen layer, with everything the table, the cards and the filters need. */
+interface Row {
   def: SettingMeta;
-  view: View;
-  here?: PolicyEntry;
+  group: string;
   edit: Edit | undefined;
-  parentValue: unknown;
+  mode: Mode;
+  /** What the control shows: this layer's value, or the inherited one. */
+  value: unknown;
   lockedAbove?: ResolvedSetting["locked_by"];
+  source: Source;
+  states: State[];
   error?: string;
-  onEdit: (e: Edit) => void;
-  trail: React.ReactNode;
-}) {
-  const current: Edit = edit === undefined ? (here ? { value: here.value, locked: !!here.locked } : null) : edit;
-  const mode: Mode = current ? (current.locked ? "lock" : "default") : "inherit";
-  const value = current ? current.value : parentValue;
-  const readOnly = view === "instance";
-  const disabled = readOnly || !!lockedAbove;
-  const controlId = `policy-${view}-${def.key}`;
+  trail: ReactNode;
+}
 
-  const setMode = (m: string) => {
-    if (!m) return;
-    if (m === "inherit") onEdit(null);
-    else onEdit({ value, locked: m === "lock" });
-  };
-
-  const controls = (
-    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-      {!readOnly && (
-        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={mode} onValueChange={setMode} disabled={disabled} aria-label={`${def.label}: inherit, default or lock`}>
-          <ToggleGroupItem value="inherit">
-            <ArrowDownToLine data-icon="inline-start" /> Inherit
+function ModeToggle({ row, disabled, compact, onChange }: { row: Row; disabled: boolean; compact?: boolean; onChange: (m: Mode) => void }) {
+  return (
+    <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={row.mode} onValueChange={(m) => m && onChange(m as Mode)} disabled={disabled} aria-label={`${row.def.label}: inherit, default or lock`}>
+      {MODES.map((m) =>
+        compact ? (
+          <Tip key={m.value} label={m.label}>
+            <ToggleGroupItem value={m.value} aria-label={m.label}>
+              <m.icon />
+            </ToggleGroupItem>
+          </Tip>
+        ) : (
+          <ToggleGroupItem key={m.value} value={m.value}>
+            <m.icon data-icon="inline-start" /> {m.label}
           </ToggleGroupItem>
-          <ToggleGroupItem value="default">
-            <Check data-icon="inline-start" /> Default
-          </ToggleGroupItem>
-          <ToggleGroupItem value="lock">
-            <Lock data-icon="inline-start" /> Lock
-          </ToggleGroupItem>
-        </ToggleGroup>
+        ),
       )}
-      <SettingControl id={controlId} def={def} compact value={value} disabled={disabled || mode === "inherit"} onChange={(v) => onEdit({ value: v, locked: mode === "lock" })} />
+    </ToggleGroup>
+  );
+}
+
+/** The mode toggle and the value control, greyed out with a tooltip when a higher layer locked it. */
+function Controls({ row, view, compact, onEdit, part = "both" }: { row: Row; view: View; compact?: boolean; onEdit: (e: Edit) => void; part?: "mode" | "value" | "both" }) {
+  const readOnly = view === "instance";
+  const disabled = readOnly || !!row.lockedAbove;
+  const setMode = (m: Mode) => onEdit(m === "inherit" ? null : { value: row.value, locked: m === "lock" });
+  const el = (
+    <div className={cn("flex gap-2", part === "both" && "w-full flex-col sm:w-auto sm:flex-row sm:flex-wrap sm:items-center")}>
+      {part !== "value" &&
+        (readOnly ? (
+          <StateBadge state={row.mode} />
+        ) : (
+          <ModeToggle row={row} disabled={disabled} compact={compact} onChange={setMode} />
+        ))}
+      {part !== "mode" && <SettingControl id={`policy-${view}-${row.def.key}`} def={row.def} compact value={row.value} disabled={disabled || row.mode === "inherit"} onChange={(v) => onEdit({ value: v, locked: row.mode === "lock" })} />}
     </div>
   );
+  return row.lockedAbove ? (
+    <Locked layer={layerWord(row.lockedAbove.layer)} by={row.lockedAbove.by} className={part === "both" ? "w-full sm:w-auto" : undefined}>
+      {el}
+    </Locked>
+  ) : (
+    el
+  );
+}
 
+function StateBadge({ state }: { state: State }) {
+  const s = STATES.find((x) => x.value === state)!;
   return (
-    <div className="space-y-2.5 px-4 py-3.5" data-dirty={edit !== undefined || undefined}>
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="min-w-0 space-y-0.5 lg:max-w-sm">
-          <label htmlFor={controlId} className="flex items-center gap-2 text-sm font-medium">
-            {def.label}
-            {edit !== undefined && <Badge variant="secondary">Unsaved</Badge>}
-          </label>
-          {def.help && <p className="text-xs text-muted-foreground">{def.help}</p>}
-          <p className="font-mono text-xs text-muted-foreground">{def.key}</p>
-        </div>
-        {lockedAbove ? (
-          <Locked layer={layerWord(lockedAbove.layer)} by={lockedAbove.by} className="w-full sm:w-auto">
-            {controls}
-          </Locked>
-        ) : (
-          controls
-        )}
-      </div>
-      {trail}
-      {lockedAbove && (
+    <Badge variant="outline" className={cn("text-muted-foreground", s.tone)}>
+      <s.icon /> {s.label}
+    </Badge>
+  );
+}
+
+/** The notes under a setting: locked above, and why the last save failed. */
+function Notes({ row }: { row: Row }) {
+  return (
+    <>
+      {row.lockedAbove && (
         <p className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Lock className="size-3" aria-hidden /> Locked at the {layerWord(lockedAbove.layer)} level{lockedAbove.by ? ` by ${lockedAbove.by}` : ""}: this layer can't change it.
+          <Lock className="size-3 shrink-0" aria-hidden /> Locked at the {layerWord(row.lockedAbove.layer)} level{row.lockedAbove.by ? ` by ${row.lockedAbove.by}` : ""}: this layer can't change it.
         </p>
       )}
-      {error && (
+      {row.error && (
         <p role="alert" className="flex items-start gap-1 text-xs text-destructive">
-          <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Not saved: {error}
+          <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Not saved: {row.error}
         </p>
       )}
-    </div>
+    </>
+  );
+}
+
+function PolicyCard({ row, view, selected, onSelect, onEdit }: { row: Row; view: View; selected: boolean; onSelect: (on: boolean) => void; onEdit: (e: Edit) => void }) {
+  const Icon = groupIcon[row.def.group] ?? ShieldCheck;
+  return (
+    <Card size="sm" className={cn("min-w-0", selected && "ring-2 ring-primary/40")} data-dirty={row.edit !== undefined || undefined}>
+      <CardHeader>
+        <CardTitle className="flex min-w-0 items-center gap-2.5">
+          <CardCheck checked={selected} onChange={onSelect} label={row.def.label} />
+          <label htmlFor={`policy-${view}-${row.def.key}`} className="min-w-0 truncate">
+            {row.def.label}
+          </label>
+          {row.edit !== undefined && <Badge variant="secondary">Unsaved</Badge>}
+        </CardTitle>
+        {row.def.help && <CardDescription className="text-xs">{row.def.help}</CardDescription>}
+        <CardAction>
+          <Badge variant="outline" className="text-muted-foreground">
+            <Icon /> {row.group}
+          </Badge>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="space-y-2.5">
+        <Controls row={row} view={view} onEdit={onEdit} />
+        {row.trail}
+        <Notes row={row} />
+        <p className="truncate font-mono text-xs text-muted-foreground">{row.def.key}</p>
+      </CardContent>
+    </Card>
   );
 }
 
 export default function Page() {
   const ws = useWs();
   const qc = useQueryClient();
+  const can = useCan(ws);
   const registry = useRegistry(ws);
   const scopes = useScopes(ws);
   const [view, setView] = useState<View>("tenant");
@@ -173,6 +228,13 @@ export default function Page() {
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
+  const [categories, setCategories] = useUrlList("category");
+  const [sources, setSources] = useUrlList("source");
+  const [stateFilter, setStateFilter] = useUrlList("state");
+  const clearUrl = useClearUrl();
+  const [mode, setViewMode] = useViewMode("policies", "table");
+  const [sort, setSort] = useState<SortState | null>(null);
 
   const tenantLayer = useLayer(ws, "tenant");
   const repoLayer = useLayer(ws, "repo", repo, view === "repo" && !!repo);
@@ -185,13 +247,7 @@ export default function Page() {
   const activeRepo = view === "repo" ? repo : view === "team" ? team : "";
   const layerEntries = view === "instance" ? scopes.data?.instance : view === "tenant" ? tenantLayer.data : view === "team" ? teamLayer.data : repoLayer.data;
   const dirty = Object.keys(edits).length;
-
-  const switchView = (v: View) => {
-    if (dirty && !confirm(`Discard ${plural(dirty, "unsaved change")}?`)) return;
-    setEdits({});
-    setErrors({});
-    setView(v);
-  };
+  const sourceWord = (s: Source) => (s === "default" ? "corev default" : s === "tenant" ? tenantWord : s === "repo" ? "Repository" : s === "team" ? "Team" : s === "run" ? "This run" : "Instance");
 
   const save = async () => {
     setSaving(true);
@@ -214,12 +270,151 @@ export default function Page() {
     if (Object.keys(failed).length) toast.error(`Couldn't save ${plural(Object.keys(failed).length, "setting")}`, { description: Object.values(failed)[0] });
   };
 
+  /** Records an edit; one that matches what's stored drops out of the unsaved set. */
+  const stage = (key: string, e: Edit) => {
+    const stored = layerEntries?.[key];
+    const same = e === null ? !stored : !!stored && sameValue(stored.value, e.value) && !!stored.locked === e.locked;
+    setEdits((cur) => {
+      const next = { ...cur };
+      if (same) delete next[key];
+      else next[key] = e;
+      return next;
+    });
+  };
+
   const settings = registry.data?.settings ?? [];
   const forView = (d: SettingMeta) => (enterprise || !d.enterprise) && (view === "instance" ? true : d.layers.includes(view));
+  const resolved = view === "repo" ? resolvedRepo.data : resolvedTop.data;
+
+  const all: Row[] = (registry.data?.groups ?? []).flatMap((g) =>
+    settings
+      .filter((d) => d.group === g.id && forView(d))
+      .map((def): Row => {
+        const r = resolved?.[def.key];
+        const lockedAbove =
+          view === "instance"
+            ? undefined
+            : view === "tenant"
+              ? r?.locked_by?.layer === "instance"
+                ? r.locked_by
+                : undefined
+              : view === "team"
+                ? r?.locked_by && (r.locked_by.layer === "instance" || r.locked_by.layer === "tenant")
+                  ? r.locked_by
+                  : undefined
+                : r?.locked_by && r.locked_by.layer !== "repo"
+                  ? r.locked_by
+                  : undefined;
+        // What this layer inherits: the value with this layer's own entry left out.
+        const parentValue =
+          view === "repo"
+            ? resolvedTop.data?.[def.key]?.value
+            : view === "team"
+              ? (tenantLayer.data?.[def.key]?.value ?? scopes.data?.instance[def.key]?.value ?? def.default)
+              : view === "tenant"
+                ? (scopes.data?.instance[def.key]?.value ?? def.default)
+                : def.default;
+        const here = layerEntries?.[def.key];
+        const edit = edits[def.key];
+        const current: Edit = edit === undefined ? (here ? { value: here.value, locked: !!here.locked } : null) : edit;
+        const m: Mode = current ? (current.locked ? "lock" : "default") : "inherit";
+        return {
+          def,
+          group: g.label,
+          edit,
+          mode: m,
+          value: current ? current.value : parentValue,
+          lockedAbove,
+          source: r?.source ?? "default",
+          states: [m, ...(lockedAbove ? (["locked_above"] as const) : []), ...(edit !== undefined ? (["unsaved"] as const) : [])],
+          error: errors[def.key],
+          trail: <Trail def={def} instance={scopes.data?.instance[def.key]} tenant={tenantLayer.data?.[def.key]} team={view === "team" ? teamLayer.data?.[def.key] : undefined} repo={repoLayer.data?.[def.key]} resolved={r} showRepo={view === "repo"} />,
+        };
+      }),
+  );
+
+  const q = query.trim().toLowerCase();
+  const shown = all.filter(
+    (r) =>
+      (!categories.length || categories.includes(r.def.group)) &&
+      (!sources.length || sources.includes(r.source)) &&
+      (!stateFilter.length || r.states.some((s) => stateFilter.includes(s))) &&
+      (r.def.label.toLowerCase().includes(q) || r.def.key.toLowerCase().includes(q) || r.def.help.toLowerCase().includes(q)),
+  );
+  const { selected, setSelected, toggle, clear } = useSelection(shown.map((r) => r.def.key));
+  const picked = shown.filter((r) => selected.has(r.def.key));
+  const editable = view === "instance" ? [] : picked.filter((r) => !r.lockedAbove);
+  const filtered = !!(q || categories.length || sources.length || stateFilter.length);
+  const resetFilters = () => {
+    setQuery("");
+    clearUrl(["category", "source", "state"]);
+  };
+  // Bulk changes are staged like single ones: nothing is written until Save (one policy.set per setting).
+  const setModeFor = (rows: Row[], m: Mode) => {
+    for (const r of rows) stage(r.def.key, m === "inherit" ? null : { value: r.value, locked: m === "lock" });
+    toast(`${countOf(rows.length, "setting")}: ${MODES.find((x) => x.value === m)!.label.toLowerCase()}`, { description: "Not saved yet. Save to apply." });
+    clear();
+  };
+
+  const switchView = (v: View) => {
+    if (dirty && !confirm(`Discard ${plural(dirty, "unsaved change")}?`)) return;
+    setEdits({});
+    setErrors({});
+    clear();
+    setView(v);
+  };
+
+  const categoryCount = countBy(all, (r) => r.def.group);
+  const categoryOpts: FilterOption[] = (registry.data?.groups ?? [])
+    .filter((g) => categoryCount.has(g.id))
+    .map((g) => {
+      const Icon = groupIcon[g.id] ?? ShieldCheck;
+      return { value: g.id, label: g.label, icon: <Icon />, count: categoryCount.get(g.id) };
+    });
+  const sourceCount = countBy(all, (r) => r.source);
+  const sourceOpts: FilterOption[] = sourceOrder
+    .filter((s) => sourceCount.has(s))
+    .map((s) => {
+      const Icon = sourceIcon[s];
+      return { value: s, label: sourceWord(s), icon: <Icon />, count: sourceCount.get(s) };
+    });
+  const stateCount = countBy(all, (r) => r.states);
+  const stateOpts: FilterOption[] = STATES.filter((s) => stateCount.has(s.value)).map((s) => ({ value: s.value, label: s.label, icon: <s.icon className={s.tone} />, count: stateCount.get(s.value) }));
+
+  const columns: Column<Row>[] = [
+    {
+      id: "setting",
+      header: "Setting",
+      sortValue: (r) => r.def.label,
+      className: "min-w-48 whitespace-normal",
+      cell: (r) => (
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label htmlFor={`policy-${view}-${r.def.key}`} className="font-medium">
+              {r.def.label}
+            </label>
+            {r.lockedAbove && <Lock className="size-3.5 text-muted-foreground" aria-label="Locked above" />}
+            {r.edit !== undefined && <Badge variant="secondary">Unsaved</Badge>}
+          </div>
+          <p className="hidden max-w-md text-xs text-muted-foreground @5xl:block">{r.def.help}</p>
+          <p className="font-mono text-xs text-muted-foreground">{r.def.key}</p>
+          {r.error && (
+            <p role="alert" className="flex items-start gap-1 text-xs text-destructive">
+              <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden /> Not saved: {r.error}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    { id: "mode", header: "Mode", sortValue: (r) => MODES.findIndex((m) => m.value === r.mode), cell: (r) => <Controls row={r} view={view} compact part="mode" onEdit={(e) => stage(r.def.key, e)} /> },
+    { id: "value", header: "Value", sortValue: (r) => formatValue(r.def, r.value), cell: (r) => <Controls row={r} view={view} part="value" onEdit={(e) => stage(r.def.key, e)} /> },
+    { id: "source", header: "Set by", hideBelow: "@4xl", sortValue: (r) => sourceOrder.indexOf(r.source), className: "whitespace-normal", cell: (r) => r.trail },
+  ];
 
   const loading =
     registry.isLoading || scopes.isLoading || resolvedTop.isLoading || (view === "tenant" && tenantLayer.isLoading) || (view === "team" && !!team && teamLayer.isLoading) || (view === "repo" && !!repo && (repoLayer.isLoading || resolvedRepo.isLoading));
   const loadError = registry.error ?? scopes.error ?? resolvedTop.error ?? tenantLayer.error ?? teamLayer.error ?? repoLayer.error;
+  const picking = (view === "team" && !team) || (view === "repo" && !repo);
 
   return (
     <>
@@ -335,6 +530,34 @@ export default function Page() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-4">
+          {!picking && (
+            <div className="flex flex-wrap items-center gap-2">
+              <InputGroup className="h-8 w-full sm:w-56">
+                <InputGroupAddon>
+                  <Search />
+                </InputGroupAddon>
+                <InputGroupInput placeholder="Search settings" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search settings" />
+              </InputGroup>
+              <MultiSelectFilter label="Category" icon={Layers} options={categoryOpts} value={categories} onChange={setCategories} />
+              <MultiSelectFilter label="Set by" icon={Briefcase} options={sourceOpts} value={sources} onChange={setSources} />
+              <MultiSelectFilter label="State" icon={Lock} options={stateOpts} value={stateFilter} onChange={setStateFilter} />
+              {filtered && (
+                <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+                  Reset
+                </Button>
+              )}
+              <div className="flex items-center gap-2 sm:ml-auto">
+                {registry.data && (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {shown.length} of {all.length}
+                  </span>
+                )}
+                {mode === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+                <ViewToggle value={mode} onChange={setViewMode} />
+              </div>
+            </div>
+          )}
+
           {view === "team" && !team ? (
             <Card>
               <CardHeader>
@@ -355,73 +578,58 @@ export default function Page() {
             </Card>
           ) : loading ? (
             <RowsSkeleton rows={6} />
+          ) : shown.length === 0 && all.length > 0 ? (
+            <Card>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <SearchX />
+                  </EmptyMedia>
+                  <EmptyTitle>No settings match</EmptyTitle>
+                  <EmptyDescription>Try another name, category, layer or state.</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    <FilterX data-icon="inline-start" /> Clear filters
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            </Card>
+          ) : mode === "table" ? (
+            <Card className="gap-0 py-0">
+              <DataTable
+                label={`Policies at the ${layerWord(view)} layer`}
+                rows={shown}
+                columns={columns}
+                rowId={(r) => r.def.key}
+                rowLabel={(r) => r.def.label}
+                selected={selected}
+                onSelectedChange={setSelected}
+                sort={sort}
+                onSortChange={setSort}
+                groupBy={(r) => r.group}
+              />
+            </Card>
           ) : (
-            registry.data?.groups.map((g) => {
-              const items = settings.filter((d) => d.group === g.id && forView(d));
-              if (!items.length) return null;
-              const resolved = view === "repo" ? resolvedRepo.data : resolvedTop.data;
-              return (
-                <Card key={g.id} className="gap-0 py-0">
-                  <CardHeader className="border-b py-3">
-                    <CardTitle className="flex items-center gap-2">
-                      <GroupIcon group={g.id} /> {g.label}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="divide-y px-0">
-                    {items.map((def) => {
-                      const r = resolved?.[def.key];
-                      const lockedAbove =
-                        view === "instance"
-                          ? undefined
-                          : view === "tenant"
-                            ? r?.locked_by?.layer === "instance"
-                              ? r.locked_by
-                              : undefined
-                            : view === "team"
-                              ? r?.locked_by && (r.locked_by.layer === "instance" || r.locked_by.layer === "tenant")
-                                ? r.locked_by
-                                : undefined
-                              : r?.locked_by && r.locked_by.layer !== "repo"
-                                ? r.locked_by
-                                : undefined;
-                      // What this layer inherits: the value with this layer's own entry left out.
-                      const parentValue =
-                        view === "repo"
-                          ? resolvedTop.data?.[def.key]?.value
-                          : view === "team"
-                            ? (tenantLayer.data?.[def.key]?.value ?? scopes.data?.instance[def.key]?.value ?? def.default)
-                            : view === "tenant"
-                              ? (scopes.data?.instance[def.key]?.value ?? def.default)
-                              : def.default;
-                      return (
-                        <PolicyRow
-                          key={def.key}
-                          def={def}
-                          view={view}
-                          here={layerEntries?.[def.key]}
-                          edit={edits[def.key]}
-                          parentValue={parentValue}
-                          lockedAbove={lockedAbove}
-                          error={errors[def.key]}
-                          onEdit={(e) => {
-                            const stored = layerEntries?.[def.key];
-                            const same = e === null ? !stored : !!stored && sameValue(stored.value, e.value) && !!stored.locked === e.locked;
-                            setEdits((cur) => {
-                              const next = { ...cur };
-                              if (same) delete next[def.key];
-                              else next[def.key] = e;
-                              return next;
-                            });
-                          }}
-                          trail={<Trail def={def} instance={scopes.data?.instance[def.key]} tenant={tenantLayer.data?.[def.key]} team={view === "team" ? teamLayer.data?.[def.key] : undefined} repo={repoLayer.data?.[def.key]} resolved={r} showRepo={view === "repo"} />}
-                        />
-                      );
-                    })}
-                  </CardContent>
-                </Card>
-              );
-            })
+            <CardGrid className="sm:grid-cols-1 2xl:grid-cols-2">
+              {sortRows(shown, columns, sort).map((r) => (
+                <PolicyCard key={r.def.key} row={r} view={view} selected={selected.has(r.def.key)} onSelect={(on) => toggle(r.def.key, on)} onEdit={(e) => stage(r.def.key, e)} />
+              ))}
+            </CardGrid>
           )}
+
+          <BulkBar count={picked.length} onClear={clear}>
+            {view !== "instance" && can("policy.manage") ? (
+              MODES.map((m) => (
+                <Button key={m.value} size="sm" variant="outline" className="h-7 rounded-full" disabled={!editable.length} onClick={() => setModeFor(editable, m.value)}>
+                  <m.icon /> {m.label}
+                  {editable.length < picked.length ? ` (${editable.length})` : ""}
+                </Button>
+              ))
+            ) : (
+              <span className="px-1 text-xs text-muted-foreground">{view === "instance" ? "The instance layer is read-only" : "You can't change policies"}</span>
+            )}
+          </BulkBar>
         </div>
 
         <div className="min-w-0">
@@ -481,9 +689,4 @@ export default function Page() {
       </div>
     </>
   );
-}
-
-function GroupIcon({ group }: { group: SettingGroup }) {
-  const Icon = groupIcon[group] ?? ShieldCheck;
-  return <Icon className="size-4 text-muted-foreground" aria-hidden />;
 }

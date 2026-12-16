@@ -1,6 +1,13 @@
-import { Bell, BellOff, BellRing, Blocks, Bot, Braces, Briefcase, Building2, CheckCircle2, CircleAlert, CircleDashed, CircleX, Clock, Eye, GitPullRequest, KeyRound, Layers, ListOrdered, Lock, type LucideIcon, Mail, MoreHorizontal, OctagonAlert, Pencil, Plus, Radio, RefreshCw, ScrollText, Send, Server, ShieldCheck, Trash2, TriangleAlert, User, UsersRound, Webhook } from "lucide-react";
+import { Bell, BellOff, BellRing, Blocks, Bot, Braces, Briefcase, Building2, CheckCircle2, CircleAlert, CircleDashed, CircleX, Clock, Eye, FilterX, GitPullRequest, KeyRound, Layers, ListOrdered, Lock, type LucideIcon, Mail, MoreHorizontal, OctagonAlert, Pencil, Plus, Radio, RefreshCw, ScrollText, SearchX, Send, Server, ShieldCheck, Trash2, TriangleAlert, User, UsersRound, Webhook } from "lucide-react";
 import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { cn } from "cn";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useSelection } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,7 +15,7 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,7 +24,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { alertChannels, alertEvents, type ChannelName, channelNames, type Delivery, deliveries, type Edition, enterpriseOnlyEvents, lockedBy, notSetUp, payloadFor, personalOnlyEvents, repos, retrySchedule, scheduleSeconds, type Subscription, subscriptions, targetPlaceholder, teams } from "../data";
@@ -492,9 +498,81 @@ export default function Screen() {
   return <AlertsPage key={edition} />;
 }
 
+type Health = "working" | "failing" | "untested" | "off";
+const HEALTH: Record<Health, { label: string; icon: LucideIcon; tone: string }> = {
+  working: { label: "Working", icon: CheckCircle2, tone: "text-emerald-600 dark:text-emerald-400" },
+  failing: { label: "Failing", icon: TriangleAlert, tone: "text-amber-600 dark:text-amber-400" },
+  untested: { label: "Not set up", icon: CircleDashed, tone: "text-muted-foreground" },
+  off: { label: "Off", icon: BellOff, tone: "text-muted-foreground" },
+};
+const DELIVERY_STATUS: { value: Delivery["status"]; label: string; icon: LucideIcon; tone: string }[] = [
+  { value: "delivered", label: "Delivered", icon: CheckCircle2, tone: "text-emerald-600 dark:text-emerald-400" },
+  { value: "retrying", label: "Retrying", icon: RefreshCw, tone: "text-amber-600 dark:text-amber-400" },
+  { value: "failed", label: "Failed", icon: CircleX, tone: "text-destructive" },
+];
+type Channel = (typeof alertChannels)[number];
+const pill = "h-7 rounded-full";
+
+function HealthBadge({ c }: { c: Channel }) {
+  if (c.status === "ok")
+    return (
+      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 /> Working
+      </Badge>
+    );
+  if (c.status === "warn")
+    return (
+      <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+        <TriangleAlert /> Failing
+      </Badge>
+    );
+  return (
+    <Badge variant="outline" className="text-muted-foreground">
+      <CircleDashed /> Not set up
+    </Badge>
+  );
+}
+
+function Toolbar({ children, shown, total, right }: { children: ReactNode; shown: number; total: number; right: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {children}
+      <div className="flex items-center gap-2 sm:ml-auto">
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {shown} of {total}
+        </span>
+        {right}
+      </div>
+    </div>
+  );
+}
+
+function NoMatch({ what, onReset }: { what: string; onReset: () => void }) {
+  return (
+    <Card>
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <SearchX />
+          </EmptyMedia>
+          <EmptyTitle>No {what} match</EmptyTitle>
+          <EmptyDescription>Try other filters.</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button variant="outline" size="sm" onClick={onReset}>
+            <FilterX data-icon="inline-start" /> Clear filters
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </Card>
+  );
+}
+
 function AlertsPage() {
-  const { edition, go } = useNav();
+  const { edition, go, params, screen } = useNav();
   const enterprise = edition === "enterprise";
+  const set = (k: string, v: string) => go(screen, { ...params, [k]: v });
+  const reset = (keys: string[]) => go(screen, { ...params, ...Object.fromEntries(keys.map((k) => [k, ""])) });
 
   const [subs, setSubs] = useState<Sub[]>(() =>
     subscriptions
@@ -502,19 +580,236 @@ function AlertsPage() {
       .map((s) => ({ ...s, channel: s.channel as ChannelName, locked: enterprise ? s.locked : undefined })),
   );
   const [log, setLog] = useState(() => deliveries.filter((d) => enterprise || !d.event.startsWith("Failed sign-ins")));
-  const [groupFilter, setGroupFilter] = useState("all");
+  const [channels, setChannels] = useState(() => alertChannels.map((c) => ({ ...c, enabled: true })));
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<Delivery | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [confirm, setConfirm] = useState<"subs" | "channels" | null>(null);
 
-  const shownSubs = subs.filter((s) => groupFilter === "all" || s.group === groupFilter);
+  const [subView, setSubView] = useViewMode("alert-subscriptions", "table");
+  const [logView, setLogView] = useViewMode("alert-log", "table");
+  const [chView, setChView] = useViewMode("alert-channels", "cards");
+  const [subSort, setSubSort] = useState<SortState | null>(null);
+  const [logSort, setLogSort] = useState<SortState | null>({ id: "time", dir: "desc" });
+  const [chSort, setChSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+
   const failing = log.filter((d) => d.status !== "delivered").length;
-
   const retry = (d: Delivery) => {
     const updated: Delivery = { ...d, status: "delivered", attempts: d.attempts + 1, latency: "410 ms" };
     setLog((l) => l.map((x) => (x.id === d.id ? updated : x)));
     if (selected?.id === d.id) setSelected(updated);
     toast.success("Delivered", { description: `${d.event} · attempt ${d.attempts + 1} · 410 ms` });
+  };
+  const open = (d: Delivery) => (setSelected(d), setSheetOpen(true));
+
+  // ── subscriptions
+  const fGroup = listParam(params, "events");
+  const fChan = listParam(params, "channel");
+  const fOn = listParam(params, "enabled");
+  const onOf = (s: Sub) => (s.enabled ? "on" : "off");
+  const shownSubs = subs.filter((s) => (!fGroup.length || fGroup.includes(s.group)) && (!fChan.length || fChan.includes(s.channel)) && (!fOn.length || fOn.includes(onOf(s))));
+  const subSel = useSelection(shownSubs.map((s) => s.id));
+  const pickedSubs = shownSubs.filter((s) => subSel.selected.has(s.id));
+  const changeable = pickedSubs.filter((s) => !s.locked);
+  const gCount = countBy(subs, (s) => s.group);
+  const groupOpts: FilterOption[] = alertEvents.map((g) => ({ value: g.group, label: g.group, icon: <EventGroupIcon group={g.group} />, count: gCount.get(g.group) ?? 0 }));
+  const cCount = countBy(subs, (s) => s.channel);
+  const chanOpts: FilterOption[] = [...cCount].map(([c, n]) => ({ value: c, label: c, icon: <ChannelIcon channel={c as ChannelName} />, count: n }));
+  const oCount = countBy(subs, onOf);
+  const onOpts: FilterOption[] = [
+    { value: "on", label: "On", icon: <BellRing />, count: oCount.get("on") ?? 0 },
+    { value: "off", label: "Off", icon: <BellOff />, count: oCount.get("off") ?? 0 },
+  ];
+  const subSwitch = (s: Sub) => {
+    const sw = <Switch checked={s.enabled} disabled={!!s.locked} aria-label={`${s.event} to ${s.target}`} onCheckedChange={(v) => setSubs(subs.map((x) => (x.id === s.id ? { ...x, enabled: v } : x)))} />;
+    return s.locked ? (
+      <Locked layer={s.locked} by={lockedBy[s.locked] ?? "Maya Chen"}>
+        {sw}
+      </Locked>
+    ) : (
+      sw
+    );
+  };
+  const subActions = (s: Sub) => (
+    <DropdownMenu>
+      <Tip label="More actions">
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.event}`}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+      </Tip>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => toast.success("Test alert sent", { description: `${s.event} → ${s.channel} ${s.target}` })}>
+          <Send /> Send test
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!!s.locked} onSelect={() => toast.info("Editing opens the subscription form", { description: s.event })}>
+          <Pencil /> Edit
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          variant="destructive"
+          disabled={!!s.locked}
+          onSelect={() => {
+            const before = subs;
+            setSubs(subs.filter((x) => x.id !== s.id));
+            toast.success(`Deleted “${s.event}” to ${s.target}`, { action: { label: "Undo", onClick: () => setSubs(before) } });
+          }}
+        >
+          <Trash2 /> Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const subCols: Column<Sub>[] = [
+    {
+      id: "event",
+      header: "Event",
+      sortValue: (s) => s.event,
+      className: "w-full max-w-0",
+      cell: (s) => (
+        <>
+          <div className="flex min-w-0 items-center gap-2 font-medium">
+            <EventGroupIcon group={s.group} className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{s.event}</span>
+          </div>
+          <div className="truncate text-xs text-muted-foreground">
+            <span className="@xl:hidden">
+              {s.channel} · {s.target}
+            </span>
+            <span className="hidden @xl:inline">{s.group}</span>
+          </div>
+        </>
+      ),
+    },
+    { id: "channel", header: "Channel", hideBelow: "@xl", sortValue: (s) => s.channel, className: "max-w-64", cell: (s) => <ChannelCell channel={s.channel} target={s.target} /> },
+    {
+      id: "scope",
+      header: "Scope",
+      hideBelow: "@3xl",
+      sortValue: (s) => scopeText(s.scope, edition),
+      cell: (s) => (
+        <Badge variant="outline" className="text-muted-foreground">
+          <ScopeIcon scope={scopeText(s.scope, edition)} /> {scopeText(s.scope, edition)}
+        </Badge>
+      ),
+    },
+    { id: "filter", header: "Filter", hideBelow: "@4xl", sortValue: (s) => s.filter, className: "text-xs text-muted-foreground", cell: (s) => s.filter },
+    { id: "on", header: "On", align: "right", sortValue: (s) => (s.enabled ? 0 : 1), cell: subSwitch },
+    { id: "actions", header: <span className="sr-only">Actions</span>, className: "w-10", cell: subActions },
+  ];
+  const setSubsOn = (on: boolean) => {
+    const ids = new Set(changeable.filter((s) => s.enabled !== on).map((s) => s.id));
+    setSubs(subs.map((s) => (ids.has(s.id) ? { ...s, enabled: on } : s)));
+    toast.success(`Turned ${on ? "on" : "off"} ${countOf(ids.size, "subscription")}`);
+    subSel.clear();
+  };
+
+  // ── delivery log
+  const fStatus = listParam(params, "status");
+  const fTo = listParam(params, "to");
+  const shownLog = log.filter((d) => (!fStatus.length || fStatus.includes(d.status)) && (!fTo.length || fTo.includes(d.channel)));
+  const logSel = useSelection(shownLog.map((d) => d.id));
+  const pickedLog = shownLog.filter((d) => logSel.selected.has(d.id));
+  const retryable = pickedLog.filter((d) => d.status === "failed");
+  const sCount = countBy(log, (d) => d.status);
+  const statusOpts: FilterOption[] = DELIVERY_STATUS.map((x) => ({ value: x.value, label: x.label, icon: <x.icon className={x.tone} />, count: sCount.get(x.value) ?? 0 }));
+  const tCount = countBy(log, (d) => d.channel);
+  const toOpts: FilterOption[] = [...tCount].map(([c, n]) => ({ value: c, label: c, icon: <ChannelIcon channel={c as ChannelName} />, count: n }));
+  const retryButton = (d: Delivery) =>
+    d.status === "failed" && (
+      <BusyButton variant="outline" size="xs" icon={<RefreshCw data-icon="inline-start" />} ms={1100} onDone={() => retry(d)}>
+        Retry
+      </BusyButton>
+    );
+  const logCols: Column<Delivery>[] = [
+    { id: "time", header: "Time", hideBelow: "@xl", sortValue: (d) => d.at, className: "font-mono text-xs text-muted-foreground", cell: (d) => d.at },
+    {
+      id: "event",
+      header: "Event",
+      sortValue: (d) => d.event,
+      className: "w-full max-w-0",
+      cell: (d) => (
+        <>
+          <div className="truncate">{d.event}</div>
+          <div className="truncate text-xs text-muted-foreground @xl:hidden">
+            <span className="font-mono">{d.at}</span> · {d.channel} {d.target}
+          </div>
+        </>
+      ),
+    },
+    { id: "channel", header: "Channel", hideBelow: "@xl", sortValue: (d) => d.channel, className: "max-w-48", cell: (d) => <ChannelCell channel={d.channel as ChannelName} target={d.target} /> },
+    { id: "status", header: "Status", sortValue: (d) => DELIVERY_STATUS.findIndex((x) => x.value === d.status), cell: (d) => <DeliveryBadge status={d.status} /> },
+    { id: "attempts", header: "Attempts", align: "right", hideBelow: "@3xl", sortValue: (d) => d.attempts, className: "tabular-nums", cell: (d) => d.attempts },
+    { id: "latency", header: "Latency", align: "right", hideBelow: "@3xl", className: "text-muted-foreground", cell: (d) => d.latency },
+    { id: "retry", header: <span className="sr-only">Retry</span>, align: "right", cell: retryButton },
+  ];
+  const retryAll = () => {
+    const ids = new Set(retryable.map((d) => d.id));
+    setLog((l) => l.map((x) => (ids.has(x.id) ? { ...x, status: "delivered", attempts: x.attempts + 1, latency: "410 ms" } : x)));
+    toast.success(`Delivered ${countOf(ids.size, "alert")}`);
+    logSel.clear();
+  };
+
+  // ── channels
+  type Ch = (typeof channels)[number];
+  const healthOf = (c: Ch): Health => (!c.enabled ? "off" : c.status === "ok" ? "working" : c.status === "warn" ? "failing" : "untested");
+  const fType = listParam(params, "type");
+  const fHealth = listParam(params, "health");
+  const shownCh = channels.filter((c) => (!fType.length || fType.includes(c.id)) && (!fHealth.length || fHealth.includes(healthOf(c))));
+  const chSel = useSelection(shownCh.map((c) => c.id));
+  const pickedCh = shownCh.filter((c) => chSel.selected.has(c.id));
+  const testable = pickedCh.filter((c) => c.test);
+  const typeOpts: FilterOption[] = channels.map((c) => ({ value: c.id, label: c.name, icon: <ChannelIcon channel={c.id} />, count: 1 }));
+  const hCount = countBy(channels, healthOf);
+  const healthOpts: FilterOption[] = (Object.keys(HEALTH) as Health[]).map((h) => {
+    const M = HEALTH[h];
+    return { value: h, label: M.label, icon: <M.icon className={M.tone} />, count: hCount.get(h) ?? 0 };
+  });
+  const subCount = (c: Ch) => subs.filter((s) => s.channel === c.id).length;
+  const testChannel = (c: Ch) => {
+    const t = c.test;
+    if (!t) return;
+    if (t.ok) toast.success(t.title, { description: t.description });
+    else toast.warning(t.title, { description: t.description });
+  };
+  const chSwitch = (c: Ch) => <Switch checked={c.enabled} disabled={!c.test} aria-label={`Send alerts to ${c.name}`} onCheckedChange={(v) => setChannels(channels.map((x) => (x.id === c.id ? { ...x, enabled: v } : x)))} />;
+  const chAction = (c: Ch) =>
+    c.test ? (
+      <BusyButton variant="outline" size="sm" icon={<Send data-icon="inline-start" />} onDone={() => testChannel(c)}>
+        Send test alert
+      </BusyButton>
+    ) : (
+      <Button variant="outline" size="sm" onClick={() => go("integrations")}>
+        <Plus data-icon="inline-start" /> Set up
+      </Button>
+    );
+  const chCols: Column<Ch>[] = [
+    {
+      id: "name",
+      header: "Channel",
+      sortValue: (c) => c.name,
+      className: "w-full max-w-0",
+      cell: (c) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ChannelIcon channel={c.id} className="size-5 shrink-0" />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{c.name}</div>
+            <div className="truncate text-xs text-muted-foreground">{c.detail}</div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "subscriptions", header: "Subscriptions", align: "right", hideBelow: "@2xl", sortValue: subCount, className: "tabular-nums", cell: subCount },
+    { id: "health", header: "Status", hideBelow: "@xl", sortValue: (c) => ["failing", "untested", "working", "off"].indexOf(healthOf(c)), cell: (c) => <HealthBadge c={c} /> },
+    { id: "on", header: "On", align: "right", sortValue: (c) => (c.enabled ? 0 : 1), cell: chSwitch },
+    { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: chAction },
+  ];
+  const setChOn = (on: boolean) => {
+    const ids = new Set(testable.filter((c) => c.enabled !== on).map((c) => c.id));
+    setChannels(channels.map((c) => (ids.has(c.id) ? { ...c, enabled: on } : c)));
+    toast.success(`Turned ${on ? "on" : "off"} ${countOf(ids.size, "channel")}`);
+    chSel.clear();
   };
 
   return (
@@ -548,258 +843,253 @@ function AlertsPage() {
         </TabsList>
 
         <TabsContent value="subscriptions" className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={groupFilter} onValueChange={setGroupFilter}>
-              <SelectTrigger className="w-full sm:w-52" aria-label="Filter by event group">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">
-                  <Layers /> All event groups
-                </SelectItem>
-                {alertEvents.map((g) => (
-                  <SelectItem key={g.group} value={g.group}>
-                    <EventGroupIcon group={g.group} /> {g.group}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <span className="text-xs text-muted-foreground sm:ml-auto">
-              {shownSubs.length} {shownSubs.length === 1 ? "subscription" : "subscriptions"}
-            </span>
-          </div>
-          <Card className="py-0">
-            {shownSubs.length === 0 ? (
-              <Empty>
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <BellOff />
-                  </EmptyMedia>
-                  <EmptyTitle>No subscriptions in {groupFilter}</EmptyTitle>
-                  <EmptyDescription>Create one to get these events in a channel.</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="pl-4">Event</TableHead>
-                    <TableHead className="hidden sm:table-cell">Channel</TableHead>
-                    <TableHead className="hidden md:table-cell">Scope</TableHead>
-                    <TableHead className="hidden lg:table-cell">Filter</TableHead>
-                    <TableHead className="text-right">On</TableHead>
-                    <TableHead className="w-10 pr-4">
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {shownSubs.map((s) => {
-                    const sw = <Switch checked={s.enabled} disabled={!!s.locked} aria-label={`${s.event} to ${s.target}`} onCheckedChange={(v) => setSubs(subs.map((x) => (x.id === s.id ? { ...x, enabled: v } : x)))} />;
-                    return (
-                      <TableRow key={s.id}>
-                        <TableCell className="max-w-[13rem] pl-4 sm:max-w-none">
-                          <div className="flex min-w-0 items-center gap-2 font-medium">
-                            <EventGroupIcon group={s.group} className="size-4 shrink-0 text-muted-foreground" />
-                            <span className="truncate">{s.event}</span>
-                          </div>
-                          <div className="truncate text-xs text-muted-foreground">
-                            <span className="sm:hidden">
-                              {s.channel} · {s.target}
-                            </span>
-                            <span className="hidden sm:inline">{s.group}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell className="hidden max-w-[16rem] sm:table-cell">
-                          <ChannelCell channel={s.channel} target={s.target} />
-                        </TableCell>
-                        <TableCell className="hidden md:table-cell">
-                          <Badge variant="outline" className="text-muted-foreground">
-                            <ScopeIcon scope={scopeText(s.scope, edition)} /> {scopeText(s.scope, edition)}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="hidden text-xs text-muted-foreground lg:table-cell">{s.filter}</TableCell>
-                        <TableCell className="text-right">
-                          {s.locked ? (
-                            <Locked layer={s.locked} by={lockedBy[s.locked] ?? "Maya Chen"}>
-                              {sw}
-                            </Locked>
-                          ) : (
-                            sw
-                          )}
-                        </TableCell>
-                        <TableCell className="pr-4">
-                          <DropdownMenu>
-                            <Tip label="More actions">
-                              <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.event}`}>
-                                  <MoreHorizontal />
-                                </Button>
-                              </DropdownMenuTrigger>
-                            </Tip>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onSelect={() => toast.success("Test alert sent", { description: `${s.event} → ${s.channel} ${s.target}` })}>
-                                <Send /> Send test
-                              </DropdownMenuItem>
-                              <DropdownMenuItem disabled={!!s.locked} onSelect={() => toast.info("Editing opens the subscription form", { description: s.event })}>
-                                <Pencil /> Edit
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                variant="destructive"
-                                disabled={!!s.locked}
-                                onSelect={() => {
-                                  const before = subs;
-                                  setSubs(subs.filter((x) => x.id !== s.id));
-                                  toast.success(`Deleted “${s.event}” to ${s.target}`, { action: { label: "Undo", onClick: () => setSubs(before) } });
-                                }}
-                              >
-                                <Trash2 /> Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+          <Toolbar
+            shown={shownSubs.length}
+            total={subs.length}
+            right={
+              <>
+                {subView === "cards" && <SortSelect columns={subCols} sort={subSort} onSortChange={setSubSort} />}
+                <ViewToggle value={subView} onChange={setSubView} />
+              </>
+            }
+          >
+            <MultiSelectFilter label="Event group" icon={Layers} options={groupOpts} value={fGroup} onChange={(v) => set("events", joinParam(v))} />
+            <MultiSelectFilter label="Channel" icon={Radio} options={chanOpts} value={fChan} onChange={(v) => set("channel", joinParam(v))} />
+            <MultiSelectFilter label="Status" icon={BellRing} options={onOpts} value={fOn} onChange={(v) => set("enabled", joinParam(v))} />
+            {(fGroup.length || fChan.length || fOn.length) > 0 && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={() => reset(["events", "channel", "enabled"])}>
+                Reset
+              </Button>
             )}
-          </Card>
+          </Toolbar>
+          {shownSubs.length === 0 ? (
+            <NoMatch what="subscriptions" onReset={() => reset(["events", "channel", "enabled"])} />
+          ) : subView === "table" ? (
+            <Card className="gap-0 py-0">
+              <DataTable label="Subscriptions" rows={shownSubs} columns={subCols} rowId={(s) => s.id} rowLabel={(s) => `${s.event} to ${s.target}`} selected={subSel.selected} onSelectedChange={subSel.setSelected} sort={subSort} onSortChange={setSubSort} />
+            </Card>
+          ) : (
+            <CardGrid>
+              {sortRows(shownSubs, subCols, subSort).map((s) => {
+                const on = subSel.selected.has(s.id);
+                return (
+                  <Card key={s.id} size="sm" className={cn(!s.enabled && "opacity-70", on && "ring-2 ring-primary/40")}>
+                    <CardHeader>
+                      <CardTitle className="flex min-w-0 items-center gap-2.5">
+                        <CardCheck checked={on} onChange={(v) => subSel.toggle(s.id, v)} label={s.event} />
+                        <EventGroupIcon group={s.group} className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{s.event}</span>
+                      </CardTitle>
+                      <CardAction className="flex items-center gap-1">
+                        {subSwitch(s)}
+                        {subActions(s)}
+                      </CardAction>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                      <ChannelCell channel={s.channel} target={s.target} />
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <Badge variant="outline" className="text-muted-foreground">
+                          <ScopeIcon scope={scopeText(s.scope, edition)} /> {scopeText(s.scope, edition)}
+                        </Badge>
+                        <span className="truncate">{s.filter}</span>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </CardGrid>
+          )}
           {enterprise && <p className="text-xs text-muted-foreground">Locked subscriptions were turned on for everyone by an admin. Hover the switch to see who.</p>}
+          <BulkBar count={pickedSubs.length} onClear={subSel.clear}>
+            <Button size="sm" variant="outline" className={pill} disabled={!changeable.some((s) => !s.enabled)} onClick={() => setSubsOn(true)}>
+              <BellRing /> Turn on
+            </Button>
+            <Button size="sm" variant="outline" className={pill} disabled={!changeable.some((s) => s.enabled)} onClick={() => setSubsOn(false)}>
+              <BellOff /> Turn off
+            </Button>
+            <Button size="sm" variant="outline" className={cn(pill, "text-destructive")} disabled={!changeable.length} onClick={() => setConfirm("subs")}>
+              <Trash2 /> Delete{changeable.length < pickedSubs.length ? ` (${changeable.length})` : ""}
+            </Button>
+          </BulkBar>
         </TabsContent>
 
         <TabsContent value="log" className="space-y-4">
-          <Card className="py-0">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="hidden pl-4 sm:table-cell">Time</TableHead>
-                  <TableHead className="pl-4 sm:pl-2">Event</TableHead>
-                  <TableHead className="hidden sm:table-cell">Channel</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="hidden text-right md:table-cell">Attempts</TableHead>
-                  <TableHead className="hidden text-right md:table-cell">Latency</TableHead>
-                  <TableHead className="pr-4 text-right">
-                    <span className="sr-only">Retry</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {log.map((d) => (
-                  <TableRow
-                    key={d.id}
-                    tabIndex={0}
-                    className="cursor-pointer"
-                    onClick={() => {
-                      setSelected(d);
-                      setSheetOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        setSelected(d);
-                        setSheetOpen(true);
-                      }
-                    }}
-                  >
-                    <TableCell className="hidden pl-4 font-mono text-xs text-muted-foreground sm:table-cell">{d.at}</TableCell>
-                    <TableCell className="max-w-[12rem] pl-4 sm:max-w-[18rem] sm:pl-2 lg:max-w-none">
-                      <div className="truncate">{d.event}</div>
-                      <div className="truncate text-xs text-muted-foreground sm:hidden">
-                        <span className="font-mono">{d.at}</span> · {d.channel} {d.target}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden max-w-[12rem] sm:table-cell">
+          <Toolbar
+            shown={shownLog.length}
+            total={log.length}
+            right={
+              <>
+                {logView === "cards" && <SortSelect columns={logCols} sort={logSort} onSortChange={setLogSort} />}
+                <ViewToggle value={logView} onChange={setLogView} />
+              </>
+            }
+          >
+            <MultiSelectFilter label="Status" icon={CheckCircle2} options={statusOpts} value={fStatus} onChange={(v) => set("status", joinParam(v))} />
+            <MultiSelectFilter label="Channel" icon={Radio} options={toOpts} value={fTo} onChange={(v) => set("to", joinParam(v))} />
+            {(fStatus.length || fTo.length) > 0 && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={() => reset(["status", "to"])}>
+                Reset
+              </Button>
+            )}
+          </Toolbar>
+          {shownLog.length === 0 ? (
+            <NoMatch what="deliveries" onReset={() => reset(["status", "to"])} />
+          ) : logView === "table" ? (
+            <Card className="gap-0 py-0">
+              <DataTable label="Delivery log" rows={shownLog} columns={logCols} rowId={(d) => d.id} rowLabel={(d) => `${d.event}, ${d.status}`} selected={logSel.selected} onSelectedChange={logSel.setSelected} sort={logSort} onSortChange={setLogSort} onRowClick={open} />
+            </Card>
+          ) : (
+            <CardGrid>
+              {sortRows(shownLog, logCols, logSort).map((d) => {
+                const on = logSel.selected.has(d.id);
+                return (
+                  <Card key={d.id} size="sm" className={cn("relative", on && "ring-2 ring-primary/40")}>
+                    <CardHeader>
+                      <CardTitle className="flex min-w-0 items-center gap-2.5">
+                        <CardCheck checked={on} onChange={(v) => logSel.toggle(d.id, v)} label={d.event} className="relative z-10" />
+                        <button type="button" onClick={() => open(d)} className="min-w-0 truncate text-left after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                          {d.event}
+                        </button>
+                      </CardTitle>
+                      <CardDescription className="text-xs">
+                        <span className="font-mono">{d.at}</span> · {countOf(d.attempts, "attempt")} · {d.latency}
+                      </CardDescription>
+                      <CardAction>
+                        <DeliveryBadge status={d.status} />
+                      </CardAction>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
                       <ChannelCell channel={d.channel as ChannelName} target={d.target} />
-                    </TableCell>
-                    <TableCell>
-                      <DeliveryBadge status={d.status} />
-                    </TableCell>
-                    <TableCell className="hidden text-right tabular-nums md:table-cell">{d.attempts}</TableCell>
-                    <TableCell className="hidden text-right text-muted-foreground md:table-cell">{d.latency}</TableCell>
-                    <TableCell className="pr-4 text-right">
-                      {d.status === "failed" && (
-                        <BusyButton variant="outline" size="xs" icon={<RefreshCw data-icon="inline-start" />} ms={1100} onDone={() => retry(d)}>
-                          Retry
-                        </BusyButton>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
+                      {d.status === "failed" && <div className="relative">{retryButton(d)}</div>}
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </CardGrid>
+          )}
           <p className="text-xs text-muted-foreground">Today, newest first. Click a delivery to see the payload and each attempt.</p>
+          <BulkBar count={pickedLog.length} onClear={logSel.clear}>
+            <Button size="sm" variant="outline" className={pill} disabled={!retryable.length} onClick={retryAll}>
+              <RefreshCw /> Retry{retryable.length < pickedLog.length ? ` (${retryable.length})` : ""}
+            </Button>
+          </BulkBar>
         </TabsContent>
 
-        <TabsContent value="channels">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {alertChannels.map((c) => {
-              const count = subs.filter((s) => s.channel === c.id).length;
-              const configured = c.status !== "untested";
-              return (
-                <Card key={c.id} size="sm">
-                  <CardHeader>
-                    <div className="flex min-w-0 items-start gap-3">
-                      <ChannelTile channel={c.id} />
-                      <div className="min-w-0 space-y-0.5">
-                        <CardTitle className="truncate">{c.name}</CardTitle>
-                        <CardDescription className="truncate text-xs">{c.detail}</CardDescription>
+        <TabsContent value="channels" className="space-y-4">
+          <Toolbar
+            shown={shownCh.length}
+            total={channels.length}
+            right={
+              <>
+                {chView === "cards" && <SortSelect columns={chCols} sort={chSort} onSortChange={setChSort} />}
+                <ViewToggle value={chView} onChange={setChView} />
+              </>
+            }
+          >
+            <MultiSelectFilter label="Type" icon={Radio} options={typeOpts} value={fType} onChange={(v) => set("type", joinParam(v))} />
+            <MultiSelectFilter label="Status" icon={CheckCircle2} options={healthOpts} value={fHealth} onChange={(v) => set("health", joinParam(v))} />
+            {(fType.length || fHealth.length) > 0 && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={() => reset(["type", "health"])}>
+                Reset
+              </Button>
+            )}
+          </Toolbar>
+          {shownCh.length === 0 ? (
+            <NoMatch what="channels" onReset={() => reset(["type", "health"])} />
+          ) : chView === "table" ? (
+            <Card className="gap-0 py-0">
+              <DataTable label="Channels" rows={shownCh} columns={chCols} rowId={(c) => c.id} rowLabel={(c) => c.name} selected={chSel.selected} onSelectedChange={chSel.setSelected} sort={chSort} onSortChange={setChSort} />
+            </Card>
+          ) : (
+            <CardGrid>
+              {sortRows(shownCh, chCols, chSort).map((c) => {
+                const on = chSel.selected.has(c.id);
+                const count = subCount(c);
+                return (
+                  <Card key={c.id} size="sm" className={cn(!c.enabled && "opacity-70", on && "ring-2 ring-primary/40")}>
+                    <CardHeader>
+                      <div className="flex min-w-0 items-start gap-3">
+                        <CardCheck checked={on} onChange={(v) => chSel.toggle(c.id, v)} label={c.name} className="mt-3" />
+                        <ChannelTile channel={c.id} />
+                        <div className="min-w-0 space-y-0.5">
+                          <CardTitle className="truncate">{c.name}</CardTitle>
+                          <CardDescription className="truncate text-xs">{c.detail}</CardDescription>
+                        </div>
                       </div>
-                    </div>
-                    <CardAction>
-                      {configured ? (
-                        c.status === "ok" ? (
-                          <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 /> Working
-                          </Badge>
-                        ) : (
-                          <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
-                            <TriangleAlert /> Failing
-                          </Badge>
-                        )
-                      ) : (
-                        <Badge variant="outline" className="text-muted-foreground">
-                          <CircleDashed /> Not set up
-                        </Badge>
+                      <CardAction>
+                        <HealthBadge c={c} />
+                      </CardAction>
+                    </CardHeader>
+                    <CardContent className="flex-1 space-y-1 text-xs text-muted-foreground">
+                      <p>{c.test ? countOf(count, "subscription") : "Set it up in Integrations to send alerts here."}</p>
+                      {c.note && (
+                        <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+                          <TriangleAlert className="mt-px size-3.5 shrink-0" /> {c.note}
+                        </p>
                       )}
-                    </CardAction>
-                  </CardHeader>
-                  <CardContent className="flex-1 space-y-1 text-xs text-muted-foreground">
-                    <p>{configured ? `${count} ${count === 1 ? "subscription" : "subscriptions"}` : "Set it up in Integrations to send alerts here."}</p>
-                    {c.note && (
-                      <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
-                        <TriangleAlert className="mt-px size-3.5 shrink-0" /> {c.note}
-                      </p>
-                    )}
-                  </CardContent>
-                  <CardFooter className="flex-wrap gap-2">
-                    {configured && c.test ? (
-                      <BusyButton
-                        variant="outline"
-                        size="sm"
-                        icon={<Send data-icon="inline-start" />}
-                        onDone={() => {
-                          const t = c.test;
-                          if (!t) return;
-                          if (t.ok) toast.success(t.title, { description: t.description });
-                          else toast.warning(t.title, { description: t.description });
-                        }}
-                      >
-                        Send test alert
-                      </BusyButton>
-                    ) : (
-                      <Button variant="outline" size="sm" onClick={() => go("integrations")}>
-                        <Plus data-icon="inline-start" /> Set up
-                      </Button>
-                    )}
-                  </CardFooter>
-                </Card>
-              );
-            })}
-          </div>
+                    </CardContent>
+                    <CardFooter className="flex-wrap items-center gap-2">
+                      {chAction(c)}
+                      {c.test && (
+                        <Label className="ml-auto text-xs font-normal text-muted-foreground">
+                          {c.enabled ? "On" : "Off"}
+                          {chSwitch(c)}
+                        </Label>
+                      )}
+                    </CardFooter>
+                  </Card>
+                );
+              })}
+            </CardGrid>
+          )}
+          <BulkBar count={pickedCh.length} onClear={chSel.clear}>
+            <Button size="sm" variant="outline" className={pill} disabled={!testable.length} onClick={() => (testable.forEach(testChannel), chSel.clear())}>
+              <Send /> Send test{testable.length < pickedCh.length ? ` (${testable.length})` : ""}
+            </Button>
+            <Button size="sm" variant="outline" className={pill} disabled={!testable.some((c) => !c.enabled)} onClick={() => setChOn(true)}>
+              <Bell /> Turn on
+            </Button>
+            <Button size="sm" variant="outline" className={pill} disabled={!testable.some((c) => c.enabled)} onClick={() => setChOn(false)}>
+              <BellOff /> Turn off
+            </Button>
+            <Button size="sm" variant="outline" className={cn(pill, "text-destructive")} disabled={!testable.length} onClick={() => setConfirm("channels")}>
+              <Trash2 /> Delete
+            </Button>
+          </BulkBar>
         </TabsContent>
       </Tabs>
+
+      <ConfirmBulk
+        open={confirm === "subs"}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        title={`Delete ${countOf(changeable.length, "subscription")}?`}
+        confirm="Delete"
+        onConfirm={() => {
+          const ids = new Set(changeable.map((s) => s.id));
+          setSubs(subs.filter((s) => !ids.has(s.id)));
+          toast.success(`Deleted ${countOf(ids.size, "subscription")}`);
+          subSel.clear();
+          setConfirm(null);
+        }}
+      >
+        Their events stop going to the channels. The delivery log keeps what was already sent.
+      </ConfirmBulk>
+      <ConfirmBulk
+        open={confirm === "channels"}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        title={`Delete ${countOf(testable.length, "channel")}?`}
+        confirm="Delete"
+        onConfirm={() => {
+          const ids = new Set(testable.map((c) => c.id));
+          setChannels(channels.filter((c) => !ids.has(c.id)));
+          setSubs(subs.filter((s) => !ids.has(s.channel)));
+          toast.success(`Deleted ${countOf(ids.size, "channel")}`);
+          chSel.clear();
+          setConfirm(null);
+        }}
+      >
+        Their stored secrets are erased, subscriptions to them are deleted, and queued sends to them are dropped.
+      </ConfirmBulk>
 
       <NewSubscriptionDialog
         open={creating}

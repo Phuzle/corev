@@ -1,5 +1,11 @@
 import { ArrowRight, Bot, Briefcase, Building2, ChartArea, CircleDollarSign, Coins, Cpu, Download, FolderGit2, GitPullRequest, HardDrive, type LucideIcon, Receipt, ShieldCheck, Table2, TrendingDown, TrendingUp, TriangleAlert, User, Users, UsersRound, Wallet } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import { cn } from "cn";
+import { SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { sortRows } from "@/components/data/use-collection";
+import { useViewMode, type ViewMode } from "@/components/data/use-view-mode";
+import { CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
@@ -9,9 +15,8 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { type ChartConfig, ChartContainer, ChartLegend, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { budgets, history, members, orgs, personalScale, r2, repos, usageByAgent, usageByModel, usageByRepo, workspaces } from "../data";
+import { budgets, history, type HostId, members, orgs, personalScale, r2, repos, usageByAgent, usageByModel, usageByRepo, workspaces } from "../data";
 import { HostIcon, Meter, PageHeader, PersonAvatar } from "../kit";
 import { useNav } from "../lib/nav";
 
@@ -144,6 +149,27 @@ export default function Screen() {
     };
   }, [range, personal]);
 
+  type Day = (typeof m.cur)[number];
+  const dayCols: Column<Day>[] = [
+    { id: "day", header: "Day", sortValue: (d) => m.cur.indexOf(d), className: "text-muted-foreground", cell: (d) => d.date },
+    ...connectorKeys.map(
+      (k): Column<Day> => ({
+        id: k,
+        header: (
+          <span className="inline-flex items-center gap-1.5">
+            <BrandIcon brand={connectorBrand[k]} tone="mono" className="size-3.5" />
+            {connectorConfig[k].label}
+          </span>
+        ),
+        align: "right",
+        sortValue: (d) => d[k],
+        className: "font-mono tabular-nums",
+        cell: (d) => usd(d[k]),
+      }),
+    ),
+    { id: "total", header: "Total", align: "right", sortValue: (d) => d.anthropic + d.bedrock + d.openrouter, className: "font-mono font-medium tabular-nums", cell: (d) => usd(d.anthropic + d.bedrock + d.openrouter) },
+  ];
+
   const myBudgets = budgets.filter((b) => b.editions.includes(edition));
   const monthBudget = myBudgets.find((b) => b.unit === "$" && b.period === "This month");
   const compare = `vs previous ${rangeDays[range]} days`;
@@ -232,35 +258,7 @@ export default function Screen() {
                   </AreaChart>
                 </ChartContainer>
               ) : (
-                <div className="max-h-64 overflow-y-auto rounded-lg border">
-                  <Table>
-                    <TableHeader className="sticky top-0 bg-card">
-                      <TableRow>
-                        <TableHead className="pl-3">Day</TableHead>
-                        {connectorKeys.map((k) => (
-                          <TableHead key={k} className="text-right">
-                            <span className="inline-flex items-center gap-1.5">
-                              <BrandIcon brand={connectorBrand[k]} tone="mono" className="size-3.5" />
-                              {connectorConfig[k].label}
-                            </span>
-                          </TableHead>
-                        ))}
-                        <TableHead className="pr-3 text-right">Total</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {[...m.cur].reverse().map((d) => (
-                        <TableRow key={d.date}>
-                          <TableCell className="pl-3 text-muted-foreground">{d.date}</TableCell>
-                          {connectorKeys.map((k) => (
-                            <TableCell key={k} className="text-right font-mono tabular-nums">{usd(d[k])}</TableCell>
-                          ))}
-                          <TableCell className="pr-3 text-right font-mono font-medium tabular-nums">{usd(d.anthropic + d.bedrock + d.openrouter)}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                <DataTable label="Daily cost by connector" rows={m.cur} columns={dayCols} rowId={(d) => d.date} defaultSort={{ id: "day", dir: "desc" }} className="max-h-64 overflow-auto rounded-lg border" />
               )}
             </CardContent>
           </Card>
@@ -360,136 +358,7 @@ export default function Screen() {
           </Card>
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-2">
-          <Card className="min-w-0 gap-0 pb-0">
-            <CardHeader className="border-b">
-              <CardIconTitle icon={Cpu}>By model</CardIconTitle>
-              <CardDescription>Local models run on your hardware and cost $0.</CardDescription>
-            </CardHeader>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-4">Model</TableHead>
-                  <TableHead className="text-right">Tokens</TableHead>
-                  <TableHead className="text-right">Cost</TableHead>
-                  <TableHead className="hidden w-40 pr-4 md:table-cell">Share of cost</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {m.models.map((x) => {
-                  const local = x.cost === 0;
-                  return (
-                    <TableRow key={x.model}>
-                      <TableCell className="max-w-56 pl-4">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <BrandIcon brand={guessBrand(x.model)} tone="mono" fallback={Cpu} />
-                          <span className="truncate font-mono text-xs">{x.model.replace(" (local)", "")}</span>
-                          {local && (
-                            <Badge variant="secondary" className="shrink-0">
-                              <HardDrive /> local
-                            </Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">{tok(x.tokens)}</TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">{local ? "$0.00" : usd(x.cost)}</TableCell>
-                      <TableCell className="hidden pr-4 md:table-cell">
-                        <div className="flex items-center gap-2">
-                          <Progress value={local ? 0 : (x.cost / m.curCost) * 100} className="h-1.5" aria-label={`${x.model} share of cost`} />
-                          <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{local ? "0%" : `${Math.round((x.cost / m.curCost) * 100)}%`}</span>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-              <TableFooter>
-                <TableRow>
-                  <TableCell className="pl-4">Total</TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">{tok(m.curTokens)}</TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">{usd(m.curCost)}</TableCell>
-                  <TableCell className="hidden pr-4 md:table-cell" />
-                </TableRow>
-              </TableFooter>
-            </Table>
-          </Card>
-
-          <Card className="min-w-0 gap-0 pb-0">
-            <CardHeader className="border-b">
-              <CardIconTitle icon={FolderGit2}>By repository</CardIconTitle>
-              <CardDescription>Reviews and cost per repo · {rangeLabel[range]}</CardDescription>
-            </CardHeader>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-4">Repository</TableHead>
-                  <TableHead className="text-right">Reviews</TableHead>
-                  <TableHead className="text-right">Cost</TableHead>
-                  <TableHead className="hidden pr-4 text-right md:table-cell">Per review</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {[...m.repoRows].sort((a, b) => b.cost - a.cost).map((x) => (
-                  <TableRow key={x.repo}>
-                    <TableCell className="max-w-52 pl-4">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <HostIcon host={x.host} className="text-muted-foreground" />
-                        <span className="truncate">{x.repo}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{x.reviews}</TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{usd(x.cost)}</TableCell>
-                    <TableCell className="hidden pr-4 text-right font-mono text-muted-foreground tabular-nums md:table-cell">{usd(x.avg)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        </div>
-
-        {!personal && (
-          <Card className="min-w-0 gap-0 pb-0">
-            <CardHeader className="border-b">
-              <CardIconTitle icon={Users}>By member</CardIconTitle>
-              <CardDescription>Reviews each person started. Automatic runs from triggers aren't counted against anyone.</CardDescription>
-            </CardHeader>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-4">Member</TableHead>
-                  <TableHead className="hidden md:table-cell">Teams</TableHead>
-                  <TableHead className="text-right">Reviews</TableHead>
-                  <TableHead className="text-right">Cost</TableHead>
-                  <TableHead className="hidden w-44 pr-4 md:table-cell">Share of reviews</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {m.memberRows.map((x) => (
-                  <TableRow key={x.id}>
-                    <TableCell className="max-w-56 pl-4">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <PersonAvatar initials={x.initials} />
-                        <div className="min-w-0">
-                          <div className="truncate font-medium">{x.name}</div>
-                          <div className="truncate text-xs text-muted-foreground">{x.role}</div>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground md:table-cell">{x.teams.join(", ")}</TableCell>
-                    <TableCell className="text-right tabular-nums">{x.reviews}</TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{usd(x.cost)}</TableCell>
-                    <TableCell className="hidden pr-4 md:table-cell">
-                      <div className="flex items-center gap-2">
-                        <Progress value={(x.reviews / Math.max(1, m.memberReviews)) * 100} className="h-1.5" aria-label={`${x.name} share of reviews`} />
-                        <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{Math.round((x.reviews / Math.max(1, m.memberReviews)) * 100)}%</span>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        )}
+        <Breakdowns m={m} personal={personal} range={range} />
       </div>
     </>
   );
@@ -519,5 +388,260 @@ function StatTile({ icon: Icon, label, value, delta, compare, note }: { icon: Lu
         {note && <span className="truncate">{note}</span>}
       </CardContent>
     </Card>
+  );
+}
+
+// ───────────────────────── breakdowns ─────────────────────────
+
+/** One breakdown as a sortable table or as cards. Read-only totals, so no checkboxes: Export CSV covers taking data out. */
+function Breakdown<T>({ icon: Icon, title, description, view, rows, columns, rowId, rowLabel, defaultSort, card, className }: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  view: ViewMode;
+  rows: T[];
+  columns: Column<T>[];
+  rowId: (r: T) => string;
+  rowLabel: (r: T) => string;
+  defaultSort: SortState;
+  card: (r: T) => ReactNode;
+  className?: string;
+}) {
+  const [sort, setSort] = useState<SortState | null>(defaultSort);
+  if (view === "table")
+    return (
+      <Card className={cn("min-w-0 gap-0 pb-0", className)}>
+        <CardHeader className="border-b">
+          <CardIconTitle icon={Icon}>{title}</CardIconTitle>
+          <CardDescription>{description}</CardDescription>
+        </CardHeader>
+        <DataTable label={title} rows={rows} columns={columns} rowId={rowId} rowLabel={rowLabel} sort={sort} onSortChange={setSort} />
+      </Card>
+    );
+  return (
+    <section className="min-w-0 space-y-3" aria-label={title}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <Icon className="size-4 text-muted-foreground" /> {title}
+        </h3>
+        <span className="text-xs text-muted-foreground">{description}</span>
+        <SortSelect columns={columns} sort={sort} onSortChange={setSort} className="ml-auto" />
+      </div>
+      <CardGrid>{sortRows(rows, columns, sort).map(card)}</CardGrid>
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="truncate font-mono text-sm tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+function ShareBar({ value, label }: { value: number; label: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Progress value={value} className="h-1.5" aria-label={label} />
+      <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{Math.round(value)}%</span>
+    </div>
+  );
+}
+
+interface Metrics {
+  curCost: number;
+  curTokens: number;
+  models: { model: string; tokens: number; cost: number }[];
+  agents: { agent: string; cost: number }[];
+  repoRows: { repo: string; host: HostId; reviews: number; cost: number; avg: number }[];
+  memberRows: { id: string; name: string; initials: string; role: string; teams: string[]; reviews: number; cost: number }[];
+  memberReviews: number;
+}
+
+function Breakdowns({ m, personal, range }: { m: Metrics; personal: boolean; range: Range }) {
+  const [view, setView] = useViewMode("usage-breakdowns", "table");
+  type Model = Metrics["models"][number];
+  type Repo = Metrics["repoRows"][number];
+  type Agent = Metrics["agents"][number];
+  type Member = Metrics["memberRows"][number];
+  const modelShare = (x: Model) => (x.cost === 0 ? 0 : (x.cost / m.curCost) * 100);
+  const agentTotal = sum(m.agents, (x) => x.cost);
+  const memberShare = (x: Member) => (x.reviews / Math.max(1, m.memberReviews)) * 100;
+  const modelName = (x: Model) => (
+    <div className="flex min-w-0 items-center gap-2">
+      <BrandIcon brand={guessBrand(x.model)} tone="mono" fallback={Cpu} />
+      <span className="truncate font-mono text-xs">{x.model.replace(" (local)", "")}</span>
+      {x.cost === 0 && (
+        <Badge variant="secondary" className="shrink-0">
+          <HardDrive /> local
+        </Badge>
+      )}
+    </div>
+  );
+  const repoName = (x: Repo) => (
+    <div className="flex min-w-0 items-center gap-2">
+      <HostIcon host={x.host} className="text-muted-foreground" />
+      <span className="truncate">{x.repo}</span>
+    </div>
+  );
+  const person = (x: Member) => (
+    <div className="flex min-w-0 items-center gap-2">
+      <PersonAvatar initials={x.initials} />
+      <div className="min-w-0">
+        <div className="truncate font-medium">{x.name}</div>
+        <div className="truncate text-xs text-muted-foreground">{x.role}</div>
+      </div>
+    </div>
+  );
+  const modelCols: Column<Model>[] = [
+    { id: "model", header: "Model", sortValue: (x) => x.model, className: "w-full max-w-0", cell: modelName },
+    { id: "tokens", header: "Tokens", align: "right", sortValue: (x) => x.tokens, className: "font-mono tabular-nums", cell: (x) => tok(x.tokens) },
+    { id: "cost", header: "Cost", align: "right", sortValue: (x) => x.cost, className: "font-mono tabular-nums", cell: (x) => usd(x.cost) },
+    { id: "share", header: "Share of cost", hideBelow: "@xl", sortValue: modelShare, className: "w-40", cell: (x) => <ShareBar value={modelShare(x)} label={`${x.model} share of cost`} /> },
+  ];
+  const repoCols: Column<Repo>[] = [
+    { id: "repo", header: "Repository", sortValue: (x) => x.repo, className: "w-full max-w-0", cell: repoName },
+    { id: "reviews", header: "Reviews", align: "right", sortValue: (x) => x.reviews, className: "tabular-nums", cell: (x) => x.reviews },
+    { id: "cost", header: "Cost", align: "right", sortValue: (x) => x.cost, className: "font-mono tabular-nums", cell: (x) => usd(x.cost) },
+    { id: "avg", header: "Per review", align: "right", hideBelow: "@xl", sortValue: (x) => x.avg, className: "font-mono text-muted-foreground tabular-nums", cell: (x) => usd(x.avg) },
+  ];
+  const agentCols: Column<Agent>[] = [
+    {
+      id: "agent",
+      header: "Agent",
+      sortValue: (x) => x.agent,
+      className: "w-full max-w-0",
+      cell: (x) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <Bot className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">{x.agent}</span>
+        </div>
+      ),
+    },
+    { id: "cost", header: "Cost", align: "right", sortValue: (x) => x.cost, className: "font-mono tabular-nums", cell: (x) => usd(x.cost) },
+    { id: "share", header: "Share of cost", hideBelow: "@xl", sortValue: (x) => x.cost, className: "w-40", cell: (x) => <ShareBar value={(x.cost / Math.max(0.01, agentTotal)) * 100} label={`${x.agent} share of cost`} /> },
+  ];
+  const memberCols: Column<Member>[] = [
+    { id: "member", header: "Member", sortValue: (x) => x.name, className: "w-full max-w-0", cell: person },
+    { id: "teams", header: "Teams", hideBelow: "@3xl", sortValue: (x) => x.teams.join(", "), className: "text-muted-foreground", cell: (x) => x.teams.join(", ") },
+    { id: "reviews", header: "Reviews", align: "right", sortValue: (x) => x.reviews, className: "tabular-nums", cell: (x) => x.reviews },
+    { id: "cost", header: "Cost", align: "right", sortValue: (x) => x.cost, className: "font-mono tabular-nums", cell: (x) => usd(x.cost) },
+    { id: "share", header: "Share of reviews", hideBelow: "@xl", sortValue: memberShare, className: "w-44", cell: (x) => <ShareBar value={memberShare(x)} label={`${x.name} share of reviews`} /> },
+  ];
+
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="breakdowns-h">
+      <div className="flex items-center gap-2">
+        <h2 id="breakdowns-h" className="text-sm font-medium text-muted-foreground">
+          Breakdowns · {rangeLabel[range]}
+        </h2>
+        <ViewToggle value={view} onChange={setView} className="ml-auto" />
+      </div>
+      <div className={view === "table" ? "grid gap-4 xl:grid-cols-2" : "flex flex-col gap-6"}>
+        <Breakdown
+          icon={Cpu}
+          title="By model"
+          description={`Local models cost $0 · ${tok(m.curTokens)} tokens, ${usd(m.curCost)} in all`}
+          view={view}
+          rows={m.models}
+          columns={modelCols}
+          rowId={(x) => x.model}
+          rowLabel={(x) => x.model}
+          defaultSort={{ id: "cost", dir: "desc" }}
+          card={(x) => (
+            <Card key={x.model} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle className="min-w-0">{modelName(x)}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <Stat label="Tokens" value={tok(x.tokens)} />
+                  <Stat label="Cost" value={usd(x.cost)} />
+                </div>
+                <ShareBar value={modelShare(x)} label={`${x.model} share of cost`} />
+              </CardContent>
+            </Card>
+          )}
+        />
+        <Breakdown
+          icon={FolderGit2}
+          title="By repository"
+          description="Reviews and cost per repo"
+          view={view}
+          rows={m.repoRows}
+          columns={repoCols}
+          rowId={(x) => x.repo}
+          rowLabel={(x) => x.repo}
+          defaultSort={{ id: "cost", dir: "desc" }}
+          card={(x) => (
+            <Card key={x.repo} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle className="min-w-0">{repoName(x)}</CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-3 gap-3">
+                <Stat label="Reviews" value={String(x.reviews)} />
+                <Stat label="Cost" value={usd(x.cost)} />
+                <Stat label="Per review" value={usd(x.avg)} />
+              </CardContent>
+            </Card>
+          )}
+        />
+        <Breakdown
+          icon={Bot}
+          title="By agent"
+          description="Language agents combined"
+          view={view}
+          rows={m.agents}
+          columns={agentCols}
+          rowId={(x) => x.agent}
+          rowLabel={(x) => x.agent}
+          defaultSort={{ id: "cost", dir: "desc" }}
+          className={personal ? "xl:col-span-2" : undefined}
+          card={(x) => (
+            <Card key={x.agent} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle className="flex min-w-0 items-center gap-2">
+                  <Bot className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{x.agent}</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <Stat label="Cost" value={usd(x.cost)} />
+                <ShareBar value={(x.cost / Math.max(0.01, agentTotal)) * 100} label={`${x.agent} share of cost`} />
+              </CardContent>
+            </Card>
+          )}
+        />
+        {!personal && (
+          <Breakdown
+            icon={Users}
+            title="By member"
+            description="Reviews each person started. Trigger runs aren't counted against anyone."
+            view={view}
+            rows={m.memberRows}
+            columns={memberCols}
+            rowId={(x) => x.id}
+            rowLabel={(x) => x.name}
+            defaultSort={{ id: "reviews", dir: "desc" }}
+            card={(x) => (
+              <Card key={x.id} size="sm" className="min-w-0">
+                <CardHeader>
+                  <CardTitle className="min-w-0">{person(x)}</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <Stat label="Reviews" value={String(x.reviews)} />
+                    <Stat label="Cost" value={usd(x.cost)} />
+                  </div>
+                  <ShareBar value={memberShare(x)} label={`${x.name} share of reviews`} />
+                </CardContent>
+              </Card>
+            )}
+          />
+        )}
+      </div>
+    </section>
   );
 }

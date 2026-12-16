@@ -1,7 +1,14 @@
 import type { GuardrailEvent, PatternTry, SettingMeta } from "@shared/governance";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Ban, Bell, CalendarClock, ChartColumn, CircleDollarSign, Coins, Database, EyeOff, FileX, FolderGit2, Gauge, GitPullRequest, Globe, type LucideIcon, MessageSquareText, OctagonX, Package, Plus, Send, ShieldCheck, ShieldX, TriangleAlert, Zap } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
+import { SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { toast } from "sonner";
 import { Code, LockBadge, Meter, PageHeader } from "@/components/kit";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
@@ -15,10 +22,9 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { ago, api, fmtTokens, fmtUsd, type UsageNow, useWsQuery, wsPath } from "@/lib/client";
-import { formatValue, layerWord, plural, useRegistry, useTenantSetting, useWs } from "./hooks";
+import { formatValue, layerWord, plural, useRegistry, useResolved, useTenantSetting, useWs } from "./hooks";
 import { ListInput, LoadError, SettingControl } from "./lib";
 
 // Limits & guardrails: budget meters from usage, the limits.* settings, and the
@@ -273,201 +279,127 @@ export default function Page() {
         </p>
       </section>
 
-      <section className="mb-8" aria-labelledby="limits-h">
-        <Card className="gap-0 py-0">
-          <CardHeader className="border-b py-3">
-            <CardTitle id="limits-h" className="flex items-center gap-2">
-              <Gauge className="size-4 text-muted-foreground" aria-hidden /> Limits
-            </CardTitle>
-            <CardDescription>Checked before a run starts and while it runs. Empty means no limit.</CardDescription>
-          </CardHeader>
-          {registry.isLoading ? (
-            <div className="space-y-3 p-4">
-              {[0, 1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-8" />
-              ))}
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-4">Limit</TableHead>
-                  <TableHead>Value</TableHead>
-                  <TableHead className="hidden sm:table-cell">Now</TableHead>
-                  <TableHead className="pr-4 text-right">
-                    <span className="sr-only">Lock</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {limitKeys.map((d) => (
-                  <LimitRow key={d.key} ws={ws} def={d} now={nowFor[d.key]} />
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
+      <section className="mb-8 space-y-3" aria-labelledby="limits-h">
+        {registry.isLoading ? (
+          <div className="mt-3 space-y-3">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-8" />
+            ))}
+          </div>
+        ) : (
+          <LimitsList ws={ws} defs={limitKeys} nowFor={nowFor} />
+        )}
       </section>
 
-      <section className="space-y-3" aria-labelledby="guardrails-h">
+      <section className="mb-8 space-y-3" aria-labelledby="guardrails-h">
         <h2 id="guardrails-h" className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
           <ShieldCheck className="size-4" aria-hidden /> Guardrails
         </h2>
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
-          <Card className="min-w-0 py-0">
-            <Accordion type="multiple" defaultValue={["redaction", "posting"]} className="px-4">
-              <AccordionItem value="redaction">
-                <AccordionTrigger className="py-4">
-                  <Summary title="Secret & PII redaction" icon={EyeOff} summary={`${plural(((patterns.value as string[] | undefined) ?? []).length, "custom pattern")}`} />
-                </AccordionTrigger>
-                <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
-                  <p className="text-xs text-muted-foreground">Values that match are masked in diffs and files before anything goes to a model, and never appear in stored prompts.</p>
-                  <SettingRow ws={ws} def={def("guardrails.redact_secrets")}>
-                    <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Package className="size-3.5" aria-hidden /> Built in: cloud keys, git host and chat tokens, model API keys, private keys, JWTs, passwords in URLs and config.
-                    </p>
-                  </SettingRow>
-                  <Separator />
-                  <SettingRow ws={ws} def={def("guardrails.redact_emails")} />
-                  <Separator />
-                  <ListSetting ws={ws} def={def("guardrails.redact_patterns")} placeholder="Regular expression" />
-                  <Button variant="outline" size="sm" onClick={() => setAddingPattern(true)} disabled={!!patterns.lockedAbove}>
-                    <Zap data-icon="inline-start" /> Test and add a pattern
-                  </Button>
-                </AccordionContent>
-              </AccordionItem>
-
-              <AccordionItem value="never-send">
-                <AccordionTrigger className="py-4">
-                  <Summary title="Never-send paths" icon={FileX} summary="Built-in list plus yours" />
-                </AccordionTrigger>
-                <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
-                  <p className="text-xs text-muted-foreground">
-                    Files matching these are never read by agents, even with read_file. The built-in list always applies: <Code>.env</Code> files (not <Code>.env.example</Code>), keys, certificates and credential files.
+        <Card className="min-w-0 py-0">
+          <Accordion type="multiple" defaultValue={["redaction", "posting"]} className="px-4">
+            <AccordionItem value="redaction">
+              <AccordionTrigger className="py-4">
+                <Summary title="Secret & PII redaction" icon={EyeOff} summary={`${plural(((patterns.value as string[] | undefined) ?? []).length, "custom pattern")}`} />
+              </AccordionTrigger>
+              <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
+                <p className="text-xs text-muted-foreground">Values that match are masked in diffs and files before anything goes to a model, and never appear in stored prompts.</p>
+                <SettingRow ws={ws} def={def("guardrails.redact_secrets")}>
+                  <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Package className="size-3.5" aria-hidden /> Built in: cloud keys, git host and chat tokens, model API keys, private keys, JWTs, passwords in URLs and config.
                   </p>
-                  <ListSetting ws={ws} def={def("guardrails.never_send_paths")} placeholder="config/credentials/**" />
-                </AccordionContent>
-              </AccordionItem>
+                </SettingRow>
+                <Separator />
+                <SettingRow ws={ws} def={def("guardrails.redact_emails")} />
+                <Separator />
+                <ListSetting ws={ws} def={def("guardrails.redact_patterns")} placeholder="Regular expression" />
+                <Button variant="outline" size="sm" onClick={() => setAddingPattern(true)} disabled={!!patterns.lockedAbove}>
+                  <Zap data-icon="inline-start" /> Test and add a pattern
+                </Button>
+              </AccordionContent>
+            </AccordionItem>
 
-              <AccordionItem value="models">
-                <AccordionTrigger className="py-4">
-                  <Summary title="Model guardrails" icon={ShieldX} summary="Which connectors may run" />
-                </AccordionTrigger>
-                <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
-                  <SettingRow ws={ws} def={def("models.local_only")} />
-                  <Separator />
-                  <ListSetting ws={ws} def={def("models.allowed_connectors")} placeholder="Connector id, e.g. anthropic" />
-                  <Separator />
-                  <div className="space-y-1 py-3">
-                    <p className="flex items-center gap-2 text-sm font-medium">
-                      <Globe className="size-4 text-muted-foreground" aria-hidden /> Outbound addresses
-                    </p>
-                    <p className="text-xs text-muted-foreground">Set for the whole instance. Cloud metadata addresses are always refused.</p>
-                    {(["guardrails.outbound_allow_private", "guardrails.outbound_allow_http", "guardrails.outbound_private_ranges"] as const).map((k) => (
-                      <InstanceValue key={k} ws={ws} def={def(k)} />
-                    ))}
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
+            <AccordionItem value="never-send">
+              <AccordionTrigger className="py-4">
+                <Summary title="Never-send paths" icon={FileX} summary="Built-in list plus yours" />
+              </AccordionTrigger>
+              <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
+                <p className="text-xs text-muted-foreground">
+                  Files matching these are never read by agents, even with read_file. The built-in list always applies: <Code>.env</Code> files (not <Code>.env.example</Code>), keys, certificates and credential files.
+                </p>
+                <ListSetting ws={ws} def={def("guardrails.never_send_paths")} placeholder="config/credentials/**" />
+              </AccordionContent>
+            </AccordionItem>
 
-              <AccordionItem value="posting">
-                <AccordionTrigger className="py-4">
-                  <Summary title="Posting rules" icon={Send} summary="Nothing is posted without a click unless you allow it" />
-                </AccordionTrigger>
-                <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
-                  {(["posting.enabled", "posting.autopost_allowed", "posting.min_severity", "posting.max_comments"] as const).map((k, i) => (
-                    <div key={k}>
-                      {i > 0 && <Separator />}
-                      <SettingRow ws={ws} def={def(k)} />
-                    </div>
+            <AccordionItem value="models">
+              <AccordionTrigger className="py-4">
+                <Summary title="Model guardrails" icon={ShieldX} summary="Which connectors may run" />
+              </AccordionTrigger>
+              <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
+                <SettingRow ws={ws} def={def("models.local_only")} />
+                <Separator />
+                <ListSetting ws={ws} def={def("models.allowed_connectors")} placeholder="Connector id, e.g. anthropic" />
+                <Separator />
+                <div className="space-y-1 py-3">
+                  <p className="flex items-center gap-2 text-sm font-medium">
+                    <Globe className="size-4 text-muted-foreground" aria-hidden /> Outbound addresses
+                  </p>
+                  <p className="text-xs text-muted-foreground">Set for the whole instance. Cloud metadata addresses are always refused.</p>
+                  {(["guardrails.outbound_allow_private", "guardrails.outbound_allow_http", "guardrails.outbound_private_ranges"] as const).map((k) => (
+                    <InstanceValue key={k} ws={ws} def={def(k)} />
                   ))}
-                </AccordionContent>
-              </AccordionItem>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
 
-              <AccordionItem value="scope">
-                <AccordionTrigger className="py-4">
-                  <Summary title="Repo scope" icon={FolderGit2} summary="Repositories reviews may run on" />
-                </AccordionTrigger>
-                <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
-                  <ListSetting ws={ws} def={def("guardrails.repo_scope")} placeholder="owner/* or owner/repo" />
-                </AccordionContent>
-              </AccordionItem>
+            <AccordionItem value="posting">
+              <AccordionTrigger className="py-4">
+                <Summary title="Posting rules" icon={Send} summary="Nothing is posted without a click unless you allow it" />
+              </AccordionTrigger>
+              <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
+                {(["posting.enabled", "posting.autopost_allowed", "posting.min_severity", "posting.max_comments"] as const).map((k, i) => (
+                  <div key={k}>
+                    {i > 0 && <Separator />}
+                    <SettingRow ws={ws} def={def(k)} />
+                  </div>
+                ))}
+              </AccordionContent>
+            </AccordionItem>
 
-              <AccordionItem value="data">
-                <AccordionTrigger className="py-4">
-                  <Summary title="Data" icon={Database} summary="Retention and stored code" />
-                </AccordionTrigger>
-                <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
-                  <SettingRow ws={ws} def={def("data.retention_days")} />
-                  <Separator />
-                  <SettingRow ws={ws} def={def("data.store_code")} />
-                </AccordionContent>
-              </AccordionItem>
+            <AccordionItem value="scope">
+              <AccordionTrigger className="py-4">
+                <Summary title="Repo scope" icon={FolderGit2} summary="Repositories reviews may run on" />
+              </AccordionTrigger>
+              <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
+                <ListSetting ws={ws} def={def("guardrails.repo_scope")} placeholder="owner/* or owner/repo" />
+              </AccordionContent>
+            </AccordionItem>
 
-              <AccordionItem value="content">
-                <AccordionTrigger className="py-4">
-                  <Summary title="Content" icon={MessageSquareText} summary="Instructions and forbidden suggestions" />
-                </AccordionTrigger>
-                <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
-                  <InstructionSetting ws={ws} def={def("review.instructions")} />
-                  <Separator />
-                  <ListSetting ws={ws} def={def("guardrails.forbidden_suggestions")} placeholder="Regular expression" />
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-          </Card>
+            <AccordionItem value="data">
+              <AccordionTrigger className="py-4">
+                <Summary title="Data" icon={Database} summary="Retention and stored code" />
+              </AccordionTrigger>
+              <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
+                <SettingRow ws={ws} def={def("data.retention_days")} />
+                <Separator />
+                <SettingRow ws={ws} def={def("data.store_code")} />
+              </AccordionContent>
+            </AccordionItem>
 
-          <Card size="sm" className="h-fit xl:sticky xl:top-20">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="size-4 text-muted-foreground" aria-hidden /> Recent guardrail events
-              </CardTitle>
-              <CardDescription>From this workspace's audit log.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {events.error ? (
-                <p className="text-sm text-destructive">Couldn't load events: {events.error.message}</p>
-              ) : !events.data ? (
-                <Skeleton className="h-24" />
-              ) : events.data.length === 0 ? (
-                <Empty className="p-4">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <ShieldCheck />
-                    </EmptyMedia>
-                    <EmptyTitle>Nothing yet</EmptyTitle>
-                    <EmptyDescription>Redactions and blocked posts show here.</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <ul className="space-y-3">
-                  {events.data.map((e) => {
-                    const Icon = e.action === "guardrail.post_blocked" ? Ban : e.action === "guardrail.redacted" ? EyeOff : ShieldX;
-                    return (
-                      <li key={e.id} className="flex gap-2.5">
-                        <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-muted">
-                          <Icon className="size-3.5 text-muted-foreground" aria-hidden />
-                        </span>
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="text-sm leading-snug">{eventText(e)}</p>
-                          <p className="flex min-w-0 gap-1.5 text-xs text-muted-foreground">
-                            {e.target && (
-                              <Link to="/w/$ws/reviews/$id" params={{ ws, id: e.target }} className="min-w-0 truncate font-mono underline-offset-2 hover:underline">
-                                {e.target}
-                              </Link>
-                            )}
-                            <span className="shrink-0">{ago(e.at)}</span>
-                          </p>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+            <AccordionItem value="content">
+              <AccordionTrigger className="py-4">
+                <Summary title="Content" icon={MessageSquareText} summary="Instructions and forbidden suggestions" />
+              </AccordionTrigger>
+              <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
+                <InstructionSetting ws={ws} def={def("review.instructions")} />
+                <Separator />
+                <ListSetting ws={ws} def={def("guardrails.forbidden_suggestions")} placeholder="Regular expression" />
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </Card>
       </section>
+
+      <GuardrailEvents ws={ws} events={events} />
 
       <AddPatternDialog
         ws={ws}
@@ -493,41 +425,225 @@ function eventText(e: GuardrailEvent) {
   return e.action.replace(/^guardrail\./, "").replace(/_/g, " ");
 }
 
-function LimitRow({ ws, def, now }: { ws: string; def: SettingMeta; now?: string }) {
+// ───────────────────────── limits list ─────────────────────────
+
+/** The value control for one limit; each row reads its own setting so it can save on change. */
+function LimitControl({ ws, def }: { ws: string; def: SettingMeta }) {
   const s = useTenantSetting(ws, def.key);
-  const id = useId();
+  if (s.loading) return <Skeleton className="h-8 w-28" />;
   return (
-    <TableRow>
-      <TableCell className="max-w-[10rem] pl-4 whitespace-normal sm:max-w-none">
-        <label htmlFor={id} className="font-medium">
-          {def.label}
-        </label>
-        {def.help && <p className="hidden text-xs text-muted-foreground md:block">{def.help}</p>}
-      </TableCell>
-      <TableCell>
-        {s.loading ? (
-          <Skeleton className="h-8 w-28" />
-        ) : (
-          <div className="flex items-center gap-2">
-            <SettingControl
-              id={id}
-              def={def}
-              value={s.value}
-              disabled={!!s.lockedAbove || s.pending}
-              onChange={(v) =>
-                s.set(v, {
-                  onSuccess: () => toast.success(`${def.label}: ${formatValue(def, v)}`),
-                  onError: (e) => toast.error(`Couldn't save ${def.label.toLowerCase()}`, { description: e.message }),
-                })
-              }
-            />
-            {s.pending && <Spinner />}
-          </div>
-        )}
-      </TableCell>
-      <TableCell className="hidden text-muted-foreground sm:table-cell">{now ?? "—"}</TableCell>
-      <TableCell className="pr-4 text-right">{s.lockedAbove && <LockBadge layer={layerWord(s.lockedAbove.layer)} by={s.lockedAbove.by} />}</TableCell>
-    </TableRow>
+    <div className="flex items-center gap-2">
+      <SettingControl
+        id={`limit-${def.key}`}
+        def={def}
+        value={s.value}
+        disabled={!!s.lockedAbove || s.pending}
+        onChange={(v) =>
+          s.set(v, {
+            onSuccess: () => toast.success(`${def.label}: ${formatValue(def, v)}`),
+            onError: (e) => toast.error(`Couldn't save ${def.label.toLowerCase()}`, { description: e.message }),
+          })
+        }
+      />
+      {s.pending && <Spinner />}
+    </div>
+  );
+}
+
+/**
+ * The limits.* settings as a table or cards. No checkboxes: each limit saves on its own as you change it,
+ * and there's no action that makes sense for several caps at once.
+ */
+function LimitsList({ ws, defs, nowFor }: { ws: string; defs: SettingMeta[]; nowFor: Record<string, string | undefined> }) {
+  const resolved = useResolved(ws);
+  const [view, setView] = useViewMode("limits", "table");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const r = (d: SettingMeta) => resolved.data?.[d.key];
+  const lockOf = (d: SettingMeta) => {
+    const l = r(d)?.locked_by;
+    return l && l.layer !== "tenant" ? l : undefined;
+  };
+  const lockCell = (d: SettingMeta) => {
+    const l = lockOf(d);
+    return l ? <LockBadge layer={layerWord(l.layer)} by={l.by} /> : null;
+  };
+  const columns: Column<SettingMeta>[] = [
+    {
+      id: "limit",
+      header: "Limit",
+      sortValue: (d) => d.label,
+      className: "whitespace-normal",
+      cell: (d) => (
+        <>
+          <label htmlFor={`limit-${d.key}`} className="font-medium">
+            {d.label}
+          </label>
+          {d.help && <p className="hidden text-xs text-muted-foreground @3xl:block">{d.help}</p>}
+        </>
+      ),
+    },
+    { id: "value", header: "Value", sortValue: (d) => (typeof r(d)?.value === "number" ? (r(d)!.value as number) : null), cell: (d) => <LimitControl ws={ws} def={d} /> },
+    { id: "now", header: "Now", hideBelow: "@xl", sortValue: (d) => nowFor[d.key] ?? null, className: "text-muted-foreground", cell: (d) => nowFor[d.key] ?? "—" },
+    { id: "lock", header: <span className="sr-only">Lock</span>, align: "right", cell: lockCell },
+  ];
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0">
+          <h2 id="limits-h" className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <Gauge className="size-4" aria-hidden /> Limits
+          </h2>
+          <p className="text-xs text-muted-foreground">Checked before a run starts and while it runs. Empty means no limit.</p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
+      </div>
+      {view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Limits" rows={defs} columns={columns} rowId={(d) => d.key} rowLabel={(d) => d.label} sort={sort} onSortChange={setSort} />
+        </Card>
+      ) : (
+        <CardGrid>
+          {sortRows(defs, columns, sort).map((d) => (
+            <Card key={d.key} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle>
+                  <label htmlFor={`limit-${d.key}`}>{d.label}</label>
+                </CardTitle>
+                {d.help && <CardDescription className="text-xs">{d.help}</CardDescription>}
+                <CardAction>{lockCell(d)}</CardAction>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <LimitControl ws={ws} def={d} />
+                {nowFor[d.key] && <p className="text-xs text-muted-foreground">{nowFor[d.key]}</p>}
+              </CardContent>
+            </Card>
+          ))}
+        </CardGrid>
+      )}
+    </>
+  );
+}
+
+// ───────────────────────── guardrail events ─────────────────────────
+
+type EventKind = "redacted" | "post_blocked" | "other";
+const kindOf = (e: GuardrailEvent): EventKind => (e.action === "guardrail.redacted" ? "redacted" : e.action === "guardrail.post_blocked" ? "post_blocked" : "other");
+const KIND: Record<EventKind, { label: string; icon: LucideIcon }> = {
+  redacted: { label: "Redacted", icon: EyeOff },
+  post_blocked: { label: "Post blocked", icon: Ban },
+  other: { label: "Other", icon: ShieldX },
+};
+
+function KindIcon({ e }: { e: GuardrailEvent }) {
+  const Icon = KIND[kindOf(e)].icon;
+  return (
+    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted">
+      <Icon className="size-3.5 text-muted-foreground" aria-hidden />
+    </span>
+  );
+}
+
+/**
+ * Recent guardrail entries from the audit log, as a table or cards. Read-only, so no checkboxes:
+ * there's nothing to do to several audit entries at once.
+ */
+function GuardrailEvents({ ws, events }: { ws: string; events: UseQueryResult<GuardrailEvent[], Error> }) {
+  const [kinds, setKinds] = useUrlList("kind");
+  const [view, setView] = useViewMode("guardrail-events", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "when", dir: "desc" });
+  const all = events.data ?? [];
+  const shown = all.filter((e) => !kinds.length || kinds.includes(kindOf(e)));
+  const kindCount = countBy(all, kindOf);
+  const kindOpts: FilterOption[] = (Object.keys(KIND) as EventKind[]).filter((k) => kindCount.has(k)).map((k) => {
+    const Icon = KIND[k].icon;
+    return { value: k, label: KIND[k].label, icon: <Icon />, count: kindCount.get(k) };
+  });
+  const review = (e: GuardrailEvent) =>
+    e.target ? (
+      <Link to="/w/$ws/reviews/$id" params={{ ws, id: e.target }} className="relative block min-w-0 truncate font-mono text-xs underline-offset-2 hover:underline" onClick={(ev) => ev.stopPropagation()}>
+        {e.target}
+      </Link>
+    ) : (
+      <span className="text-muted-foreground">—</span>
+    );
+  const columns: Column<GuardrailEvent>[] = [
+    {
+      id: "event",
+      header: "Event",
+      sortValue: eventText,
+      className: "w-full max-w-0",
+      cell: (e) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <KindIcon e={e} />
+          <span className="truncate">{eventText(e)}</span>
+        </div>
+      ),
+    },
+    { id: "review", header: "Review", hideBelow: "@xl", sortValue: (e) => e.target, className: "max-w-48", cell: review },
+    { id: "when", header: "When", sortValue: (e) => e.at, className: "text-muted-foreground", cell: (e) => ago(e.at) },
+  ];
+  return (
+    <section className="space-y-3" aria-labelledby="events-h">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0">
+          <h2 id="events-h" className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <ShieldCheck className="size-4" aria-hidden /> Recent guardrail events
+          </h2>
+          <p className="text-xs text-muted-foreground">From this workspace's audit log.</p>
+        </div>
+        <MultiSelectFilter label="Kind" icon={ShieldCheck} options={kindOpts} value={kinds} onChange={setKinds} />
+        <div className="ml-auto flex items-center gap-2">
+          {events.data && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {shown.length} of {all.length}
+            </span>
+          )}
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
+      </div>
+      {events.error ? (
+        <LoadError what="guardrail events" error={events.error} onRetry={() => events.refetch()} />
+      ) : !events.data ? (
+        <Skeleton className="h-24 rounded-xl" />
+      ) : all.length === 0 ? (
+        <Card>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ShieldCheck />
+              </EmptyMedia>
+              <EmptyTitle>Nothing yet</EmptyTitle>
+              <EmptyDescription>Redactions and blocked posts show here.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </Card>
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Recent guardrail events" rows={shown} columns={columns} rowId={(e) => String(e.id)} rowLabel={eventText} sort={sort} onSortChange={setSort} empty="No events of this kind." />
+        </Card>
+      ) : shown.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No events of this kind.</p>
+      ) : (
+        <CardGrid>
+          {sortRows(shown, columns, sort).map((e) => (
+            <Card key={e.id} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle className="flex min-w-0 items-center gap-2.5">
+                  <KindIcon e={e} />
+                  <span className="min-w-0 leading-snug">{eventText(e)}</span>
+                </CardTitle>
+                <CardAction className="text-xs text-muted-foreground">{ago(e.at)}</CardAction>
+              </CardHeader>
+              <CardContent>{review(e)}</CardContent>
+            </Card>
+          ))}
+        </CardGrid>
+      )}
+    </section>
   );
 }
 

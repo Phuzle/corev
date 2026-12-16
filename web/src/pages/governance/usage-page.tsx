@@ -1,10 +1,16 @@
 import type { UsageHistory } from "@shared/governance";
 import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import { Activity, ArrowRight, Bot, ChartArea, ChartColumn, CircleDollarSign, Coins, Cpu, Download, FolderGit2, GitPullRequest, type LucideIcon, Receipt, ShieldCheck, Table2, TrendingDown, TrendingUp, TriangleAlert, Wallet } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { sortRows } from "@/components/data/use-collection";
+import { useViewMode, type ViewMode } from "@/components/data/use-view-mode";
+import { CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Meter, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +20,6 @@ import { type ChartConfig, ChartContainer, ChartLegend, ChartTooltip, ChartToolt
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { fmtTokens, fmtUsd, type UsageNow, useWsQuery } from "@/lib/client";
 import { useWs } from "./hooks";
@@ -239,37 +244,7 @@ export default function Page() {
                     {view === "chart" ? (
                       <ConnectorChart data={m.series(metric)} keys={m.keysFor(metric)} config={m.config} metric={metric} />
                     ) : (
-                      <div className="max-h-64 overflow-auto rounded-lg border">
-                        <Table>
-                          <TableHeader className="sticky top-0 bg-card">
-                            <TableRow>
-                              <TableHead className="pl-3">Day</TableHead>
-                              {m.keysFor(metric).map((k) => (
-                                <TableHead key={k} className="text-right">
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <BrandIcon brand={guessBrand(k)} tone="mono" className="size-3.5" fallback={Cpu} />
-                                    {m.config[k].label}
-                                  </span>
-                                </TableHead>
-                              ))}
-                              <TableHead className="pr-3 text-right">Total</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {[...m.series(metric)].reverse().map((d) => (
-                              <TableRow key={d.iso}>
-                                <TableCell className="pl-3 text-muted-foreground">{d.date}</TableCell>
-                                {m.keysFor(metric).map((k) => (
-                                  <TableCell key={k} className="text-right font-mono tabular-nums">
-                                    {fmtMetric(metric, Number((d as Record<string, unknown>)[k] ?? 0))}
-                                  </TableCell>
-                                ))}
-                                <TableCell className="pr-3 text-right font-mono font-medium tabular-nums">{fmtMetric(metric, d.total)}</TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
+                      <DailyTable rows={m.series(metric)} keys={m.keysFor(metric)} config={m.config} metric={metric} />
                     )}
                   </CardContent>
                 </Card>
@@ -337,92 +312,7 @@ export default function Page() {
                 </Card>
               </div>
 
-              <div className="grid gap-4 xl:grid-cols-2">
-                <Card className="min-w-0 gap-0 pb-0">
-                  <CardHeader className="border-b">
-                    <CardIconTitle icon={Cpu}>By model</CardIconTitle>
-                    <CardDescription>Tokens are input plus output · {rangeLabel}</CardDescription>
-                  </CardHeader>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="pl-4">Model</TableHead>
-                        <TableHead className="text-right">Tokens</TableHead>
-                        <TableHead className="text-right">Cost</TableHead>
-                        <TableHead className="hidden w-40 pr-4 md:table-cell">Share of cost</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {h.by_model.map((x) => {
-                        const share = h.totals.cost_usd ? (x.cost_usd / h.totals.cost_usd) * 100 : 0;
-                        return (
-                          <TableRow key={x.model}>
-                            <TableCell className="max-w-56 pl-4">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <BrandIcon brand={guessBrand(x.model)} tone="mono" fallback={Cpu} />
-                                <span className="truncate font-mono text-xs">{x.model}</span>
-                                {!x.priced && (
-                                  <Badge variant="secondary" className="shrink-0">
-                                    no price
-                                  </Badge>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-right font-mono tabular-nums">{fmtTokens(x.tokens)}</TableCell>
-                            <TableCell className="text-right font-mono tabular-nums">{usd(x.cost_usd)}</TableCell>
-                            <TableCell className="hidden pr-4 md:table-cell">
-                              <div className="flex items-center gap-2">
-                                <Progress value={share} className="h-1.5" aria-label={`${x.model} share of cost`} />
-                                <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{Math.round(share)}%</span>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                    <TableFooter>
-                      <TableRow>
-                        <TableCell className="pl-4">Total</TableCell>
-                        <TableCell className="text-right font-mono tabular-nums">{fmtTokens(h.totals.tokens)}</TableCell>
-                        <TableCell className="text-right font-mono tabular-nums">{usd(h.totals.cost_usd)}</TableCell>
-                        <TableCell className="hidden pr-4 md:table-cell" />
-                      </TableRow>
-                    </TableFooter>
-                  </Table>
-                </Card>
-
-                <Card className="min-w-0 gap-0 pb-0">
-                  <CardHeader className="border-b">
-                    <CardIconTitle icon={FolderGit2}>By repository</CardIconTitle>
-                    <CardDescription>Reviews and cost per repo · {rangeLabel}</CardDescription>
-                  </CardHeader>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="pl-4">Repository</TableHead>
-                        <TableHead className="text-right">Reviews</TableHead>
-                        <TableHead className="text-right">Cost</TableHead>
-                        <TableHead className="hidden pr-4 text-right md:table-cell">Per review</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {h.by_repo.map((x) => (
-                        <TableRow key={x.repo}>
-                          <TableCell className="max-w-52 pl-4">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                              <span className="truncate">{x.repo || "Local diffs"}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">{x.reviews}</TableCell>
-                          <TableCell className="text-right font-mono tabular-nums">{usd(x.cost_usd)}</TableCell>
-                          <TableCell className="hidden pr-4 text-right font-mono text-muted-foreground tabular-nums md:table-cell">{usd(x.cost_usd / Math.max(1, x.reviews))}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Card>
-              </div>
+              <Breakdowns h={h} rangeLabel={rangeLabel} />
             </>
           )}
         </div>
@@ -436,6 +326,242 @@ function total(h: UsageHistory, c: string) {
 }
 
 const fmtMetric = (metric: Metric, n: number) => (metric === "cost_usd" ? usd(n) : fmtTokens(n));
+
+type DayRow = Record<string, unknown> & { date: string; iso: string; total: number };
+
+/** The chart's numbers as a table: one row per day, one column per connector. */
+function DailyTable({ rows, keys, config, metric }: { rows: DayRow[]; keys: string[]; config: ChartConfig; metric: Metric }) {
+  const columns: Column<DayRow>[] = [
+    { id: "day", header: "Day", sortValue: (d) => d.iso, className: "text-muted-foreground", cell: (d) => d.date },
+    ...keys.map(
+      (k): Column<DayRow> => ({
+        id: k,
+        header: (
+          <span className="inline-flex items-center gap-1.5">
+            <BrandIcon brand={guessBrand(k)} tone="mono" className="size-3.5" fallback={Cpu} />
+            {config[k].label}
+          </span>
+        ),
+        align: "right",
+        sortValue: (d) => Number(d[k] ?? 0),
+        className: "font-mono tabular-nums",
+        cell: (d) => fmtMetric(metric, Number(d[k] ?? 0)),
+      }),
+    ),
+    { id: "total", header: "Total", align: "right", sortValue: (d) => d.total, className: "font-mono font-medium tabular-nums", cell: (d) => fmtMetric(metric, d.total) },
+  ];
+  return <DataTable label="Daily usage by connector" rows={rows} columns={columns} rowId={(d) => d.iso} defaultSort={{ id: "day", dir: "desc" }} className="max-h-64 overflow-auto rounded-lg border" />;
+}
+
+// ───────────────────────── breakdowns ─────────────────────────
+
+type ModelRow = UsageHistory["by_model"][number];
+type RepoRow = UsageHistory["by_repo"][number];
+type AgentRow = UsageHistory["by_agent"][number];
+
+/** One breakdown as a sortable table or as cards. Read-only totals, so no selection: Export CSV covers taking the data out. */
+function Breakdown<T>({ icon: Icon, title, description, view, rows, columns, rowId, rowLabel, defaultSort, card, className }: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  view: ViewMode;
+  rows: T[];
+  columns: Column<T>[];
+  rowId: (r: T) => string;
+  rowLabel: (r: T) => string;
+  defaultSort: SortState;
+  card: (r: T) => ReactNode;
+  className?: string;
+}) {
+  const [sort, setSort] = useState<SortState | null>(defaultSort);
+  if (view === "table")
+    return (
+      <Card className={cn("min-w-0 gap-0 pb-0", className)}>
+        <CardHeader className="border-b">
+          <CardIconTitle icon={Icon}>{title}</CardIconTitle>
+          <CardDescription>{description}</CardDescription>
+        </CardHeader>
+        <DataTable label={title} rows={rows} columns={columns} rowId={rowId} rowLabel={rowLabel} sort={sort} onSortChange={setSort} empty="Nothing in this range." />
+      </Card>
+    );
+  return (
+    <section className="min-w-0 space-y-3" aria-label={title}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <Icon className="size-4 text-muted-foreground" aria-hidden /> {title}
+        </h3>
+        <span className="text-xs text-muted-foreground">{description}</span>
+        <SortSelect columns={columns} sort={sort} onSortChange={setSort} className="ml-auto" />
+      </div>
+      {rows.length ? <CardGrid>{sortRows(rows, columns, sort).map(card)}</CardGrid> : <p className="text-sm text-muted-foreground">Nothing in this range.</p>}
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="truncate font-mono text-sm tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+function Breakdowns({ h, rangeLabel }: { h: UsageHistory; rangeLabel: string }) {
+  const [view, setView] = useViewMode("usage-breakdowns", "table");
+  const share = (x: ModelRow) => (h.totals.cost_usd ? (x.cost_usd / h.totals.cost_usd) * 100 : 0);
+  const modelName = (x: ModelRow) => (
+    <div className="flex min-w-0 items-center gap-2">
+      <BrandIcon brand={guessBrand(x.model)} tone="mono" fallback={Cpu} />
+      <span className="truncate font-mono text-xs">{x.model}</span>
+      {!x.priced && (
+        <Badge variant="secondary" className="shrink-0">
+          no price
+        </Badge>
+      )}
+    </div>
+  );
+  const shareBar = (x: ModelRow) => (
+    <div className="flex items-center gap-2">
+      <Progress value={share(x)} className="h-1.5" aria-label={`${x.model} share of cost`} />
+      <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{Math.round(share(x))}%</span>
+    </div>
+  );
+  const modelCols: Column<ModelRow>[] = [
+    { id: "model", header: "Model", sortValue: (x) => x.model, className: "w-full max-w-0", cell: modelName },
+    { id: "tokens", header: "Tokens", align: "right", sortValue: (x) => x.tokens, className: "font-mono tabular-nums", cell: (x) => fmtTokens(x.tokens) },
+    { id: "cost", header: "Cost", align: "right", sortValue: (x) => x.cost_usd, className: "font-mono tabular-nums", cell: (x) => usd(x.cost_usd) },
+    { id: "share", header: "Share of cost", hideBelow: "@xl", sortValue: share, className: "w-40", cell: shareBar },
+  ];
+  const repoName = (x: RepoRow) => x.repo || "Local diffs";
+  const perReview = (x: RepoRow) => x.cost_usd / Math.max(1, x.reviews);
+  const repoCols: Column<RepoRow>[] = [
+    {
+      id: "repo",
+      header: "Repository",
+      sortValue: repoName,
+      className: "w-full max-w-0",
+      cell: (x) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="truncate">{repoName(x)}</span>
+        </div>
+      ),
+    },
+    { id: "reviews", header: "Reviews", align: "right", sortValue: (x) => x.reviews, className: "tabular-nums", cell: (x) => x.reviews },
+    { id: "cost", header: "Cost", align: "right", sortValue: (x) => x.cost_usd, className: "font-mono tabular-nums", cell: (x) => usd(x.cost_usd) },
+    { id: "per", header: "Per review", align: "right", hideBelow: "@xl", sortValue: perReview, className: "font-mono text-muted-foreground tabular-nums", cell: (x) => usd(perReview(x)) },
+  ];
+  const agentCols: Column<AgentRow>[] = [
+    {
+      id: "agent",
+      header: "Agent",
+      sortValue: (x) => x.agent,
+      className: "w-full max-w-0",
+      cell: (x) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="truncate">{x.agent}</span>
+        </div>
+      ),
+    },
+    { id: "runs", header: "Runs", align: "right", hideBelow: "@xl", sortValue: (x) => x.runs, className: "tabular-nums", cell: (x) => x.runs.toLocaleString() },
+    { id: "tokens", header: "Tokens", align: "right", sortValue: (x) => x.tokens, className: "font-mono tabular-nums", cell: (x) => fmtTokens(x.tokens) },
+    { id: "cost", header: "Cost", align: "right", sortValue: (x) => x.cost_usd, className: "font-mono tabular-nums", cell: (x) => usd(x.cost_usd) },
+  ];
+  const total = `${fmtTokens(h.totals.tokens)} tokens · ${usd(h.totals.cost_usd)} in all`;
+
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="breakdowns-h">
+      <div className="flex items-center gap-2">
+        <h2 id="breakdowns-h" className="text-sm font-medium text-muted-foreground">
+          Breakdowns · {rangeLabel}
+        </h2>
+        <ViewToggle value={view} onChange={setView} className="ml-auto" />
+      </div>
+      <div className={view === "table" ? "grid gap-4 xl:grid-cols-2" : "flex flex-col gap-6"}>
+        <Breakdown
+          icon={Cpu}
+          title="By model"
+          description={`Tokens are input plus output · ${total}`}
+          view={view}
+          rows={h.by_model}
+          columns={modelCols}
+          rowId={(x) => x.model}
+          rowLabel={(x) => x.model}
+          defaultSort={{ id: "cost", dir: "desc" }}
+          card={(x) => (
+            <Card key={x.model} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle className="min-w-0">{modelName(x)}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <Stat label="Tokens" value={fmtTokens(x.tokens)} />
+                  <Stat label="Cost" value={usd(x.cost_usd)} />
+                </div>
+                {shareBar(x)}
+              </CardContent>
+            </Card>
+          )}
+        />
+        <Breakdown
+          icon={FolderGit2}
+          title="By repository"
+          description="Reviews and cost per repo"
+          view={view}
+          rows={h.by_repo}
+          columns={repoCols}
+          rowId={(x) => x.repo}
+          rowLabel={repoName}
+          defaultSort={{ id: "cost", dir: "desc" }}
+          card={(x) => (
+            <Card key={x.repo} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle className="flex min-w-0 items-center gap-2">
+                  <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="truncate">{repoName(x)}</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-3 gap-3">
+                <Stat label="Reviews" value={x.reviews.toLocaleString()} />
+                <Stat label="Cost" value={usd(x.cost_usd)} />
+                <Stat label="Per review" value={usd(perReview(x))} />
+              </CardContent>
+            </Card>
+          )}
+        />
+        <Breakdown
+          icon={Bot}
+          title="By agent"
+          description="Runs, tokens and cost per agent"
+          view={view}
+          rows={h.by_agent}
+          columns={agentCols}
+          rowId={(x) => x.agent}
+          rowLabel={(x) => x.agent}
+          defaultSort={{ id: "cost", dir: "desc" }}
+          className="xl:col-span-2"
+          card={(x) => (
+            <Card key={x.agent} size="sm" className="min-w-0">
+              <CardHeader>
+                <CardTitle className="flex min-w-0 items-center gap-2">
+                  <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="truncate">{x.agent}</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-3 gap-3">
+                <Stat label="Runs" value={x.runs.toLocaleString()} />
+                <Stat label="Tokens" value={fmtTokens(x.tokens)} />
+                <Stat label="Cost" value={usd(x.cost_usd)} />
+              </CardContent>
+            </Card>
+          )}
+        />
+      </div>
+    </section>
+  );
+}
 
 function ConnectorChart({ data, keys, config, metric }: { data: Record<string, unknown>[]; keys: string[]; config: ChartConfig; metric: Metric }) {
   return (
