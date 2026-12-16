@@ -1,7 +1,14 @@
 import type { ApiTokenCreated, ApiTokenRow } from "@shared/orgs";
-import { Ban, CalendarClock, Check, Copy, KeyRound, Plus, SquareTerminal, TriangleAlert } from "lucide-react";
+import { cn } from "cn";
+import { Ban, CalendarClock, CalendarX, Check, CircleCheck, Copy, FilterX, KeyRound, Plus, Search, SearchX, ShieldCheck, SquareTerminal, TriangleAlert, User, UserX } from "lucide-react";
 import { useState } from "react";
 import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useBulk, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -16,20 +23,19 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ago, api, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { LoadError, RowsSkeleton } from "@/pages/governance/lib";
-import { copy, fmtDate, GroupIcon, PERM_GROUPS, PERM_META, PermIcon, Tip, useAccess, useWs } from "./lib";
+import { copy, fmtDate, GroupIcon, MemberAvatar, PERM_GROUPS, PERM_META, PermIcon, personOption, Tip, useAccess, useMembers, useWs } from "./lib";
 
 // API tokens (plan §6): scoped per org, for CI, the CLI and the MCP server. Each acts as its
 // creator with only the scopes picked (never more than the creator can do), within their teams.
@@ -79,6 +85,10 @@ jobs:
   ];
 }
 
+type Status = ApiTokenRow["status"];
+const STATUSES: Status[] = ["active", "expired", "revoked"];
+const statusMeta: Record<Status, { label: string; icon: typeof Ban }> = { active: { label: "Active", icon: CircleCheck }, expired: { label: "Expired", icon: CalendarX }, revoked: { label: "Revoked", icon: Ban } };
+
 function StatusBadge({ t }: { t: ApiTokenRow }) {
   if (t.status === "active") return null;
   return (
@@ -92,11 +102,120 @@ export default function TokensPage() {
   const ws = useWs();
   const access = useAccess(ws).data;
   const tokens = useWsQuery<ApiTokenRow[]>(ws, "/tokens", { key: ["org", "tokens"] });
+  const people = useMembers(ws).data ?? [];
+  const bulk = useBulk(ws);
   const [revoking, setRevoking] = useState<ApiTokenRow | null>(null);
+  const [q, setQ] = useState("");
+  const [byF, setByF] = useUrlList("by");
+  const [statusF, setStatusF] = useUrlList("status");
+  const [scopeF, setScopeF] = useUrlList("scope");
+  const clearUrl = useClearUrl();
+  const [view, setView] = useViewMode("org-tokens", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "created", dir: "asc" });
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const manage = !!access?.perms.includes("members.manage");
   const canMake = access?.kind === "user";
   const revoke = useWsMutation(ws, (t: ApiTokenRow) => api(wsPath(ws, `/tokens/${t.id}`), { method: "DELETE" }), { invalidate: [["org", "tokens"]], success: (_, t) => `Revoked ${t.prefix}…` });
   const examples = usage(window.location.origin);
+  const avatarOf = new Map(people.map((m) => [m.id, m.avatar]));
+
+  const all = tokens.data ?? [];
+  const s = q.trim().toLowerCase();
+  const shown = all.filter(
+    (t) =>
+      (!byF.length || byF.includes(t.created_by?.id ?? "none")) &&
+      (!statusF.length || statusF.includes(t.status)) &&
+      (!scopeF.length || t.scopes.some((x) => scopeF.includes(x))) &&
+      (!s || t.name.toLowerCase().includes(s) || t.prefix.toLowerCase().includes(s)),
+  );
+  const { selected, setSelected, toggle, clear } = useSelection(shown.map((t) => t.id));
+  const picked = shown.filter((t) => selected.has(t.id));
+  const filtered = !!(s || byF.length || statusF.length || scopeF.length);
+  const resetFilters = () => {
+    setQ("");
+    clearUrl(["by", "status", "scope"]);
+  };
+  // The server lets anyone revoke their own tokens, and members.manage revoke anyone's.
+  const mayRevoke = (t: ApiTokenRow) => t.status === "active" && (manage || (!!t.created_by && t.created_by.id === access?.id));
+  const toRevoke = picked.filter(mayRevoke);
+  const revokeAll = () =>
+    void bulk
+      .run(toRevoke, (t) => api(wsPath(ws, `/tokens/${t.id}`), { method: "DELETE" }), { done: (n) => `Revoked ${countOf(n, "token")}`, invalidate: [["org", "tokens"]], name: (t) => t.name })
+      .then(() => (clear(), setConfirmRevoke(false)));
+
+  const byCount = countBy(all, (t) => t.created_by?.id ?? "none");
+  const byOpts: FilterOption[] = [...new Map(all.map((t) => [t.created_by?.id ?? "none", t.created_by])).entries()].map(([id, p]) =>
+    p ? personOption({ ...p, avatar: avatarOf.get(p.id) }, byCount.get(id)) : { value: "none", label: "Nobody (left the org)", icon: <UserX />, count: byCount.get("none") },
+  );
+  const statusCount = countBy(all, (t) => t.status);
+  const statusOpts: FilterOption[] = STATUSES.map((st) => {
+    const I = statusMeta[st].icon;
+    return { value: st, label: statusMeta[st].label, icon: <I />, count: statusCount.get(st) ?? 0 };
+  });
+  const scopeCount = countBy(all, (t) => t.scopes);
+  const scopeOpts: FilterOption[] = Object.keys(PERM_META)
+    .filter((p) => scopeCount.has(p))
+    .map((p) => ({ value: p, label: p, hint: PERM_META[p]!.label, icon: <PermIcon id={p} />, count: scopeCount.get(p) }));
+
+  const creator = (t: ApiTokenRow) =>
+    t.created_by ? (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <MemberAvatar name={t.created_by.name} email={t.created_by.email} src={avatarOf.get(t.created_by.id)} className="size-5" />
+        <span className="truncate">{t.created_by.name || t.created_by.email}</span>
+      </span>
+    ) : (
+      <span className="text-muted-foreground">—</span>
+    );
+  const revokeButton = (t: ApiTokenRow) =>
+    mayRevoke(t) && (
+      <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)}>
+        <Ban /> <span className="hidden sm:inline">Revoke</span>
+      </Button>
+    );
+  const scopes = (t: ApiTokenRow) => (
+    <div className="flex flex-wrap gap-1">
+      {t.scopes.map((x) => (
+        <Badge key={x} variant="outline" className="font-mono">
+          <PermIcon id={x} className="size-3" /> {x}
+        </Badge>
+      ))}
+    </div>
+  );
+
+  const columns: Column<ApiTokenRow>[] = [
+    {
+      id: "name",
+      header: "Token",
+      sortValue: (t) => t.name,
+      className: "w-full max-w-0",
+      cell: (t) => (
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <BrandIcon brand={guessBrand(t.name)} tone="mono" fallback={KeyRound} className="shrink-0 text-muted-foreground" />
+            <span className="truncate font-medium">{t.name}</span>
+            <StatusBadge t={t} />
+          </div>
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="font-mono">{t.prefix}…</span>
+            <span className="truncate">· {countOf(t.scopes.length, "scope")}</span>
+          </div>
+        </div>
+      ),
+    },
+    { id: "scopes", header: "Scopes", hideBelow: "@5xl", sortValue: (t) => t.scopes.length, className: "max-w-72 whitespace-normal", cell: scopes },
+    { id: "by", header: "Created by", hideBelow: "@2xl", sortValue: (t) => t.created_by?.name || t.created_by?.email || null, className: "max-w-48", cell: creator },
+    { id: "created", header: "Created", hideBelow: "@4xl", sortValue: (t) => -t.created_at, className: "text-muted-foreground", cell: (t) => fmtDate(t.created_at) },
+    { id: "used", header: "Last used", sortValue: (t) => (t.last_used ? -t.last_used : null), className: "text-muted-foreground", cell: (t) => (t.last_used ? ago(t.last_used) : "never") },
+    {
+      id: "expires",
+      header: "Expires",
+      hideBelow: "@3xl",
+      sortValue: (t) => t.revoked_at ?? t.expires_at ?? null,
+      className: "text-muted-foreground",
+      cell: (t) => (t.revoked_at ? `revoked ${fmtDate(t.revoked_at)}` : fmtDate(t.expires_at)),
+    },
+    { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: revokeButton },
+  ];
 
   return (
     <>
@@ -107,83 +226,95 @@ export default function TokensPage() {
       />
 
       <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="h-8 w-full sm:w-64">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput placeholder="Search name or prefix" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search tokens" />
+          </InputGroup>
+          {manage && <MultiSelectFilter label="Created by" icon={User} options={byOpts} value={byF} onChange={setByF} />}
+          <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={statusF} onChange={setStatusF} />
+          <MultiSelectFilter label="Scope" icon={ShieldCheck} options={scopeOpts} value={scopeF} onChange={setScopeF} />
+          {filtered && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+              Reset
+            </Button>
+          )}
+          <div className="flex items-center gap-2 sm:ml-auto">
+            {tokens.data && (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {shown.length} of {all.length}
+              </span>
+            )}
+            {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+            <ViewToggle value={view} onChange={setView} />
+          </div>
+        </div>
+
         {tokens.error ? (
           <LoadError what="tokens" error={tokens.error} onRetry={() => void tokens.refetch()} />
         ) : tokens.isPending ? (
           <RowsSkeleton rows={3} />
-        ) : (
-          <Card className="min-w-0 py-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-4">Token</TableHead>
-                  <TableHead className="hidden lg:table-cell">Scopes</TableHead>
-                  <TableHead className="hidden md:table-cell">Created by</TableHead>
-                  <TableHead>Last used</TableHead>
-                  <TableHead className="hidden md:table-cell">Expires</TableHead>
-                  <TableHead className="pr-4 text-right">
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {tokens.data.map((t) => (
-                  <TableRow key={t.id} className={t.status !== "active" ? "text-muted-foreground" : undefined}>
-                    <TableCell className="max-w-48 pl-4 sm:max-w-72">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <BrandIcon brand={guessBrand(t.name)} tone="mono" fallback={KeyRound} className="shrink-0 text-muted-foreground" />
-                        <span className="truncate font-medium">{t.name}</span>
-                        <StatusBadge t={t} />
-                      </div>
-                      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="font-mono">{t.prefix}…</span>
-                        <span className="truncate lg:hidden">
-                          · {t.scopes.length} {t.scopes.length === 1 ? "scope" : "scopes"}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      <div className="flex flex-wrap gap-1">
-                        {t.scopes.map((s) => (
-                          <Badge key={s} variant="outline" className="font-mono">
-                            <PermIcon id={s} className="size-3" /> {s}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <div className="truncate">{t.created_by?.name || t.created_by?.email || "—"}</div>
-                      <div className="text-xs text-muted-foreground">{fmtDate(t.created_at)}</div>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{t.last_used ? ago(t.last_used) : "never"}</TableCell>
-                    <TableCell className="hidden text-muted-foreground md:table-cell">{t.revoked_at ? `revoked ${fmtDate(t.revoked_at)}` : fmtDate(t.expires_at)}</TableCell>
-                    <TableCell className="pr-4 text-right">
-                      {t.status === "active" && (
-                        <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setRevoking(t)}>
-                          <Ban /> Revoke
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {tokens.data.length === 0 && (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={6}>
-                      <Empty className="py-10">
-                        <EmptyHeader>
-                          <EmptyMedia variant="icon">
-                            <KeyRound />
-                          </EmptyMedia>
-                          <EmptyTitle>No tokens</EmptyTitle>
-                          <EmptyDescription>Create one for a pipeline, the CLI or an agent.</EmptyDescription>
-                        </EmptyHeader>
-                      </Empty>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+        ) : all.length === 0 ? (
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <KeyRound />
+                </EmptyMedia>
+                <EmptyTitle>No tokens</EmptyTitle>
+                <EmptyDescription>Create one for a pipeline, the CLI or an agent.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           </Card>
+        ) : shown.length === 0 ? (
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchX />
+                </EmptyMedia>
+                <EmptyTitle>No tokens match</EmptyTitle>
+                <EmptyDescription>Try another name, creator, status or scope.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" size="sm" onClick={resetFilters}>
+                  <FilterX /> Clear filters
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </Card>
+        ) : view === "table" ? (
+          <Card className="gap-0 py-0">
+            <DataTable label="API tokens" rows={shown} columns={columns} rowId={(t) => t.id} rowLabel={(t) => t.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+          </Card>
+        ) : (
+          <CardGrid>
+            {sortRows(shown, columns, sort).map((t) => (
+              <Card key={t.id} size="sm" className={cn("min-w-0", selected.has(t.id) && "border-primary ring-1 ring-primary/30", t.status !== "active" && "text-muted-foreground")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2">
+                    <CardCheck checked={selected.has(t.id)} onChange={(v) => toggle(t.id, v)} label={t.name} />
+                    <BrandIcon brand={guessBrand(t.name)} tone="mono" fallback={KeyRound} className="shrink-0 text-muted-foreground" />
+                    <span className="truncate">{t.name}</span>
+                    <StatusBadge t={t} />
+                  </CardTitle>
+                  <CardDescription className="font-mono text-xs">{t.prefix}…</CardDescription>
+                  <CardAction>{revokeButton(t)}</CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3">
+                  {scopes(t)}
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    {creator(t)}
+                    <span>
+                      Used {t.last_used ? ago(t.last_used) : "never"} · {t.revoked_at ? `revoked ${fmtDate(t.revoked_at)}` : `expires ${fmtDate(t.expires_at)}`}
+                    </span>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </CardGrid>
         )}
 
         <Card className="min-w-0">
@@ -219,6 +350,15 @@ export default function TokensPage() {
           </CardContent>
         </Card>
       </div>
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!toRevoke.length || bulk.pending} onClick={() => setConfirmRevoke(true)}>
+          {bulk.pending ? <Spinner /> : <Ban />} Revoke{toRevoke.length < picked.length ? ` (${toRevoke.length})` : ""}
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={confirmRevoke} onOpenChange={setConfirmRevoke} title={`Revoke ${countOf(toRevoke.length, "token")}?`} confirm="Revoke" onConfirm={revokeAll}>
+        Anything using them gets 401 from its next request. This can't be undone. Tokens that are already off, or that you can't revoke, are skipped.
+      </ConfirmBulk>
 
       <AlertDialog open={!!revoking} onOpenChange={(o) => !o && setRevoking(null)}>
         <AlertDialogContent>

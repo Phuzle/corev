@@ -1,10 +1,17 @@
 import type { AgentsResponse } from "@shared/api";
 import type { ConnectorsResponse, ReposResponse } from "@shared/connections";
 import type { OrgMember, OrgTeam, TeamBudget } from "@shared/orgs";
-import { Check, ChevronRight, FolderGit2, Pencil, Plug, Plus, Server, Star, Trash2, UserPlus, Users, UsersRound, Wallet, Workflow, X } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { cn } from "cn";
+import { Check, ChevronRight, CircleOff, Filter, FilterX, FolderGit2, Pencil, Plug, Plus, Search, SearchX, Server, Star, Trash2, UserPlus, Users, UsersRound, Wallet, Workflow, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
-import { PageHeader, PersonAvatar } from "@/components/kit";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useBulk, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
+import { PageHeader } from "@/components/kit";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,7 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -32,7 +39,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api, fmtTokens, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { LoadError, RowsSkeleton } from "@/pages/governance/lib";
-import { personInitials, RoleIcon, roleLabel, Tip, useCan, useMembers, useTeams, useWs } from "./lib";
+import { MemberAvatar, personOption, RoleIcon, roleLabel, Tip, useCan, useMembers, useTeams, useWs } from "./lib";
 
 // Teams (plan §6): each narrows which repos its members can review, which agent groups
 // and model connectors they can use, and what they can spend. Owners and Admins aren't
@@ -84,20 +91,135 @@ function useNames(ws: string) {
   };
 }
 
+type Limit = "repos" | "groups" | "connectors" | "budget" | "none";
+const limitMeta: Record<Limit, { label: string; icon: typeof Users }> = {
+  repos: { label: "Repo scopes", icon: FolderGit2 },
+  groups: { label: "Agent groups", icon: Workflow },
+  connectors: { label: "Connectors", icon: Plug },
+  budget: { label: "Budget", icon: Wallet },
+  none: { label: "Doesn't narrow", icon: CircleOff },
+};
+const hasBudget = (b: TeamBudget) => Object.values(b).some((v) => typeof v === "number");
+function limitsOf(t: OrgTeam): Limit[] {
+  const out: Limit[] = [];
+  if (t.repos.length) out.push("repos");
+  if (t.groups !== null) out.push("groups");
+  if (t.connectors !== null) out.push("connectors");
+  if (hasBudget(t.budget)) out.push("budget");
+  return out.length ? out : ["none"];
+}
+
 export default function TeamsPage() {
   const ws = useWs();
   const teams = useTeams(ws);
+  const people = useMembers(ws).data ?? [];
   const manage = !!useCan(ws, "members.manage");
   const names = useNames(ws);
+  const bulk = useBulk(ws);
   const [openId, setOpenId] = useState<string | null>(null);
-  const open = teams.data?.find((t) => t.id === openId) ?? null;
+  const [q, setQ] = useState("");
+  const [memberF, setMemberF] = useUrlList("member");
+  const [limitF, setLimitF] = useUrlList("limit");
+  const clearUrl = useClearUrl();
+  const [view, setView] = useViewMode("org-teams", "cards");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const all = teams.data ?? [];
+  const open = all.find((t) => t.id === openId) ?? null;
+  const avatarOf = new Map(people.map((m) => [m.id, m.avatar]));
 
-  const onKey = (e: KeyboardEvent, id: string) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setOpenId(id);
-    }
+  const s = q.trim().toLowerCase();
+  const shown = all.filter(
+    (t) =>
+      (!memberF.length || t.members.some((m) => memberF.includes(m.id))) &&
+      (!limitF.length || limitsOf(t).some((l) => limitF.includes(l))) &&
+      (!s || t.name.toLowerCase().includes(s) || (t.description ?? "").toLowerCase().includes(s) || t.repos.some((r) => r.toLowerCase().includes(s))),
+  );
+  const { selected, setSelected, toggle, clear } = useSelection(shown.map((t) => t.id));
+  const picked = shown.filter((t) => selected.has(t.id));
+  const filtered = !!(s || memberF.length || limitF.length);
+  const resetFilters = () => {
+    setQ("");
+    clearUrl(["member", "limit"]);
   };
+  const deleteAll = () =>
+    void bulk
+      .run(picked, (t) => api(wsPath(ws, `/teams/${t.id}`), { method: "DELETE" }), { done: (n) => `Deleted ${countOf(n, "team")}`, invalidate: [["org"]], name: (t) => t.name })
+      .then(() => (clear(), setConfirmDelete(false)));
+
+  const memberCount = countBy(all, (t) => t.members.map((m) => m.id));
+  const memberOpts: FilterOption[] = [...new Map(all.flatMap((t) => t.members).map((m) => [m.id, m])).values()]
+    .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email))
+    .map((m) => personOption({ ...m, avatar: avatarOf.get(m.id) }, memberCount.get(m.id)));
+  const limitCount = countBy(all, limitsOf);
+  const limitOpts: FilterOption[] = (Object.keys(limitMeta) as Limit[]).map((l) => {
+    const I = limitMeta[l].icon;
+    return { value: l, label: limitMeta[l].label, icon: <I />, count: limitCount.get(l) ?? 0 };
+  });
+
+  const leadOf = (t: OrgTeam) => t.members.find((m) => m.lead);
+  const lead = (t: OrgTeam, small?: boolean) => {
+    const l = leadOf(t);
+    return l ? (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <MemberAvatar name={l.name} email={l.email} src={avatarOf.get(l.id)} className={small ? "size-5" : undefined} />
+        <span className="truncate">{small ? `Lead: ${l.name || l.email}` : l.name || l.email}</span>
+      </span>
+    ) : (
+      <span className="text-muted-foreground">No lead</span>
+    );
+  };
+  const scopes = (t: OrgTeam) =>
+    t.repos.length ? (
+      t.repos.map((r) => (
+        <Badge key={r} variant="outline" className="max-w-full font-mono">
+          <span className="truncate">{r}</span>
+        </Badge>
+      ))
+    ) : (
+      <span className="text-sm text-muted-foreground">Doesn't narrow repos</span>
+    );
+  const groups = (t: OrgTeam) =>
+    t.groups === null ? (
+      <span className="text-sm text-muted-foreground">Every group</span>
+    ) : (
+      t.groups.map((g) => (
+        <Badge key={g} variant="secondary">
+          <Workflow /> {names.group(g)}
+        </Badge>
+      ))
+    );
+  const connectors = (t: OrgTeam) =>
+    t.connectors === null ? (
+      <span className="text-sm text-muted-foreground">Every connector</span>
+    ) : (
+      t.connectors.map((c) => (
+        <Badge key={c} variant="outline">
+          <BrandIcon brand={guessBrand(names.connector(c))} tone="mono" fallback={Server} className="size-3" /> {names.connector(c)}
+        </Badge>
+      ))
+    );
+
+  const columns: Column<OrgTeam>[] = [
+    {
+      id: "name",
+      header: "Team",
+      sortValue: (t) => t.name,
+      className: "w-full max-w-0",
+      cell: (t) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <UsersRound className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate font-medium">{t.name}</span>
+        </div>
+      ),
+    },
+    { id: "lead", header: "Lead", hideBelow: "@2xl", sortValue: (t) => leadOf(t)?.name || leadOf(t)?.email || null, className: "max-w-48", cell: (t) => lead(t) },
+    { id: "members", header: "Members", align: "right", sortValue: (t) => t.members.length, className: "tabular-nums", cell: (t) => t.members.length },
+    { id: "repos", header: "Repo scopes", hideBelow: "@3xl", sortValue: (t) => t.repos.length, className: "max-w-56", cell: (t) => <div className="flex flex-wrap gap-1">{scopes(t)}</div> },
+    { id: "groups", header: "Groups", hideBelow: "@5xl", sortValue: (t) => (t.groups === null ? null : t.groups.length), cell: (t) => <div className="flex flex-wrap gap-1">{groups(t)}</div> },
+    { id: "connectors", header: "Connectors", hideBelow: "@6xl", sortValue: (t) => (t.connectors === null ? null : t.connectors.length), cell: (t) => <div className="flex flex-wrap gap-1">{connectors(t)}</div> },
+    { id: "budget", header: "Budget", hideBelow: "@4xl", sortValue: (t) => (hasBudget(t.budget) ? budgetText(t.budget) : null), className: "text-muted-foreground", cell: (t) => budgetText(t.budget) },
+  ];
 
   return (
     <>
@@ -111,7 +233,7 @@ export default function TeamsPage() {
         <LoadError what="teams" error={teams.error} onRetry={() => void teams.refetch()} />
       ) : teams.isPending ? (
         <RowsSkeleton rows={3} />
-      ) : teams.data.length === 0 ? (
+      ) : all.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -123,75 +245,118 @@ export default function TeamsPage() {
           {manage && <NewTeam ws={ws} onCreated={setOpenId} />}
         </Empty>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {teams.data.map((t) => {
-            const lead = t.members.find((m) => m.lead);
-            return (
-              <Card
-                key={t.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setOpenId(t.id)}
-                onKeyDown={(e) => onKey(e, t.id)}
-                className="min-w-0 cursor-pointer transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={`Open team ${t.name}`}
-              >
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <UsersRound className="size-4 text-muted-foreground" /> {t.name}
-                  </CardTitle>
-                  <CardDescription className="flex min-w-0 items-center gap-1.5">
-                    {lead && <PersonAvatar initials={personInitials(lead.name, lead.email)} className="size-5" />}
-                    <span className="truncate">{lead ? `Lead: ${lead.name || lead.email}` : "No lead"}</span>
-                    <span aria-hidden>·</span>
-                    <span className="shrink-0">
-                      {t.members.length} {t.members.length === 1 ? "member" : "members"}
-                    </span>
-                  </CardDescription>
-                  <CardAction>
-                    <ChevronRight className="size-4 text-muted-foreground" />
-                  </CardAction>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3">
-                  <Row label="Repo scopes" icon={FolderGit2}>
-                    {t.repos.map((s) => (
-                      <Badge key={s} variant="outline" className="max-w-full font-mono">
-                        <span className="truncate">{s}</span>
-                      </Badge>
-                    ))}
-                    {t.repos.length === 0 && <span className="text-sm text-muted-foreground">Doesn't narrow repos</span>}
-                  </Row>
-                  <Row label="Allowed groups" icon={Workflow}>
-                    {t.groups === null ? (
-                      <span className="text-sm text-muted-foreground">Every group</span>
-                    ) : (
-                      t.groups.map((g) => (
-                        <Badge key={g} variant="secondary">
-                          <Workflow /> {names.group(g)}
-                        </Badge>
-                      ))
-                    )}
-                  </Row>
-                  <Row label="Connectors" icon={Plug}>
-                    {t.connectors === null ? (
-                      <span className="text-sm text-muted-foreground">Every connector</span>
-                    ) : (
-                      t.connectors.map((c) => (
-                        <Badge key={c} variant="outline">
-                          <BrandIcon brand={guessBrand(names.connector(c))} tone="mono" fallback={Server} className="size-3" /> {names.connector(c)}
-                        </Badge>
-                      ))
-                    )}
-                  </Row>
-                  <Row label="Budget" icon={Wallet}>
-                    <span className="text-sm">{budgetText(t.budget)}</span>
-                  </Row>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <InputGroup className="h-8 w-full sm:w-64">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput placeholder="Search teams or repo scopes" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search teams" />
+            </InputGroup>
+            <MultiSelectFilter label="Member" icon={Users} options={memberOpts} value={memberF} onChange={setMemberF} />
+            <MultiSelectFilter label="Narrows" icon={Filter} options={limitOpts} value={limitF} onChange={setLimitF} />
+            {filtered && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+                Reset
+              </Button>
+            )}
+            <div className="flex items-center gap-2 sm:ml-auto">
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {shown.length} of {all.length}
+              </span>
+              {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+              <ViewToggle value={view} onChange={setView} />
+            </div>
+          </div>
+
+          {shown.length === 0 ? (
+            <Card>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <SearchX />
+                  </EmptyMedia>
+                  <EmptyTitle>No teams match</EmptyTitle>
+                  <EmptyDescription>Try another name, member or limit.</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    <FilterX /> Clear filters
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            </Card>
+          ) : view === "table" ? (
+            <Card className="gap-0 py-0">
+              <DataTable
+                label="Teams"
+                rows={shown}
+                columns={columns}
+                rowId={(t) => t.id}
+                rowLabel={(t) => t.name}
+                selected={manage ? selected : undefined}
+                onSelectedChange={manage ? setSelected : undefined}
+                sort={sort}
+                onSortChange={setSort}
+                onRowClick={(t) => setOpenId(t.id)}
+              />
+            </Card>
+          ) : (
+            <CardGrid className="2xl:grid-cols-2">
+              {sortRows(shown, columns, sort).map((t) => (
+                <Card key={t.id} className={cn("relative min-w-0 transition-colors hover:border-primary/40", selected.has(t.id) && "border-primary ring-1 ring-primary/30")}>
+                  <CardHeader>
+                    <CardTitle className="flex min-w-0 items-center gap-2">
+                      {manage && <CardCheck checked={selected.has(t.id)} onChange={(v) => toggle(t.id, v)} label={t.name} className="z-10" />}
+                      <UsersRound className="size-4 shrink-0 text-muted-foreground" />
+                      <button
+                        type="button"
+                        onClick={() => setOpenId(t.id)}
+                        className="min-w-0 truncate text-left after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                      >
+                        {t.name}
+                      </button>
+                    </CardTitle>
+                    <CardDescription className="flex min-w-0 items-center gap-1.5">
+                      {lead(t, true)}
+                      <span aria-hidden>·</span>
+                      <span className="shrink-0">{countOf(t.members.length, "member")}</span>
+                    </CardDescription>
+                    <CardAction>
+                      <ChevronRight className="size-4 text-muted-foreground" />
+                    </CardAction>
+                  </CardHeader>
+                  <CardContent className="flex flex-col gap-3">
+                    <Row label="Repo scopes" icon={FolderGit2}>
+                      {scopes(t)}
+                    </Row>
+                    <Row label="Allowed groups" icon={Workflow}>
+                      {groups(t)}
+                    </Row>
+                    <Row label="Connectors" icon={Plug}>
+                      {connectors(t)}
+                    </Row>
+                    <Row label="Budget" icon={Wallet}>
+                      <span className="text-sm">{budgetText(t.budget)}</span>
+                    </Row>
+                  </CardContent>
+                </Card>
+              ))}
+            </CardGrid>
+          )}
+        </>
       )}
+
+      {manage && (
+        <BulkBar count={picked.length} onClear={clear}>
+          <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={bulk.pending} onClick={() => setConfirmDelete(true)}>
+            {bulk.pending ? <Spinner /> : <Trash2 />} Delete
+          </Button>
+        </BulkBar>
+      )}
+      <ConfirmBulk open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete ${countOf(picked.length, "team")}?`} confirm="Delete" onConfirm={deleteAll}>
+        Their members stay in the organization. Repo scopes, grants and budgets from these teams end now.
+      </ConfirmBulk>
 
       <Sheet open={!!open} onOpenChange={(o) => !o && setOpenId(null)}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">{open && <TeamSheet ws={ws} team={open} manage={manage} names={names} onDeleted={() => setOpenId(null)} />}</SheetContent>
@@ -299,7 +464,7 @@ function TeamSheet({ ws, team, manage, names, onDeleted }: { ws: string; team: O
               <ul className="flex flex-col divide-y rounded-lg border">
                 {team.members.map((m) => (
                   <li key={m.id} className="flex min-w-0 items-center gap-2.5 px-3 py-2">
-                    <PersonAvatar initials={personInitials(m.name, m.email)} />
+                    <MemberAvatar name={m.name} email={m.email} src={members.find((x) => x.id === m.id)?.avatar} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-sm font-medium">{m.name || m.email}</span>

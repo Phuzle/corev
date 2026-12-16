@@ -4,7 +4,9 @@ import { useParams } from "@tanstack/react-router";
 import { Blocks, BookOpen, Bot, Brain, Building2, Cable, CheckCheck, Crown, Eye, FileClock, FileText, FolderGit2, GitPullRequest, type LucideIcon, Mail, Pencil, Play, Plug, Send, SendHorizontal, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Upload, UserCog, Users, Wrench } from "lucide-react";
 import type { ReactElement } from "react";
 import { toast } from "sonner";
+import { cn } from "cn";
 import { type BrandId, BrandIcon } from "@/components/brand-icon";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useWsQuery } from "@/lib/client";
 
@@ -92,6 +94,25 @@ export const personInitials = (name: string, email: string) =>
     .slice(0, 2)
     .map((w) => w[0]!.toUpperCase())
     .join("") || "?";
+
+/** A member's picture from their sign-in identity, or their initials. */
+export function MemberAvatar({ name, email, src, className }: { name: string; email: string; src?: string | null; className?: string }) {
+  return (
+    <Avatar className={cn("size-7", className)}>
+      {src && <AvatarImage src={src} alt="" />}
+      <AvatarFallback className="text-[10px] font-medium">{personInitials(name, email)}</AvatarFallback>
+    </Avatar>
+  );
+}
+
+/** A person as a filter option: their picture or initials, and their email under the name. */
+export const personOption = (p: { id: string; name: string; email: string; avatar?: string | null }, count?: number) => ({
+  value: p.id,
+  label: p.name || p.email,
+  hint: p.name ? p.email : undefined,
+  avatar: { src: p.avatar ?? undefined, initials: personInitials(p.name, p.email) },
+  count,
+});
 
 export const fmtDate = (t: number | null | undefined) => (t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "never");
 

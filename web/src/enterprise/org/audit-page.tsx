@@ -1,27 +1,32 @@
 import type { OrgAuditRow } from "@shared/orgs";
 import { cn } from "cn";
-import { Bot, Copy, Download, KeyRound, Layers, LogIn, type LucideIcon, Play, Plug, Search, SearchX, Send, Server, ShieldCheck, SlidersHorizontal, User, UserCog, Users, UserX } from "lucide-react";
+import { Bot, Copy, Download, FilterX, KeyRound, Layers, LogIn, type LucideIcon, Play, Plug, Search, SearchX, Send, Server, ShieldCheck, SlidersHorizontal, User, UserCog, Users, UserX } from "lucide-react";
 import { useMemo, useState } from "react";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Kv, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useWsQuery, wsPath } from "@/lib/client";
 import { LoadError, RowsSkeleton } from "@/pages/governance/lib";
-import { copy, useCan, useWs } from "./lib";
+import { copy, personInitials, useCan, useMembers, useWs } from "./lib";
 
 // The org's audit log (plan §6): sign-ins, members, teams, invites, tokens and settings from
 // the main process, plus connectors, agents, runs, posts and guardrails from the org's own
-// log. Append-only; filter by actor, kind and time; export as CSV.
+// log. Append-only; filter by actor, kind and time; export as CSV. Rows can be picked
+// only to copy them as JSON, like one entry's sheet does.
 
 type Kind = "auth" | "people" | "token" | "connector" | "agent" | "run" | "post" | "policy" | "guardrail" | "other";
 const KINDS: Kind[] = ["auth", "people", "token", "connector", "agent", "run", "post", "policy", "guardrail", "other"];
@@ -77,15 +82,22 @@ const PAGE = 50;
 
 const iso = (t: number) => new Date(t).toISOString().replace("T", " ").slice(0, 19);
 
+/** A person (not corev, a token or a product acting for someone). */
+const isPerson = (actor: string) => !actor.startsWith("token ") && !guessBrand(actor) && !["system", "corev", "webhook", "unknown"].includes(actor);
+
 export default function AuditPage() {
   const ws = useWs();
   const allowed = useCan(ws, "audit.view");
+  const people = useMembers(ws).data ?? [];
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState<"all" | Kind>("all");
-  const [actor, setActor] = useState("all");
+  const [kindF, setKindF] = useUrlList("kind");
+  const [actorF, setActorF] = useUrlList("actor");
+  const clearUrl = useClearUrl();
   const [range, setRange] = useState<Range>("7d");
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<OrgAuditRow | null>(null);
+  const [view, setView] = useViewMode("org-audit", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "at", dir: "asc" });
   // Ranges count back from when the page opened, so the query stays put while it's open.
   const [opened] = useState(Date.now);
   const since = range === "all" ? 0 : Math.floor((opened - rangeMs[range]) / 60_000) * 60_000;
@@ -93,24 +105,86 @@ export default function AuditPage() {
   const log = useWsQuery<OrgAuditRow[]>(ws, `/org/audit?${params}`, { key: ["org", "audit", range], enabled: allowed !== false });
 
   const rows = useMemo(() => log.data ?? [], [log.data]);
-  const actors = useMemo(() => [...new Set(rows.map((r) => r.actor))].sort(), [rows]);
   const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
+    const t = q.trim().toLowerCase();
     return rows.filter(
       (r) =>
-        (kind === "all" || kindOf(r.action) === kind) &&
-        (actor === "all" || r.actor === actor) &&
-        (!s || [r.actor, r.action, r.target ?? "", r.ip ?? "", r.detail ? JSON.stringify(r.detail) : ""].some((x) => x.toLowerCase().includes(s))),
+        (!kindF.length || kindF.includes(kindOf(r.action))) &&
+        (!actorF.length || actorF.includes(r.actor)) &&
+        (!t || [r.actor, r.action, r.target ?? "", r.ip ?? "", r.detail ? JSON.stringify(r.detail) : ""].some((x) => x.toLowerCase().includes(t))),
     );
-  }, [rows, q, kind, actor]);
-  const pages = Math.max(1, Math.ceil(shown.length / PAGE));
+  }, [rows, q, kindF, actorF]);
+
+  const columns: Column<OrgAuditRow>[] = [
+    {
+      id: "at",
+      header: "Time (UTC)",
+      sortValue: (e) => -e.at,
+      className: "font-mono text-xs text-muted-foreground",
+      cell: (e) => (
+        <>
+          <span className="hidden sm:inline">{iso(e.at).slice(0, 10)} </span>
+          {iso(e.at).slice(11)}
+        </>
+      ),
+    },
+    {
+      id: "actor",
+      header: "Actor",
+      sortValue: (e) => e.actor,
+      className: "max-w-32 sm:max-w-44",
+      cell: (e) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ActorIcon actor={e.actor} className="shrink-0 text-muted-foreground" />
+          <span className="truncate">{e.actor}</span>
+        </span>
+      ),
+    },
+    {
+      id: "action",
+      header: "Action",
+      sortValue: (e) => e.action,
+      className: "w-full max-w-0",
+      cell: (e) => (
+        <>
+          <div className="truncate font-mono text-xs font-medium">{e.action}</div>
+          {e.target && <div className="truncate text-xs text-muted-foreground @4xl:hidden">{e.target}</div>}
+        </>
+      ),
+    },
+    { id: "target", header: "Target", hideBelow: "@4xl", sortValue: (e) => e.target, className: "max-w-56", cell: (e) => <span className="block truncate text-muted-foreground">{e.target ?? "—"}</span> },
+    { id: "ip", header: "IP", hideBelow: "@3xl", sortValue: (e) => e.ip, className: "font-mono text-xs text-muted-foreground", cell: (e) => e.ip ?? "—" },
+    { id: "kind", header: "Kind", hideBelow: "@xl", sortValue: (e) => kindOf(e.action), cell: (e) => <KindBadge kind={kindOf(e.action)} /> },
+  ];
+
+  const sorted = sortRows(shown, columns, sort);
+  const pages = Math.max(1, Math.ceil(sorted.length / PAGE));
   const at = Math.min(page, pages);
-  const slice = shown.slice((at - 1) * PAGE, at * PAGE);
-  const exportHref = `${wsPath(ws, "/org/audit")}?${new URLSearchParams({ since: String(since), limit: "5000", format: "csv", ...(actor !== "all" ? { actor } : {}), ...(q.trim() ? { q: q.trim() } : {}) })}`;
+  const slice = sorted.slice((at - 1) * PAGE, at * PAGE);
+  const { selected, setSelected, toggle, clear } = useSelection(slice.map((e) => e.id));
+  const picked = slice.filter((e) => selected.has(e.id));
+  // The CSV export filters by one actor at most; with several picked it exports every actor.
+  const exportHref = `${wsPath(ws, "/org/audit")}?${new URLSearchParams({ since: String(since), limit: "5000", format: "csv", ...(actorF.length === 1 ? { actor: actorF[0]! } : {}), ...(q.trim() ? { q: q.trim() } : {}) })}`;
+  const filtered = !!(q.trim() || kindF.length || actorF.length);
   const reset = (fn: () => void) => {
     fn();
     setPage(1);
   };
+  const resetFilters = () =>
+    reset(() => {
+      setQ("");
+      clearUrl(["kind", "actor"]);
+    });
+  const asJson = (e: OrgAuditRow) => ({ ...e, at: new Date(e.at).toISOString() });
+
+  const kindCount = countBy(rows, (r) => kindOf(r.action));
+  const kindOpts: FilterOption[] = KINDS.filter((k) => kindCount.has(k)).map((k) => ({ value: k, label: k[0]!.toUpperCase() + k.slice(1), icon: <KindIcon kind={k} />, count: kindCount.get(k) }));
+  const actorCount = countBy(rows, (r) => r.actor);
+  const actorOpts: FilterOption[] = [...actorCount.keys()].sort().map((a) => {
+    if (!isPerson(a)) return { value: a, label: a, icon: <ActorIcon actor={a} />, count: actorCount.get(a) };
+    const m = people.find((p) => p.email === a || p.name === a);
+    return { value: a, label: a, hint: m && m.email !== a ? m.email : undefined, avatar: { src: m?.avatar ?? undefined, initials: personInitials(m?.name ?? a, m?.email ?? a) }, count: actorCount.get(a) };
+  });
 
   if (allowed === false) {
     return (
@@ -149,126 +223,104 @@ export default function AuditPage() {
           <AlertDescription>Append-only: nobody can edit or delete an entry, Owners included. Each organization keeps its own log.</AlertDescription>
         </Alert>
 
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-          <InputGroup className="lg:max-w-72">
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="h-8 w-full sm:w-64">
             <InputGroupAddon>
               <Search />
             </InputGroupAddon>
             <InputGroupInput placeholder="Search actor, action, target, IP" value={q} onChange={(e) => reset(() => setQ(e.target.value))} aria-label="Search the audit log" />
           </InputGroup>
-          <div className="flex flex-wrap gap-2">
-            <Select value={kind} onValueChange={(v) => reset(() => setKind(v as "all" | Kind))}>
-              <SelectTrigger className="min-w-36 flex-1 sm:w-36 sm:flex-none" aria-label="Filter by kind">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">
-                  <Layers /> All kinds
-                </SelectItem>
-                {KINDS.map((k) => (
-                  <SelectItem key={k} value={k} className="capitalize">
-                    <KindIcon kind={k} /> {k}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={actor} onValueChange={(v) => reset(() => setActor(v))}>
-              <SelectTrigger className="min-w-36 flex-1 sm:w-44 sm:flex-none" aria-label="Filter by actor">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">
-                  <Users /> All actors
-                </SelectItem>
-                {actors.map((a) => (
-                  <SelectItem key={a} value={a}>
-                    <ActorIcon actor={a} /> {a}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <ToggleGroup type="single" variant="outline" spacing={0} value={range} onValueChange={(v) => v && reset(() => setRange(v as Range))} aria-label="Time range">
-              <ToggleGroupItem value="24h">24h</ToggleGroupItem>
-              <ToggleGroupItem value="7d">7d</ToggleGroupItem>
-              <ToggleGroupItem value="30d">30d</ToggleGroupItem>
-              <ToggleGroupItem value="all">All</ToggleGroupItem>
-            </ToggleGroup>
+          <MultiSelectFilter label="Kind" icon={Layers} options={kindOpts} value={kindF} onChange={(v) => reset(() => setKindF(v))} />
+          <MultiSelectFilter label="Actor" icon={Users} options={actorOpts} value={actorF} onChange={(v) => reset(() => setActorF(v))} />
+          <ToggleGroup type="single" size="sm" variant="outline" spacing={0} value={range} onValueChange={(v) => v && reset(() => setRange(v as Range))} aria-label="Time range">
+            <ToggleGroupItem value="24h">24h</ToggleGroupItem>
+            <ToggleGroupItem value="7d">7d</ToggleGroupItem>
+            <ToggleGroupItem value="30d">30d</ToggleGroupItem>
+            <ToggleGroupItem value="all">All</ToggleGroupItem>
+          </ToggleGroup>
+          {filtered && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+              Reset
+            </Button>
+          )}
+          <div className="flex items-center gap-2 sm:ml-auto">
+            <span className="text-xs text-muted-foreground tabular-nums">{countOf(shown.length, "entry", "entries")}</span>
+            {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+            <ViewToggle value={view} onChange={setView} />
           </div>
-          <span className="text-sm text-muted-foreground lg:ml-auto">{shown.length.toLocaleString()} entries</span>
         </div>
 
         {log.error ? (
           <LoadError what="the audit log" error={log.error} onRetry={() => void log.refetch()} />
         ) : log.isPending ? (
           <RowsSkeleton rows={6} />
-        ) : (
-          <Card className="min-w-0 py-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-4">Time (UTC)</TableHead>
-                  <TableHead>Actor</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead className="hidden lg:table-cell">Target</TableHead>
-                  <TableHead className="hidden md:table-cell">IP</TableHead>
-                  <TableHead className="pr-4">Kind</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {slice.map((e) => (
-                  <TableRow
-                    key={e.id}
-                    tabIndex={0}
-                    className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none"
-                    onClick={() => setOpen(e)}
-                    onKeyDown={(ev) => {
-                      if (ev.key !== "Enter" && ev.key !== " ") return;
-                      ev.preventDefault();
-                      setOpen(e);
-                    }}
-                    aria-label={`${e.actor} ${e.action} ${e.target ?? ""}`}
-                  >
-                    <TableCell className="pl-4 font-mono text-xs text-muted-foreground">
-                      <span className="hidden sm:inline">{iso(e.at).slice(0, 10)} </span>
-                      {iso(e.at).slice(11)}
-                    </TableCell>
-                    <TableCell className="max-w-32 sm:max-w-44">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <ActorIcon actor={e.actor} className="shrink-0 text-muted-foreground" />
-                        <span className="truncate">{e.actor}</span>
-                      </span>
-                    </TableCell>
-                    <TableCell className="max-w-44 sm:max-w-72">
-                      <div className="truncate font-mono text-xs font-medium">{e.action}</div>
-                      {e.target && <div className="truncate text-xs text-muted-foreground lg:hidden">{e.target}</div>}
-                    </TableCell>
-                    <TableCell className="hidden max-w-56 lg:table-cell">
-                      <span className="block truncate text-muted-foreground">{e.target ?? "—"}</span>
-                    </TableCell>
-                    <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">{e.ip ?? "—"}</TableCell>
-                    <TableCell className="pr-4">
-                      <KindBadge kind={kindOf(e.action)} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {slice.length === 0 && (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={6}>
-                      <Empty className="py-10">
-                        <EmptyHeader>
-                          <EmptyMedia variant="icon">
-                            <SearchX />
-                          </EmptyMedia>
-                          <EmptyTitle>No entries</EmptyTitle>
-                          <EmptyDescription>Try a longer time range or clear the filters.</EmptyDescription>
-                        </EmptyHeader>
-                      </Empty>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+        ) : slice.length === 0 ? (
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchX />
+                </EmptyMedia>
+                <EmptyTitle>No entries</EmptyTitle>
+                <EmptyDescription>Try a longer time range or clear the filters.</EmptyDescription>
+              </EmptyHeader>
+              {filtered && (
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    <FilterX /> Clear filters
+                  </Button>
+                </EmptyContent>
+              )}
+            </Empty>
           </Card>
+        ) : view === "table" ? (
+          <Card className="gap-0 py-0">
+            <DataTable
+              label="Audit log"
+              rows={slice}
+              columns={columns}
+              rowId={(e) => e.id}
+              rowLabel={(e) => `${e.actor} ${e.action} ${e.target ?? ""}`.trim()}
+              selected={selected}
+              onSelectedChange={setSelected}
+              sort={sort}
+              onSortChange={setSort}
+              onRowClick={setOpen}
+            />
+          </Card>
+        ) : (
+          <CardGrid>
+            {slice.map((e) => (
+              <Card key={e.id} size="sm" className={cn("relative min-w-0 transition-colors hover:border-primary/40", selected.has(e.id) && "border-primary ring-1 ring-primary/30")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2">
+                    <CardCheck checked={selected.has(e.id)} onChange={(v) => toggle(e.id, v)} label={`${e.actor} ${e.action}`} className="z-10" />
+                    <button
+                      type="button"
+                      onClick={() => setOpen(e)}
+                      className="min-w-0 truncate text-left font-mono text-sm after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                    >
+                      {e.action}
+                    </button>
+                  </CardTitle>
+                  <CardDescription className="font-mono text-xs">{iso(e.at)} UTC</CardDescription>
+                  <CardAction>
+                    <KindBadge kind={kindOf(e.action)} />
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-1 text-sm">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <ActorIcon actor={e.actor} className="shrink-0 text-muted-foreground" />
+                    <span className="truncate">{e.actor}</span>
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {e.target ?? "No target"}
+                    {e.ip ? ` · ${e.ip}` : ""}
+                  </span>
+                </CardContent>
+              </Card>
+            ))}
+          </CardGrid>
         )}
 
         {pages > 1 && (
@@ -305,6 +357,20 @@ export default function AuditPage() {
           </Pagination>
         )}
       </div>
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-full"
+          onClick={() => {
+            copy(JSON.stringify(picked.map(asJson), null, 2), picked.length === 1 ? "Entry" : `${picked.length} entries`);
+            clear();
+          }}
+        >
+          <Copy /> Copy as JSON
+        </Button>
+      </BulkBar>
 
       <Sheet open={!!open} onOpenChange={(o) => !o && setOpen(null)}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md">

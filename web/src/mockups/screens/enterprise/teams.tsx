@@ -1,14 +1,23 @@
-import { Check, ChevronRight, Crown, Eye, FolderGit2, GitPullRequest, Lock, type LucideIcon, Plug, Plus, Server, SlidersHorizontal, Star, UserCog, UserPlus, Users, UsersRound, Wallet, Workflow, Wrench, X } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { cn } from "cn";
+import { Check, ChevronRight, CircleOff, Crown, Eye, Filter, FilterX, FolderGit2, GitPullRequest, Lock, type LucideIcon, Plug, Plus, Search, SearchX, Server, SlidersHorizontal, Star, Trash2, UserCog, UserPlus, Users, UsersRound, Wallet, Workflow, Wrench, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
@@ -17,6 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentGroups, allowedGroupsByTeam, members, repos, type Role, type Team, teamOverrides, teams as allTeams } from "../../data";
 import { HostIcon, PageHeader, PersonAvatar } from "../../kit";
+import { useNav } from "../../lib/nav";
 
 const roleIcon: Record<Role, LucideIcon> = { Owner: Crown, Admin: UserCog, Maintainer: Wrench, Reviewer: GitPullRequest, Viewer: Eye };
 
@@ -28,17 +38,120 @@ function RoleIcon({ role }: { role: Role }) {
 /** Tiny glob for the mockup: a trailing * matches any suffix. */
 const matches = (pattern: string, name: string) => (pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern);
 
+type Limit = "repos" | "groups" | "connectors" | "budget" | "none";
+const limitMeta: Record<Limit, { label: string; icon: LucideIcon }> = {
+  repos: { label: "Repo scopes", icon: FolderGit2 },
+  groups: { label: "Agent groups", icon: Workflow },
+  connectors: { label: "Connectors", icon: Plug },
+  budget: { label: "Budget", icon: Wallet },
+  none: { label: "Doesn't narrow", icon: CircleOff },
+};
+function limitsOf(t: Team): Limit[] {
+  const out: Limit[] = [];
+  if (t.repoScopes.length) out.push("repos");
+  if (t.groups.length) out.push("groups");
+  if (t.connectors.length) out.push("connectors");
+  if (t.budget) out.push("budget");
+  return out.length ? out : ["none"];
+}
+const peopleIn = (t: Team) => members.filter((m) => m.teams.includes(t.name));
+
 export default function Screen() {
+  const { go, screen, params } = useNav();
+  const set = (k: string, v: string) => go(screen, { ...params, [k]: v });
   const [teams, setTeams] = useState<Team[]>(allTeams);
   const [openId, setOpenId] = useState<string | null>(null);
   const open = teams.find((t) => t.id === openId) ?? null;
+  const [q, setQ] = useState("");
+  const memberF = listParam(params, "member");
+  const limitF = listParam(params, "limit");
+  const [view, setView] = useViewMode("org-teams", "cards");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const onKey = (e: KeyboardEvent, id: string) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setOpenId(id);
-    }
+  const s = q.trim().toLowerCase();
+  const shown = teams.filter(
+    (t) =>
+      (!memberF.length || peopleIn(t).some((m) => memberF.includes(m.id))) &&
+      (!limitF.length || limitsOf(t).some((l) => limitF.includes(l))) &&
+      (!s || t.name.toLowerCase().includes(s) || t.repoScopes.some((r) => r.toLowerCase().includes(s))),
+  );
+  const picked = shown.filter((t) => selected.has(t.id));
+  const clear = () => setSelected(new Set());
+  const toggle = (id: string, on: boolean) => setSelected((x) => (on ? new Set(x).add(id) : new Set([...x].filter((y) => y !== id))));
+  const filtered = !!(s || memberF.length || limitF.length);
+  const resetFilters = () => {
+    setQ("");
+    go(screen, Object.fromEntries(Object.entries(params).filter(([k]) => k !== "member" && k !== "limit")));
   };
+  const deleteAll = () => {
+    setTeams((ts) => ts.filter((t) => !selected.has(t.id)));
+    toast.success(`Deleted ${countOf(picked.length, "team")}`);
+    clear();
+    setConfirmDelete(false);
+  };
+
+  const memberCount = countBy(teams, (t) => peopleIn(t).map((m) => m.id));
+  const memberOpts: FilterOption[] = members
+    .filter((m) => memberCount.has(m.id))
+    .map((m) => ({ value: m.id, label: m.name, hint: m.email, avatar: { initials: m.initials }, count: memberCount.get(m.id) }));
+  const limitCount = countBy(teams, limitsOf);
+  const limitOpts: FilterOption[] = (Object.keys(limitMeta) as Limit[]).map((l) => {
+    const I = limitMeta[l].icon;
+    return { value: l, label: limitMeta[l].label, icon: <I />, count: limitCount.get(l) ?? 0 };
+  });
+
+  const scopes = (t: Team) =>
+    t.repoScopes.map((r) => (
+      <Badge key={r} variant="outline" className="max-w-full font-mono">
+        <span className="truncate">{r}</span>
+      </Badge>
+    ));
+  const groups = (t: Team) =>
+    t.groups.map((g) => (
+      <Badge key={g} variant="secondary">
+        <Workflow /> {g}
+      </Badge>
+    ));
+  const connectors = (t: Team) =>
+    t.connectors.map((c) => (
+      <Badge key={c} variant="outline">
+        <BrandIcon brand={guessBrand(c)} tone="mono" fallback={Server} className="size-3" /> {c}
+      </Badge>
+    ));
+
+  const columns: Column<Team>[] = [
+    {
+      id: "name",
+      header: "Team",
+      sortValue: (t) => t.name,
+      className: "w-full max-w-0",
+      cell: (t) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <UsersRound className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate font-medium">{t.name}</span>
+        </div>
+      ),
+    },
+    {
+      id: "lead",
+      header: "Lead",
+      hideBelow: "@2xl",
+      sortValue: (t) => t.lead,
+      cell: (t) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <PersonAvatar initials={initialsOf(t.lead)} className="size-5" />
+          <span className="truncate">{t.lead}</span>
+        </span>
+      ),
+    },
+    { id: "members", header: "Members", align: "right", sortValue: (t) => t.members, className: "tabular-nums", cell: (t) => t.members },
+    { id: "repos", header: "Repo scopes", hideBelow: "@3xl", sortValue: (t) => t.repoScopes.length, className: "max-w-56", cell: (t) => <div className="flex flex-wrap gap-1">{scopes(t)}</div> },
+    { id: "groups", header: "Groups", hideBelow: "@5xl", sortValue: (t) => t.groups.length, cell: (t) => <div className="flex flex-wrap gap-1">{groups(t)}</div> },
+    { id: "connectors", header: "Connectors", hideBelow: "@6xl", sortValue: (t) => t.connectors.length, cell: (t) => <div className="flex flex-wrap gap-1">{connectors(t)}</div> },
+    { id: "budget", header: "Budget", hideBelow: "@4xl", sortValue: (t) => t.budget, className: "text-muted-foreground", cell: (t) => t.budget },
+  ];
 
   return (
     <>
@@ -48,60 +161,103 @@ export default function Screen() {
         actions={<NewTeam onCreate={(t) => setTeams((ts) => [...ts, t])} />}
       />
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {teams.map((t) => (
-          <Card
-            key={t.id}
-            role="button"
-            tabIndex={0}
-            onClick={() => setOpenId(t.id)}
-            onKeyDown={(e) => onKey(e, t.id)}
-            className="min-w-0 cursor-pointer transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={`Open team ${t.name}`}
-          >
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <UsersRound className="size-4 text-muted-foreground" /> {t.name}
-              </CardTitle>
-              <CardDescription className="flex min-w-0 items-center gap-1.5">
-                <PersonAvatar initials={initialsOf(t.lead)} className="size-5" />
-                <span className="truncate">Lead: {t.lead}</span>
-                <span aria-hidden>·</span>
-                <span className="shrink-0">{t.members} members</span>
-              </CardDescription>
-              <CardAction>
-                <ChevronRight className="size-4 text-muted-foreground" />
-              </CardAction>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <Row label="Repo scopes" icon={FolderGit2}>
-                {t.repoScopes.map((s) => (
-                  <Badge key={s} variant="outline" className="max-w-full font-mono">
-                    <span className="truncate">{s}</span>
-                  </Badge>
-                ))}
-              </Row>
-              <Row label="Allowed groups" icon={Workflow}>
-                {t.groups.map((g) => (
-                  <Badge key={g} variant="secondary">
-                    <Workflow /> {g}
-                  </Badge>
-                ))}
-              </Row>
-              <Row label="Connectors" icon={Plug}>
-                {t.connectors.map((c) => (
-                  <Badge key={c} variant="outline">
-                    <BrandIcon brand={guessBrand(c)} tone="mono" fallback={Server} className="size-3" /> {c}
-                  </Badge>
-                ))}
-              </Row>
-              <Row label="Budget" icon={Wallet}>
-                <span className="text-sm">{t.budget}</span>
-              </Row>
-            </CardContent>
-          </Card>
-        ))}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <InputGroup className="h-8 w-full sm:w-64">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput placeholder="Search teams or repo scopes" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search teams" />
+        </InputGroup>
+        <MultiSelectFilter label="Member" icon={Users} options={memberOpts} value={memberF} onChange={(v) => set("member", joinParam(v))} />
+        <MultiSelectFilter label="Narrows" icon={Filter} options={limitOpts} value={limitF} onChange={(v) => set("limit", joinParam(v))} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {shown.length} of {teams.length}
+          </span>
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
       </div>
+
+      {shown.length === 0 ? (
+        <Card>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <SearchX />
+              </EmptyMedia>
+              <EmptyTitle>No teams match</EmptyTitle>
+              <EmptyDescription>Try another name, member or limit.</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button variant="outline" size="sm" onClick={resetFilters}>
+                <FilterX /> Clear filters
+              </Button>
+            </EmptyContent>
+          </Empty>
+        </Card>
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Teams" rows={shown} columns={columns} rowId={(t) => t.id} rowLabel={(t) => t.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} onRowClick={(t) => setOpenId(t.id)} />
+        </Card>
+      ) : (
+        <CardGrid className="2xl:grid-cols-2">
+          {sortRows(shown, columns, sort).map((t) => (
+            <Card key={t.id} className={cn("relative min-w-0 transition-colors hover:border-primary/40", selected.has(t.id) && "border-primary ring-1 ring-primary/30")}>
+              <CardHeader>
+                <CardTitle className="flex min-w-0 items-center gap-2">
+                  <CardCheck checked={selected.has(t.id)} onChange={(v) => toggle(t.id, v)} label={t.name} className="z-10" />
+                  <UsersRound className="size-4 shrink-0 text-muted-foreground" />
+                  <button
+                    type="button"
+                    onClick={() => setOpenId(t.id)}
+                    className="min-w-0 truncate text-left after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                  >
+                    {t.name}
+                  </button>
+                </CardTitle>
+                <CardDescription className="flex min-w-0 items-center gap-1.5">
+                  <PersonAvatar initials={initialsOf(t.lead)} className="size-5" />
+                  <span className="truncate">Lead: {t.lead}</span>
+                  <span aria-hidden>·</span>
+                  <span className="shrink-0">{t.members} members</span>
+                </CardDescription>
+                <CardAction>
+                  <ChevronRight className="size-4 text-muted-foreground" />
+                </CardAction>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                <Row label="Repo scopes" icon={FolderGit2}>
+                  {scopes(t)}
+                </Row>
+                <Row label="Allowed groups" icon={Workflow}>
+                  {groups(t)}
+                </Row>
+                <Row label="Connectors" icon={Plug}>
+                  {connectors(t)}
+                </Row>
+                <Row label="Budget" icon={Wallet}>
+                  <span className="text-sm">{t.budget}</span>
+                </Row>
+              </CardContent>
+            </Card>
+          ))}
+        </CardGrid>
+      )}
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" onClick={() => setConfirmDelete(true)}>
+          <Trash2 /> Delete
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete ${countOf(picked.length, "team")}?`} confirm="Delete" onConfirm={deleteAll}>
+        Their members stay in the organization. Repo scopes, grants and budgets from these teams end now.
+      </ConfirmBulk>
 
       <Sheet open={!!open} onOpenChange={(o) => !o && setOpenId(null)}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">{open && <TeamSheet team={open} />}</SheetContent>

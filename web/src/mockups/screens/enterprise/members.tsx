@@ -1,8 +1,14 @@
 import { cn } from "cn";
-import { ArrowRight, Ban, Crown, Eye, FilterX, GitPullRequest, Layers, type LucideIcon, Mail, MoreHorizontal, Search, SearchX, Trash2, User, UserCog, UserPlus, Users, UsersRound, Wrench } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, Crown, Eye, FilterX, GitPullRequest, KeyRound, type LucideIcon, Mail, MoreHorizontal, RotateCcw, Search, SearchX, Trash2, User, UserCog, UserPlus, Users, UsersRound, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { type BrandId, BrandIcon } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,10 +37,9 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { currentUser, invites, type Member, members as allMembers, type Role, roles, teams } from "../../data";
 import { PageHeader, PersonAvatar } from "../../kit";
@@ -56,26 +61,50 @@ function RoleIcon({ role, className }: { role: Role; className?: string }) {
   return <Icon className={className} />;
 }
 
+type Status = Member["status"];
+const statusMeta: Record<Status, { label: string; icon: LucideIcon }> = { active: { label: "Active", icon: CircleCheck }, suspended: { label: "Suspended", icon: Ban } };
+
 export default function Screen() {
-  const { go, href } = useNav();
+  const { go, href, screen, params } = useNav();
+  const set = (k: string, v: string) => go(screen, { ...params, [k]: v });
   const [people, setPeople] = useState<Member[]>(allMembers);
   const [q, setQ] = useState("");
-  const [role, setRole] = useState<"all" | Role>("all");
-  const [team, setTeam] = useState("all");
+  const roleF = listParam(params, "role");
+  const teamF = listParam(params, "team");
+  const statusF = listParam(params, "status");
+  const signinF = listParam(params, "signin");
+  const [view, setView] = useViewMode("org-members", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [removing, setRemoving] = useState<Member | null>(null);
+  const [confirm, setConfirm] = useState<"remove" | "suspend" | null>(null);
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     return people.filter(
-      (m) => (role === "all" || m.role === role) && (team === "all" || m.teams.includes(team)) && (!s || m.name.toLowerCase().includes(s) || m.email.toLowerCase().includes(s)),
+      (m) =>
+        (!roleF.length || roleF.includes(m.role)) &&
+        (!teamF.length || (m.teams.length ? m.teams.some((t) => teamF.includes(t)) : teamF.includes("none"))) &&
+        (!statusF.length || statusF.includes(m.status)) &&
+        (!signinF.length || m.identities.some((i) => signinF.includes(i))) &&
+        (!s || m.name.toLowerCase().includes(s) || m.email.toLowerCase().includes(s)),
     );
-  }, [people, q, role, team]);
+  }, [people, q, roleF, teamF, statusF, signinF]);
+  const picked = shown.filter((m) => selected.has(m.id));
+  const clear = () => setSelected(new Set());
+  const toggle = (id: string, on: boolean) => setSelected((x) => (on ? new Set(x).add(id) : new Set([...x].filter((y) => y !== id))));
+  const filtered = !!(q.trim() || roleF.length || teamF.length || statusF.length || signinF.length);
+  const resetFilters = () => {
+    setQ("");
+    go(screen, Object.fromEntries(Object.entries(params).filter(([k]) => !["role", "team", "status", "signin"].includes(k))));
+  };
 
   const pending = invites.filter((i) => i.status === "pending");
   const active = people.filter((m) => m.status === "active");
   const suspended = people.length - active.length;
 
   const update = (id: string, patch: Partial<Member>) => setPeople((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const lockedOf = (m: Member) => m.role === "Owner" || m.id === currentUser.id;
 
   const changeRole = (m: Member, r: Role) => {
     if (r === m.role) return;
@@ -96,6 +125,174 @@ export default function Screen() {
       description: next === "suspended" ? "Their sessions and API tokens stop working now." : "They can sign in again.",
     });
   };
+
+  // Bulk: one call per member in the real page; here the list changes and a toast says how many.
+  const others = picked.filter((m) => !lockedOf(m));
+  const suspendable = others.filter((m) => m.status === "active");
+  const restorable = others.filter((m) => m.status === "suspended");
+  const bulkRole = (r: Role) => {
+    const to = others.filter((m) => m.role !== r);
+    setPeople((ps) => ps.map((p) => (to.some((m) => m.id === p.id) ? { ...p, role: r } : p)));
+    toast.success(`${countOf(to.length, "member")} now ${r}`);
+    clear();
+  };
+  const bulkTeam = (t: string) => {
+    const to = picked.filter((m) => !m.teams.includes(t));
+    setPeople((ps) => ps.map((p) => (to.some((m) => m.id === p.id) ? { ...p, teams: [...p.teams, t] } : p)));
+    toast.success(`Added ${countOf(to.length, "member")} to ${t}`);
+    clear();
+  };
+  const bulkStatus = (to: Member[], status: Status) => {
+    setPeople((ps) => ps.map((p) => (to.some((m) => m.id === p.id) ? { ...p, status } : p)));
+    toast.success(status === "suspended" ? `Suspended ${countOf(to.length, "member")}: their API tokens are revoked` : `Restored ${countOf(to.length, "member")}`);
+    clear();
+    setConfirm(null);
+  };
+  const bulkRemove = () => {
+    setPeople((ps) => ps.filter((p) => !others.some((m) => m.id === p.id)));
+    toast.success(`Removed ${countOf(others.length, "member")}`);
+    clear();
+    setConfirm(null);
+  };
+
+  const roleCount = countBy(people, (m) => m.role);
+  const roleOpts: FilterOption[] = roles.map((r) => ({ value: r, label: r, icon: <RoleIcon role={r} />, count: roleCount.get(r) ?? 0 }));
+  const teamCount = countBy(people, (m) => (m.teams.length ? m.teams : "none"));
+  const teamOpts: FilterOption[] = [...teams.map((t) => ({ value: t.name, label: t.name, icon: <UsersRound />, count: teamCount.get(t.name) ?? 0 })), { value: "none", label: "No team", icon: <Users />, count: teamCount.get("none") ?? 0 }];
+  const statusCount = countBy(people, (m) => m.status);
+  const statusOpts: FilterOption[] = (["active", "suspended"] as Status[]).map((st) => {
+    const I = statusMeta[st].icon;
+    return { value: st, label: statusMeta[st].label, icon: <I />, count: statusCount.get(st) ?? 0 };
+  });
+  const signinCount = countBy(people, (m) => m.identities);
+  const signinOpts: FilterOption[] = [...signinCount].map(([id, n]) => ({ value: id, label: identityMeta[id as Member["identities"][number]].name, icon: <BrandIcon brand={identityMeta[id as Member["identities"][number]].brand} tone="mono" fallback={Mail} />, count: n }));
+
+  const who = (m: Member) => (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <PersonAvatar initials={m.initials} className={cn(m.status === "suspended" && "opacity-50")} />
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-medium">{m.name}</span>
+          {m.id === currentUser.id && (
+            <Badge variant="secondary" className="shrink-0">
+              <User /> you
+            </Badge>
+          )}
+          {m.status === "suspended" && (
+            <Badge variant="destructive" className="shrink-0">
+              <Ban /> suspended
+            </Badge>
+          )}
+        </div>
+        <div className="truncate text-xs text-muted-foreground">{m.email}</div>
+      </div>
+    </div>
+  );
+  const roleCell = (m: Member) =>
+    lockedOf(m) ? (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} className="inline-flex cursor-not-allowed">
+            <RoleSelect value={m.role} disabled onChange={() => undefined} />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{m.id === currentUser.id ? "You can't change your own role" : "Transfer ownership to change the Owner"}</TooltipContent>
+      </Tooltip>
+    ) : (
+      <RoleSelect value={m.role} onChange={(r) => changeRole(m, r)} />
+    );
+  const teamBadges = (m: Member) => (
+    <div className="flex flex-wrap gap-1">
+      {m.teams.map((t) => (
+        <Badge key={t} variant="outline">
+          <UsersRound /> {t}
+        </Badge>
+      ))}
+      {m.teams.length === 0 && <span className="text-xs text-muted-foreground">No team</span>}
+    </div>
+  );
+  const identities = (m: Member) => (
+    <div className="flex gap-2">
+      {m.identities.map((id) => (
+        <Tooltip key={id}>
+          <TooltipTrigger asChild>
+            <span tabIndex={0} className="inline-flex text-muted-foreground" aria-label={identityMeta[id].name}>
+              <BrandIcon brand={identityMeta[id].brand} tone="mono" fallback={Mail} />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{identityMeta[id].name}</TooltipContent>
+        </Tooltip>
+      ))}
+    </div>
+  );
+  const menu = (m: Member) => {
+    const locked = lockedOf(m);
+    return (
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${m.name}`}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>More actions</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuLabel className="truncate text-xs text-muted-foreground">{m.name}</DropdownMenuLabel>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger disabled={locked}>
+              <UserCog /> Change role
+            </DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent className="w-40">
+                <DropdownMenuRadioGroup value={m.role} onValueChange={(v) => changeRole(m, v as Role)}>
+                  {roles
+                    .filter((r) => r !== "Owner")
+                    .map((r) => (
+                      <DropdownMenuRadioItem key={r} value={r}>
+                        <RoleIcon role={r} /> {r}
+                      </DropdownMenuRadioItem>
+                    ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <UsersRound /> Add to team
+            </DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent className="w-40">
+                {teams.map((t) => (
+                  <DropdownMenuCheckboxItem key={t.id} checked={m.teams.includes(t.name)} onSelect={(e) => e.preventDefault()} onCheckedChange={() => toggleTeam(m, t.name)}>
+                    {t.name}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+          <DropdownMenuItem disabled={locked} onSelect={() => toggleSuspend(m)}>
+            <Ban /> {m.status === "suspended" ? "Restore access" : "Suspend"}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => setRemoving(m)}>
+            <Trash2 /> Remove from org
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+
+  const columns: Column<Member>[] = [
+    { id: "name", header: "Member", sortValue: (m) => m.name, className: "w-full max-w-0", cell: who },
+    { id: "role", header: "Role", sortValue: (m) => roles.indexOf(m.role), cell: roleCell },
+    { id: "teams", header: "Teams", hideBelow: "@4xl", sortValue: (m) => m.teams.length, className: "whitespace-normal", cell: teamBadges },
+    { id: "signin", header: "Sign-in", hideBelow: "@3xl", sortValue: (m) => m.identities.length, cell: identities },
+    { id: "last", header: "Last active", hideBelow: "@xl", className: "text-muted-foreground", cell: (m) => m.lastActive },
+    { id: "menu", header: <span className="sr-only">Actions</span>, align: "right", cell: menu },
+  ];
 
   return (
     <>
@@ -147,227 +344,137 @@ export default function Screen() {
             <CardContent className="flex flex-wrap gap-1.5">
               {roles.map((r) => (
                 <Badge key={r} variant="outline" className="gap-1.5">
-                  <RoleIcon role={r} /> {r} <span className="text-muted-foreground tabular-nums">{people.filter((m) => m.role === r).length}</span>
+                  <RoleIcon role={r} /> {r} <span className="text-muted-foreground tabular-nums">{roleCount.get(r) ?? 0}</span>
                 </Badge>
               ))}
             </CardContent>
           </Card>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <InputGroup className="sm:max-w-72">
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="h-8 w-full sm:w-64">
             <InputGroupAddon>
               <Search />
             </InputGroupAddon>
             <InputGroupInput placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search members" />
           </InputGroup>
-          <div className="flex gap-2">
-            <Select value={role} onValueChange={(v) => setRole(v as "all" | Role)}>
-              <SelectTrigger className="flex-1 sm:w-36 sm:flex-none" aria-label="Filter by role">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">
-                  <Layers /> All roles
-                </SelectItem>
-                {roles.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    <RoleIcon role={r} /> {r}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={team} onValueChange={setTeam}>
-              <SelectTrigger className="flex-1 sm:w-36 sm:flex-none" aria-label="Filter by team">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">
-                  <Layers /> All teams
-                </SelectItem>
-                {teams.map((t) => (
-                  <SelectItem key={t.id} value={t.name}>
-                    <UsersRound /> {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <MultiSelectFilter label="Role" icon={UserCog} options={roleOpts} value={roleF} onChange={(v) => set("role", joinParam(v))} />
+          <MultiSelectFilter label="Team" icon={UsersRound} options={teamOpts} value={teamF} onChange={(v) => set("team", joinParam(v))} />
+          <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={statusF} onChange={(v) => set("status", joinParam(v))} />
+          <MultiSelectFilter label="Sign-in" icon={KeyRound} options={signinOpts} value={signinF} onChange={(v) => set("signin", joinParam(v))} />
+          {filtered && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+              Reset
+            </Button>
+          )}
+          <div className="flex items-center gap-2 sm:ml-auto">
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {shown.length} of {people.length}
+            </span>
+            {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+            <ViewToggle value={view} onChange={setView} />
           </div>
-          <span className="text-sm text-muted-foreground sm:ml-auto">
-            {shown.length} of {people.length}
-          </span>
         </div>
 
-        <Card className="min-w-0 py-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-4">Member</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead className="hidden lg:table-cell">Teams</TableHead>
-                <TableHead className="hidden md:table-cell">Sign-in</TableHead>
-                <TableHead className="hidden md:table-cell">Last active</TableHead>
-                <TableHead className="w-10 pr-4">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown.map((m) => {
-                const isOwner = m.role === "Owner";
-                const isMe = m.id === currentUser.id;
-                const locked = isOwner || isMe;
-                return (
-                  <TableRow key={m.id} className={cn(m.status === "suspended" && "text-muted-foreground")}>
-                    <TableCell className="max-w-48 pl-4 sm:max-w-64">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <PersonAvatar initials={m.initials} className={cn(m.status === "suspended" && "opacity-50")} />
-                        <div className="min-w-0">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate font-medium">{m.name}</span>
-                            {isMe && (
-                              <Badge variant="secondary" className="shrink-0">
-                                <User /> you
-                              </Badge>
-                            )}
-                            {m.status === "suspended" && (
-                              <Badge variant="destructive" className="shrink-0">
-                                <Ban /> suspended
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="truncate text-xs text-muted-foreground">{m.email}</div>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {locked ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span tabIndex={0} className="inline-flex cursor-not-allowed">
-                              <RoleSelect value={m.role} disabled onChange={() => undefined} />
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>{isMe ? "You can't change your own role" : "Transfer ownership to change the Owner"}</TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        <RoleSelect value={m.role} onChange={(r) => changeRole(m, r)} />
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      <div className="flex flex-wrap gap-1">
-                        {m.teams.map((t) => (
-                          <Badge key={t} variant="outline">
-                            <UsersRound /> {t}
-                          </Badge>
-                        ))}
-                        {m.teams.length === 0 && <span className="text-xs text-muted-foreground">No team</span>}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <div className="flex gap-2">
-                        {m.identities.map((id) => (
-                          <Tooltip key={id}>
-                            <TooltipTrigger asChild>
-                              <span tabIndex={0} className="inline-flex text-muted-foreground" aria-label={identityMeta[id].name}>
-                                <BrandIcon brand={identityMeta[id].brand} tone="mono" fallback={Mail} />
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>{identityMeta[id].name}</TooltipContent>
-                          </Tooltip>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground md:table-cell">{m.lastActive}</TableCell>
-                    <TableCell className="pr-4 text-right">
-                      <DropdownMenu>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${m.name}`}>
-                                <MoreHorizontal />
-                              </Button>
-                            </DropdownMenuTrigger>
-                          </TooltipTrigger>
-                          <TooltipContent>More actions</TooltipContent>
-                        </Tooltip>
-                        <DropdownMenuContent align="end" className="w-48">
-                          <DropdownMenuLabel className="truncate text-xs text-muted-foreground">{m.name}</DropdownMenuLabel>
-                          <DropdownMenuSub>
-                            <DropdownMenuSubTrigger disabled={locked}>
-                              <UserCog /> Change role
-                            </DropdownMenuSubTrigger>
-                            <DropdownMenuPortal>
-                              <DropdownMenuSubContent className="w-40">
-                                <DropdownMenuRadioGroup value={m.role} onValueChange={(v) => changeRole(m, v as Role)}>
-                                  {roles
-                                    .filter((r) => r !== "Owner")
-                                    .map((r) => (
-                                      <DropdownMenuRadioItem key={r} value={r}>
-                                        <RoleIcon role={r} /> {r}
-                                      </DropdownMenuRadioItem>
-                                    ))}
-                                </DropdownMenuRadioGroup>
-                              </DropdownMenuSubContent>
-                            </DropdownMenuPortal>
-                          </DropdownMenuSub>
-                          <DropdownMenuSub>
-                            <DropdownMenuSubTrigger>
-                              <UsersRound /> Add to team
-                            </DropdownMenuSubTrigger>
-                            <DropdownMenuPortal>
-                              <DropdownMenuSubContent className="w-40">
-                                {teams.map((t) => (
-                                  <DropdownMenuCheckboxItem key={t.id} checked={m.teams.includes(t.name)} onSelect={(e) => e.preventDefault()} onCheckedChange={() => toggleTeam(m, t.name)}>
-                                    {t.name}
-                                  </DropdownMenuCheckboxItem>
-                                ))}
-                              </DropdownMenuSubContent>
-                            </DropdownMenuPortal>
-                          </DropdownMenuSub>
-                          <DropdownMenuItem disabled={locked} onSelect={() => toggleSuspend(m)}>
-                            <Ban /> {m.status === "suspended" ? "Restore access" : "Suspend"}
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => setRemoving(m)}>
-                            <Trash2 /> Remove from org
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-              {shown.length === 0 && (
-                <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={6}>
-                    <Empty className="py-10">
-                      <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                          <SearchX />
-                        </EmptyMedia>
-                        <EmptyTitle>No members match</EmptyTitle>
-                        <EmptyDescription>Try another name, role or team.</EmptyDescription>
-                      </EmptyHeader>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setQ("");
-                          setRole("all");
-                          setTeam("all");
-                        }}
-                      >
-                        <FilterX /> Clear filters
-                      </Button>
-                    </Empty>
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </Card>
+        {shown.length === 0 ? (
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchX />
+                </EmptyMedia>
+                <EmptyTitle>No members match</EmptyTitle>
+                <EmptyDescription>Try another name, role, team or status.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" size="sm" onClick={resetFilters}>
+                  <FilterX /> Clear filters
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </Card>
+        ) : view === "table" ? (
+          <Card className="gap-0 py-0">
+            <DataTable label="Members" rows={shown} columns={columns} rowId={(m) => m.id} rowLabel={(m) => m.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+          </Card>
+        ) : (
+          <CardGrid>
+            {sortRows(shown, columns, sort).map((m) => (
+              <Card key={m.id} size="sm" className={cn("min-w-0", selected.has(m.id) && "border-primary ring-1 ring-primary/30", m.status === "suspended" && "text-muted-foreground")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2.5">
+                    <CardCheck checked={selected.has(m.id)} onChange={(v) => toggle(m.id, v)} label={m.name} />
+                    {who(m)}
+                  </CardTitle>
+                  <CardAction>{menu(m)}</CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">
+                      <RoleIcon role={m.role} /> {m.role}
+                    </Badge>
+                    {teamBadges(m)}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    {identities(m)}
+                    <span>Active {m.lastActive}</span>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </CardGrid>
+        )}
       </div>
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="outline" className="h-7 rounded-full">
+              <UserCog /> Change role
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="center" className="w-44">
+            {roles
+              .filter((r) => r !== "Owner")
+              .map((r) => (
+                <DropdownMenuItem key={r} onSelect={() => bulkRole(r)}>
+                  <RoleIcon role={r} /> {r}
+                </DropdownMenuItem>
+              ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="outline" className="h-7 rounded-full">
+              <UsersRound /> Add to team
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="center" className="w-44">
+            {teams.map((t) => (
+              <DropdownMenuItem key={t.id} onSelect={() => bulkTeam(t.name)}>
+                <UsersRound /> {t.name}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {restorable.length > 0 && (
+          <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => bulkStatus(restorable, "active")}>
+            <RotateCcw /> Restore{restorable.length < picked.length ? ` (${restorable.length})` : ""}
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!suspendable.length} onClick={() => setConfirm("suspend")}>
+          <Ban /> Suspend{suspendable.length < picked.length ? ` (${suspendable.length})` : ""}
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!others.length} onClick={() => setConfirm("remove")}>
+          <Trash2 /> Remove{others.length < picked.length ? ` (${others.length})` : ""}
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={confirm === "suspend"} onOpenChange={(o) => !o && setConfirm(null)} title={`Suspend ${countOf(suspendable.length, "member")}?`} confirm="Suspend" onConfirm={() => bulkStatus(suspendable, "suspended")}>
+        They can't sign in until restored, and their API tokens here are revoked now. You and the Owner are skipped.
+      </ConfirmBulk>
+      <ConfirmBulk open={confirm === "remove"} onOpenChange={(o) => !o && setConfirm(null)} title={`Remove ${countOf(others.length, "member")}?`} confirm="Remove" onConfirm={bulkRemove}>
+        They lose access now and their API tokens here are revoked. Reviews they started stay, with their names on them. You and the Owner are skipped.
+      </ConfirmBulk>
 
       <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>

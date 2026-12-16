@@ -1,12 +1,20 @@
-import { ArrowRight, Blocks, Building2, Check, CheckCircle2, CircleOff, Copy, Crown, Eye, GitPullRequest, KeyRound, Link2, type LucideIcon, Mail, Plus, RectangleEllipsis, Replace, Settings2, Terminal, UserCog, Users, UsersRound, Wrench, X } from "lucide-react";
+import { cn } from "cn";
+import { ArrowRight, Blocks, Building2, Check, CheckCircle2, CircleOff, Copy, Crown, Eye, FilterX, GitPullRequest, KeyRound, Layers, Link2, type LucideIcon, Mail, Plus, Power, PowerOff, RectangleEllipsis, Replace, SearchX, Settings2, Terminal, Trash2, UserCog, Users, UsersRound, Wrench, X } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import { toast } from "sonner";
 import { type BrandId, BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldSeparator, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -61,14 +69,97 @@ function copy(text: string, what: string) {
 }
 
 export default function Screen() {
+  const { go, screen, params } = useNav();
+  const set = (k: string, v: string) => go(screen, { ...params, [k]: v });
+  const [list, setList] = useState<Provider[]>(signinProviders);
   const [enabled, setEnabled] = useState<Record<string, boolean>>(() => Object.fromEntries(signinProviders.map((p) => [p.id, p.status === "enabled"])));
   const [configuring, setConfiguring] = useState<Provider | null>(null);
+  const [removing, setRemoving] = useState<Provider[] | null>(null);
+  const kindF = listParam(params, "kind");
+  const statusF = listParam(params, "status");
+  const [view, setView] = useViewMode("instance-signin-providers", "cards");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const statusOf = (p: Provider) => (enabled[p.id] ? "on" : "off");
 
   const toggle = (p: Provider, on: boolean) => {
     setEnabled((e) => ({ ...e, [p.id]: on }));
     if (on) toast.success(`${p.name} sign-in turned on`);
     else toast.info(`${p.name} sign-in turned off`, { description: p.users ? `${p.users} people use it. They'll need another method next time.` : undefined });
   };
+
+  const shown = list.filter((p) => (!kindF.length || kindF.includes(p.id)) && (!statusF.length || statusF.includes(statusOf(p))));
+  const picked = shown.filter((p) => selected.has(p.id));
+  const clear = () => setSelected(new Set());
+  const toggleSel = (id: string, on: boolean) => setSelected((x) => (on ? new Set(x).add(id) : new Set([...x].filter((y) => y !== id))));
+  const filtered = !!(kindF.length || statusF.length);
+  const resetFilters = () => go(screen, Object.fromEntries(Object.entries(params).filter(([k]) => k !== "kind" && k !== "status")));
+  const toEnable = picked.filter((p) => !enabled[p.id]);
+  const toDisable = picked.filter((p) => enabled[p.id]);
+  const setAll = (ps: Provider[], on: boolean) => {
+    setEnabled((e) => ({ ...e, ...Object.fromEntries(ps.map((p) => [p.id, on])) }));
+    toast.success(`${countOf(ps.length, "provider")} turned ${on ? "on" : "off"}`);
+    clear();
+  };
+  const removeAll = () => {
+    if (!removing) return;
+    setList((l) => l.filter((p) => !removing.some((r) => r.id === p.id)));
+    toast.success(removing.length === 1 ? `${removing[0]!.name} removed` : `Removed ${countOf(removing.length, "provider")}`, { description: "Client secrets are erased." });
+    clear();
+    setRemoving(null);
+  };
+
+  const kindCount = countBy(list, (p) => p.id);
+  const kindOpts: FilterOption[] = list.map((p) => ({ value: p.id, label: p.name, icon: <ProviderIcon id={p.id} />, count: kindCount.get(p.id) }));
+  const statusCount = countBy(list, statusOf);
+  const statusOpts: FilterOption[] = [
+    { value: "on", label: "On", icon: <CheckCircle2 />, count: statusCount.get("on") ?? 0 },
+    { value: "off", label: "Off", icon: <CircleOff />, count: statusCount.get("off") ?? 0 },
+  ];
+
+  const onSwitch = (p: Provider) => <Switch checked={!!enabled[p.id]} onCheckedChange={(v) => toggle(p, v)} aria-label={`Enable ${p.name}`} />;
+  const badge = (p: Provider) => {
+    const on = !!enabled[p.id];
+    return (
+      <Badge variant={on ? "secondary" : "outline"} className={on ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>
+        {on ? <CheckCircle2 /> : <CircleOff />}
+        {on ? "Enabled" : "Off"}
+      </Badge>
+    );
+  };
+  const actions = (p: Provider) => (
+    <div className="flex justify-end gap-2">
+      <Button variant="ghost" size="sm" aria-label={`Remove ${p.name}`} onClick={() => setRemoving([p])}>
+        <Trash2 />
+      </Button>
+      <Button variant="outline" size="sm" onClick={() => setConfiguring(p)}>
+        <Settings2 /> Configure
+      </Button>
+    </div>
+  );
+  const columns: Column<Provider>[] = [
+    {
+      id: "name",
+      header: "Provider",
+      sortValue: (p) => p.name,
+      className: "w-full max-w-0",
+      cell: (p) => (
+        <div className="flex min-w-0 items-center gap-3">
+          <ProviderTile id={p.id} />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{p.name}</div>
+            <div className="truncate text-xs text-muted-foreground">
+              {p.kind} · {p.detail}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "status", header: "Status", hideBelow: "@2xl", sortValue: (p) => (enabled[p.id] ? 0 : 1), cell: badge },
+    { id: "users", header: "People", align: "right", hideBelow: "@xl", sortValue: (p) => p.users, className: "tabular-nums", cell: (p) => p.users },
+    { id: "on", header: "On", cell: onSwitch },
+    { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: actions },
+  ];
 
   return (
     <>
@@ -112,48 +203,93 @@ export default function Screen() {
           </Alert>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          {signinProviders.map((p) => {
-            const on = !!enabled[p.id];
-            return (
-              <Card key={p.id} className="min-w-0">
-                <CardHeader>
-                  <div className="flex min-w-0 items-center gap-3">
-                    <ProviderTile id={p.id} />
-                    <div className="min-w-0">
-                      <CardTitle className="truncate">{p.name}</CardTitle>
-                      <CardDescription className="truncate">{p.kind}</CardDescription>
-                    </div>
-                  </div>
-                  <CardAction>
-                    <Switch checked={on} onCheckedChange={(v) => toggle(p, v)} aria-label={`Enable ${p.name}`} />
-                  </CardAction>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-2 text-sm">
-                  <p className="truncate text-muted-foreground">{p.detail}</p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={on ? "secondary" : "outline"} className={on ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>
-                      {on ? <CheckCircle2 /> : <CircleOff />}
-                      {on ? "Enabled" : "Off"}
-                    </Badge>
-                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      <Users className="size-3.5" />
-                      {p.users} {p.users === 1 ? "person signs" : "people sign"} in with it
-                    </span>
-                  </div>
-                </CardContent>
-                <CardFooter className="mt-auto justify-end">
-                  <Button variant="outline" size="sm" onClick={() => setConfiguring(p)}>
-                    <Settings2 /> Configure
+        <section className="flex flex-col gap-3" aria-label="Providers">
+          <div className="flex flex-wrap items-center gap-2">
+            <MultiSelectFilter label="Kind" icon={Layers} options={kindOpts} value={kindF} onChange={(v) => set("kind", joinParam(v))} />
+            <MultiSelectFilter label="Status" icon={CheckCircle2} options={statusOpts} value={statusF} onChange={(v) => set("status", joinParam(v))} />
+            {filtered && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+                Reset
+              </Button>
+            )}
+            <div className="flex items-center gap-2 sm:ml-auto">
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {shown.length} of {list.length}
+              </span>
+              {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+              <ViewToggle value={view} onChange={setView} />
+            </div>
+          </div>
+          {shown.length === 0 ? (
+            <Card>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <SearchX />
+                  </EmptyMedia>
+                  <EmptyTitle>No providers match</EmptyTitle>
+                  <EmptyDescription>Try another kind or status.</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    <FilterX /> Clear filters
                   </Button>
-                </CardFooter>
-              </Card>
-            );
-          })}
-        </div>
+                </EmptyContent>
+              </Empty>
+            </Card>
+          ) : view === "table" ? (
+            <Card className="gap-0 py-0">
+              <DataTable label="Sign-in providers" rows={shown} columns={columns} rowId={(p) => p.id} rowLabel={(p) => p.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+            </Card>
+          ) : (
+            <CardGrid className="2xl:grid-cols-2">
+              {sortRows(shown, columns, sort).map((p) => (
+                <Card key={p.id} className={cn("min-w-0", selected.has(p.id) && "border-primary ring-1 ring-primary/30")}>
+                  <CardHeader>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <CardCheck checked={selected.has(p.id)} onChange={(v) => toggleSel(p.id, v)} label={p.name} />
+                      <ProviderTile id={p.id} />
+                      <div className="min-w-0">
+                        <CardTitle className="truncate">{p.name}</CardTitle>
+                        <CardDescription className="truncate">{p.kind}</CardDescription>
+                      </div>
+                    </div>
+                    <CardAction>{onSwitch(p)}</CardAction>
+                  </CardHeader>
+                  <CardContent className="flex flex-col gap-2 text-sm">
+                    <p className="truncate text-muted-foreground">{p.detail}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {badge(p)}
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Users className="size-3.5" />
+                        {p.users} {p.users === 1 ? "person signs" : "people sign"} in with it
+                      </span>
+                    </div>
+                  </CardContent>
+                  <CardFooter className="mt-auto justify-end">{actions(p)}</CardFooter>
+                </Card>
+              ))}
+            </CardGrid>
+          )}
+        </section>
 
         <OrgPolicy />
       </div>
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toEnable.length} onClick={() => setAll(toEnable, true)}>
+          <Power /> Turn on{toEnable.length < picked.length ? ` (${toEnable.length})` : ""}
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toDisable.length} onClick={() => setAll(toDisable, false)}>
+          <PowerOff /> Turn off{toDisable.length < picked.length ? ` (${toDisable.length})` : ""}
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" onClick={() => setRemoving(picked)}>
+          <Trash2 /> Remove
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={!!removing} onOpenChange={(o) => !o && setRemoving(null)} title={removing?.length === 1 ? `Remove ${removing[0]!.name}?` : `Remove ${countOf(removing?.length ?? 0, "provider")}?`} confirm="Remove" onConfirm={removeAll}>
+        People who signed in with {removing?.length === 1 ? "it" : "them"} need another method. Settings and client secrets are erased. Organizations that require one can't be opened until they pick another.
+      </ConfirmBulk>
 
       <Dialog open={!!configuring} onOpenChange={(o) => !o && setConfiguring(null)}>
         <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">{configuring && <Configure provider={configuring} onDone={() => setConfiguring(null)} />}</DialogContent>

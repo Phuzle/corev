@@ -2,27 +2,32 @@ import type { InviteLinkCreated, InviteSent, InviteStatus, OrgInvite, OrgRole, O
 import type { SignInOptions } from "@shared/signin";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Ban, CalendarX, Check, CheckCircle2, CircleOff, Clock, Copy, DoorOpen, Globe, KeyRound, Link2, type LucideIcon, Mail, MailPlus, Plus, RotateCw, Send, TriangleAlert, UsersRound, X } from "lucide-react";
+import { Ban, CalendarX, Check, CheckCircle2, CircleOff, Clock, Copy, DoorOpen, FilterX, Globe, KeyRound, Link2, type LucideIcon, Mail, MailPlus, Plus, RotateCw, Search, SearchX, Send, TriangleAlert, UserCog, UsersRound, X } from "lucide-react";
 import { useState } from "react";
 import { BrandIcon, type BrandId } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useBulk, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { ago, api, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { LoadError, RowsSkeleton } from "@/pages/governance/lib";
-import { copy, grantable, relDays, RoleIcon, roleLabel, RoleText, Tip, useAccess, useOrgSettings, useRoles, useTeams, useWs } from "./lib";
+import { copy, grantable, relDays, ROLES, RoleIcon, roleLabel, RoleText, Tip, useAccess, useOrgSettings, useRoles, useTeams, useWs } from "./lib";
 
 // Invites (plan §6): by email or as a shareable link, each with a role and teams. corev keeps
 // only a hash of each invite, so a link is shown once, when it's made.
@@ -46,15 +51,28 @@ function StatusBadge({ status }: { status: InviteStatus }) {
   );
 }
 
+const STATUSES: InviteStatus[] = ["pending", "accepted", "expired", "used_up", "revoked"];
 const teamText = (i: OrgInvite) => (i.teams.length ? i.teams.map((t) => t.name).join(", ") : "—");
+const nameOf = (i: OrgInvite) => (i.kind === "email" ? (i.email ?? "") : (i.label ?? "Invite link"));
+const resendable = (i: OrgInvite) => i.kind === "email" && i.status !== "accepted" && i.status !== "revoked";
 
 export default function InvitesPage() {
   const ws = useWs();
   const access = useAccess(ws).data;
   const manage = !!access?.perms.includes("members.manage");
   const list = useWsQuery<OrgInvite[]>(ws, "/invites", { key: ["org", "invites"], enabled: manage });
+  const teams = useTeams(ws).data ?? [];
+  const bulk = useBulk(ws);
   const [links, setLinks] = useState<InviteSent[] | null>(null);
-  const [showAll, setShowAll] = useState(false);
+  const [q, setQ] = useState("");
+  const [kindF, setKindF] = useUrlList("kind");
+  const [statusF, setStatusF] = useUrlList("status");
+  const [roleF, setRoleF] = useUrlList("role");
+  const [teamF, setTeamF] = useUrlList("team");
+  const clearUrl = useClearUrl();
+  const [view, setView] = useViewMode("org-invites", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "status", dir: "asc" });
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
 
   const revoke = useWsMutation(ws, (i: OrgInvite) => api(wsPath(ws, `/invites/${i.id}`), { method: "DELETE" }), {
     invalidate: [["org", "invites"]],
@@ -65,6 +83,46 @@ export default function InvitesPage() {
     onSuccess: (s) => (s.mailed ? undefined : setLinks([s])),
     success: (s) => (s.mailed ? `Sent a new invite to ${s.email}` : `New link for ${s.email}`),
   });
+
+  const all = list.data ?? [];
+  const s = q.trim().toLowerCase();
+  const shown = all.filter(
+    (i) =>
+      (!kindF.length || kindF.includes(i.kind)) &&
+      (!statusF.length || statusF.includes(i.status)) &&
+      (!roleF.length || roleF.includes(i.role)) &&
+      (!teamF.length || (i.teams.length ? i.teams.some((t) => teamF.includes(t.id)) : teamF.includes("none"))) &&
+      (!s || nameOf(i).toLowerCase().includes(s) || (i.created_by ?? "").toLowerCase().includes(s)),
+  );
+  const { selected, setSelected, toggle, clear } = useSelection(shown.map((i) => i.id));
+  const picked = shown.filter((i) => selected.has(i.id));
+  const filtered = !!(s || kindF.length || statusF.length || roleF.length || teamF.length);
+  const resetFilters = () => {
+    setQ("");
+    clearUrl(["kind", "status", "role", "team"]);
+  };
+
+  // Bulk: resend email invites (links that couldn't be mailed open the share dialog), and revoke pending ones.
+  const toResend = picked.filter(resendable);
+  const toRevoke = picked.filter((i) => i.status === "pending");
+  const resendAll = () => {
+    const sent: InviteSent[] = [];
+    void bulk
+      .run(toResend, (i) => api<InviteSent>(wsPath(ws, `/invites/${i.id}/resend`), { method: "POST" }).then((r) => sent.push(r)), {
+        done: (n) => `Made ${countOf(n, "new invite")}`,
+        invalidate: [["org", "invites"]],
+        name: nameOf,
+      })
+      .then(() => {
+        clear();
+        const unsent = sent.filter((r) => !r.mailed);
+        if (unsent.length) setLinks(unsent);
+      });
+  };
+  const revokeAll = () =>
+    void bulk
+      .run(toRevoke, (i) => api(wsPath(ws, `/invites/${i.id}`), { method: "DELETE" }), { done: (n) => `Revoked ${countOf(n, "invite")}`, invalidate: [["org", "invites"]], name: nameOf })
+      .then(() => (clear(), setConfirmRevoke(false)));
 
   if (access && !manage) {
     return (
@@ -83,13 +141,81 @@ export default function InvitesPage() {
     );
   }
 
-  const all = list.data ?? [];
-  const emails = all.filter((i) => i.kind === "email" && (showAll || i.status === "pending" || i.status === "accepted"));
-  const shareable = all.filter((i) => i.kind === "link" && (showAll || i.status === "pending"));
+  const kindCount = countBy(all, (i) => i.kind);
+  const kindOpts: FilterOption[] = [
+    { value: "email", label: "Email", icon: <Mail />, count: kindCount.get("email") ?? 0 },
+    { value: "link", label: "Link", icon: <Link2 />, count: kindCount.get("link") ?? 0 },
+  ];
+  const statusCount = countBy(all, (i) => i.status);
+  const statusOpts: FilterOption[] = STATUSES.map((st) => {
+    const I = statusIcon[st];
+    return { value: st, label: statusWord[st], icon: <I />, count: statusCount.get(st) ?? 0 };
+  });
+  const roleCount = countBy(all, (i) => i.role);
+  const roleOpts: FilterOption[] = ROLES.filter((r) => roleCount.has(r)).map((r) => ({ value: r, label: roleLabel[r], icon: <RoleIcon role={r} />, count: roleCount.get(r) }));
+  const teamCount = countBy(all, (i) => (i.teams.length ? i.teams.map((t) => t.id) : "none"));
+  const teamOpts: FilterOption[] = [
+    ...teams.map((t) => ({ value: t.id, label: t.name, icon: <UsersRound />, count: teamCount.get(t.id) ?? 0 })),
+    { value: "none", label: "No team", icon: <CircleOff />, count: teamCount.get("none") ?? 0 },
+  ];
+
+  const actions = (i: OrgInvite) => {
+    const busy = resend.isPending && resend.variables?.id === i.id;
+    return (
+      <div className="flex justify-end gap-1">
+        {resendable(i) && (
+          <Tip label="Send a new link">
+            <Button variant="ghost" size="sm" aria-label={`Resend the invite to ${i.email}`} disabled={busy} onClick={() => resend.mutate(i)}>
+              {busy ? <Spinner /> : <RotateCw />}
+              <span className="hidden sm:inline">Resend</span>
+            </Button>
+          </Tip>
+        )}
+        {i.status === "pending" && (
+          <Tip label={i.kind === "email" ? "Revoke" : "Disable link"}>
+            <Button variant="ghost" size="sm" aria-label={i.kind === "email" ? `Revoke the invite for ${i.email}` : `Disable ${i.label}`} className="text-destructive hover:text-destructive" onClick={() => revoke.mutate(i)}>
+              <X />
+              <span className="hidden sm:inline">{i.kind === "email" ? "Revoke" : "Disable"}</span>
+            </Button>
+          </Tip>
+        )}
+      </div>
+    );
+  };
+  const uses = (i: OrgInvite) => (i.kind === "link" ? `${i.uses} / ${i.max_uses || "∞"}` : "—");
+  const expires = (i: OrgInvite) => (i.status !== "pending" ? "—" : i.expires_at ? relDays(i.expires_at) : "never");
+  const kindIcon = (i: OrgInvite) => (i.kind === "email" ? <Mail className="size-4 shrink-0 text-muted-foreground" /> : <Link2 className="size-4 shrink-0 text-muted-foreground" />);
+
+  const columns: Column<OrgInvite>[] = [
+    {
+      id: "name",
+      header: "Invite",
+      sortValue: nameOf,
+      className: "w-full max-w-0",
+      cell: (i) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          {kindIcon(i)}
+          <div className="min-w-0">
+            <div className="truncate font-medium">{nameOf(i)}</div>
+            <div className="truncate text-xs text-muted-foreground">
+              {i.kind === "email" ? "sent" : "made"} {ago(i.created_at)}
+              {i.created_by ? ` by ${i.created_by}` : ""}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "role", header: "Role", sortValue: (i) => ROLES.indexOf(i.role), cell: (i) => <RoleText role={i.role} /> },
+    { id: "teams", header: "Teams", hideBelow: "@3xl", sortValue: (i) => (i.teams.length ? teamText(i) : null), className: "text-muted-foreground", cell: teamText },
+    { id: "uses", header: "Uses", hideBelow: "@4xl", sortValue: (i) => (i.kind === "link" ? i.uses : null), className: "tabular-nums", cell: uses },
+    { id: "expires", header: "Expires", hideBelow: "@2xl", sortValue: (i) => (i.status === "pending" ? (i.expires_at ?? Number.MAX_SAFE_INTEGER) : null), className: "text-muted-foreground", cell: expires },
+    { id: "status", header: "Status", hideBelow: "@xl", sortValue: (i) => STATUSES.indexOf(i.status), cell: (i) => <StatusBadge status={i.status} /> },
+    { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: actions },
+  ];
 
   return (
     <>
-      <PageHeader title="Invites" description="Invite people by email or share a link. Every invite carries a role and, if you like, teams." />
+      <PageHeader title="Invites" description="Invite people by email or share a link. Every invite carries a role and, if you like, teams." actions={<NewLink ws={ws} />} />
 
       <div className="flex flex-col gap-4">
         <div className="grid gap-4 lg:grid-cols-5">
@@ -97,154 +223,120 @@ export default function InvitesPage() {
           <JoinPolicy ws={ws} className="lg:col-span-2" />
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="h-8 w-full sm:w-64">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput placeholder="Search email, label or sender" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search invites" />
+          </InputGroup>
+          <MultiSelectFilter label="Kind" icon={Send} options={kindOpts} value={kindF} onChange={setKindF} />
+          <MultiSelectFilter label="Status" icon={Clock} options={statusOpts} value={statusF} onChange={setStatusF} />
+          <MultiSelectFilter label="Role" icon={UserCog} options={roleOpts} value={roleF} onChange={setRoleF} />
+          <MultiSelectFilter label="Team" icon={UsersRound} options={teamOpts} value={teamF} onChange={setTeamF} />
+          {filtered && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+              Reset
+            </Button>
+          )}
+          <div className="flex items-center gap-2 sm:ml-auto">
+            {list.data && (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {shown.length} of {all.length}
+              </span>
+            )}
+            {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+            <ViewToggle value={view} onChange={setView} />
+          </div>
+        </div>
+
         {list.error ? (
           <LoadError what="invites" error={list.error} onRetry={() => void list.refetch()} />
         ) : list.isPending ? (
           <RowsSkeleton rows={3} />
+        ) : all.length === 0 ? (
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <MailPlus />
+                </EmptyMedia>
+                <EmptyTitle>No invites yet</EmptyTitle>
+                <EmptyDescription>Invite people by email above, or make a link to share in a channel or an onboarding doc.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </Card>
+        ) : shown.length === 0 ? (
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchX />
+                </EmptyMedia>
+                <EmptyTitle>No invites match</EmptyTitle>
+                <EmptyDescription>Try another email, kind, status, role or team.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" size="sm" onClick={resetFilters}>
+                  <FilterX /> Clear filters
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </Card>
+        ) : view === "table" ? (
+          <Card className="gap-0 py-0">
+            <DataTable label="Invites" rows={shown} columns={columns} rowId={(i) => i.id} rowLabel={nameOf} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+          </Card>
         ) : (
-          <>
-            <Card className="min-w-0 gap-0 pb-0">
-              <CardHeader className="border-b">
-                <CardTitle className="flex items-center gap-2">
-                  <Mail className="size-4 text-muted-foreground" /> Email invites
-                </CardTitle>
-                <CardDescription>{all.filter((i) => i.kind === "email" && i.status === "pending").length} pending · invites expire after 7 days</CardDescription>
-                <CardAction>
-                  <Field orientation="horizontal" className="gap-2">
-                    <Switch id="inv-all" checked={showAll} onCheckedChange={setShowAll} size="sm" />
-                    <FieldLabel htmlFor="inv-all" className="text-xs font-normal text-muted-foreground">
-                      Show expired and revoked
-                    </FieldLabel>
-                  </Field>
-                </CardAction>
-              </CardHeader>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="pl-4">Email</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead className="hidden md:table-cell">Teams</TableHead>
-                    <TableHead className="hidden lg:table-cell">Invited by</TableHead>
-                    <TableHead className="hidden md:table-cell">Expires</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="pr-4 text-right">
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {emails.map((i) => (
-                    <TableRow key={i.id}>
-                      <TableCell className="max-w-44 pl-4 sm:max-w-64">
-                        <div className="truncate font-medium">{i.email}</div>
-                        <div className="truncate text-xs text-muted-foreground">sent {ago(i.created_at)}</div>
-                      </TableCell>
-                      <TableCell>
-                        <RoleText role={i.role} />
-                      </TableCell>
-                      <TableCell className="hidden text-muted-foreground md:table-cell">{teamText(i)}</TableCell>
-                      <TableCell className="hidden text-muted-foreground lg:table-cell">{i.created_by ?? "—"}</TableCell>
-                      <TableCell className="hidden text-muted-foreground md:table-cell">{i.status === "pending" ? relDays(i.expires_at) : "—"}</TableCell>
-                      <TableCell>
-                        <StatusBadge status={i.status} />
-                      </TableCell>
-                      <TableCell className="pr-4 text-right">
-                        {i.status !== "accepted" && i.status !== "revoked" && (
-                          <div className="flex justify-end gap-1">
-                            <Tip label="Send a new link">
-                              <Button variant="ghost" size="sm" aria-label={`Resend the invite to ${i.email}`} disabled={resend.isPending && resend.variables?.id === i.id} onClick={() => resend.mutate(i)}>
-                                {resend.isPending && resend.variables?.id === i.id ? <Spinner /> : <RotateCw />}
-                                <span className="hidden sm:inline">Resend</span>
-                              </Button>
-                            </Tip>
-                            {i.status === "pending" && (
-                              <Tip label="Revoke">
-                                <Button variant="ghost" size="sm" aria-label={`Revoke the invite for ${i.email}`} className="text-destructive hover:text-destructive" onClick={() => revoke.mutate(i)}>
-                                  <X />
-                                  <span className="hidden sm:inline">Revoke</span>
-                                </Button>
-                              </Tip>
-                            )}
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {emails.length === 0 && (
-                    <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
-                        No email invites yet.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </Card>
-
-            <Card className="min-w-0 gap-0 pb-0">
-              <CardHeader className="border-b">
-                <CardTitle className="flex items-center gap-2">
-                  <Link2 className="size-4 text-muted-foreground" /> Invite links
-                </CardTitle>
-                <CardDescription>Anyone with a link can join with its role until it runs out of uses or expires. Allowed domains still apply.</CardDescription>
-                <CardAction>
-                  <NewLink ws={ws} />
-                </CardAction>
-              </CardHeader>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="pl-4">Link</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead className="hidden md:table-cell">Teams</TableHead>
-                    <TableHead className="hidden sm:table-cell">Uses</TableHead>
-                    <TableHead className="hidden md:table-cell">Expires</TableHead>
-                    <TableHead className="pr-4 text-right">
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {shareable.map((l) => (
-                    <TableRow key={l.id}>
-                      <TableCell className="max-w-44 pl-4 sm:max-w-72">
-                        <div className="truncate font-medium">{l.label}</div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          by {l.created_by ?? "—"} · {l.status === "pending" ? "active" : statusWord[l.status]}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <RoleText role={l.role} />
-                      </TableCell>
-                      <TableCell className="hidden text-muted-foreground md:table-cell">{teamText(l)}</TableCell>
-                      <TableCell className="hidden tabular-nums sm:table-cell">
-                        {l.uses} / {l.max_uses || "∞"}
-                      </TableCell>
-                      <TableCell className="hidden text-muted-foreground md:table-cell">{l.expires_at ? relDays(l.expires_at) : "never"}</TableCell>
-                      <TableCell className="pr-4 text-right">
-                        {l.status === "pending" && (
-                          <Tip label="Disable link">
-                            <Button variant="ghost" size="icon-sm" aria-label={`Disable ${l.label}`} onClick={() => revoke.mutate(l)}>
-                              <X />
-                            </Button>
-                          </Tip>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {shareable.length === 0 && (
-                    <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                        No active links. Make one to share in a channel or an onboarding doc.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </Card>
-          </>
+          <CardGrid>
+            {sortRows(shown, columns, sort).map((i) => (
+              <Card key={i.id} size="sm" className={cn("min-w-0", selected.has(i.id) && "border-primary ring-1 ring-primary/30")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2.5">
+                    <CardCheck checked={selected.has(i.id)} onChange={(v) => toggle(i.id, v)} label={nameOf(i)} />
+                    {kindIcon(i)}
+                    <span className="truncate">{nameOf(i)}</span>
+                  </CardTitle>
+                  <CardDescription className="truncate">
+                    {i.kind === "email" ? "Sent" : "Made"} {ago(i.created_at)}
+                    {i.created_by ? ` by ${i.created_by}` : ""}
+                  </CardDescription>
+                  <CardAction>
+                    <StatusBadge status={i.status} />
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                    <RoleText role={i.role} />
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                      <UsersRound className="size-4" /> {teamText(i)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      {i.kind === "link" ? `${uses(i)} uses · ` : ""}
+                      {i.status === "pending" ? `Expires ${expires(i)}` : statusWord[i.status]}
+                    </span>
+                    {actions(i)}
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </CardGrid>
         )}
       </div>
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toResend.length || bulk.pending} onClick={resendAll}>
+          {bulk.pending ? <Spinner /> : <RotateCw />} Resend{toResend.length < picked.length ? ` (${toResend.length})` : ""}
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!toRevoke.length || bulk.pending} onClick={() => setConfirmRevoke(true)}>
+          <Ban /> Revoke{toRevoke.length < picked.length ? ` (${toRevoke.length})` : ""}
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={confirmRevoke} onOpenChange={setConfirmRevoke} title={`Revoke ${countOf(toRevoke.length, "invite")}?`} confirm="Revoke" onConfirm={revokeAll}>
+        Their links stop working now. People who already joined stay. Only pending invites are revoked.
+      </ConfirmBulk>
 
       <Dialog open={!!links} onOpenChange={(o) => !o && setLinks(null)}>
         <DialogContent className="sm:max-w-lg">

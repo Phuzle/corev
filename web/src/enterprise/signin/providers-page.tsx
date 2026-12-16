@@ -1,10 +1,17 @@
 import { OIDC_PRESETS, type ProviderView, type SignInSettingsView } from "@shared/signin";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { Check, CheckCircle2, CircleOff, Clock, Globe, KeyRound, Mail, Plus, RefreshCw, Settings2, Terminal, Trash2, TriangleAlert, UserPlus, Users } from "lucide-react";
+import { cn } from "cn";
+import { Check, CheckCircle2, CircleOff, Clock, FilterX, Globe, KeyRound, Layers, Mail, Plus, Power, PowerOff, RefreshCw, SearchX, Settings2, Terminal, Trash2, TriangleAlert, UserPlus, Users } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 import { type BrandId, BrandIcon } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows, useBulk, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -12,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -20,12 +28,19 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { ADMIN, call } from "./api";
-import { type Draft, newOidcId, ProviderDialogBody, ProviderTile, providerTitle } from "./provider-dialog";
+import { type Draft, newOidcId, ProviderDialogBody, ProviderMark, ProviderTile, providerTitle } from "./provider-dialog";
 
 // Settings → Instance → Sign-in providers (instance admins): which providers people can sign
 // in with, the instance's public URL, session lifetime and idle timeout, and who may sign up.
 
 const KEY = ["instance", "signin"];
+const KIND_NAMES: Record<ProviderView["kind"], string> = { github: "GitHub", gitlab: "GitLab", slack: "Slack", oidc: "OpenID Connect", email: "Email" };
+type Status = "on" | "off" | "setup";
+const STATUS: Record<Status, { label: string; icon: typeof CircleOff }> = { on: { label: "On", icon: CheckCircle2 }, off: { label: "Off", icon: CircleOff }, setup: { label: "Needs setup", icon: TriangleAlert } };
+function statusOf(p: ProviderView, v: SignInSettingsView | undefined): Status[] {
+  const setup = p.kind === "email" ? !v?.email_ready : !p.has_secret;
+  return [p.enabled ? "on" : "off", ...(setup ? (["setup"] as const) : [])];
+}
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 export function AddProviderMenu({ existing, onPick, label = "Add provider" }: { existing: string[]; onPick: (d: Draft) => void; label?: string }) {
@@ -71,6 +86,13 @@ export default function Page() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [removing, setRemoving] = useState<ProviderView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [kindF, setKindF] = useUrlList("kind");
+  const [statusF, setStatusF] = useUrlList("status");
+  const clearUrl = useClearUrl();
+  const [view, setView] = useViewMode("instance-signin-providers", "cards");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const bulk = useBulk(ws);
   const set = (v: SignInSettingsView) => {
     qc.setQueryData(KEY, v);
     void qc.invalidateQueries({ queryKey: ["auth", "providers"] });
@@ -103,6 +125,89 @@ export default function Page() {
   const open = (d: Draft) => setDraft(d);
 
   const v = q.data;
+  const all = v?.providers ?? [];
+  const shown = all.filter((p) => (!kindF.length || kindF.includes(p.kind)) && (!statusF.length || statusOf(p, v).some((x) => statusF.includes(x))));
+  const { selected, setSelected, toggle: toggleSel, clear } = useSelection(shown.map((p) => p.id));
+  const picked = shown.filter((p) => selected.has(p.id));
+  const filtered = !!(kindF.length || statusF.length);
+
+  // Bulk: the same PUT and DELETE as one provider's switch and Remove, then one refetch of the list.
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: KEY });
+    void qc.invalidateQueries({ queryKey: ["auth", "providers"] });
+  };
+  const toEnable = picked.filter((p) => !p.enabled);
+  const toDisable = picked.filter((p) => p.enabled);
+  const setAll = (list: ProviderView[], on: boolean) =>
+    void bulk
+      .run(list, (p) => call(ADMIN, `/signin/providers/${p.id}`, { method: "PUT", body: { kind: p.kind, enabled: on } }), { done: (n) => `${plural(n, "provider")} turned ${on ? "on" : "off"}`, name: providerTitle })
+      .then(() => (refresh(), clear()));
+  const removeAll = () =>
+    void bulk
+      .run(picked, (p) => call(ADMIN, `/signin/providers/${p.id}`, { method: "DELETE" }), { done: (n) => `Removed ${plural(n, "provider")}`, name: providerTitle })
+      .then(() => (refresh(), clear(), setConfirmRemove(false)));
+
+  const kindCount = countBy(all, (p) => p.kind);
+  const kindOpts: FilterOption[] = (["github", "gitlab", "slack", "oidc", "email"] as const)
+    .filter((k) => kindCount.has(k))
+    .map((k) => ({ value: k, label: KIND_NAMES[k], icon: <ProviderMark p={{ kind: k }} />, count: kindCount.get(k) }));
+  const statusCount = countBy(all, (p) => statusOf(p, v));
+  const statusOpts: FilterOption[] = (["on", "off", "setup"] as const).map((x) => {
+    const I = STATUS[x].icon;
+    return { value: x, label: STATUS[x].label, icon: <I />, count: statusCount.get(x) ?? 0 };
+  });
+
+  const onSwitch = (p: ProviderView) => <Switch checked={p.enabled} disabled={busy === p.id} onCheckedChange={(on) => toggle(p, on)} aria-label={`Turn ${providerTitle(p)} on or off`} />;
+  const badges = (p: ProviderView) => (
+    <>
+      <Badge variant={p.enabled ? "secondary" : "outline"} className={p.enabled ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>
+        {p.enabled ? <CheckCircle2 /> : <CircleOff />}
+        {p.enabled ? "On" : "Off"}
+      </Badge>
+      {p.kind !== "email" && !p.has_secret && (
+        <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
+          <TriangleAlert /> No client secret
+        </Badge>
+      )}
+      {p.kind === "email" && v && !v.email_ready && (
+        <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
+          <TriangleAlert /> Email not set up
+        </Badge>
+      )}
+    </>
+  );
+  const actions = (p: ProviderView) => (
+    <div className="flex justify-end gap-2">
+      <Button variant="ghost" size="sm" aria-label={`Remove ${providerTitle(p)}`} onClick={() => setRemoving(p)}>
+        <Trash2 />
+      </Button>
+      <Button variant="outline" size="sm" onClick={() => open({ id: p.id, kind: p.kind, preset: p.kind === "oidc" ? p.preset : undefined })}>
+        <Settings2 /> Configure
+      </Button>
+    </div>
+  );
+  const columns: Column<ProviderView>[] = [
+    {
+      id: "name",
+      header: "Provider",
+      sortValue: providerTitle,
+      className: "w-full max-w-0",
+      cell: (p) => (
+        <div className="flex min-w-0 items-center gap-3">
+          <ProviderTile p={p} />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{providerTitle(p)}</div>
+            <div className="truncate text-xs text-muted-foreground">{describe(p)}</div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "status", header: "Status", hideBelow: "@2xl", sortValue: (p) => (p.enabled ? 0 : 1), cell: (p) => <div className="flex flex-wrap items-center gap-1.5">{badges(p)}</div> },
+    { id: "users", header: "People", align: "right", hideBelow: "@xl", sortValue: (p) => p.users, className: "tabular-nums", cell: (p) => p.users },
+    { id: "on", header: "On", cell: onSwitch },
+    { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: actions },
+  ];
+
   return (
     <>
       <PageHeader
@@ -155,54 +260,74 @@ export default function Page() {
               </CardContent>
             </Card>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {v.providers.map((p) => (
-                <Card key={p.id} className="min-w-0">
-                  <CardHeader>
-                    <div className="flex min-w-0 items-center gap-3">
-                      <ProviderTile p={p} />
-                      <div className="min-w-0">
-                        <CardTitle className="truncate">{providerTitle(p)}</CardTitle>
-                        <CardDescription className="truncate">{describe(p)}</CardDescription>
-                      </div>
-                    </div>
-                    <CardAction>
-                      <Switch checked={p.enabled} disabled={busy === p.id} onCheckedChange={(on) => toggle(p, on)} aria-label={`Turn ${providerTitle(p)} on or off`} />
-                    </CardAction>
-                  </CardHeader>
-                  <CardContent className="flex flex-col gap-2 text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={p.enabled ? "secondary" : "outline"} className={p.enabled ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>
-                        {p.enabled ? <CheckCircle2 /> : <CircleOff />}
-                        {p.enabled ? "On" : "Off"}
-                      </Badge>
-                      {p.kind !== "email" && !p.has_secret && (
-                        <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
-                          <TriangleAlert /> No client secret
-                        </Badge>
-                      )}
-                      {p.kind === "email" && !v.email_ready && (
-                        <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
-                          <TriangleAlert /> Email not set up
-                        </Badge>
-                      )}
-                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                        <Users className="size-3.5" aria-hidden />
-                        {p.users} {p.users === 1 ? "person signs" : "people sign"} in with it
-                      </span>
-                    </div>
-                  </CardContent>
-                  <CardFooter className="mt-auto justify-end gap-2">
-                    <Button variant="ghost" size="sm" aria-label={`Remove ${providerTitle(p)}`} onClick={() => setRemoving(p)}>
-                      <Trash2 />
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => open({ id: p.id, kind: p.kind, preset: p.kind === "oidc" ? p.preset : undefined })}>
-                      <Settings2 /> Configure
-                    </Button>
-                  </CardFooter>
+            <section className="flex flex-col gap-3" aria-label="Providers">
+              <div className="flex flex-wrap items-center gap-2">
+                <MultiSelectFilter label="Kind" icon={Layers} options={kindOpts} value={kindF} onChange={setKindF} />
+                <MultiSelectFilter label="Status" icon={CheckCircle2} options={statusOpts} value={statusF} onChange={setStatusF} />
+                {filtered && (
+                  <Button size="sm" variant="ghost" className="h-8" onClick={() => clearUrl(["kind", "status"])}>
+                    Reset
+                  </Button>
+                )}
+                <div className="flex items-center gap-2 sm:ml-auto">
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {shown.length} of {v.providers.length}
+                  </span>
+                  {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+                  <ViewToggle value={view} onChange={setView} />
+                </div>
+              </div>
+              {shown.length === 0 ? (
+                <Card>
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <SearchX />
+                      </EmptyMedia>
+                      <EmptyTitle>No providers match</EmptyTitle>
+                      <EmptyDescription>Try another kind or status.</EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent>
+                      <Button variant="outline" size="sm" onClick={() => clearUrl(["kind", "status"])}>
+                        <FilterX /> Clear filters
+                      </Button>
+                    </EmptyContent>
+                  </Empty>
                 </Card>
-              ))}
-            </div>
+              ) : view === "table" ? (
+                <Card className="gap-0 py-0">
+                  <DataTable label="Sign-in providers" rows={shown} columns={columns} rowId={(p) => p.id} rowLabel={providerTitle} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+                </Card>
+              ) : (
+                <CardGrid className="2xl:grid-cols-2">
+                  {sortRows(shown, columns, sort).map((p) => (
+                    <Card key={p.id} className={cn("min-w-0", selected.has(p.id) && "border-primary ring-1 ring-primary/30")}>
+                      <CardHeader>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <CardCheck checked={selected.has(p.id)} onChange={(on) => toggleSel(p.id, on)} label={providerTitle(p)} />
+                          <ProviderTile p={p} />
+                          <div className="min-w-0">
+                            <CardTitle className="truncate">{providerTitle(p)}</CardTitle>
+                            <CardDescription className="truncate">{describe(p)}</CardDescription>
+                          </div>
+                        </div>
+                        <CardAction>{onSwitch(p)}</CardAction>
+                      </CardHeader>
+                      <CardContent className="flex flex-col gap-2 text-sm">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {badges(p)}
+                          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                            <Users className="size-3.5" aria-hidden />
+                            {p.users} {p.users === 1 ? "person signs" : "people sign"} in with it
+                          </span>
+                        </div>
+                      </CardContent>
+                      <CardFooter className="mt-auto justify-end gap-2">{actions(p)}</CardFooter>
+                    </Card>
+                  ))}
+                </CardGrid>
+              )}
+            </section>
           )}
 
           {!v.email_ready && (
@@ -223,6 +348,21 @@ export default function Page() {
           <SessionCard view={v} onSaved={set} />
         </div>
       )}
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toEnable.length || bulk.pending} onClick={() => setAll(toEnable, true)}>
+          {bulk.pending ? <Spinner /> : <Power />} Turn on{toEnable.length < picked.length ? ` (${toEnable.length})` : ""}
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toDisable.length || bulk.pending} onClick={() => setAll(toDisable, false)}>
+          <PowerOff /> Turn off{toDisable.length < picked.length ? ` (${toDisable.length})` : ""}
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={bulk.pending} onClick={() => setConfirmRemove(true)}>
+          <Trash2 /> Remove
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={confirmRemove} onOpenChange={setConfirmRemove} title={`Remove ${plural(picked.length, "provider")}?`} confirm="Remove" onConfirm={removeAll}>
+        {picked.reduce((n, p) => n + p.users, 0) ? `${plural(picked.reduce((n, p) => n + p.users, 0), "person")} signed in with them; they'll need another method. ` : ""}Their settings and client secrets are erased. Organizations that require one of them can't be opened until they pick another.
+      </ConfirmBulk>
 
       <Dialog open={!!draft} onOpenChange={(o) => !o && setDraft(null)}>
         <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">

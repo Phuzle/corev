@@ -1,22 +1,27 @@
 import { cn } from "cn";
-import { Bot, Copy, Download, Globe, KeyRound, Layers, LogIn, type LucideIcon, Play, Plug, Search, SearchX, Send, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, User, UserCog, Users, UserX } from "lucide-react";
+import { Bot, Copy, Download, FilterX, Globe, KeyRound, Layers, LogIn, type LucideIcon, Play, Plug, Search, SearchX, Send, Server, ShieldCheck, SlidersHorizontal, SquareTerminal, User, UserCog, Users, UserX } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { type AuditEntry, auditLog, PAGE_SIZE, TOTAL_ENTRIES, userAgents } from "../../data";
+import { type AuditEntry, auditLog, members, PAGE_SIZE, TOTAL_ENTRIES, userAgents } from "../../data";
 import { Kv, PageHeader } from "../../kit";
+import { useNav } from "../../lib/nav";
 
 type Kind = AuditEntry["kind"];
 const kinds: Kind[] = ["auth", "role", "connector", "agent", "run", "post", "policy", "token", "guardrail"];
@@ -95,33 +100,58 @@ function toJson(e: AuditEntry, i: number) {
   );
 }
 
+type Row = { e: AuditEntry; i: number };
+
 export default function Screen() {
+  const { go, screen, params } = useNav();
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState<"all" | Kind>("all");
-  const [actor, setActor] = useState("all");
+  const kindF = listParam(params, "kind");
+  const actorF = listParam(params, "actor");
   const [range, setRange] = useState<Range>("7d");
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [view, setView] = useViewMode("org-audit", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "at", dir: "asc" });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const set = (k: string, v: string) => {
+    setPage(1);
+    go(screen, { ...params, [k]: v });
+  };
 
-  const actors = useMemo(() => [...new Set(auditLog.map((e) => e.actor))], []);
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
     return auditLog
       .map((e, i) => ({ e, i }))
       .filter(
         ({ e }) =>
-          (kind === "all" || e.kind === kind) &&
-          (actor === "all" || e.actor === actor) &&
+          (!kindF.length || kindF.includes(e.kind)) &&
+          (!actorF.length || actorF.includes(e.actor)) &&
           NOW - toMs(e.at) <= rangeMs[range] &&
           (!s || [e.actor, e.action, e.target, e.ip].some((x) => x.toLowerCase().includes(s))),
       );
-  }, [q, kind, actor, range]);
+  }, [q, kindF, actorF, range]);
 
-  const filtered = q || kind !== "all" || actor !== "all";
+  const filtered = !!(q || kindF.length || actorF.length);
   const total = filtered ? rows.length : range === "24h" ? rows.length : range === "7d" ? 412 : TOTAL_ENTRIES;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const entry = open === null ? null : auditLog[open];
+  const picked = rows.filter((r) => selected.has(String(r.i)));
+  const clear = () => setSelected(new Set());
+  const toggle = (id: string, on: boolean) => setSelected((x) => (on ? new Set(x).add(id) : new Set([...x].filter((y) => y !== id))));
+  const resetFilters = () => {
+    setQ("");
+    setPage(1);
+    go(screen, Object.fromEntries(Object.entries(params).filter(([k]) => k !== "kind" && k !== "actor")));
+  };
+
+  const kindCount = countBy(auditLog, (e) => e.kind);
+  const kindOpts: FilterOption[] = kinds.map((k) => ({ value: k, label: k[0]!.toUpperCase() + k.slice(1), icon: <KindIcon kind={k} />, count: kindCount.get(k) ?? 0 }));
+  const actorCount = countBy(auditLog, (e) => e.actor);
+  const actorOpts: FilterOption[] = [...actorCount].map(([a, n]) => {
+    const m = members.find((x) => x.name === a);
+    return m ? { value: a, label: a, hint: m.email, avatar: { initials: m.initials }, count: n } : { value: a, label: a, icon: <ActorIcon actor={a} />, count: n };
+  });
 
   const exportLog = () => {
     setExporting(true);
@@ -130,6 +160,63 @@ export default function Screen() {
       toast.success(`Exported audit-acme-${range}.jsonl`, { description: `${total.toLocaleString()} entries · one JSON object per line` });
     }, 800);
   };
+
+  const columns: Column<Row>[] = [
+    {
+      id: "at",
+      header: "Time (UTC)",
+      sortValue: ({ e }) => -toMs(e.at),
+      className: "font-mono text-xs text-muted-foreground",
+      cell: ({ e }) => (
+        <>
+          <span className="hidden sm:inline">{e.at.slice(0, 10)} </span>
+          {e.at.slice(11)}
+        </>
+      ),
+    },
+    {
+      id: "actor",
+      header: "Actor",
+      sortValue: ({ e }) => e.actor,
+      className: "max-w-32 sm:max-w-44",
+      cell: ({ e }) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ActorIcon actor={e.actor} className="shrink-0 text-muted-foreground" />
+          <span className="truncate">{e.actor}</span>
+        </span>
+      ),
+    },
+    {
+      id: "action",
+      header: "Action",
+      sortValue: ({ e }) => e.action,
+      className: "w-full max-w-0",
+      cell: ({ e }) => (
+        <>
+          <div className="truncate font-medium">{e.action}</div>
+          <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground @4xl:hidden">
+            <TargetMark target={e.target} className="size-3.5" />
+            <span className="truncate">{e.target}</span>
+          </div>
+        </>
+      ),
+    },
+    {
+      id: "target",
+      header: "Target",
+      hideBelow: "@4xl",
+      sortValue: ({ e }) => e.target,
+      className: "max-w-80",
+      cell: ({ e }) => (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <TargetMark target={e.target} />
+          <span className="truncate text-muted-foreground">{e.target}</span>
+        </span>
+      ),
+    },
+    { id: "ip", header: "IP", hideBelow: "@3xl", sortValue: ({ e }) => e.ip, className: "font-mono text-xs text-muted-foreground", cell: ({ e }) => e.ip },
+    { id: "kind", header: "Kind", hideBelow: "@xl", sortValue: ({ e }) => e.kind, cell: ({ e }) => <KindBadge kind={e.kind} /> },
+  ];
 
   return (
     <>
@@ -151,138 +238,121 @@ export default function Screen() {
           </AlertDescription>
         </Alert>
 
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-          <InputGroup className="lg:max-w-72">
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="h-8 w-full sm:w-64">
             <InputGroupAddon>
               <Search />
             </InputGroupAddon>
-            <InputGroupInput placeholder="Search actor, action, target, IP" value={q} onChange={(e) => {
+            <InputGroupInput
+              placeholder="Search actor, action, target, IP"
+              value={q}
+              onChange={(e) => {
                 setQ(e.target.value);
                 setPage(1);
-              }} aria-label="Search the audit log" />
+              }}
+              aria-label="Search the audit log"
+            />
           </InputGroup>
-          <div className="flex flex-wrap gap-2">
-            <Select value={kind} onValueChange={(v) => {
-                setKind(v as "all" | Kind);
-                setPage(1);
-              }}>
-              <SelectTrigger className="min-w-0 flex-1 sm:w-36 sm:flex-none" aria-label="Filter by kind">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">
-                  <Layers /> All kinds
-                </SelectItem>
-                {kinds.map((k) => (
-                  <SelectItem key={k} value={k} className="capitalize">
-                    <KindIcon kind={k} /> {k}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={actor} onValueChange={(v) => {
-                setActor(v);
-                setPage(1);
-              }}>
-              <SelectTrigger className="min-w-0 flex-1 sm:w-44 sm:flex-none" aria-label="Filter by actor">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">
-                  <Users /> All actors
-                </SelectItem>
-                {actors.map((a) => (
-                  <SelectItem key={a} value={a}>
-                    <ActorIcon actor={a} /> {a}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <ToggleGroup type="single" variant="outline" spacing={0} value={range} onValueChange={(v) => {
-                if (!v) return;
-                setRange(v as Range);
-                setPage(1);
-              }} aria-label="Time range">
-              <ToggleGroupItem value="24h">24h</ToggleGroupItem>
-              <ToggleGroupItem value="7d">7d</ToggleGroupItem>
-              <ToggleGroupItem value="30d">30d</ToggleGroupItem>
-            </ToggleGroup>
+          <MultiSelectFilter label="Kind" icon={Layers} options={kindOpts} value={kindF} onChange={(v) => set("kind", joinParam(v))} />
+          <MultiSelectFilter label="Actor" icon={Users} options={actorOpts} value={actorF} onChange={(v) => set("actor", joinParam(v))} />
+          <ToggleGroup
+            type="single"
+            size="sm"
+            variant="outline"
+            spacing={0}
+            value={range}
+            onValueChange={(v) => {
+              if (!v) return;
+              setRange(v as Range);
+              setPage(1);
+            }}
+            aria-label="Time range"
+          >
+            <ToggleGroupItem value="24h">24h</ToggleGroupItem>
+            <ToggleGroupItem value="7d">7d</ToggleGroupItem>
+            <ToggleGroupItem value="30d">30d</ToggleGroupItem>
+          </ToggleGroup>
+          {filtered && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+              Reset
+            </Button>
+          )}
+          <div className="flex items-center gap-2 sm:ml-auto">
+            {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+            <ViewToggle value={view} onChange={setView} />
           </div>
         </div>
 
-        <Card className="min-w-0 py-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-4">Time (UTC)</TableHead>
-                <TableHead>Actor</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead className="hidden lg:table-cell">Target</TableHead>
-                <TableHead className="hidden md:table-cell">IP</TableHead>
-                <TableHead className="pr-4">Kind</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map(({ e, i }) => (
-                <TableRow
-                  key={i}
-                  tabIndex={0}
-                  className="cursor-pointer focus-visible:bg-muted focus-visible:outline-none"
-                  onClick={() => setOpen(i)}
-                  onKeyDown={(ev) => {
-                    if (ev.key !== "Enter" && ev.key !== " ") return;
-                    ev.preventDefault();
-                    setOpen(i);
-                  }}
-                  aria-label={`${e.actor} ${e.action} ${e.target}`}
-                >
-                  <TableCell className="pl-4 font-mono text-xs text-muted-foreground">
-                    <span className="hidden sm:inline">{e.at.slice(0, 10)} </span>
-                    {e.at.slice(11)}
-                  </TableCell>
-                  <TableCell className="max-w-32 sm:max-w-44">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <ActorIcon actor={e.actor} className="shrink-0 text-muted-foreground" />
-                      <span className="truncate">{e.actor}</span>
-                    </span>
-                  </TableCell>
-                  <TableCell className="max-w-44 sm:max-w-72">
-                    <div className="truncate font-medium">{e.action}</div>
-                    <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground lg:hidden">
-                      <TargetMark target={e.target} className="size-3.5" />
-                      <span className="truncate">{e.target}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden max-w-80 lg:table-cell">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <TargetMark target={e.target} />
-                      <span className="truncate text-muted-foreground">{e.target}</span>
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden font-mono text-xs text-muted-foreground md:table-cell">{e.ip}</TableCell>
-                  <TableCell className="pr-4">
-                    <KindBadge kind={e.kind} />
-                  </TableCell>
-                </TableRow>
-              ))}
-              {rows.length === 0 && (
-                <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={6}>
-                    <Empty className="py-10">
-                      <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                          <SearchX />
-                        </EmptyMedia>
-                        <EmptyTitle>No entries match</EmptyTitle>
-                        <EmptyDescription>Widen the range or clear a filter.</EmptyDescription>
-                      </EmptyHeader>
-                    </Empty>
-                  </TableCell>
-                </TableRow>
+        {rows.length === 0 ? (
+          <Card>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchX />
+                </EmptyMedia>
+                <EmptyTitle>No entries match</EmptyTitle>
+                <EmptyDescription>Widen the range or clear a filter.</EmptyDescription>
+              </EmptyHeader>
+              {filtered && (
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    <FilterX /> Clear filters
+                  </Button>
+                </EmptyContent>
               )}
-            </TableBody>
-          </Table>
-        </Card>
+            </Empty>
+          </Card>
+        ) : view === "table" ? (
+          <Card className="gap-0 py-0">
+            <DataTable
+              label="Audit log"
+              rows={rows}
+              columns={columns}
+              rowId={(r) => String(r.i)}
+              rowLabel={({ e }) => `${e.actor} ${e.action} ${e.target}`}
+              selected={selected}
+              onSelectedChange={setSelected}
+              sort={sort}
+              onSortChange={setSort}
+              onRowClick={(r) => setOpen(r.i)}
+            />
+          </Card>
+        ) : (
+          <CardGrid>
+            {sortRows(rows, columns, sort).map(({ e, i }) => (
+              <Card key={i} size="sm" className={cn("relative min-w-0 transition-colors hover:border-primary/40", selected.has(String(i)) && "border-primary ring-1 ring-primary/30")}>
+                <CardHeader>
+                  <CardTitle className="flex min-w-0 items-center gap-2">
+                    <CardCheck checked={selected.has(String(i))} onChange={(v) => toggle(String(i), v)} label={`${e.actor} ${e.action}`} className="z-10" />
+                    <button
+                      type="button"
+                      onClick={() => setOpen(i)}
+                      className="min-w-0 truncate text-left after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                    >
+                      {e.action}
+                    </button>
+                  </CardTitle>
+                  <CardDescription className="font-mono text-xs">{e.at} UTC</CardDescription>
+                  <CardAction>
+                    <KindBadge kind={e.kind} />
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-1 text-sm">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <ActorIcon actor={e.actor} className="shrink-0 text-muted-foreground" />
+                    <span className="truncate">{e.actor}</span>
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                    <TargetMark target={e.target} className="size-3.5" />
+                    <span className="truncate">
+                      {e.target} · {e.ip}
+                    </span>
+                  </span>
+                </CardContent>
+              </Card>
+            ))}
+          </CardGrid>
+        )}
 
         <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
           <p className="text-sm text-muted-foreground">
@@ -333,6 +403,21 @@ export default function Screen() {
           )}
         </div>
       </div>
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-full"
+          onClick={() => {
+            void navigator.clipboard?.writeText(`[${picked.map(({ e, i }) => toJson(e, i)).join(",\n")}]`).catch(() => undefined);
+            toast.info(picked.length === 1 ? "Entry copied as JSON" : `${picked.length} entries copied as JSON`);
+            clear();
+          }}
+        >
+          <Copy /> Copy as JSON
+        </Button>
+      </BulkBar>
 
       <Sheet open={entry !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
