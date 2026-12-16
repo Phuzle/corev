@@ -145,6 +145,47 @@ export class HistoryStore {
       .groupBy(r.model)
       .orderBy(asc(r.model));
   }
+
+  /** Totals per agent and model since `at`, for the agent cards. */
+  async statsSince(at: number): Promise<{ agent: string; model: string; runs: number; failed: number; findings: number; kept: number; input: number; output: number; cache_read: number; cache_write: number; ms: number; last: number }[]> {
+    const r = this.o.t.agent_runs;
+    const total = (c: typeof r.input_tokens) => sql<number>`COALESCE(SUM(${c}), 0)`.mapWith(Number);
+    return this.o.db
+      .select({
+        agent: r.agent,
+        model: r.model,
+        runs: count(),
+        failed: sql<number>`COALESCE(SUM(CASE WHEN ${r.state} = 'failed' THEN 1 ELSE 0 END), 0)`.mapWith(Number),
+        findings: total(r.findings),
+        kept: total(r.kept),
+        input: total(r.input_tokens),
+        output: total(r.output_tokens),
+        cache_read: total(r.cache_read_tokens),
+        cache_write: total(r.cache_write_tokens),
+        ms: total(r.ms),
+        last: sql<number>`MAX(${r.at})`.mapWith(Number),
+      })
+      .from(r)
+      .where(gte(r.at, at))
+      .groupBy(r.agent, r.model)
+      .orderBy(asc(r.agent), asc(r.model));
+  }
+
+  /** Every run since `at`, oldest first, with only what the usage page needs. */
+  async runsSince(at: number): Promise<{ at: number; review_id: string; model: string; agent: string; repo: string; input: number; output: number; cache_read: number; cache_write: number }[]> {
+    const r = this.o.t.agent_runs;
+    return this.o.db
+      .select({ at: r.at, review_id: r.review_id, model: r.model, agent: r.agent, repo: r.repo, input: r.input_tokens, output: r.output_tokens, cache_read: r.cache_read_tokens, cache_write: r.cache_write_tokens })
+      .from(r)
+      .where(gte(r.at, at))
+      .orderBy(asc(r.at), asc(r.id));
+  }
+
+  /** Repos agents have run on, sorted. */
+  async repos(): Promise<string[]> {
+    const r = this.o.t.agent_runs;
+    return (await this.o.db.selectDistinct({ repo: r.repo }).from(r).where(ne(r.repo, "")).orderBy(asc(r.repo))).map((x) => x.repo);
+  }
 }
 
 /** Estimated USD for some usage at a price (per million tokens). */

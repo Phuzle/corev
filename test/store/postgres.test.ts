@@ -172,6 +172,9 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     expect((await history.forAgent("a", { language: "ts" })).map((r) => r.at)).toEqual([20, 10]);
     expect((await history.recent(["a", "b"])).length).toBe(2);
     expect(await history.usageSince(0)).toEqual([{ model: "mock/m", input: 300, output: 60, cache_read: 0, cache_write: 0, runs: 3, reviews: 1 }]);
+    expect((await history.statsSince(0)).map((s) => [s.agent, s.runs, s.failed, s.kept, s.last])).toEqual([["a", 2, 0, 1, 20], ["b", 1, 1, 0, 30]]);
+    expect((await history.runsSince(15)).map((r) => [r.agent, r.at])).toEqual([["a", 20], ["b", 30]]);
+    expect(await history.repos()).toEqual(["acme/app"]);
 
     const events: string[] = [];
     const memory = new MemoryStore(o, { onAudit: (e) => void events.push(e.action) });

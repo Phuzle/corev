@@ -1,3 +1,4 @@
+import { asc } from "drizzle-orm";
 import { BUILTIN_AGENTS, BUILTIN_GROUPS } from "../engine/agents";
 import { costOf, priceLookup } from "../engine/history";
 import type { AgentStats, AgentStatsResponse } from "../shared/engine";
@@ -11,16 +12,8 @@ import type { ApiArea } from "./types";
 
 async function stats(days: number): Promise<AgentStatsResponse> {
   const priceOf = await priceLookup(tenant().store);
-  const db = tenant().store.db;
   const since = Date.now() - days * 86_400_000;
-  const rows = db
-    .query(
-      `SELECT agent, model, COUNT(*) AS runs, SUM(state = 'failed') AS failed, SUM(findings) AS findings, SUM(kept) AS kept,
-              SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read_tokens) AS cache_read, SUM(cache_write_tokens) AS cache_write,
-              SUM(ms) AS ms, MAX(at) AS last
-       FROM agent_runs WHERE at >= ? GROUP BY agent, model`,
-    )
-    .all(since) as { agent: string; model: string; runs: number; failed: number; findings: number; kept: number; input: number; output: number; cache_read: number; cache_write: number; ms: number; last: number }[];
+  const rows = await tenant().store.history.statsSince(since);
   const agents: Record<string, AgentStats> = {};
   const prices: AgentStatsResponse["prices"] = {};
   for (const r of rows) {
@@ -38,11 +31,12 @@ async function stats(days: number): Promise<AgentStatsResponse> {
     if (a.cost_usd !== null) a.cost_usd = r.model && !price ? null : a.cost_usd + (price ? costOf(r, price) : 0);
   }
   for (const a of Object.values(agents)) if (a.cost_usd !== null) a.cost_usd = Math.round(a.cost_usd * 10_000) / 10_000;
-  const saved = (table: string, builtin: { id: string }[]) => {
+  const { db, t } = tenant().store.orm;
+  const saved = async (table: typeof t.agents | typeof t.agent_groups, builtin: { id: string }[]) => {
     const names = new Set(builtin.map((b) => b.id));
-    return (db.query(`SELECT id FROM ${table} ORDER BY id`).all() as { id: string }[]).map((r) => r.id).filter((id) => names.has(id));
+    return (await db.select({ id: table.id }).from(table).orderBy(asc(table.id))).map((r) => r.id).filter((id) => names.has(id));
   };
-  return { days, agents, prices, edited: { agents: saved("agents", BUILTIN_AGENTS), groups: saved("agent_groups", BUILTIN_GROUPS) } };
+  return { days, agents, prices, edited: { agents: await saved(t.agents, BUILTIN_AGENTS), groups: await saved(t.agent_groups, BUILTIN_GROUPS) } };
 }
 
 export const agents: ApiArea = {

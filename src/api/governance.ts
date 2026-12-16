@@ -1,3 +1,4 @@
+import { desc, like } from "drizzle-orm";
 import type { Context } from "hono";
 import { DRIVERS, validateChannel } from "../alerts/channels/index";
 import { EVENTS, GROUPS, isEventType } from "../alerts/events";
@@ -64,12 +65,7 @@ export async function usageHistory(days: number): Promise<UsageHistory> {
   const today = new Date();
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1)).getTime();
   const prevSince = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (2 * n - 1)).getTime();
-  const rows = tenant()
-    .store.db.query(
-      `SELECT at, review_id, model, agent, repo, input_tokens AS input, output_tokens AS output, cache_read_tokens AS cache_read, cache_write_tokens AS cache_write
-       FROM agent_runs WHERE at >= ? ORDER BY at`,
-    )
-    .all(prevSince) as { at: number; review_id: string; model: string; agent: string; repo: string; input: number; output: number; cache_read: number; cache_write: number }[];
+  const rows = await tenant().store.history.runsSince(prevSince);
 
   const unpriced = new Set<string>();
   const empty = (): UsageTotals & { _reviews: Set<string> } => ({ tokens: 0, cost_usd: 0, runs: 0, reviews: 0, _reviews: new Set() });
@@ -227,19 +223,24 @@ export const governance: ApiArea = {
 
     "governance.scopes": async (): Promise<PolicyScopes> => {
       const t = tenant();
-      const seen = (t.store.db.query("SELECT DISTINCT repo FROM agent_runs WHERE repo != '' ORDER BY repo").all() as { repo: string }[]).map((r) => r.repo);
+      const seen = await t.store.history.repos();
       const instance = (await policyLayers()).find((l) => l.name === "instance")?.entries ?? {};
       return { with_entries: await t.store.policyScopes("repo"), seen, instance };
     },
 
     "governance.usage.history": (p) => usageHistory(Number(p.days) || 30),
 
-    "governance.guardrails.events": (p) =>
-      (
-        tenant()
-          .store.db.query("SELECT id, at, action, target, detail FROM audit WHERE action LIKE 'guardrail.%' ORDER BY id DESC LIMIT ?")
-          .all(Math.min(Math.max(1, Number(p.limit) || 20), 200)) as { id: number; at: number; action: string; target: string | null; detail: string | null }[]
-      ).map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null })),
+    "governance.guardrails.events": async (p) => {
+      const { db, t } = tenant().store.orm;
+      const a = t.audit;
+      const rows = await db
+        .select({ id: a.id, at: a.at, action: a.action, target: a.target, detail: a.detail })
+        .from(a)
+        .where(like(a.action, "guardrail.%"))
+        .orderBy(desc(a.id))
+        .limit(Math.min(Math.max(1, Number(p.limit) || 20), 200));
+      return rows.map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null }));
+    },
 
     "governance.guardrails.try": (p) => {
       const pattern = str(p.pattern);
