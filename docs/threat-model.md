@@ -221,7 +221,7 @@ Admin actions, sign-ins, posts, policy changes, secret changes (never values), g
 - **Not every outbound request is guarded yet.** A few chat requests (Slack response URLs, the Teams and Google Chat callbacks, key downloads for chat sign-in checks) use a plain fetch with a timeout, without the private-address check. Mattermost's WebSocket connects after its REST check passes, so it isn't checked again on its own.
 - **Redaction is pattern-based.** It misses secrets it has no pattern for, and a diff hunk that shows only the middle of a pasted private key (no `BEGIN` or `END` line) isn't masked. Organization regexes for redaction and forbidden suggestions run without a time limit; a pathological pattern can stall a worker.
 - **Local repos.** In Personal, anyone who may add a local repo can point corev at any git repository your user can read. In Enterprise, local repos are off unless an instance admin lists folders (`repos.local_paths`); then only repos inside those folders (after symlinks) can be added or reviewed, by anyone in any org who may add local repos.
-- **The `gh` login** made inside corev is stored by `gh` in plain text in the workspace's sandbox home.
+- **The `gh` login** made inside corev is stored by `gh` in plain text (`gh auth login --insecure-storage`, since workers have no system keychain) in `tenants/<id>/home/.config/gh/hosts.yml`, outside the vault. The folders are `0700`, but anyone who can read the data folder as corev's user can read the token. Prefer a pasted token or a GitHub App, which the vault seals.
 - **Behind a proxy**, `COREV_TRUST_PROXY=1` trusts `X-Forwarded-For` and `X-Forwarded-Proto`. If clients can reach corev without the proxy, they can choose their own IP and pass the IP allowlist.
 
 ## Out of scope
