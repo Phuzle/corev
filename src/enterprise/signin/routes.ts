@@ -139,7 +139,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
         .filter((p) => p.enabled && isRedirect(p))
         .map((p) => ({ id: p.id, kind: p.kind as Exclude<ProviderKind, "email">, name: p.name, brand: p.kind === "oidc" ? (BRANDS[p.preset] ?? "") : p.kind })),
       email: null,
-      setup_needed: setupNeeded(control),
+      setup_needed: await setupNeeded(control),
     };
     const email = s.providers.find((p): p is EmailProvider => p.kind === "email" && p.enabled);
     if (email && await instanceMailReady(control)) out.email = { mode: email.mode, expires_min: email.expires_min };
@@ -245,14 +245,14 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
       await log(c, "auth.signin_refused", email, { method: "email", reason: existing ? "account off" : "no account" }, email);
       return c.json(out);
     }
-    const issued = issueCodes(control, p, email, await instanceBaseUrl(control, c), extras);
+    const issued = await issueCodes(control, p, email, await instanceBaseUrl(control, c), extras);
     const mail = signInEmail(await instanceName(control), issued);
     await sendInstanceMail(control, vault, { to: email, subject: mail.subject, text: mail.text, html: mail.html });
     await log(c, "auth.email_sent", email, { mode: p.mode }, email);
     return c.json(out);
   });
 
-  const redeemed = async (c: Context, r: ReturnType<typeof redeemCode>, email: string | undefined) => {
+  const redeemed = async (c: Context, r: Awaited<ReturnType<typeof redeemCode>>, email: string | undefined) => {
     if (!r.ok) {
       if (email) limits.emailFail.hit(`email:${email}`);
       await failed(c, "email", r.reason, email);
@@ -274,13 +274,13 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
     const email = normalEmail(String(b.email ?? ""));
     if (!validEmail(email)) throw new HttpError(400, "enter your email address");
     if (limits.emailFail.count(`email:${email}`) >= 10) throw new HttpError(429, "too many wrong codes for this address: wait a few minutes");
-    return c.json(await redeemed(c, redeemCode(control, email, String(b.code ?? "").trim()), email));
+    return c.json(await redeemed(c, await redeemCode(control, email, String(b.code ?? "").trim()), email));
   });
 
   app.post("/api/auth/email/link", async (c) => {
     ipGate(c);
     const b = await body(c);
-    return c.json(await redeemed(c, redeemLink(control, String(b.token ?? "")), undefined));
+    return c.json(await redeemed(c, await redeemLink(control, String(b.token ?? "")), undefined));
   });
 
   // ---- signed in: sign out, my sessions
@@ -322,14 +322,14 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
 
   // ---- first run
 
-  app.get("/api/auth/setup", async (c) => c.json({ needed: setupNeeded(control), valid: await checkSetupToken(control, c.req.query("token")) }));
+  app.get("/api/auth/setup", async (c) => c.json({ needed: await setupNeeded(control), valid: await checkSetupToken(control, c.req.query("token")) }));
 
   // ---- source checkouts: sign in as a seeded person, without a provider
 
   if (IS_DEV) {
     app.post("/api/auth/dev/signin", async (c) => {
       const b = await body(c);
-      const u = userById(control, String(b.user_id ?? ""));
+      const u = await userById(control, String(b.user_id ?? ""));
       if (!u || parseData(u.data).seeded !== true) throw new HttpError(404, "only people from `corev dev seed` can be signed in as");
       if (u.disabled) throw new HttpError(403, "this account is turned off");
       await startSession(c, control, u.id, "dev", clientIp(c));
@@ -342,7 +342,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
 
   const prune = async () => {
     await pruneSessions(control);
-    pruneCodes(control);
+    await pruneCodes(control);
     sweepFlows();
   };
   const pruneLogged = () => void prune().catch((e) => console.error("[signin] prune:", (e as Error).message));

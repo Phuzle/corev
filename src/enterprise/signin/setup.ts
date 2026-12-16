@@ -23,11 +23,11 @@ interface Stored {
   created_at: number;
 }
 
-export const setupNeeded = (control: ControlStore) => !anyInstanceAdmin(control);
+export const setupNeeded = async (control: ControlStore) => !(await anyInstanceAdmin(control));
 
 /** A fresh setup token (the previous one stops working); null once an admin exists. */
 export async function issueSetupToken(control: ControlStore): Promise<string | null> {
-  if (!setupNeeded(control)) {
+  if (!(await setupNeeded(control))) {
     await control.setSetting(KEY, undefined);
     forgetSetupLink();
     return null;
@@ -38,7 +38,7 @@ export async function issueSetupToken(control: ControlStore): Promise<string | n
 }
 
 export async function checkSetupToken(control: ControlStore, token: unknown, db?: OrmDb): Promise<boolean> {
-  if (typeof token !== "string" || !token || token.length > 100 || !setupNeeded(control)) return false;
+  if (typeof token !== "string" || !token || token.length > 100 || !(await setupNeeded(control))) return false;
   const s = await control.getSetting<Stored>(KEY, db);
   if (!s || Date.now() - s.created_at > TTL_MS) return false;
   const a = Buffer.from(sha256(token));

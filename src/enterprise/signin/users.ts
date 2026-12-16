@@ -2,6 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Role } from "../../auth/rbac";
 import { HttpError } from "../../exec";
 import type { ControlStore } from "../../store/control";
+import type { OrmDb } from "../../store/orm";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { signInSettings } from "../instance/settings";
 import { ipAllowed } from "../../auth/client-ip";
 import { autoJoinOrgs, emailDomain, orgSignInPolicy } from "./policy";
@@ -39,9 +41,18 @@ const EMAIL = /^[^\s@<>]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,}$/i;
 export const normalEmail = (e: string) => e.trim().toLowerCase();
 export const validEmail = (e: string) => EMAIL.test(e) && e.length <= 320;
 
-export const userById = (control: ControlStore, id: string) => control.db.query("SELECT * FROM users WHERE id = ?").get(id) as UserRow | null;
-export const userByEmail = (control: ControlStore, email: string) => control.db.query("SELECT * FROM users WHERE email = ?").get(normalEmail(email)) as UserRow | null;
-export const anyInstanceAdmin = (control: ControlStore) => !!control.db.query("SELECT 1 FROM users WHERE instance_admin = 1 AND disabled = 0").get();
+export async function userById(control: ControlStore, id: string, db: OrmDb = control.orm.db): Promise<UserRow | null> {
+  const u = control.orm.t.users;
+  return ((await db.select().from(u).where(eq(u.id, id)))[0] as UserRow | undefined) ?? null;
+}
+export async function userByEmail(control: ControlStore, email: string, db: OrmDb = control.orm.db): Promise<UserRow | null> {
+  const u = control.orm.t.users;
+  return ((await db.select().from(u).where(eq(u.email, normalEmail(email))))[0] as UserRow | undefined) ?? null;
+}
+export async function anyInstanceAdmin(control: ControlStore): Promise<boolean> {
+  const u = control.orm.t.users;
+  return (await control.orm.db.select({ id: u.id }).from(u).where(and(eq(u.instance_admin, 1), eq(u.disabled, 0))).limit(1)).length > 0;
+}
 
 const newUserId = () => `u_${randomBytes(9).toString("base64url")}`;
 
@@ -54,9 +65,11 @@ export async function maySignUp(control: ControlStore, email: string, method: st
   if (opts.setup) return true;
   if ((await signInSettings(control)).signup === "open") return true;
   const now = Date.now();
-  const valid = "revoked_at IS NULL AND expires_at > ? AND uses < max_uses";
-  if (control.db.query(`SELECT 1 FROM invites WHERE email = ? COLLATE NOCASE AND ${valid}`).get(normalEmail(email), now)) return true;
-  if (opts.invite && control.db.query(`SELECT 1 FROM invites WHERE hash = ? AND ${valid}`).get(createHash("sha256").update(opts.invite).digest("hex"), now)) return true;
+  const { db, t } = control.orm;
+  const i = t.invites;
+  const valid = and(isNull(i.revoked_at), gt(i.expires_at, now), lt(i.uses, i.max_uses));
+  if ((await db.select({ hash: i.hash }).from(i).where(and(sql`lower(${i.email}) = ${normalEmail(email)}`, valid)).limit(1)).length) return true;
+  if (opts.invite && (await db.select({ hash: i.hash }).from(i).where(and(eq(i.hash, createHash("sha256").update(opts.invite).digest("hex")), valid))).length) return true;
   return (await autoJoinOrgs(control, email, method)).length > 0;
 }
 
@@ -72,36 +85,43 @@ export async function upsertUser(control: ControlStore, p: Profile, opts: { setu
   const email = normalEmail(p.email);
   if (!validEmail(email)) throw new HttpError(403, `${p.provider} gave no usable email address`);
   const now = Date.now();
-  const db = control.db;
-  // Read before the (synchronous) transaction: it only matters when the email has no account yet.
+  // Read before the transaction: it only matters when the email has no account yet.
   const mayJoin = await maySignUp(control, email, p.provider, opts);
-  return db.transaction((): SignInResult => {
-    const ident = db.query("SELECT user_id FROM identities WHERE provider = ? AND subject = ?").get(p.provider, p.subject) as { user_id: string } | null;
-    let user = ident ? userById(control, ident.user_id) : null;
+  const { t } = control.orm;
+  const ids = t.identities;
+  return control.orm.tx(async (db): Promise<SignInResult> => {
+    const [ident] = await db.select({ user_id: ids.user_id }).from(ids).where(and(eq(ids.provider, p.provider), eq(ids.subject, p.subject)));
+    let user = ident ? await userById(control, ident.user_id, db) : null;
     let created = false;
     let linked = false;
     if (!user) {
-      user = userByEmail(control, email);
+      user = await userByEmail(control, email, db);
       if (!user) {
         if (!mayJoin) throw new HttpError(403, `${email} has no corev account here: ask an admin for an invite`);
         const id = newUserId();
-        db.query("INSERT INTO users (id, email, name, avatar, created_at) VALUES (?, ?, ?, ?, ?)").run(id, email, (p.name ?? "").slice(0, 100), safeAvatar(p.avatar), now);
-        user = userById(control, id)!;
+        await db.insert(t.users).values({ id, email, name: (p.name ?? "").slice(0, 100), avatar: safeAvatar(p.avatar), created_at: now });
+        user = (await userById(control, id, db))!;
         created = true;
       }
-      db.query("INSERT INTO identities (provider, subject, user_id, email, login, created_at, last_used) VALUES (?, ?, ?, ?, ?, ?, ?)").run(p.provider, p.subject, user.id, email, p.login ?? null, now, now);
+      await db.insert(ids).values({ provider: p.provider, subject: p.subject, user_id: user.id, email, login: p.login ?? null, created_at: now, last_used: now });
       linked = !created;
     } else {
-      db.query("UPDATE identities SET email = ?, login = ?, last_used = ? WHERE provider = ? AND subject = ?").run(email, p.login ?? null, now, p.provider, p.subject);
+      await db
+        .update(ids)
+        .set({ email, login: p.login ?? null, last_used: now })
+        .where(and(eq(ids.provider, p.provider), eq(ids.subject, p.subject)));
     }
     if (user.disabled) throw new HttpError(403, "this account is turned off: ask an instance admin");
     // Fill in a name or picture the user doesn't have yet.
     if ((!user.name && p.name) || (!user.avatar && p.avatar)) {
-      db.query("UPDATE users SET name = CASE WHEN name = '' THEN ? ELSE name END, avatar = COALESCE(avatar, ?) WHERE id = ?").run((p.name ?? "").slice(0, 100), safeAvatar(p.avatar), user.id);
-      user = userById(control, user.id)!;
+      await db
+        .update(t.users)
+        .set({ name: user.name || (p.name ?? "").slice(0, 100), avatar: user.avatar ?? safeAvatar(p.avatar) })
+        .where(eq(t.users.id, user.id));
+      user = (await userById(control, user.id, db))!;
     }
     return { user, created, linked };
-  })();
+  });
 }
 
 const safeAvatar = (u?: string) => (u && /^https:\/\/[^\s"'<>]{1,500}$/.test(u) ? u : null);

@@ -216,7 +216,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     return c.json(out);
   });
 
-  app.post("/api/invite/:token/accept", (c) => {
+  app.post("/api/invite/:token/accept", async (c) => {
     const a = requestActor(c);
     if (a?.kind !== "user") throw new HttpError(403, "sign in as yourself to join an organization");
     const r = byToken(control, c.req.param("token"));
@@ -226,7 +226,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
       throw new HttpError(410, p ?? "this invite link isn't valid");
     }
     const ws = r.tenant;
-    const user = userById(control, a.id);
+    const user = await userById(control, a.id);
     if (!user) throw new HttpError(401, "sign in first");
     if (control.db.query("SELECT 1 FROM memberships WHERE tenant = ? AND user_id = ?").get(ws, user.id)) {
       return c.json({ org: ws, already: true });

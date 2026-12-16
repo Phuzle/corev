@@ -100,7 +100,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
     // first sign in with that email), or else the admin creating it.
     let owner: { id: string; email: string } | null = null;
     if (b.owner_id) {
-      owner = userById(control, String(b.owner_id));
+      owner = await userById(control, String(b.owner_id));
       if (!owner) throw new HttpError(404, "no such user");
     } else if (b.owner_email) {
       if (!EMAIL_RE.test(String(b.owner_email).trim())) throw new HttpError(400, `"${b.owner_email}" isn't an email address`);
@@ -110,7 +110,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
       owner = { id: me.id, email: me.email ?? me.name };
     }
     const id = await createTenant(control, vault, name);
-    const first = owner ?? ensureUser(control, String(b.owner_email));
+    const first = owner ?? await ensureUser(control, String(b.owner_email));
     control.db.query("INSERT INTO memberships (tenant, user_id, role, created_at, invited_by) VALUES (?, ?, 'owner', ?, ?)").run(id, first.id, Date.now(), requestActor(c)?.name ?? null);
     audit(c, "org.created", id, { name, owner: first.email }, id);
     audit(c, "member.added", first.email, { role: "owner" }, id);

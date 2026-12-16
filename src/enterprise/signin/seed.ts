@@ -21,28 +21,30 @@ const PEOPLE: { id: string; email: string; name: string; role: Role | null; admi
 export async function seedEnterprise(control: ControlStore, vault: Vault, demo: string): Promise<string> {
   const acme = await control.tenant("acme") ? "acme" : await createTenant(control, vault, "Acme Inc.", { id: "acme" });
   const now = Date.now();
-  const db = control.db;
-  db.transaction(() => {
+  const { t } = control.orm;
+  await control.orm.tx(async (db) => {
     for (const p of PEOPLE) {
-      db.query("INSERT INTO users (id, email, name, instance_admin, created_at, data) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, instance_admin = excluded.instance_admin").run(
-        p.id,
-        p.email,
-        p.name,
-        p.admin ? 1 : 0,
-        now,
-        JSON.stringify({ seeded: true }),
-      );
-      db.query("INSERT INTO identities (provider, subject, user_id, email, created_at) VALUES ('email', ?, ?, ?, ?) ON CONFLICT DO NOTHING").run(p.email, p.id, p.email, now);
+      await db
+        .insert(t.users)
+        .values({ id: p.id, email: p.email, name: p.name, instance_admin: p.admin ? 1 : 0, created_at: now, data: JSON.stringify({ seeded: true }) })
+        .onConflictDoUpdate({ target: t.users.id, set: { name: p.name, instance_admin: p.admin ? 1 : 0 } });
+      await db.insert(t.identities).values({ provider: "email", subject: p.email, user_id: p.id, email: p.email, created_at: now }).onConflictDoNothing();
       if (!p.role) continue;
-      for (const t of [demo, acme]) {
-        db.query("INSERT INTO memberships (tenant, user_id, role, created_at, data) VALUES (?, ?, ?, ?, '{}') ON CONFLICT(tenant, user_id) DO UPDATE SET role = excluded.role").run(t, p.id, p.role, now);
+      for (const ws of [demo, acme]) {
+        await db
+          .insert(t.memberships)
+          .values({ tenant: ws, user_id: p.id, role: p.role, created_at: now, data: "{}" })
+          .onConflictDoUpdate({ target: [t.memberships.tenant, t.memberships.user_id], set: { role: p.role } });
       }
     }
     // A team that limits its members' repos, so the PR pages show what "your teams can't read" looks like.
     const team = "t_seed_platform";
-    db.query("INSERT INTO teams (id, tenant, name, created_at, data) VALUES (?, ?, 'Platform', ?, ?) ON CONFLICT DO NOTHING").run(team, demo, now, JSON.stringify({ repos: ["github:acme/api", "github:acme/web", "github:acme/orders", "gitlab:acme/*"] }));
-    for (const u of ["u_seed_rev", "u_seed_view"]) db.query("INSERT INTO team_members (team_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(team, u);
-  })();
+    await db
+      .insert(t.teams)
+      .values({ id: team, tenant: demo, name: "Platform", created_at: now, data: JSON.stringify({ repos: ["github:acme/api", "github:acme/web", "github:acme/orders", "gitlab:acme/*"] }) })
+      .onConflictDoNothing();
+    for (const u of ["u_seed_rev", "u_seed_view"]) await db.insert(t.team_members).values({ team_id: team, user_id: u }).onConflictDoNothing();
+  });
   await control.audit({ actor: "cli", action: "dev.seed.enterprise", detail: { orgs: [demo, acme], people: PEOPLE.length } });
   return `seeded orgs "${demo}" and "${acme}" with ${PEOPLE.length} people (one per role, an instance admin, one with no org); sign in as any of them from the sign-in page`;
 }

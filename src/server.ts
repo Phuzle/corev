@@ -210,7 +210,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       tenant_word: TENANT_WORD,
       config_dir: signedIn && (!ent || me?.instance_admin) ? paths.dir : null,
       me: ent && me ? { id: me.id, name: me.name, email: me.email ?? null, kind: me.kind, instance_admin: !!me.instance_admin, ...signin } : null,
-      setup_needed: ent ? setupNeeded(control) : false,
+      setup_needed: ent ? await setupNeeded(control) : false,
       vault: { mode: vault.mode, locked: vault.locked, passphrase: vault.hasPassphrase, signed_in: signedIn },
       anthropic_models: ANTHROPIC_MODELS,
       efforts: EFFORTS,
