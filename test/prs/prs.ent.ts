@@ -3,6 +3,7 @@ import { prs } from "../../src/api/prs";
 import { type Actor, ROLE_PERMS } from "../../src/auth/rbac";
 import { withWho } from "../../src/auth/worker";
 import { seed } from "../../src/dev/seed";
+import { setHostTesting } from "../../src/hosts";
 import { forgetPrs } from "../../src/prs/source";
 import type { PrGroupDetail, PrGroupsResponse, PrListResponse, PrOverviewResponse } from "../../src/shared/prs";
 import { ControlStore } from "../../src/store/control";
@@ -78,6 +79,41 @@ describe("PR pages in the worker: team repo scopes", () => {
     await expect(as(platform, "prs.get", { ref: "acme/payments#486" })).rejects.toThrow("isn't in your teams' repos");
     expect((await as(platform, "prs.get", { ref: "acme/api#1188" })).pr.number).toBe(1188);
     await as(platform, "prs.groups.delete", { id: g.id });
+  });
+
+  test("a PR on a host with no connection is refused; with one, its key keeps the host and team scopes match it", async () => {
+    const infra = "git.acme.test/acme/infra#56";
+    const owner = member("owner");
+    const g = await as<PrGroupDetail>(owner, "prs.groups.create", { name: "Host check", prs: ["acme/api#1188"] });
+    // No Gitea account: refused for everyone, not filed as github:acme/infra.
+    for (const who of [owner, platform]) await expect(as(who, "prs.groups.update", { id: g.id, add: [infra] })).rejects.toThrow("git.acme.test isn't a git host this workspace reads");
+    await expect(as(owner, "prs.get", { ref: infra })).rejects.toThrow("isn't a git host this workspace reads");
+
+    setHostTesting({ accounts: [{ id: "infra", kind: "gitea", host: "git.acme.test", auth: { type: "token", token: ["tok", "1", "fake"].join("-") } }] });
+    try {
+      // A team scoped to github:acme/infra (the key the bug used) can't add it or read it.
+      const wrongKey = member("reviewer", ["github:acme/api", "github:acme/infra"]);
+      await expect(as(wrongKey, "prs.groups.update", { id: g.id, add: [infra] })).rejects.toThrow("isn't in your teams' repos");
+      await expect(as(wrongKey, "prs.get", { ref: infra })).rejects.toThrow("isn't in your teams' repos");
+      // A team scoped to the Gitea repo can.
+      const infraTeam = member("reviewer", ["github:acme/api", "gitea:git.acme.test/acme/*"]);
+      expect((await as(infraTeam, "prs.get", { ref: infra })).pr.key).toBe("gitea:git.acme.test/acme/infra");
+      const added = await as<PrGroupDetail>(infraTeam, "prs.groups.update", { id: g.id, add: [infra] });
+      expect(added.prs.map((p) => p.ref)).toContain(infra);
+      expect(added.repos).toContain("gitea:git.acme.test/acme/infra");
+      // The github:acme/infra team sees the group with the Gitea PR left out and counted.
+      const seen = await as<PrGroupDetail>(wrongKey, "prs.groups.get", { id: g.id });
+      expect(seen.prs.map((p) => p.ref)).toEqual(["github.com/acme/api#1188"]);
+      expect(seen.hidden).toBe(1);
+      expect(JSON.stringify(seen)).not.toContain("git.acme.test");
+    } finally {
+      setHostTesting({ accounts: null });
+    }
+    // The connection is gone: the member stays under its gitea key and can still be removed by its ref.
+    expect((await as<PrGroupDetail>(member("reviewer", ["github:acme/api", "github:acme/infra"]), "prs.groups.get", { id: g.id })).hidden).toBe(1);
+    const left = await as<PrGroupDetail>(owner, "prs.groups.update", { id: g.id, remove: [infra] });
+    expect(left.prs.map((p) => p.ref)).toEqual(["github.com/acme/api#1188"]);
+    await as(owner, "prs.groups.delete", { id: g.id });
   });
 
   test("removing a hidden PR is a no-op for the member; deleting a group with hidden PRs is refused", async () => {

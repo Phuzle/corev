@@ -106,7 +106,26 @@ export function trackableKey(host: string, repo: string): string {
 
 // ---------------------------------------------------------------- refs
 
-/** corev's ref for a typed PR (owner/repo#12, a link, group/project!3), and its repo key. Local diffs are refused. */
+/**
+ * A GitHub- or GitLab-shaped ref must be on the host the workspace reads for that kind. Any other
+ * host (a Gitea or GitHub Enterprise server with no connection, say) is refused: its kind can't
+ * be told from the ref, and `github:` / `gitlab:` keys carry no host, so filing it there would
+ * match a team scope for a different repository.
+ */
+function onConfiguredHost(w: Workspace, kind: "github" | "gitlab", host: string) {
+  const want = kind === "github" ? w.github.host : w.gitlab.host;
+  if (host.toLowerCase() === want.toLowerCase()) return;
+  const other = kind === "github" ? w.gitlab.host : w.github.host;
+  if (host.toLowerCase() === other.toLowerCase()) {
+    throw new HttpError(400, kind === "github" ? `${host} is this workspace's GitLab: write a merge request as group/project!12` : `${host} is this workspace's GitHub: write a pull request as owner/repo#12`);
+  }
+  throw new HttpError(
+    400,
+    `${host} isn't a git host this workspace reads (GitHub is ${w.github.host}, GitLab is ${w.gitlab.host}): for Gitea/Forgejo, Bitbucket or Azure DevOps, add an account for ${host} in Connectors → Git hosts`,
+  );
+}
+
+/** corev's ref for a typed PR (owner/repo#12, a link, group/project!3), and its repo key. Local diffs and hosts without a connection are refused. */
 export function canonicalRef(w: Workspace, input: string): { ref: string; repo_key: string } {
   const s = input.trim();
   const { provider, owner } = resolveRef(w, s);
@@ -114,10 +133,12 @@ export function canonicalRef(w: Workspace, input: string): { ref: string; repo_k
   switch (provider.id) {
     case "github": {
       const r = parseGitHubRef(s, w.github.host)!;
+      onConfiguredHost(w, "github", r.host);
       return { ref: ghRef(r.host, r.owner, r.repo, r.number), repo_key: `github:${r.owner}/${r.repo}` };
     }
     case "gitlab": {
       const r = parseGitLabRef(s, w.gitlab.host)!;
+      onConfiguredHost(w, "gitlab", r.host);
       return { ref: glRef(r.host, r.project, r.iid), repo_key: `gitlab:${r.project}` };
     }
     case "local":
@@ -259,6 +280,9 @@ export async function readRefs(refs: string[], opts: { refresh?: boolean } = {})
   for (const r of left) {
     try {
       const { provider } = resolveRef(w, r);
+      // A stored member on a host with no connection (added before refs were checked) isn't sent to GitHub or GitLab.
+      if (provider.id === "github") onConfiguredHost(w, "github", parseGitHubRef(r, w.github.host)!.host);
+      if (provider.id === "gitlab") onConfiguredHost(w, "gitlab", parseGitLabRef(r, w.gitlab.host)!.host);
       if (!provider.pullsByRef) {
         missing.set(r, `${provider.id} can't read pull requests yet`);
         continue;

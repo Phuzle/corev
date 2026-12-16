@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { getWorkspace } from "../config";
+import { getWorkspace, type Workspace } from "../config";
 import { HttpError } from "../exec";
 import { requireOn, visible } from "../auth/worker";
 import { byAttention, overviewOf, progressOf, statusOf, suggestGroups } from "../prs/next";
@@ -134,6 +134,16 @@ function membersToAdd(list: unknown) {
   return add;
 }
 
+/** Refs to remove: a group's own member by its stored ref and key (its host may have lost its connection since), else parsed. */
+function membersToRemove(w: Workspace, g: PrGroupRecord, list: unknown) {
+  const raw = (Array.isArray(list) ? list : typeof list === "string" ? list.split(/[\s,]+/) : [list]).map((x) => String(x ?? "").trim()).filter(Boolean);
+  if (raw.length > 200) throw new HttpError(400, "remove: at most 200 at once");
+  const own = new Map(g.members.map((m) => [m.ref.toLowerCase(), m]));
+  const known = raw.flatMap((r) => own.get(r.toLowerCase()) ?? []);
+  const rest = raw.filter((r) => !own.has(r.toLowerCase()));
+  return [...known, ...(rest.length ? parseRefs(w, rest, "remove") : [])];
+}
+
 // ---------------------------------------------------------------- area
 
 export const prs: ApiArea = {
@@ -237,7 +247,7 @@ export const prs: ApiArea = {
       const add = p.add === undefined ? [] : membersToAdd(p.add);
       // A PR the asker can't see stays: they can only remove what they can read.
       const w = getWorkspace(tenant().id);
-      const remove = p.remove === undefined ? [] : parseRefs(w, p.remove, "remove").filter((m) => visible(m.repo_key)).map((m) => m.ref);
+      const remove = p.remove === undefined ? [] : membersToRemove(w, g, p.remove).filter((m) => visible(m.repo_key)).map((m) => m.ref);
       if (p.archived !== undefined && typeof p.archived !== "boolean") throw new HttpError(400, "archived is true or false");
       const next = s.update(g.id, {
         ...(p.name !== undefined ? { name: str(p.name) } : {}),
