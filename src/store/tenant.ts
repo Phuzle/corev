@@ -4,13 +4,10 @@ import { open, seal } from "../crypto";
 import { AgentStore } from "../engine/agents";
 import { HistoryStore } from "../engine/history";
 import { ConnectorStore } from "../engine/models";
-import { MEMORY_MIGRATION, MemoryStore } from "../memory";
+import { MemoryStore } from "../memory";
 import type { RedactOptions } from "../policy/redact";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
-import { SKILLS_MIGRATION } from "../skills/store";
-import { ALERTS_MIGRATION } from "../alerts/store";
-import { INTEGRATIONS_MIGRATION } from "../integrations/store";
 import { and, asc, desc, eq, like, notInArray } from "drizzle-orm";
 import { type Orm, type OrmDb, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
@@ -18,72 +15,6 @@ import { type OpenedDb, openTenantDb } from "./open";
 
 // tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
 // sealed with the tenant's data key, bound to the tenant id and secret name.
-
-// The hand-written migrations from before Drizzle, frozen: their end state is the Drizzle
-// baseline (src/store/schema), and they only upgrade a file made before it. Change the
-// schema in src/store/schema/{sqlite,pg}/tenant.ts and run `bun run db:generate` instead.
-export const LEGACY_MIGRATIONS = [
-  `CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
-   CREATE TABLE secrets (name TEXT PRIMARY KEY, sealed TEXT NOT NULL, updated_at INTEGER NOT NULL);
-   CREATE TABLE reviews (
-     id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, state TEXT NOT NULL,
-     title TEXT NOT NULL, data TEXT NOT NULL
-   );
-   CREATE INDEX reviews_created ON reviews(created_at DESC);
-   CREATE TABLE policies (
-     layer TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL,
-     value TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0,
-     updated_at INTEGER NOT NULL, updated_by TEXT,
-     PRIMARY KEY (layer, scope, key)
-   );
-   CREATE TABLE audit (
-     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
-     actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT, detail TEXT, ip TEXT
-   );
-   CREATE INDEX audit_at ON audit(at DESC);`,
-  // 2: the review engine (M3): agents, groups, model connectors, agent run history, review threads.
-  `CREATE TABLE agents (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
-   CREATE TABLE agent_groups (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
-   CREATE TABLE connectors (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
-   CREATE TABLE agent_runs (
-     id INTEGER PRIMARY KEY AUTOINCREMENT, review_id TEXT NOT NULL, at INTEGER NOT NULL,
-     node TEXT NOT NULL, agent TEXT NOT NULL, agent_version INTEGER NOT NULL, task TEXT NOT NULL, state TEXT NOT NULL,
-     model TEXT NOT NULL, effort TEXT NOT NULL, repo TEXT NOT NULL, languages TEXT NOT NULL,
-     files INTEGER NOT NULL, changed_lines INTEGER NOT NULL,
-     input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL,
-     ms INTEGER NOT NULL, tool_calls INTEGER NOT NULL, findings INTEGER NOT NULL, kept INTEGER NOT NULL
-   );
-   CREATE INDEX agent_runs_agent ON agent_runs(agent, at DESC);
-   CREATE INDEX agent_runs_review ON agent_runs(review_id);
-   ALTER TABLE reviews ADD COLUMN thread TEXT;
-   CREATE INDEX reviews_thread ON reviews(thread, created_at DESC);`,
-  // 3: memory tabs, entries and proposals (plan §5d).
-  MEMORY_MIGRATION,
-  // 4: the tenant skill library (M4).
-  SKILLS_MIGRATION,
-  // 5: alert channels, subscriptions, delivery jobs and log (M4).
-  ALERTS_MIGRATION,
-  // 6: M5. Git host accounts (v2 hosts; secrets live in "secrets" as "host:<id>"), triggers,
-  // polling state, webhook dedupe, trigger history, and CI check history per repo.
-  `CREATE TABLE host_accounts (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
-   CREATE TABLE triggers (repo TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
-   CREATE TABLE poll_state (repo TEXT PRIMARY KEY, etag TEXT, data TEXT NOT NULL, polled_at INTEGER NOT NULL);
-   CREATE TABLE webhook_seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
-   CREATE TABLE trigger_events (
-     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, repo TEXT NOT NULL,
-     source TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT, actor TEXT,
-     outcome TEXT NOT NULL, review_id TEXT, detail TEXT
-   );
-   CREATE INDEX trigger_events_at ON trigger_events(at DESC);
-   CREATE TABLE ci_history (
-     repo TEXT NOT NULL, check_name TEXT NOT NULL, sha TEXT NOT NULL, branch TEXT,
-     ref TEXT, state TEXT NOT NULL, at INTEGER NOT NULL,
-     PRIMARY KEY (repo, check_name, sha)
-   );
-   CREATE INDEX ci_history_name ON ci_history(repo, check_name, at DESC);`,
-  // 7: M7. Integrations (chat bots, issue trackers), chat threads, issue links, MCP call log.
-  INTEGRATIONS_MIGRATION,
-];
 
 export const tenantDbFile = (id: string) => join(paths.tenant(id), "tenant.db");
 
@@ -107,7 +38,7 @@ export class TenantStore {
     private key: Buffer,
     src: string | OpenedDb<TenantTables> = tenantDbFile(id),
   ) {
-    const o = typeof src === "string" ? sqliteTenant(openStoreDb(src, "tenant", LEGACY_MIGRATIONS)) : src;
+    const o = typeof src === "string" ? sqliteTenant(openStoreDb(src, "tenant")) : src;
     this.orm = o.orm;
     this.sqlite = o.sqlite;
     this.closeDb = o.close;
@@ -115,7 +46,7 @@ export class TenantStore {
 
   /** tenant.db, or the tenant's schema on PostgreSQL when a database is configured; migrated first. */
   static async open(id: string, key: Buffer, file = tenantDbFile(id)): Promise<TenantStore> {
-    return new TenantStore(id, key, await openTenantDb(id, file, LEGACY_MIGRATIONS));
+    return new TenantStore(id, key, await openTenantDb(id, file));
   }
 
   /** The SQLite handle, for SQLite-only maintenance. Throws on PostgreSQL: check `dialect` first. */

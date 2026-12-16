@@ -95,6 +95,15 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     await ctl`DELETE FROM users`;
   });
 
+  test("a schema from a development build before the squash is refused and left alone", async () => {
+    const schema = schemaName(cfg, "tenant", "old-0001");
+    await migratePg(cfg, schema, "tenant");
+    const sql = await client(schema);
+    await sql`UPDATE __drizzle_migrations SET name = '20260101000000_baseline' WHERE id = 1`;
+    await expect(migratePg(cfg, schema, "tenant")).rejects.toThrow(`schema ${schema} was made by an older development build: use a new data folder or reseed`);
+    expect((await sql`SELECT COUNT(*)::int AS n FROM kv`)[0].n).toBe(0);
+  });
+
   test("two replicas migrating one schema at once don't collide", async () => {
     const schema = schemaName(cfg, "tenant", "race-0001");
     const r = await Promise.all([migratePg(cfg, schema, "tenant"), migratePg(cfg, schema, "tenant"), migratePg(cfg, schema, "tenant")]);

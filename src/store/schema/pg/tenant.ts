@@ -5,8 +5,7 @@ import { bigint, check, index, primaryKey, pgTable as table, text, unique } from
 const int = () => bigint({ mode: "number" });
 
 // a tenant (PostgreSQL: its own <prefix>_t_<id> schema). Keep in step with ../sqlite/tenant.ts: test/store/schema.test.ts
-// fails when they differ. The baseline migration equals the hand-written tenant
-// migrations 1-7 that shipped before Drizzle.
+// fails when they differ.
 
 const keyed = (name: string) =>
   table(name, {

@@ -30,35 +30,6 @@ import {
   type ProposalState,
 } from "./types";
 
-/**
- * Appended to the tenant migrations by the store that owns tenant.db.
- * JSON lists are TEXT; times are epoch milliseconds.
- */
-export const MEMORY_MIGRATION = `CREATE TABLE memory_tabs (
-     id TEXT PRIMARY KEY, scope TEXT NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL,
-     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-     UNIQUE (scope, name)
-   );
-   CREATE TABLE memory_entries (
-     id TEXT PRIMARY KEY, tab TEXT NOT NULL REFERENCES memory_tabs(id), scope TEXT NOT NULL,
-     body TEXT NOT NULL, bytes INTEGER NOT NULL,
-     paths TEXT NOT NULL, languages TEXT NOT NULL, tags TEXT NOT NULL,
-     author TEXT, source TEXT NOT NULL,
-     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-     last_used INTEGER, use_count INTEGER NOT NULL DEFAULT 0, review_by INTEGER
-   );
-   CREATE INDEX memory_entries_scope ON memory_entries(scope);
-   CREATE INDEX memory_entries_tab ON memory_entries(tab);
-   CREATE TABLE memory_proposals (
-     id TEXT PRIMARY KEY, scope TEXT NOT NULL, tab_name TEXT NOT NULL,
-     body TEXT NOT NULL, paths TEXT NOT NULL, languages TEXT NOT NULL, tags TEXT NOT NULL,
-     source TEXT NOT NULL, evidence TEXT NOT NULL, proposer TEXT NOT NULL, proposal_key TEXT,
-     state TEXT NOT NULL, created_at INTEGER NOT NULL,
-     decided_at INTEGER, decided_by TEXT, entry TEXT
-   );
-   CREATE INDEX memory_proposals_scope ON memory_proposals(scope, state);
-   CREATE INDEX memory_proposals_key ON memory_proposals(scope, proposal_key);`;
-
 export interface MemoryStoreOptions {
   /** Called inside the change's transaction, so a throwing hook rolls the change back. */
   onAudit?: (event: MemoryAuditEvent) => void | Promise<void>;

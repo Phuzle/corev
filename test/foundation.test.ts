@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { checkVerifier, deriveKey, makeVerifier, newKey, open, seal, unwrapKey, wrapKey } from "../src/crypto";
 import { resolve, checkWrite, type Layer } from "../src/policy/resolve";
 import { paths } from "../src/paths";
-import { openDb } from "../src/store/sqlite";
+import { openStoreDb } from "../src/store/sqlite";
 import { ControlStore } from "../src/store/control";
 import { TenantStore } from "../src/store/tenant";
 import { createTenant } from "../src/store/tenants";
@@ -49,14 +49,9 @@ describe("migrations", () => {
   let home: ReturnType<typeof tempHome>;
   beforeAll(() => (home = tempHome()));
   afterAll(() => home.done());
-  test("apply once, refuse a newer schema", () => {
+  test("a new database file is private to corev's user", () => {
     const f = join(home.dir, "m.db");
-    const a = openDb(f, ["CREATE TABLE t (x INTEGER)"]);
-    a.close();
-    const b = openDb(f, ["CREATE TABLE t (x INTEGER)", "ALTER TABLE t ADD COLUMN y TEXT"]);
-    b.query("INSERT INTO t (x, y) VALUES (1, 'a')").run();
-    b.close();
-    expect(() => openDb(f, ["CREATE TABLE t (x INTEGER)"])).toThrow(/newer corev/);
+    openStoreDb(f, "tenant").close();
     if (process.platform !== "win32") expect(statSync(f).mode & 0o077).toBe(0);
   });
 });

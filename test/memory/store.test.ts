@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { openDb } from "../../src/store/sqlite";
-import { MEMORY_MIGRATION, MemoryError, MemoryStore, type MemoryAuditEvent, type MemoryStoreOptions } from "../../src/memory";
+import { openStoreDb } from "../../src/store/sqlite";
+import { MemoryError, MemoryStore, type MemoryAuditEvent, type MemoryStoreOptions } from "../../src/memory";
 
 // Built from pieces so the repo's own secret scanners don't trip on it.
 const FAKE_TOKEN = "gh" + "p_" + "aB3dE5fG7h".repeat(4).slice(0, 36);
 
 function setup(opts: MemoryStoreOptions = {}) {
-  const db = openDb(":memory:", [MEMORY_MIGRATION]);
+  const db = openStoreDb(":memory:", "tenant");
   const events: MemoryAuditEvent[] = [];
   let clock = 1_000_000;
   const store = new MemoryStore(db, { onAudit: (e) => void events.push(e), now: () => clock, ...opts });
@@ -22,14 +22,6 @@ async function code(fn: () => unknown): Promise<number> {
   }
   throw new Error("expected a MemoryError");
 }
-
-describe("migration", () => {
-  test("applies alongside other migrations and runs once", async () => {
-    const db = openDb(":memory:", ["CREATE TABLE kv (key TEXT PRIMARY KEY)", MEMORY_MIGRATION]);
-    const names = (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name);
-    expect(names).toEqual(expect.arrayContaining(["memory_tabs", "memory_entries", "memory_proposals"]));
-  });
-});
 
 describe("tabs", () => {
   test("create, rename, reorder, delete, each audited", async () => {

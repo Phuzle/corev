@@ -4,32 +4,11 @@ import { HttpError } from "../exec";
 import type { TenantStore } from "../store/tenant";
 import type { IntegrationKind, IntegrationRecord, IntegrationStatus } from "./types";
 
-// Tenant migration 7 (src/store/tenant.ts): every M7 table at once, so the parts of M7
-// (chat bots, issue trackers, MCP) don't each need a migration slot.
+// Tables on tenant.db (src/store/schema):
 //   integrations:  one row per connection; secrets live in `secrets` as "integration:<id>:<field>"
 //   chat_threads:  a chat message that started a review, to edit it live and reply in its thread
 //   issue_links:   issues filed from findings (one per finding and integration)
 //   mcp_calls:     corev's MCP server call log (Settings → Integrations → MCP)
-export const INTEGRATIONS_MIGRATION = `
-  CREATE TABLE integrations (id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
-  CREATE TABLE chat_threads (
-    integration TEXT NOT NULL, conversation TEXT NOT NULL, thread TEXT NOT NULL,
-    review_id TEXT, message TEXT, user TEXT, created_at INTEGER NOT NULL, data TEXT NOT NULL DEFAULT '{}',
-    PRIMARY KEY (integration, conversation, thread)
-  );
-  CREATE INDEX chat_threads_review ON chat_threads(review_id);
-  CREATE TABLE issue_links (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, review_id TEXT NOT NULL, finding_id TEXT NOT NULL,
-    integration TEXT NOT NULL, key TEXT NOT NULL, url TEXT NOT NULL,
-    created_at INTEGER NOT NULL, created_by TEXT, data TEXT NOT NULL DEFAULT '{}',
-    UNIQUE (review_id, finding_id, integration)
-  );
-  CREATE INDEX issue_links_review ON issue_links(review_id);
-  CREATE TABLE mcp_calls (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, client TEXT,
-    tool TEXT NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, detail TEXT
-  );
-  CREATE INDEX mcp_calls_at ON mcp_calls(at DESC);`;
 
 type Stored = Omit<IntegrationRecord, "secrets" | "id" | "kind">;
 const secretName = (id: string, field: string) => `integration:${id}:${field}`;

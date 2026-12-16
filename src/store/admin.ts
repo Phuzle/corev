@@ -7,13 +7,11 @@ import { join } from "node:path";
 import { VERSION } from "../edition";
 import { safeId } from "../paths";
 import { type DbConfig, describeTarget, schemaName, type StoreKind } from "./config";
-import { LEGACY_MIGRATIONS as CONTROL_LEGACY } from "./control";
 import { diffStructure, pgStructure, sqliteStructure, type Structure } from "./introspect";
 import { MIGRATIONS } from "./migrations";
 import { type Orm, type OrmDb, SCHEMAS, controlOrm, tenantOrm } from "./orm";
 import { appliedPg, connectPg, migratePg, quoteIdent, schemaExists } from "./pg";
 import { appliedSqlite, openStoreDb } from "./sqlite";
-import { LEGACY_MIGRATIONS as TENANT_LEGACY } from "./tenant";
 
 // `corev db migrate`, `corev db check` and `corev backup`, for both backends. A
 // backup is always SQLite files in the data folder's layout (control.db and
@@ -27,7 +25,6 @@ export interface StoreRef {
 }
 
 export const storeLabel = (r: StoreRef) => (r.kind === "control" ? "control" : `tenant ${r.id}`);
-const legacyFor = (k: StoreKind) => (k === "control" ? CONTROL_LEGACY : TENANT_LEGACY);
 
 export function sqliteFile(dir: string, r: StoreRef): string {
   return r.kind === "control" ? join(dir, "control.db") : join(dir, "tenants", safeId(r.id), "tenant.db");
@@ -74,7 +71,7 @@ export async function migrateAll(cfg: DbConfig | null, dir: string): Promise<Mig
     for (const r of refs(sqliteTenantIds(dir))) {
       const file = sqliteFile(dir, r);
       const before = existsSync(file) ? applied(file) : [];
-      openStoreDb(file, r.kind, legacyFor(r.kind)).close();
+      openStoreDb(file, r.kind).close();
       stores.push({ store: storeLabel(r), applied: applied(file).filter((n) => !before.includes(n)) });
     }
     return { backend: "sqlite", where: dir, stores };
@@ -120,7 +117,7 @@ export async function checkDatabase(cfg: DbConfig | null, dir: string): Promise<
     const want: Partial<Record<StoreKind, Structure>> = {};
     const expected = (k: StoreKind) => {
       if (!want[k]) {
-        const mem = openStoreDb(":memory:", k, legacyFor(k));
+        const mem = openStoreDb(":memory:", k);
         want[k] = sqliteStructure(mem);
         mem.close();
       }
@@ -306,7 +303,7 @@ export async function backup(cfg: DbConfig | null, dir: string, out = join(dir, 
       const schema = schemaName(cfg, r.kind, r.id);
       const sql = await connectPg(cfg, schema, 1);
       const to = sqliteFile(out, r);
-      const file = openStoreDb(to, r.kind, legacyFor(r.kind));
+      const file = openStoreDb(to, r.kind);
       try {
         const src = ormFor(r.kind, sql);
         const rows = await snapshot(src, (read) => copyRows(r.kind, read, src, ormFor(r.kind, file)));
@@ -363,7 +360,7 @@ export async function copySqliteToPg(cfg: DbConfig, from: string): Promise<CopyR
     const file = sqliteFile(from, r);
     if (!existsSync(file)) continue;
     const schema = schemaName(cfg, r.kind, r.id);
-    const src = openStoreDb(file, r.kind, legacyFor(r.kind));
+    const src = openStoreDb(file, r.kind);
     const sql = await connectPg(cfg, schema, 1);
     try {
       const s = ormFor(r.kind, src);

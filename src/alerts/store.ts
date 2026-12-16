@@ -10,51 +10,6 @@ import { newId } from "./events";
 import type { Subscription } from "./subscriptions";
 import { type Channel, type ChannelType, SECRET_FIELDS } from "./types";
 
-export const ALERTS_MIGRATION = `
-  CREATE TABLE alert_channels (
-    id TEXT PRIMARY KEY,
-    type TEXT NOT NULL CHECK (type IN ('email','webhook','slack','teams','discord','googlechat','mattermost')),
-    name TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    config TEXT NOT NULL,
-    scope_team TEXT, scope_member TEXT,
-    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-  );
-  CREATE TABLE alert_subscriptions (
-    id TEXT PRIMARY KEY,
-    channel_id TEXT NOT NULL REFERENCES alert_channels(id) ON DELETE CASCADE,
-    events TEXT NOT NULL,
-    filters TEXT NOT NULL DEFAULT '{}',
-    enabled INTEGER NOT NULL DEFAULT 1,
-    locked INTEGER NOT NULL DEFAULT 0,
-    scope_team TEXT, scope_member TEXT,
-    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-  );
-  CREATE INDEX alert_subscriptions_channel ON alert_subscriptions(channel_id);
-  CREATE TABLE alert_deliveries (
-    id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL, event_type TEXT NOT NULL, severity TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    channel_type TEXT NOT NULL,
-    rendered TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending','sent','failed')),
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_at INTEGER NOT NULL, last_error TEXT,
-    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-  );
-  CREATE INDEX alert_deliveries_due ON alert_deliveries(status, next_at);
-  CREATE INDEX alert_deliveries_event ON alert_deliveries(event_id);
-  CREATE TABLE alert_delivery_log (
-    id TEXT PRIMARY KEY,
-    delivery_id TEXT NOT NULL, event_type TEXT NOT NULL, channel_id TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('sent','failed','retrying')),
-    attempts INTEGER NOT NULL, last_error TEXT, response TEXT,
-    at TEXT NOT NULL
-  );
-  CREATE INDEX alert_delivery_log_at ON alert_delivery_log(at);
-  CREATE INDEX alert_delivery_log_channel ON alert_delivery_log(channel_id, at);
-  CREATE INDEX alert_delivery_log_delivery ON alert_delivery_log(delivery_id);`;
-
 /** The tenant store's secret API (TenantStore implements it). */
 export interface SecretBox {
   secret(name: string): Awaitable<string | undefined>;

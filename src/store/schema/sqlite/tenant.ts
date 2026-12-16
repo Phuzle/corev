@@ -2,8 +2,7 @@ import { desc, sql } from "drizzle-orm";
 import { check, index, integer, primaryKey, sqliteTable as table, text, unique } from "drizzle-orm/sqlite-core";
 
 // tenant.db (SQLite). Keep in step with ../pg/tenant.ts: test/store/schema.test.ts
-// fails when they differ. The baseline migration equals the hand-written tenant
-// migrations 1-7 that shipped before Drizzle.
+// fails when they differ.
 
 const keyed = (name: string) =>
   table(name, {

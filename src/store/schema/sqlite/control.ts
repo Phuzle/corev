@@ -2,8 +2,7 @@ import { desc } from "drizzle-orm";
 import { customType, index, integer, primaryKey, sqliteTable as table, text, unique } from "drizzle-orm/sqlite-core";
 
 // control.db (SQLite). Keep in step with ../pg/control.ts: test/store/schema.test.ts
-// fails when they differ. The baseline migration equals the hand-written control
-// migrations 1-3 that shipped before Drizzle.
+// fails when they differ.
 
 /** TEXT compared and sorted without case, as SQLite's COLLATE NOCASE. */
 const nocase = customType<{ data: string }>({ dataType: () => "text COLLATE NOCASE" });

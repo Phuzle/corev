@@ -4,8 +4,7 @@ import { bigint, customType, index, primaryKey, pgTable as table, text, unique }
 const int = () => bigint({ mode: "number" });
 
 // control (PostgreSQL: the <prefix>_control schema). Keep in step with ../sqlite/control.ts: test/store/schema.test.ts
-// fails when they differ. The baseline migration equals the hand-written control
-// migrations 1-3 that shipped before Drizzle.
+// fails when they differ.
 
 /** TEXT compared and sorted without case, with the nocase collation corev creates in each schema (case-insensitive, like SQLite's NOCASE). */
 const nocase = customType<{ data: string }>({ dataType: () => "text COLLATE nocase" });

@@ -14,10 +14,10 @@ export interface OpenedDb<T> {
   close(): Promise<void>;
 }
 
-async function open<T>(kind: StoreKind, id: string, file: string, legacy: string[], wrap: (src: never) => Orm<T>): Promise<OpenedDb<T>> {
+async function open<T>(kind: StoreKind, id: string, file: string, wrap: (src: never) => Orm<T>): Promise<OpenedDb<T>> {
   const cfg = dbConfig();
   if (!cfg) {
-    const db = openStoreDb(file, kind, legacy);
+    const db = openStoreDb(file, kind);
     return { orm: wrap(db as never), sqlite: db, close: async () => db.close() };
   }
   // A worker is told its schema in the init message; everyone else derives it.
@@ -40,5 +40,5 @@ export async function dropTenantDb(id: string): Promise<void> {
   }
 }
 
-export const openTenantDb = (id: string, file: string, legacy: string[]): Promise<OpenedDb<TenantTables>> => open("tenant", id, file, legacy, tenantOrm);
-export const openControlDb = (file: string, legacy: string[]): Promise<OpenedDb<ControlTables>> => open("control", "", file, legacy, controlOrm);
+export const openTenantDb = (id: string, file: string): Promise<OpenedDb<TenantTables>> => open("tenant", id, file, tenantOrm);
+export const openControlDb = (file: string): Promise<OpenedDb<ControlTables>> => open("control", "", file, controlOrm);

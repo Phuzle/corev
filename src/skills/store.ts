@@ -9,12 +9,6 @@ import type { Orm, TenantTables } from "../store/orm";
 // `skills.disabled`, which runs already pass to the router as `exclude`.
 // Skill text is data for the model to read: nothing in it is ever run.
 
-/** Tenant migration: one row per tenant skill. IF NOT EXISTS so a re-ordered append can't break a database. */
-export const SKILLS_MIGRATION = `CREATE TABLE IF NOT EXISTS skills (
-  name TEXT PRIMARY KEY, text TEXT NOT NULL, origin TEXT NOT NULL,
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT
-);`;
-
 export const DISABLED_KEY = "skills.disabled";
 
 export interface StoredSkill {

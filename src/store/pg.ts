@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type DbConfig, describeTarget, readPassword, type StoreKind } from "./config";
 import { MIGRATIONS } from "./migrations";
-import { migrationMillis } from "./sqlite";
+import { checkApplied, migrationMillis } from "./sqlite";
 
 // PostgreSQL through Bun's built-in client. Each store (control, each tenant) is a
 // schema; a connection's search_path is that schema alone, so unqualified names
@@ -116,6 +116,7 @@ export async function migratePg(cfg: DbConfig, schema: string, kind: StoreKind):
         }
       }
       const list = MIGRATIONS[`pg_${kind}`];
+      checkApplied([...before], list, `schema ${schema}`);
       const db = drizzle({ client: sql });
       const metas = list.map((m) => ({ sql: m.sql.split("--> statement-breakpoint"), folderMillis: migrationMillis(m.name), hash: "", bps: true, name: m.name }));
       await migrate(metas, db, { migrationsFolder: "", migrationsSchema: schema, migrationsTable: MIGRATIONS_TABLE }).catch(async (e: unknown) => {

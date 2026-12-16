@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
 import { routeSkills } from "../../src/engine/skills";
-import { convertToSkill, librarySkills, SKILLS_MIGRATION, SkillStore, SkillStoreError } from "../../src/skills/store";
+import { convertToSkill, librarySkills, SkillStore, SkillStoreError } from "../../src/skills/store";
 import { tenantOrm } from "../../src/store/orm";
+import { openStoreDb } from "../../src/store/sqlite";
 import { HOST, tempHome, testInstance, W } from "../helpers";
 
 const MONEY = `---
@@ -18,8 +18,7 @@ paths: ["src/billing/**"]
 
 /** An in-memory stand-in for TenantStore's db and kv. */
 function host() {
-  const db = new Database(":memory:");
-  db.exec(SKILLS_MIGRATION);
+  const db = openStoreDb(":memory:", "tenant");
   const kv = new Map<string, unknown>();
   return { orm: tenantOrm(db), get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v) };
 }

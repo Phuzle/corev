@@ -1,22 +1,20 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { getTableName, is } from "drizzle-orm";
 import { getTableConfig as pgConfig, PgTable } from "drizzle-orm/pg-core";
 import { getTableConfig as sqliteConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LEGACY_MIGRATIONS as CONTROL_LEGACY } from "../../src/store/control";
-import { sqliteStructure } from "../../src/store/introspect";
 import { MIGRATIONS } from "../../src/store/migrations";
 import * as pgControl from "../../src/store/schema/pg/control";
 import * as pgTenant from "../../src/store/schema/pg/tenant";
 import * as sqliteControl from "../../src/store/schema/sqlite/control";
 import * as sqliteTenant from "../../src/store/schema/sqlite/tenant";
-import { appliedSqlite, openDb, openStoreDb } from "../../src/store/sqlite";
-import { LEGACY_MIGRATIONS as TENANT_LEGACY } from "../../src/store/tenant";
+import { appliedSqlite, openStoreDb } from "../../src/store/sqlite";
 
-// The SQLite and Postgres schemas must describe the same tables, and the Drizzle
-// baseline must equal what the hand-written migrations built before it.
+// The SQLite and Postgres schemas must describe the same tables, and starting corev applies
+// the drizzle-kit migrations once, refusing a database this build can't migrate.
 
 const sqlText = (s: unknown): string => {
   const q = s as { queryChunks?: unknown[] } | undefined;
@@ -62,59 +60,49 @@ describe("the SQLite and Postgres schemas", () => {
   });
 });
 
-describe("the Drizzle baseline", () => {
-  const dir = mkdtempSync(join(tmpdir(), "corev-baseline-"));
-  for (const [kind, legacy] of [["control", CONTROL_LEGACY], ["tenant", TENANT_LEGACY]] as const) {
-    // A file the hand-written migrations built, then opened by today's corev: the baseline is
-    // recorded rather than run and the later migrations apply. It must equal a fresh file,
-    // which runs the baseline, so the baseline must equal the hand-written end state.
-    const upgraded = (file: string, from = legacy) => {
-      openDb(file, from).close();
-      return openStoreDb(file, kind, legacy);
-    };
+describe("migrations on start", () => {
+  const dir = mkdtempSync(join(tmpdir(), "corev-migrations-"));
+  for (const kind of ["control", "tenant"] as const) {
+    const list = MIGRATIONS[`sqlite_${kind}`];
 
-    test(`${kind}: builds the same database as the hand-written migrations`, () => {
-      const old = upgraded(join(dir, `${kind}-legacy.db`));
-      const fresh = openStoreDb(join(dir, `${kind}-fresh.db`), kind, legacy);
+    test(`${kind}: a new file gets every migration once, and keeps its rows when opened again`, () => {
+      const file = join(dir, `${kind}-new.db`);
+      const db = openStoreDb(file, kind);
+      expect(appliedSqlite(db)).toEqual(list.map((m) => m.name));
+      db.query("INSERT INTO audit (at, actor, action) VALUES (1, 'a', 'b')").run();
+      db.close();
+      const again = openStoreDb(file, kind);
       try {
-        expect(sqliteStructure(fresh)).toEqual(sqliteStructure(old));
+        expect(appliedSqlite(again)).toHaveLength(list.length);
+        expect(again.query("SELECT COUNT(*) AS n FROM audit").get()).toEqual({ n: 1 });
       } finally {
-        old.close();
-        fresh.close();
+        again.close();
       }
     });
 
-    test(`${kind}: a database made before Drizzle keeps its rows and records the migrations`, () => {
-      const file = join(dir, `${kind}-upgrade.db`);
-      const old = openDb(file, legacy);
-      if (kind === "tenant") old.query("INSERT INTO kv (key, value, updated_at) VALUES ('k', '\"v\"', 1)").run();
-      else old.query("INSERT INTO settings (key, value, updated_at) VALUES ('k', '\"v\"', 1)").run();
-      old.query("INSERT INTO audit (at, actor, action) VALUES (1, 'a', 'b')").run();
-      old.close();
-      for (let i = 0; i < 2; i++) {
-        const db = openStoreDb(file, kind, legacy);
-        try {
-          expect(appliedSqlite(db)).toHaveLength(MIGRATIONS[`sqlite_${kind}`].length);
-          expect(db.query(`SELECT value FROM ${kind === "tenant" ? "kv" : "settings"} WHERE key = 'k'`).get()).toEqual({ value: '"v"' });
-          // AUTOINCREMENT carries on from the old rows.
-          db.query("INSERT INTO audit (at, actor, action) VALUES (2, 'a', 'b')").run();
-          expect((db.query("SELECT MAX(id) AS n FROM audit").get() as { n: number }).n).toBe(2 + i);
-        } finally {
-          db.close();
-        }
-      }
+    test(`${kind}: a file from a development build before the squash is refused, and left alone`, () => {
+      const file = join(dir, `${kind}-old.db`);
+      const db = openStoreDb(file, kind);
+      db.query("UPDATE __drizzle_migrations SET name = '20260101000000_baseline' WHERE id = 1").run();
+      db.close();
+      expect(() => openStoreDb(file, kind)).toThrow(`${file} was made by an older development build: use a new data folder or reseed`);
+      expect(existsSync(file)).toBe(true);
     });
 
-    test(`${kind}: an older database is brought up to the baseline first`, () => {
-      const file = join(dir, `${kind}-older.db`);
-      const db = upgraded(file, legacy.slice(0, 1));
-      const ref = openStoreDb(join(dir, `${kind}-ref.db`), kind, legacy);
-      try {
-        expect(sqliteStructure(db)).toEqual(sqliteStructure(ref));
-      } finally {
-        db.close();
-        ref.close();
-      }
+    test(`${kind}: a file from before Drizzle is refused the same way`, () => {
+      const file = join(dir, `${kind}-pre.db`);
+      const db = new Database(file);
+      db.exec("CREATE TABLE _migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL); CREATE TABLE audit (id INTEGER PRIMARY KEY)");
+      db.close();
+      expect(() => openStoreDb(file, kind)).toThrow("made by an older development build");
+    });
+
+    test(`${kind}: a file a newer corev migrated further is refused`, () => {
+      const file = join(dir, `${kind}-newer.db`);
+      const db = openStoreDb(file, kind);
+      db.query("INSERT INTO __drizzle_migrations (hash, created_at, name) VALUES ('', 0, '99991231000000_next')").run();
+      db.close();
+      expect(() => openStoreDb(file, kind)).toThrow(/newer corev \(migration 99991231000000_next/);
     });
   }
 });
