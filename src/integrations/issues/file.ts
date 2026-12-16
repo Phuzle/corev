@@ -1,3 +1,4 @@
+import { and, asc, desc, eq } from "drizzle-orm";
 import { requireOn } from "../../auth/worker";
 import { DEFAULT_PORT } from "../../config";
 import { redactFromPolicy } from "../../engine/run";
@@ -49,16 +50,7 @@ export async function baseUrl(given?: string): Promise<string> {
 
 // ---------------------------------------------------------------- links
 
-interface LinkRow {
-  review_id: string;
-  finding_id: string;
-  integration: string;
-  key: string;
-  url: string;
-  created_at: number;
-  created_by: string | null;
-  data: string;
-}
+type LinkRow = { review_id: string; finding_id: string; integration: string; key: string; url: string; created_at: number; created_by: string | null; data: string };
 
 function toLink(r: LinkRow, kinds: Map<string, IssueKind>): IssueLink {
   const d = JSON.parse(r.data || "{}") as { rule?: string; grouped?: boolean };
@@ -68,26 +60,31 @@ function toLink(r: LinkRow, kinds: Map<string, IssueKind>): IssueLink {
 const kindsById = async () => new Map((await integrations().list()).map((r) => [r.id, r.kind as IssueKind]));
 
 export async function linksFor(review: string, integration?: string): Promise<IssueLink[]> {
-  const db = tenant().store.db;
-  const rows = (integration
-    ? db.query("SELECT * FROM issue_links WHERE review_id = ? AND integration = ? ORDER BY id").all(review, integration)
-    : db.query("SELECT * FROM issue_links WHERE review_id = ? ORDER BY id").all(review)) as LinkRow[];
+  const { db, t } = tenant().store.orm;
+  const l = t.issue_links;
+  const rows = await db
+    .select()
+    .from(l)
+    .where(integration ? and(eq(l.review_id, review), eq(l.integration, integration)) : eq(l.review_id, review))
+    .orderBy(asc(l.id));
   const kinds = await kindsById();
   return rows.map((r) => toLink(r, kinds));
 }
 
 export async function recentLinks(integration: string, limit = 50): Promise<IssueLink[]> {
-  const rows = tenant().store.db.query("SELECT * FROM issue_links WHERE integration = ? ORDER BY id DESC LIMIT ?").all(integration, limit) as LinkRow[];
+  const { db, t } = tenant().store.orm;
+  const rows = await db.select().from(t.issue_links).where(eq(t.issue_links.integration, integration)).orderBy(desc(t.issue_links.id)).limit(limit);
   const kinds = await kindsById();
   return rows.map((r) => toLink(r, kinds));
 }
 
-function saveLinks(review: string, integration: string, findings: string[], key: string, url: string, by: string, data: Record<string, unknown>) {
-  const q = tenant().store.db.query("INSERT OR IGNORE INTO issue_links (review_id, finding_id, integration, key, url, created_at, created_by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+async function saveLinks(review: string, integration: string, findings: string[], key: string, url: string, by: string, data: Record<string, unknown>) {
+  if (!findings.length) return;
+  const { db, t } = tenant().store.orm;
   const now = Date.now();
-  tenant().store.db.transaction(() => {
-    for (const f of findings) q.run(review, f, integration, key, url, now, by, JSON.stringify(data));
-  })();
+  const rows = findings.map((f) => ({ review_id: review, finding_id: f, integration, key, url, created_at: now, created_by: by, data: JSON.stringify(data) }));
+  // One statement, so all the findings are linked or none; one already linked keeps its first issue.
+  await db.insert(t.issue_links).values(rows).onConflictDoNothing();
 }
 
 // ---------------------------------------------------------------- one at a time
@@ -202,7 +199,7 @@ export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
       try {
         const made = await driver.create(ctx, { draft: p.draft, target: p.target, change: p.change });
         const grouped = p.draft.findings.length > 1;
-        saveLinks(job.id, rec.id, p.draft.findings, made.key, made.url, actor, { target: p.target, ...(req.rule ? { rule: req.rule } : {}), ...(grouped ? { grouped: true } : {}) });
+        await saveLinks(job.id, rec.id, p.draft.findings, made.key, made.url, actor, { target: p.target, ...(req.rule ? { rule: req.rule } : {}), ...(grouped ? { grouped: true } : {}) });
         result.filed.push({ key: made.key, url: made.url, findings: p.draft.findings });
         await tenant().store.audit({ actor, action: "issue.filed", target: job.id, detail: { integration: rec.id, kind: rec.kind, key: made.key, findings: p.draft.findings, ...(req.rule ? { rule: req.rule } : {}) } });
       } catch (e) {

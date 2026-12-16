@@ -1,3 +1,4 @@
+import { count, desc, gte, lte, sql } from "drizzle-orm";
 import type { ApiArea } from "../../api/types";
 import { actorOf, str } from "../../api/types";
 import type { MethodRule } from "../../auth/methods-types";
@@ -56,6 +57,17 @@ const startOfDay = () => {
   d.setHours(0, 0, 0, 0);
   return d.getTime();
 };
+
+/** MCP calls since `at`: how many, and how many failed. */
+async function callsSince(at: number): Promise<{ n: number; f: number }> {
+  const { db, t } = tenant().store.orm;
+  const c = t.mcp_calls;
+  const [r] = await db
+    .select({ n: count(), f: sql<number>`coalesce(sum(case when ${c.ok} = 0 then 1 else 0 end), 0)`.mapWith(Number) })
+    .from(c)
+    .where(gte(c.at, at));
+  return { n: r?.n ?? 0, f: r?.f ?? 0 };
+}
 
 async function memoryStore() {
   const values = Object.fromEntries(Object.entries(resolveAll(await policyLayers())).map(([k, v]) => [k, v.value]));
@@ -137,33 +149,35 @@ export const mcpArea: ApiArea = {
       return mcpSettings();
     },
     /** Main writes one row per MCP request (never the arguments). */
-    "mcp.log": (p) => {
-      const db = tenant().store.db;
+    "mcp.log": async (p) => {
+      const { db, t } = tenant().store.orm;
+      const c = t.mcp_calls;
       const detail = obj(p.detail);
       const clean: Record<string, string> = {};
       if (typeof detail.error === "string") clean.error = detail.error.slice(0, 300);
       if (typeof detail.via === "string") clean.via = detail.via.slice(0, 10);
-      const r = db
-        .query("INSERT INTO mcp_calls (at, actor, client, tool, ok, ms, detail) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(Date.now(), actorOf(p).slice(0, 200), p.client ? str(p.client).slice(0, 100) : null, str(p.tool).slice(0, 100), p.ok ? 1 : 0, Math.max(0, Math.round(Number(p.ms) || 0)), Object.keys(clean).length ? JSON.stringify(clean) : null);
+      const [r] = await db
+        .insert(c)
+        .values({ at: Date.now(), actor: actorOf(p).slice(0, 200), client: p.client ? str(p.client).slice(0, 100) : null, tool: str(p.tool).slice(0, 100), ok: p.ok ? 1 : 0, ms: Math.max(0, Math.round(Number(p.ms) || 0)), detail: Object.keys(clean).length ? JSON.stringify(clean) : null })
+        .returning({ id: c.id });
       // Keep the newest rows only.
-      const id = Number(r.lastInsertRowid);
-      if (id % 100 === 0) db.query("DELETE FROM mcp_calls WHERE id <= ?").run(id - KEEP_CALLS);
+      const id = Number(r!.id);
+      if (id % 100 === 0) await db.delete(c).where(lte(c.id, id - KEEP_CALLS));
       return { ok: true };
     },
-    "mcp.calls": (p): McpCallLog => {
-      const db = tenant().store.db;
+    "mcp.calls": async (p): Promise<McpCallLog> => {
+      const { db, t } = tenant().store.orm;
       const limit = Math.min(Math.max(Number(p.limit) || 100, 1), 500);
-      const rows = db.query("SELECT * FROM mcp_calls ORDER BY id DESC LIMIT ?").all(limit) as { id: number; at: number; actor: string; client: string | null; tool: string; ok: number; ms: number; detail: string | null }[];
-      const since = startOfDay();
-      const today = db.query("SELECT COUNT(*) AS n, COALESCE(SUM(ok = 0), 0) AS f FROM mcp_calls WHERE at >= ?").get(since) as { n: number; f: number };
+      const rows = await db.select().from(t.mcp_calls).orderBy(desc(t.mcp_calls.id)).limit(limit);
+      const today = await callsSince(startOfDay());
       const calls: McpCall[] = rows.map((r) => ({ ...r, ok: !!r.ok, detail: r.detail ? JSON.parse(r.detail) : null }));
       return { calls, today: today.n, failed_today: today.f };
     },
     "mcp.status": async (): Promise<McpStatus> => {
-      const db = tenant().store.db;
-      const today = db.query("SELECT COUNT(*) AS n, COALESCE(SUM(ok = 0), 0) AS f FROM mcp_calls WHERE at >= ?").get(startOfDay()) as { n: number; f: number };
-      const last = db.query("SELECT at, client, tool, ok FROM mcp_calls ORDER BY id DESC LIMIT 1").get() as { at: number; client: string | null; tool: string; ok: number } | null;
+      const { db, t } = tenant().store.orm;
+      const c = t.mcp_calls;
+      const today = await callsSince(startOfDay());
+      const [last] = await db.select({ at: c.at, client: c.client, tool: c.tool, ok: c.ok }).from(c).orderBy(desc(c.id)).limit(1);
       return { settings: await mcpSettings(), calls_today: today.n, failed_today: today.f, last: last ? { ...last, ok: !!last.ok } : null };
     },
 
