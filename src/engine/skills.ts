@@ -10,7 +10,7 @@
  * Loading is progressive: agents see a short index (name + description) and
  * call `read_skill` for the full body or a reference file.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { builtinSkillFiles } from "../skills/builtin.gen";
 import { detectLanguage, isLanguageId, LANGUAGES, languagesOf, type FileRef, type LanguageId } from "./languages";
@@ -372,23 +372,46 @@ export function loadSkillsFromFiles(files: Record<string, string>, opts: LoadOpt
 
 const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|tgz|woff2?|ttf|otf|wasm|exe|dll|so|dylib|bin)$/i;
 
-/** Loads every skill under a directory on disk (tests, dev mode, tenant import from a checked-out git URL). */
+/**
+ * Loads every skill under a directory on disk (tests, dev mode, tenant import from a checked-out git URL).
+ * Links inside the folder are refused, never followed: a third-party folder could link to the
+ * master key or ~/.ssh. The folder itself may be a link (a local checkout of corev-skills).
+ * Outside built-ins, sizes are checked before a file is read.
+ */
 export function loadSkillsFromDir(dir: string, source: SkillSource): LoadResult {
+  const limited = source !== "builtin";
+  const maxFiles = SKILL_LIMITS.skillsPerSource * (SKILL_LIMITS.filesPerSkill + 1);
   const files: Record<string, string> = {};
-  const walk = (d: string) => {
+  const errors: LoadProblem[] = [];
+  let count = 0;
+  const walk = (d: string): boolean => {
     for (const n of readdirSync(d).sort()) {
       if (n === "node_modules" || n === ".git") continue;
       const p = join(d, n);
-      const st = statSync(p);
-      if (st.isDirectory()) walk(p);
-      else if (st.isFile() && !BINARY_EXT.test(n)) {
+      const rel = relative(dir, p).split("\\").join("/");
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) {
+        errors.push({ origin: rel, message: "links are not allowed in a skill folder; it was skipped" });
+      } else if (st.isDirectory()) {
+        if (!walk(p)) return false;
+      } else if (st.isFile() && !BINARY_EXT.test(n)) {
+        if (limited && ++count > maxFiles) {
+          errors.push({ origin: rel, message: `more than ${maxFiles} files in one source; the rest were skipped` });
+          return false;
+        }
+        if (limited && st.size > SKILL_LIMITS.fileBytes) {
+          errors.push({ origin: rel, message: `${n} is larger than ${SKILL_LIMITS.fileBytes / 1024} KB` });
+          continue;
+        }
         const text = readFileSync(p, "utf8");
-        if (!text.includes("\u0000")) files[relative(dir, p).split("\\").join("/")] = text;
+        if (!text.includes("\u0000")) files[rel] = text;
       }
     }
+    return true;
   };
   walk(dir);
-  return loadSkillsFromFiles(files, { source });
+  const r = loadSkillsFromFiles(files, { source });
+  return { skills: r.skills, errors: [...errors, ...r.errors] };
 }
 
 /**

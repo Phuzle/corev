@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,6 +16,7 @@ import {
   READ_SKILL_TOOL,
   readSkill,
   routeSkills,
+  SKILL_LIMITS,
   SkillError,
   skillBody,
   skillIndex,
@@ -356,6 +357,76 @@ describe("loading", () => {
       const r = loadSkillsFromDir(dir, "tenant");
       expect(r.errors).toEqual([]);
       expect(Object.keys(r.skills[0].files)).toEqual(["references/r.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Windows needs a privilege to make symlinks; junctions cover the folder cases there.
+  const link = (target: string, path: string, kind: "file" | "dir") => {
+    try {
+      symlinkSync(target, path, kind === "dir" ? "junction" : "file");
+      return true;
+    } catch (e) {
+      if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+      throw e;
+    }
+  };
+
+  test("from a directory on disk, links are refused and never read", () => {
+    const outside = mkdtempSync(join(tmpdir(), "corev-secret-"));
+    const dir = mkdtempSync(join(tmpdir(), "corev-skills-"));
+    try {
+      writeFileSync(join(outside, "master.key"), "SECRET-KEY-MATERIAL");
+      mkdirSync(join(outside, "other"));
+      writeFileSync(join(outside, "other", "SKILL.md"), SKILL("other"));
+      mkdirSync(join(dir, "a", "references"), { recursive: true });
+      writeFileSync(join(dir, "a", "SKILL.md"), SKILL("a"));
+      const made = [
+        link(join(outside, "master.key"), join(dir, "a", "references", "key.md"), "file"),
+        link(outside, join(dir, "a", "ssh"), "dir"),
+        link(join(outside, "other"), join(dir, "other"), "dir"),
+      ];
+      mkdirSync(join(dir, "b"));
+      const mdLinked = link(join(outside, "other", "SKILL.md"), join(dir, "b", "SKILL.md"), "file");
+      const r = loadSkillsFromDir(dir, "tenant");
+      expect(r.skills.map((s) => s.name)).toEqual(["a"]);
+      expect(Object.keys(r.skills[0].files)).toEqual([]);
+      expect(JSON.stringify(r)).not.toContain("SECRET-KEY-MATERIAL");
+      const refused = ["a/references/key.md", "a/ssh", "other"].filter((_, i) => made[i]);
+      if (mdLinked) refused.push("b/SKILL.md");
+      expect(r.errors.filter((e) => e.message.startsWith("links are not allowed")).map((e) => e.origin).sort()).toEqual(refused.sort());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("from a directory on disk, the folder itself may be a link", () => {
+    const real = mkdtempSync(join(tmpdir(), "corev-skills-"));
+    const parent = mkdtempSync(join(tmpdir(), "corev-link-"));
+    try {
+      mkdirSync(join(real, "a"));
+      writeFileSync(join(real, "a", "SKILL.md"), SKILL("a"));
+      if (!link(real, join(parent, "skills"), "dir")) return;
+      const r = loadSkillsFromDir(join(parent, "skills"), "tenant");
+      expect(r.errors).toEqual([]);
+      expect(r.skills.map((s) => s.name)).toEqual(["a"]);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(real, { recursive: true, force: true });
+    }
+  });
+
+  test("from a directory on disk, an oversized file is skipped before it is read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "corev-skills-"));
+    try {
+      mkdirSync(join(dir, "a", "references"), { recursive: true });
+      writeFileSync(join(dir, "a", "SKILL.md"), SKILL("a"));
+      writeFileSync(join(dir, "a", "references", "big.md"), "x".repeat(SKILL_LIMITS.fileBytes + 1));
+      const r = loadSkillsFromDir(dir, "tenant");
+      expect(r.skills.map((s) => s.name)).toEqual(["a"]);
+      expect(r.errors.map((e) => e.origin)).toEqual(["a/references/big.md"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
