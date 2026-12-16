@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { asc, eq } from "drizzle-orm";
 import { HttpError } from "../exec";
 import type { TenantStore } from "../store/tenant";
 import type { IntegrationKind, IntegrationRecord, IntegrationStatus } from "./types";
@@ -36,70 +37,83 @@ const secretName = (id: string, field: string) => `integration:${id}:${field}`;
 export class IntegrationStore {
   constructor(private store: TenantStore) {}
 
-  private get db() {
-    return this.store.db;
+  private get o() {
+    return this.store.orm;
   }
 
-  private row(r: { id: string; kind: string; data: string }): IntegrationRecord {
+  private async row(r: { id: string; kind: string; data: string }, names?: string[]): Promise<IntegrationRecord> {
     const d = JSON.parse(r.data) as Stored;
     const prefix = `integration:${r.id}:`;
-    const secrets = this.store.secretNames().filter((n) => n.startsWith(prefix)).map((n) => n.slice(prefix.length));
+    const secrets = (names ?? (await this.store.secretNames())).filter((n) => n.startsWith(prefix)).map((n) => n.slice(prefix.length));
     return { id: r.id, kind: r.kind as IntegrationKind, ...d, secrets };
   }
 
-  list(kind?: IntegrationKind): IntegrationRecord[] {
-    const rows = (kind ? this.db.query("SELECT id, kind, data FROM integrations WHERE kind = ? ORDER BY id").all(kind) : this.db.query("SELECT id, kind, data FROM integrations ORDER BY kind, id").all()) as { id: string; kind: string; data: string }[];
-    return rows.map((r) => this.row(r));
+  async list(kind?: IntegrationKind): Promise<IntegrationRecord[]> {
+    const { db, t } = this.o;
+    const i = t.integrations;
+    const q = db.select({ id: i.id, kind: i.kind, data: i.data }).from(i);
+    const rows = await (kind ? q.where(eq(i.kind, kind)).orderBy(asc(i.id)) : q.orderBy(asc(i.kind), asc(i.id)));
+    const names = await this.store.secretNames();
+    const out: IntegrationRecord[] = [];
+    for (const r of rows) out.push(await this.row(r, names));
+    return out;
   }
 
-  get(id: string): IntegrationRecord | undefined {
-    const r = this.db.query("SELECT id, kind, data FROM integrations WHERE id = ?").get(id) as { id: string; kind: string; data: string } | null;
+  async get(id: string): Promise<IntegrationRecord | undefined> {
+    const { db, t } = this.o;
+    const i = t.integrations;
+    const [r] = await db.select({ id: i.id, kind: i.kind, data: i.data }).from(i).where(eq(i.id, id));
     return r ? this.row(r) : undefined;
   }
 
-  require(id: string): IntegrationRecord {
-    const r = this.get(id);
+  async require(id: string): Promise<IntegrationRecord> {
+    const r = await this.get(id);
     if (!r) throw new HttpError(404, `no integration "${id}"`);
     return r;
   }
 
-  create(kind: IntegrationKind, init: { name: string; enabled?: boolean; config?: Record<string, unknown>; created_by?: string }): IntegrationRecord {
+  async create(kind: IntegrationKind, init: { name: string; enabled?: boolean; config?: Record<string, unknown>; created_by?: string }): Promise<IntegrationRecord> {
     const id = `${kind}-${randomBytes(4).toString("hex")}`;
     const now = Date.now();
     const d: Stored = { name: init.name, enabled: init.enabled ?? true, config: init.config ?? {}, status: { state: "off", at: now }, created_at: now, updated_at: now, ...(init.created_by ? { created_by: init.created_by } : {}) };
-    this.db.query("INSERT INTO integrations (id, kind, data, updated_at) VALUES (?, ?, ?, ?)").run(id, kind, JSON.stringify(d), now);
-    return this.get(id)!;
+    await this.o.db.insert(this.o.t.integrations).values({ id, kind, data: JSON.stringify(d), updated_at: now });
+    return (await this.get(id))!;
   }
 
-  update(id: string, patch: Partial<Pick<IntegrationRecord, "name" | "enabled" | "config">>): IntegrationRecord {
-    const cur = this.require(id);
+  async update(id: string, patch: Partial<Pick<IntegrationRecord, "name" | "enabled" | "config">>): Promise<IntegrationRecord> {
+    const cur = await this.require(id);
     const { id: _id, kind: _kind, secrets: _s, ...d } = { ...cur, ...patch, updated_at: Date.now() };
-    this.db.query("UPDATE integrations SET data = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(d), d.updated_at, id);
-    return this.get(id)!;
+    const i = this.o.t.integrations;
+    await this.o.db.update(i).set({ data: JSON.stringify(d), updated_at: d.updated_at }).where(eq(i.id, id));
+    return (await this.get(id))!;
   }
 
   /** Status only: doesn't bump `updated_at` (that marks a person's change). */
-  setStatus(id: string, s: Omit<IntegrationStatus, "at">) {
-    const cur = this.get(id);
+  async setStatus(id: string, s: Omit<IntegrationStatus, "at">) {
+    const cur = await this.get(id);
     if (!cur) return;
     const { id: _id, kind: _kind, secrets: _s, ...d } = { ...cur, status: { ...s, at: Date.now() } };
-    this.db.query("UPDATE integrations SET data = ? WHERE id = ?").run(JSON.stringify(d), id);
+    const i = this.o.t.integrations;
+    await this.o.db.update(i).set({ data: JSON.stringify(d) }).where(eq(i.id, id));
   }
 
-  remove(id: string) {
-    const cur = this.require(id);
-    for (const f of cur.secrets) this.store.setSecret(secretName(id, f), null);
-    this.db.query("DELETE FROM integrations WHERE id = ?").run(id);
-    this.db.query("DELETE FROM chat_threads WHERE integration = ?").run(id);
+  async remove(id: string) {
+    const cur = await this.require(id);
+    for (const f of cur.secrets) await this.store.setSecret(secretName(id, f), null);
+    const { t } = this.o;
+    await this.o.tx(async (db) => {
+      await db.delete(t.integrations).where(eq(t.integrations.id, id));
+      await db.delete(t.chat_threads).where(eq(t.chat_threads.integration, id));
+    });
   }
 
-  secret(id: string, field: string): string | undefined {
+  async secret(id: string, field: string): Promise<string | undefined> {
     return this.store.secret(secretName(id, field));
   }
 
   /** `null` clears the field; `undefined` keeps it. */
-  setSecret(id: string, field: string, value: string | null | undefined) {
+  async setSecret(id: string, field: string, value: string | null | undefined) {
     if (value === undefined) return;
-    this.store.setSecret(secretName(id, field), value);
+    await this.store.setSecret(secretName(id, field), value);
   }
 }

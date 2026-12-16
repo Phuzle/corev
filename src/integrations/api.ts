@@ -56,22 +56,22 @@ export const integrationsCore: ApiArea = {
         const secrets = secretsOf(d.secretFields, p.secrets);
         check(kind, config, secrets);
         const s = integrations();
-        const r = s.create(kind, { name, config, enabled: p.enabled !== false, created_by: actorOf(p) });
-        for (const [f, v] of Object.entries(secrets)) s.setSecret(r.id, f, v);
+        const r = await s.create(kind, { name, config, enabled: p.enabled !== false, created_by: actorOf(p) });
+        for (const [f, v] of Object.entries(secrets)) await s.setSecret(r.id, f, v);
         await tenant().store.audit({ actor: actorOf(p), action: "integration.created", target: r.id, detail: { kind, name, secrets: Object.keys(secrets) } });
         await syncIntegrations();
         return s.get(r.id);
       },
       "integrations.items.update": async (p) => {
         const s = integrations();
-        const cur = s.require(str(p.id));
+        const cur = await s.require(str(p.id));
         const d = driverOf(cur.kind);
         if (!d) throw new HttpError(400, `"${cur.kind}" isn't available in this build`);
         const config = p.config === undefined ? cur.config : obj(p.config);
         const secrets = secretsOf(d.secretFields, p.secrets);
         check(cur.kind, config, secrets);
-        for (const [f, v] of Object.entries(secrets)) s.setSecret(cur.id, f, v);
-        const r = s.update(cur.id, {
+        for (const [f, v] of Object.entries(secrets)) await s.setSecret(cur.id, f, v);
+        const r = await s.update(cur.id, {
           ...(typeof p.name === "string" && p.name.trim() ? { name: p.name.trim() } : {}),
           ...(typeof p.enabled === "boolean" ? { enabled: p.enabled } : {}),
           config,
@@ -85,20 +85,20 @@ export const integrationsCore: ApiArea = {
       },
       "integrations.items.remove": async (p) => {
         const s = integrations();
-        const cur = s.require(str(p.id));
-        s.remove(cur.id);
+        const cur = await s.require(str(p.id));
+        await s.remove(cur.id);
         await tenant().store.audit({ actor: actorOf(p), action: "integration.removed", target: cur.id, detail: { kind: cur.kind, name: cur.name } });
         await syncIntegrations();
         return { ok: true };
       },
       "integrations.items.test": async (p) => {
         const s = integrations();
-        const cur = s.require(str(p.id));
+        const cur = await s.require(str(p.id));
         const d = driverOf(cur.kind);
         if (!d) throw new HttpError(400, `"${cur.kind}" isn't available in this build`);
-        const r = await d.test(contextFor(cur)).catch((e) => ({ ok: false, detail: (e as Error).message }));
+        const r = await d.test(await contextFor(cur)).catch((e) => ({ ok: false, detail: (e as Error).message }));
         // A request-only integration (a tracker) has no connection: the last test is its status.
-        if (!d.start) s.setStatus(cur.id, { state: r.ok ? "connected" : "error", detail: r.detail });
+        if (!d.start) await s.setStatus(cur.id, { state: r.ok ? "connected" : "error", detail: r.detail });
         await tenant().store.audit({ actor: actorOf(p), action: "integration.tested", target: cur.id, detail: { ok: r.ok } });
         return r;
       },

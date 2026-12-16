@@ -17,27 +17,27 @@ describe("integration store", () => {
   // A fake bot token, built at runtime so no secret-looking literal is committed.
   const TOKEN = ["xoxb", "1234", "fake"].join("-");
 
-  test("a record lists which secrets are set, never their values", () => {
-    const r = s.create("slack", { name: "Acme Slack", config: { channels: { C1: { repos: ["acme/web"] } } }, created_by: "ada" });
-    s.setSecret(r.id, "bot_token", TOKEN);
-    s.setSecret(r.id, "app_token", undefined); // undefined keeps (nothing set)
-    const got = s.get(r.id)!;
+  test("a record lists which secrets are set, never their values", async () => {
+    const r = await s.create("slack", { name: "Acme Slack", config: { channels: { C1: { repos: ["acme/web"] } } }, created_by: "ada" });
+    await s.setSecret(r.id, "bot_token", TOKEN);
+    await s.setSecret(r.id, "app_token", undefined); // undefined keeps (nothing set)
+    const got = (await s.get(r.id))!;
     expect(got).toMatchObject({ kind: "slack", name: "Acme Slack", enabled: true, secrets: ["bot_token"], status: { state: "off" }, created_by: "ada" });
-    expect(JSON.stringify(s.list())).not.toContain(TOKEN);
-    expect(s.secret(r.id, "bot_token")).toBe(TOKEN);
+    expect(JSON.stringify(await s.list())).not.toContain(TOKEN);
+    expect(await s.secret(r.id, "bot_token")).toBe(TOKEN);
   });
 
-  test("update keeps what isn't patched; status doesn't count as a change; remove clears secrets", () => {
-    const [r] = s.list("slack");
-    const u = s.update(r!.id, { enabled: false });
+  test("update keeps what isn't patched; status doesn't count as a change; remove clears secrets", async () => {
+    const [r] = await s.list("slack");
+    const u = await s.update(r!.id, { enabled: false });
     expect(u).toMatchObject({ name: "Acme Slack", enabled: false, config: r!.config });
-    s.setStatus(r!.id, { state: "error", detail: "invalid_auth" });
-    expect(s.get(r!.id)!.updated_at).toBe(u.updated_at);
-    expect(s.get(r!.id)!.status).toMatchObject({ state: "error", detail: "invalid_auth" });
-    s.remove(r!.id);
-    expect(s.get(r!.id)).toBeUndefined();
+    await s.setStatus(r!.id, { state: "error", detail: "invalid_auth" });
+    expect((await s.get(r!.id))!.updated_at).toBe(u.updated_at);
+    expect((await s.get(r!.id))!.status).toMatchObject({ state: "error", detail: "invalid_auth" });
+    await s.remove(r!.id);
+    expect(await s.get(r!.id)).toBeUndefined();
     expect(tenant.secretNames().filter((n) => n.startsWith("integration:"))).toEqual([]);
-    expect(() => s.require(r!.id)).toThrow("no integration");
+    await expect(s.require(r!.id)).rejects.toThrow("no integration");
   });
 });
 

@@ -33,9 +33,9 @@ export function ruleMatches(rule: IssueRule, f: Finding, change: JobChange): boo
 }
 
 /** Which findings each rule of each enabled tracker would file for a review. */
-export function matchRules(job: Job, only?: string): { rec: IntegrationRecord; rule: IssueRule; findings: Finding[] }[] {
+export async function matchRules(job: Job, only?: string): Promise<{ rec: IntegrationRecord; rule: IssueRule; findings: Finding[] }[]> {
   const out: { rec: IntegrationRecord; rule: IssueRule; findings: Finding[] }[] = [];
-  for (const rec of integrations().list()) {
+  for (const rec of await integrations().list()) {
     if (!rec.enabled || !issueDriver(rec.kind) || (only && rec.id !== only)) continue;
     for (const rule of rulesOf(rec)) {
       const findings = job.findings.filter((f) => job.changes[f.change] && ruleMatches(rule, f, job.changes[f.change]!));
@@ -50,7 +50,7 @@ export async function runRules(id: string): Promise<void> {
   const job = await tenant().store.review<Job>(id);
   if (!job || job.state !== "done") return;
   const notes: string[] = [];
-  for (const { rec, rule, findings } of matchRules(job)) {
+  for (const { rec, rule, findings } of await matchRules(job)) {
     const label = rule.name || rule.id;
     try {
       const r = await runAs(SYSTEM_ACTOR, () => fileIssues({ review: id, integration: rec.id, findings: findings.map((f) => f.id), mode: rule.mode, ...(rule.target ? { target: rule.target } : {}), rule: label, by: "", actor: "corev" }));

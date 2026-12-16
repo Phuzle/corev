@@ -29,8 +29,8 @@ const byName = () => {
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? [v] : []);
 const mode = (v: unknown) => (v === "one" ? ("one" as const) : ("each" as const));
 
-function issueRecord(id: string) {
-  const rec = integrations().require(id);
+async function issueRecord(id: string) {
+  const rec = await integrations().require(id);
   const driver = issueDriver(rec.kind);
   if (!driver) throw new HttpError(400, `${rec.name} isn't an issue tracker`);
   return { rec, driver };
@@ -51,15 +51,14 @@ export const issuesArea: ApiArea = {
     if (inWorker()) wireIssueRules();
     return {
       /** Trackers people can file in (no secrets, no rules): the review page's menu. */
-      "issues.trackers": (): IssueTracker[] =>
-        integrations()
-          .list()
+      "issues.trackers": async (): Promise<IssueTracker[]> =>
+        (await integrations().list())
           .filter((r) => r.enabled && issueDriver(r.kind))
           .map((r) => ({ id: r.id, kind: r.kind as IssueTracker["kind"], name: r.name, target: issueDriver(r.kind)!.describe(r), status: r.status.state })),
 
       "issues.links": async (p) => {
         const job = await getJob(tenant().id, str(p.id));
-        return linksFor(job.id);
+        return await linksFor(job.id);
       },
 
       "issues.preview": (p) => previewIssues({ review: str(p.id), integration: str(p.integration), findings: ids(p.findings), mode: mode(p.mode), ...(typeof p.target === "string" && p.target.trim() ? { target: p.target.trim() } : {}), by: byName(), actor: actorOf(p), baseUrl: str(p.origin) }),
@@ -70,19 +69,19 @@ export const issuesArea: ApiArea = {
       "issues.hosts": async () => ({ github: await hostConnected("github"), gitlab: await hostConnected("gitlab") }),
 
       "issues.options": async (p) => {
-        const { rec, driver } = issueRecord(str(p.id));
+        const { rec, driver } = await issueRecord(str(p.id));
         if (!driver.options) return [];
-        return driver.options(contextFor(rec), str(p.what), str(p.arg) || undefined);
+        return driver.options(await contextFor(rec), str(p.what), str(p.arg) || undefined);
       },
 
-      "issues.recent": (p) => recentLinks(issueRecord(str(p.id)).rec.id),
+      "issues.recent": async (p) => recentLinks((await issueRecord(str(p.id))).rec.id),
 
       /** Which findings of a review this tracker's rules would file (nothing is filed). */
       "issues.rules.try": async (p) => {
-        const { rec } = issueRecord(str(p.id));
+        const { rec } = await issueRecord(str(p.id));
         const job = await getJob(tenant().id, str(p.review));
-        const linked = new Set(linksFor(job.id, rec.id).map((l) => l.finding_id));
-        return matchRules(job, rec.id).map(({ rule, findings }) => ({
+        const linked = new Set((await linksFor(job.id, rec.id)).map((l) => l.finding_id));
+        return (await matchRules(job, rec.id)).map(({ rule, findings }) => ({
           rule: rule.id,
           name: rule.name,
           findings: findings.map((f) => ({ id: f.id, title: f.title, severity: f.severity, category: f.category, filed: linked.has(f.id) })),

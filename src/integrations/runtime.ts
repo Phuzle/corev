@@ -12,12 +12,29 @@ const running = new Map<string, { updated_at: number; handle: Promise<Integratio
 
 export const integrations = () => new IntegrationStore(tenant().store);
 
-export function contextFor(r: IntegrationRecord): IntegrationContext {
+// Status writes of one record, in the order drivers report them (sockets report from events).
+const statusChains = new Map<string, Promise<void>>();
+
+/** A driver's view of a record: its secrets read once here, status writes queued in order. */
+export async function contextFor(r: IntegrationRecord): Promise<IntegrationContext> {
   const s = integrations();
+  const secrets = new Map<string, string>();
+  for (const f of r.secrets) {
+    const v = await s.secret(r.id, f);
+    if (v !== undefined) secrets.set(f, v);
+  }
   return {
     record: r,
-    secret: (f) => s.secret(r.id, f),
-    setStatus: (st: Omit<IntegrationStatus, "at">) => s.setStatus(r.id, st),
+    secret: (f) => secrets.get(f),
+    setStatus: (st: Omit<IntegrationStatus, "at">) => {
+      const next = (statusChains.get(r.id) ?? Promise.resolve())
+        .then(() => s.setStatus(r.id, st))
+        .catch((e) => console.error(`[integrations] ${r.id}: saving status:`, (e as Error).message));
+      statusChains.set(r.id, next);
+      void next.then(() => {
+        if (statusChains.get(r.id) === next) statusChains.delete(r.id);
+      });
+    },
   };
 }
 
@@ -30,14 +47,14 @@ async function stop(id: string) {
 }
 
 export async function syncIntegrations(): Promise<void> {
-  const want = new Map(integrations().list().filter((r) => r.enabled && driverOf(r.kind)?.start).map((r) => [r.id, r]));
+  const want = new Map((await integrations().list()).filter((r) => r.enabled && driverOf(r.kind)?.start).map((r) => [r.id, r]));
   for (const id of [...running.keys()]) {
     const r = want.get(id);
     if (!r || r.updated_at !== running.get(id)!.updated_at) await stop(id);
   }
   for (const r of want.values()) {
     if (running.has(r.id)) continue;
-    const ctx = contextFor(r);
+    const ctx = await contextFor(r);
     holdBackground(`integration:${r.id}`, true);
     ctx.setStatus({ state: "connecting" });
     const handle = Promise.resolve()
@@ -49,7 +66,7 @@ export async function syncIntegrations(): Promise<void> {
     running.set(r.id, { updated_at: r.updated_at, handle });
   }
   // Records that are off (or have no connection) show as off unless a test said otherwise.
-  for (const r of integrations().list()) if (!r.enabled && r.status.state !== "off") integrations().setStatus(r.id, { state: "off" });
+  for (const r of await integrations().list()) if (!r.enabled && r.status.state !== "off") await integrations().setStatus(r.id, { state: "off" });
 }
 
 /** For tests: stop every connection. */

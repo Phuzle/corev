@@ -65,20 +65,21 @@ function toLink(r: LinkRow, kinds: Map<string, IssueKind>): IssueLink {
   return { review_id: r.review_id, finding_id: r.finding_id, integration: r.integration, kind: kinds.get(r.integration) ?? null, key: r.key, url: r.url, created_at: r.created_at, created_by: r.created_by, ...(d.rule ? { rule: d.rule } : {}), ...(d.grouped ? { grouped: true } : {}) };
 }
 
-const kindsById = () => new Map(integrations().list().map((r) => [r.id, r.kind as IssueKind]));
+const kindsById = async () => new Map((await integrations().list()).map((r) => [r.id, r.kind as IssueKind]));
 
-export function linksFor(review: string, integration?: string): IssueLink[] {
+export async function linksFor(review: string, integration?: string): Promise<IssueLink[]> {
   const db = tenant().store.db;
   const rows = (integration
     ? db.query("SELECT * FROM issue_links WHERE review_id = ? AND integration = ? ORDER BY id").all(review, integration)
     : db.query("SELECT * FROM issue_links WHERE review_id = ? ORDER BY id").all(review)) as LinkRow[];
-  const kinds = kindsById();
+  const kinds = await kindsById();
   return rows.map((r) => toLink(r, kinds));
 }
 
-export function recentLinks(integration: string, limit = 50): IssueLink[] {
+export async function recentLinks(integration: string, limit = 50): Promise<IssueLink[]> {
   const rows = tenant().store.db.query("SELECT * FROM issue_links WHERE integration = ? ORDER BY id DESC LIMIT ?").all(integration, limit) as LinkRow[];
-  return rows.map((r) => toLink(r, kindsById()));
+  const kinds = await kindsById();
+  return rows.map((r) => toLink(r, kinds));
 }
 
 function saveLinks(review: string, integration: string, findings: string[], key: string, url: string, by: string, data: Record<string, unknown>) {
@@ -109,8 +110,8 @@ export interface Planned {
   target: string;
 }
 
-function trackerOf(id: string): { rec: IntegrationRecord; driver: NonNullable<ReturnType<typeof issueDriver>> } {
-  const rec = integrations().require(id);
+async function trackerOf(id: string): Promise<{ rec: IntegrationRecord; driver: NonNullable<ReturnType<typeof issueDriver>> }> {
+  const rec = await integrations().require(id);
   const driver = issueDriver(rec.kind);
   if (!driver) throw new HttpError(400, `${rec.name} isn't an issue tracker`);
   if (!rec.enabled) throw new HttpError(409, `${rec.name} is turned off`);
@@ -173,9 +174,9 @@ async function plan(req: FileRequest, job: Job, todo: Finding[], rec: Integratio
 
 /** What filing would send, without sending it. */
 export async function previewIssues(req: FileRequest) {
-  const { rec, driver } = trackerOf(req.integration);
+  const { rec, driver } = await trackerOf(req.integration);
   const { job, picked } = await loadFindings(req.review, req.findings, !!req.rule);
-  const existing = linksFor(job.id, rec.id).filter((l) => picked.some((f) => f.id === l.finding_id));
+  const existing = (await linksFor(job.id, rec.id)).filter((l) => picked.some((f) => f.id === l.finding_id));
   const todo = picked.filter((f) => !existing.some((l) => l.finding_id === f.id));
   const planned = todo.length ? await plan(req, job, todo, rec, driver) : [];
   return {
@@ -188,14 +189,14 @@ export async function previewIssues(req: FileRequest) {
 /** Files issues for findings; ones that already have an issue in this tracker get their link back. */
 export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
   return serial(`${req.review}|${req.integration}`, async () => {
-    const { rec, driver } = trackerOf(req.integration);
+    const { rec, driver } = await trackerOf(req.integration);
     const { job, picked } = await loadFindings(req.review, req.findings, !!req.rule);
-    const linked = linksFor(job.id, rec.id);
+    const linked = await linksFor(job.id, rec.id);
     const existing = linked.filter((l) => picked.some((f) => f.id === l.finding_id));
     const todo = picked.filter((f) => !existing.some((l) => l.finding_id === f.id));
     const result: IssueFileResult = { filed: [], existing, failed: [] };
     if (!todo.length) return result;
-    const ctx = contextFor(rec);
+    const ctx = await contextFor(rec);
     const actor = req.actor;
     for (const p of await plan(req, job, todo, rec, driver)) {
       try {
@@ -210,8 +211,8 @@ export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
         await tenant().store.audit({ actor, action: "issue.failed", target: job.id, detail: { integration: rec.id, kind: rec.kind, findings: p.draft.findings, error, ...(req.rule ? { rule: req.rule } : {}) } });
       }
     }
-    if (rec.status.state !== "connected" && result.filed.length) integrations().setStatus(rec.id, { state: "connected", detail: `filed ${result.filed.at(-1)!.key}` });
-    if (result.failed.length && !result.filed.length) integrations().setStatus(rec.id, { state: "error", detail: result.failed[0]!.error });
+    if (rec.status.state !== "connected" && result.filed.length) await integrations().setStatus(rec.id, { state: "connected", detail: `filed ${result.filed.at(-1)!.key}` });
+    if (result.failed.length && !result.filed.length) await integrations().setStatus(rec.id, { state: "error", detail: result.failed[0]!.error });
     return result;
   });
 }
