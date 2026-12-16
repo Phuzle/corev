@@ -121,7 +121,7 @@ const enc = encodeURIComponent;
 export function forRef(w: Workspace, input: string) {
   const r = parseGitLabRef(input, w.gitlab.host);
   if (!r) throw new HttpError(400, `not a GitLab MR reference: ${input}`);
-  const ws = r.host === w.gitlab.host ? w : { ...w, gitlab: { ...w.gitlab, host: r.host } };
+  const ws = onWorkspaceHost(w, r.host);
   return { r, ws, p: `/projects/${enc(r.project)}/merge_requests/${r.iid}`, proj: `/projects/${enc(r.project)}` };
 }
 
@@ -132,8 +132,14 @@ export function forProject(w: Workspace, repo: string) {
   if (parts.length >= 3 && parts[0].includes(".")) host = parts.shift()!;
   if (parts.length < 2 || !parts.every((x) => /^[\w.-]+$/.test(x))) throw new HttpError(400, `not a GitLab project: ${repo} (use group/project)`);
   const project = parts.join("/");
-  const ws = host === w.gitlab.host ? w : { ...w, gitlab: { ...w.gitlab, host } };
+  const ws = onWorkspaceHost(w, host);
   return { ws, host, project, proj: `/projects/${enc(project)}` };
+}
+
+/** The workspace's GitLab token goes only to its own GitLab host: a ref naming another host is refused. */
+function onWorkspaceHost(w: Workspace, host: string): Workspace {
+  if (host.toLowerCase() === w.gitlab.host.toLowerCase()) return w;
+  throw new HttpError(400, `${host} isn't this workspace's GitLab (${w.gitlab.host}): corev sends its GitLab token only there. For another server, add it in Connectors → Git hosts`);
 }
 
 /** Rebuilds a unified diff from GitLab's per-file diff list. */

@@ -382,3 +382,20 @@ describe("gitlab: webhooks", () => {
     expect(gitlab.parseWebhook!({ "x-gitlab-token": SECRET }, fixture("gitlab", "hook-mr-open.json"), SECRET)).toEqual({ kind: "pr.opened", ref: REF });
   });
 });
+
+describe("gitlab: hosts", () => {
+  test("the token never goes to a host other than the workspace's GitLab", async () => {
+    const r = replay([], AUTH);
+    use(r);
+    for (const call of [
+      gitlab.fetch(ws(), "https://elsewhere.example/acme/widgets/-/merge_requests/1"),
+      gitlab.fetch(ws(), "elsewhere.example/acme/widgets!1"),
+      gitlab.open!(ws(), "elsewhere.example/acme/widgets"),
+    ]) {
+      const e = await rejection(call);
+      expect(e.status).toBe(400);
+      expect(e.message).toContain("isn't this workspace's GitLab");
+    }
+    r.done();
+  });
+});

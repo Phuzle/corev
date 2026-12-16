@@ -170,6 +170,8 @@ Gitea, Bitbucket and Azure DevOps take several accounts each, for example Codebe
 
 Every call to a git host (GitHub and GitLab with any **Host** too) goes through the instance's outbound policy. corev Personal may reach private addresses and plain `http://`; Enterprise refuses both unless an instance admin allows them under **Limits & guardrails** (Allow private addresses, Private ranges allowed, Allow plain http). A GitHub Enterprise Server or self-managed GitLab on a private network needs Allow private addresses, or its range under Private ranges allowed. See [configuration](configuration.md).
 
+The workspace's GitHub and GitLab credentials go only to the **Host** set for each. A PR link or `host/owner/repo` on any other host is refused before a request is made; for another server, add it as its own account under **Connectors → Git hosts**.
+
 corev sends a host's token only to that host: it follows pagination links and redirects only when they stay on the host you set.
 
 ## Triggers

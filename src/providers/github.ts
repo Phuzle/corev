@@ -272,8 +272,7 @@ export const ghRef = (host: string, owner: string, repo: string, n: number) => `
 function forRef(w: Workspace, input: string) {
   const r = parseGitHubRef(input, w.github.host);
   if (!r) throw new HttpError(400, `not a GitHub PR reference: ${input}`);
-  const ws = r.host === w.github.host ? w : { ...w, github: { ...w.github, host: r.host } };
-  return { r, ws, o: { owner: r.owner, repo: r.repo } };
+  return { r, ws: onWorkspaceHost(w, r.host), o: { owner: r.owner, repo: r.repo } };
 }
 
 /** "owner/repo" or "host/owner/repo". */
@@ -282,8 +281,16 @@ function forRepo(w: Workspace, repo: string) {
   let host = w.github.host;
   if (parts.length === 3 && parts[0].includes(".")) host = parts.shift()!;
   if (parts.length !== 2 || !parts.every((p) => /^[\w.-]+$/.test(p))) throw new HttpError(400, `not a GitHub repo: ${repo} (use owner/repo)`);
-  const ws = host === w.github.host ? w : { ...w, github: { ...w.github, host } };
-  return { ws, owner: parts[0], repo: parts[1], o: { owner: parts[0], repo: parts[1] } };
+  return { ws: onWorkspaceHost(w, host), owner: parts[0], repo: parts[1], o: { owner: parts[0], repo: parts[1] } };
+}
+
+/**
+ * The workspace's token, gh login or app goes only to its own GitHub host: a ref naming another
+ * host (https://elsewhere.example/o/r/pull/1) is refused, never sent there with those credentials.
+ */
+function onWorkspaceHost(w: Workspace, host: string): Workspace {
+  if (host.toLowerCase() === w.github.host.toLowerCase()) return w;
+  throw new HttpError(400, `${host} isn't this workspace's GitHub (${w.github.host}): corev sends its GitHub credentials only there. For another server, add it in Connectors → Git hosts`);
 }
 
 const encPath = (p: string) => encodeURIComponent(p).replace(/%2F/g, "/");

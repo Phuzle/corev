@@ -76,7 +76,24 @@ describe("github: open (polling)", () => {
   test("Enterprise Server: host/owner/repo goes to /api/v3", async () => {
     const r = replay([{ url: "https://ghe.acme.internal/api/v3/repos/acme/widgets/pulls?state=open&sort=updated&direction=desc&per_page=100", json: [] }], AUTH);
     use(r);
-    expect((await github.open!(ws(), "ghe.acme.internal/acme/widgets")).items).toEqual([]);
+    const w = ws();
+    w.github.host = "ghe.acme.internal";
+    expect((await github.open!(w, "ghe.acme.internal/acme/widgets")).items).toEqual([]);
+    r.done();
+  });
+
+  test("the token never goes to a host other than the workspace's GitHub", async () => {
+    const r = replay([], AUTH);
+    use(r);
+    for (const call of [
+      github.open!(ws(), "elsewhere.example/acme/widgets"),
+      github.fetch(ws(), "https://elsewhere.example/acme/widgets/pull/1"),
+      github.fetch(ws(), "elsewhere.example/acme/widgets#1"),
+    ]) {
+      const e = await rejection(call);
+      expect(e.status).toBe(400);
+      expect(e.message).toContain("isn't this workspace's GitHub");
+    }
     r.done();
   });
 
