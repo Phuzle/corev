@@ -238,6 +238,38 @@ CREATE TABLE "poll_state" (
 	"polled_at" bigint NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "pr_dismissed" (
+	"key" text PRIMARY KEY,
+	"at" bigint NOT NULL,
+	"dismissed_by" text
+);
+--> statement-breakpoint
+CREATE TABLE "pr_group_members" (
+	"group_id" text,
+	"ref" text NOT NULL,
+	"ref_key" text,
+	"repo_key" text NOT NULL,
+	"added_at" bigint NOT NULL,
+	CONSTRAINT "pr_group_members_pkey" PRIMARY KEY("group_id","ref_key")
+);
+--> statement-breakpoint
+CREATE TABLE "pr_groups" (
+	"id" text PRIMARY KEY,
+	"name" text NOT NULL,
+	"description" text DEFAULT '' NOT NULL,
+	"archived" bigint DEFAULT 0 NOT NULL,
+	"created_at" bigint NOT NULL,
+	"updated_at" bigint NOT NULL,
+	"created_by" text,
+	"data" text DEFAULT '{}' NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "pr_repos" (
+	"key" text PRIMARY KEY,
+	"added_at" bigint NOT NULL,
+	"added_by" text
+);
+--> statement-breakpoint
 CREATE TABLE "reviews" (
 	"id" text PRIMARY KEY,
 	"created_at" bigint NOT NULL,
@@ -303,8 +335,10 @@ CREATE INDEX "memory_entries_scope" ON "memory_entries" ("scope");--> statement-
 CREATE INDEX "memory_entries_tab" ON "memory_entries" ("tab");--> statement-breakpoint
 CREATE INDEX "memory_proposals_scope" ON "memory_proposals" ("scope","state");--> statement-breakpoint
 CREATE INDEX "memory_proposals_key" ON "memory_proposals" ("scope","proposal_key");--> statement-breakpoint
+CREATE INDEX "pr_group_members_ref" ON "pr_group_members" ("ref_key");--> statement-breakpoint
 CREATE INDEX "reviews_created" ON "reviews" ("created_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "reviews_thread" ON "reviews" ("thread","created_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "trigger_events_at" ON "trigger_events" ("at" DESC NULLS LAST);--> statement-breakpoint
 ALTER TABLE "alert_subscriptions" ADD CONSTRAINT "alert_subscriptions_channel_id_alert_channels_id_fkey" FOREIGN KEY ("channel_id") REFERENCES "alert_channels"("id") ON DELETE CASCADE;--> statement-breakpoint
-ALTER TABLE "memory_entries" ADD CONSTRAINT "memory_entries_tab_memory_tabs_id_fkey" FOREIGN KEY ("tab") REFERENCES "memory_tabs"("id");
+ALTER TABLE "memory_entries" ADD CONSTRAINT "memory_entries_tab_memory_tabs_id_fkey" FOREIGN KEY ("tab") REFERENCES "memory_tabs"("id");--> statement-breakpoint
+ALTER TABLE "pr_group_members" ADD CONSTRAINT "pr_group_members_group_id_pr_groups_id_fkey" FOREIGN KEY ("group_id") REFERENCES "pr_groups"("id") ON DELETE CASCADE;
