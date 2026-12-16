@@ -4,6 +4,8 @@ import { type Capabilities, type ConnectorConfig, defaultCapabilities, isLocalCo
 import { EDITION, IS_DEV } from "../edition";
 import { HttpError } from "../exec";
 import { guardedFetch } from "../policy/outbound";
+import { asc, eq, like } from "drizzle-orm";
+import { type Orm, type TenantTables, tenantOrm, upsertKeyed } from "../store/orm";
 
 // Which connector and model an agent runs on. Saved connectors live in the
 // tenant's `connectors` table, their API key in the sealed secrets table. A
@@ -18,59 +20,110 @@ export interface ModelChoice {
   ref: string;
 }
 
+type Awaitable<T> = T | Promise<T>;
+
 export interface SecretStore {
-  secret(name: string): string | undefined;
-  setSecret(name: string, value: string | null | undefined): void;
+  secret(name: string): Awaitable<string | undefined>;
+  setSecret(name: string, value: string | null | undefined): Awaitable<void>;
 }
 
 const secretName = (id: string) => `connector:${id}`;
+const capsKey = (connector: string, model: string) => `caps:${connector}/${model}`;
+
+/** Connectors as one run sees them, read once: the engine picks models synchronously. */
+export interface ConnectorView {
+  list(): ConnectorConfig[];
+  get(id: string): ConnectorConfig | undefined;
+  capabilities(cfg: ConnectorConfig, model: string): Capabilities;
+}
 
 export class ConnectorStore {
-  constructor(private db: Database, private secrets: SecretStore) {}
+  private o: Orm<TenantTables>;
+  constructor(
+    db: Database | Orm<TenantTables>,
+    private secrets: SecretStore,
+  ) {
+    this.o = tenantOrm(db);
+  }
+
+  private async rows(): Promise<ConnectorConfig[]> {
+    const { db, t } = this.o;
+    return (await db.select({ data: t.connectors.data }).from(t.connectors).orderBy(asc(t.connectors.id))).map((r) => JSON.parse(r.data) as ConnectorConfig);
+  }
 
   /** Saved connectors, without their keys. */
-  list(): (ConnectorConfig & { has_key: boolean })[] {
-    return (this.db.query("SELECT id, data FROM connectors ORDER BY id").all() as { id: string; data: string }[]).map((r) => ({
-      ...(JSON.parse(r.data) as ConnectorConfig),
-      has_key: !!this.secrets.secret(secretName(r.id)),
-    }));
+  async list(): Promise<(ConnectorConfig & { has_key: boolean })[]> {
+    const out: (ConnectorConfig & { has_key: boolean })[] = [];
+    for (const cfg of await this.rows()) out.push({ ...cfg, has_key: !!(await this.secrets.secret(secretName(cfg.id))) });
+    return out;
   }
 
   /** A saved connector with its key, for use inside the worker only. */
-  get(id: string): ConnectorConfig | undefined {
-    const r = this.db.query("SELECT data FROM connectors WHERE id = ?").get(id) as { data: string } | null;
+  async get(id: string): Promise<ConnectorConfig | undefined> {
+    const { db, t } = this.o;
+    const [r] = await db.select({ data: t.connectors.data }).from(t.connectors).where(eq(t.connectors.id, id));
     if (!r) return undefined;
     const cfg = JSON.parse(r.data) as ConnectorConfig;
-    const key = this.secrets.secret(secretName(id));
+    const key = await this.secrets.secret(secretName(id));
     return key ? { ...cfg, api_key: key } : cfg;
   }
 
   /** Saves a connector. `api_key`: a string replaces it, null removes it, undefined keeps it. */
-  save(cfg: Omit<ConnectorConfig, "api_key"> & { api_key?: string | null }) {
+  async save(cfg: Omit<ConnectorConfig, "api_key"> & { api_key?: string | null }) {
     if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(cfg.id) || cfg.id === "workspace") throw new HttpError(400, "connector id: lowercase letters, digits and dashes (and not \"workspace\")");
     if (!isPresetId(cfg.type)) throw new HttpError(400, `unknown connector type ${cfg.type}`);
     if (cfg.type === "mock" && !IS_DEV) throw new HttpError(400, "the mock connector is only available in dev builds");
     if (cfg.extra?.machine_login && EDITION !== "personal") throw new HttpError(400, "machine sign-in is only available in the Personal edition");
     const { api_key, ...rest } = cfg;
-    this.db.query("INSERT INTO connectors (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at").run(cfg.id, JSON.stringify(rest), Date.now());
-    if (api_key !== undefined) this.secrets.setSecret(secretName(cfg.id), api_key);
+    await upsertKeyed(this.o, this.o.t.connectors, cfg.id, rest);
+    if (api_key !== undefined) await this.secrets.setSecret(secretName(cfg.id), api_key);
   }
 
-  delete(id: string) {
-    this.db.query("DELETE FROM connectors WHERE id = ?").run(id);
-    this.secrets.setSecret(secretName(id), null);
+  async delete(id: string) {
+    const { db, t } = this.o;
+    await db.delete(t.connectors).where(eq(t.connectors.id, id));
+    await this.secrets.setSecret(secretName(id), null);
   }
 
   /** Probed capabilities, cached per model; the preset's defaults otherwise. */
-  capabilities(cfg: ConnectorConfig, model: string): Capabilities {
-    const r = this.db.query("SELECT value FROM kv WHERE key = ?").get(`caps:${cfg.id}/${model}`) as { value: string } | null;
-    const base = defaultCapabilities(cfg);
-    return r ? { ...base, ...(JSON.parse(r.value) as Partial<Capabilities>), local: base.local } : base;
+  async capabilities(cfg: ConnectorConfig, model: string): Promise<Capabilities> {
+    const { db, t } = this.o;
+    const [r] = await db.select({ value: t.kv.value }).from(t.kv).where(eq(t.kv.key, capsKey(cfg.id, model)));
+    return withCaps(cfg, r ? (JSON.parse(r.value) as Partial<Capabilities>) : undefined);
   }
 
-  saveCapabilities(connector: string, model: string, caps: Partial<Capabilities>) {
-    this.db.query("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(`caps:${connector}/${model}`, JSON.stringify(caps), Date.now());
+  async saveCapabilities(connector: string, model: string, caps: Partial<Capabilities>) {
+    const { db, t } = this.o;
+    const row = { key: capsKey(connector, model), value: JSON.stringify(caps), updated_at: Date.now() };
+    await db.insert(t.kv).values(row).onConflictDoUpdate({ target: t.kv.key, set: { value: row.value, updated_at: row.updated_at } });
   }
+
+  /** Every saved connector with its key, and the probed capabilities, for one run. */
+  async view(): Promise<ConnectorView> {
+    const cfgs: ConnectorConfig[] = [];
+    for (const cfg of await this.rows()) {
+      const key = await this.secrets.secret(secretName(cfg.id));
+      cfgs.push(key ? { ...cfg, api_key: key } : cfg);
+    }
+    const { db, t } = this.o;
+    const caps = new Map<string, Partial<Capabilities>>();
+    for (const r of await db.select({ key: t.kv.key, value: t.kv.value }).from(t.kv).where(like(t.kv.key, "caps:%"))) {
+      try {
+        caps.set(r.key, JSON.parse(r.value) as Partial<Capabilities>);
+      } catch {}
+    }
+    return {
+      list: () => cfgs,
+      get: (id) => cfgs.find((c) => c.id === id),
+      capabilities: (cfg, model) => withCaps(cfg, caps.get(capsKey(cfg.id, model))),
+    };
+  }
+}
+
+/** The preset's defaults with probed values on top; "local" always comes from the preset. */
+function withCaps(cfg: ConnectorConfig, probed: Partial<Capabilities> | undefined): Capabilities {
+  const base = defaultCapabilities(cfg);
+  return probed ? { ...base, ...probed, local: base.local } : base;
 }
 
 /** The connector made from Settings → Model, used until the workspace saves its own. */
@@ -102,7 +155,7 @@ export interface PickInput {
 }
 
 /** Resolves "connector/model" (or a bare model on the default connector) under the model policies. */
-export function pickModel(w: Workspace, store: ConnectorStore, hostCredentials: boolean, input: PickInput): ModelChoice {
+export function pickModel(w: Workspace, store: ConnectorView, hostCredentials: boolean, input: PickInput): ModelChoice {
   const ref = input.refs.find((r) => r && r.trim())?.trim() ?? "";
   let cfg: ConnectorConfig | undefined;
   let model = "";

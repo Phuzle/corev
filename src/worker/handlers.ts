@@ -34,8 +34,8 @@ async function memoryStore() {
   return tenant().store.memory(redactFromPolicy(values));
 }
 
-function connector(id: string) {
-  const c = tenant().store.connectors.get(id);
+async function connector(id: string) {
+  const c = await tenant().store.connectors.get(id);
   if (!c) throw new HttpError(404, `no connector "${id}"`);
   return c;
 }
@@ -218,24 +218,24 @@ export function handlers(): Record<string, Handler> {
       })),
 
     // ---- model connectors (keys are never returned)
-    "connectors.list": async () => ({ connectors: tenant().store.connectors.list(), presets: listPresets({ dev: IS_DEV }), prices: (await tenant().store.get("prices")) ?? {} }),
+    "connectors.list": async () => ({ connectors: await tenant().store.connectors.list(), presets: listPresets({ dev: IS_DEV }), prices: (await tenant().store.get("prices")) ?? {} }),
     "connectors.save": async (p) => {
       const c = p.connector;
       if (!c || typeof c !== "object") throw new HttpError(400, "send the connector");
-      tenant().store.connectors.save(c);
+      await tenant().store.connectors.save(c);
       await tenant().store.audit({ actor: str(p.actor) || "user", action: "connector.save", target: str(c.id), detail: { type: c.type, key_changed: c.api_key !== undefined } });
       return { ok: true };
     },
     "connectors.delete": async (p) => {
-      tenant().store.connectors.delete(str(p.id));
+      await tenant().store.connectors.delete(str(p.id));
       await tenant().store.audit({ actor: str(p.actor) || "user", action: "connector.delete", target: str(p.id) });
       return { ok: true };
     },
-    "connectors.test": async (p) => testConnection(connector(str(p.id)), { fetch: await guardedFor() }),
-    "connectors.models": async (p) => listModels(connector(str(p.id)), { fetch: await guardedFor() }),
+    "connectors.test": async (p) => testConnection(await connector(str(p.id)), { fetch: await guardedFor() }),
+    "connectors.models": async (p) => listModels(await connector(str(p.id)), { fetch: await guardedFor() }),
     "connectors.probe": async (p) => {
-      const r = await probe(connector(str(p.id)), str(p.model), { fetch: await guardedFor() });
-      tenant().store.connectors.saveCapabilities(str(p.id), str(p.model), r.capabilities);
+      const r = await probe(await connector(str(p.id)), str(p.model), { fetch: await guardedFor() });
+      await tenant().store.connectors.saveCapabilities(str(p.id), str(p.model), r.capabilities);
       return r;
     },
     "prices.set": async (p) => {

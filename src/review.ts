@@ -238,9 +238,10 @@ export async function detectRepo(ws: string, c: Change, force = false): Promise<
   });
 }
 
-function picker(w: Workspace, values: Record<string, unknown>) {
+/** Picks models for one run, from the connectors as they are when it starts. */
+async function picker(w: Workspace, values: Record<string, unknown>) {
   const t = tenant();
-  const store = t.store.connectors;
+  const store = await t.store.connectors.view();
   return (refs: string[]) =>
     pickModel(w, store, t.hostCredentials, {
       refs,
@@ -406,7 +407,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   if (tokensLeft !== null) options.budget_tokens = Math.max(1000, Math.min(options.budget_tokens ?? Number.MAX_SAFE_INTEGER, tokensLeft));
   // Fail fast when no model is set up, before anything is queued.
   const pv = await policyValues();
-  picker(w, pv)([options.model ?? "", (pv["models.default"] as string) ?? ""]);
+  (await picker(w, pv))([options.model ?? "", (pv["models.default"] as string) ?? ""]);
   if (options.mode === "autopost" && !(await policy<boolean>("posting.autopost_allowed"))) throw new HttpError(403, "auto-post isn't allowed by policy");
   for (const { job: j } of running.values()) {
     if (j.ws === ws && j.changes.length === uniq.length && uniq.every((r) => j.changes.some((c) => c.ref === r))) {
@@ -606,7 +607,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       groups: await agentStore.groups(),
       skills: extras.skills.length ? mergeSkills(await tenantSkills(), extras.skills).skills : await tenantSkills(),
       disabledSkills: tuned.disabledSkills,
-      pick: picker(w, values),
+      pick: await picker(w, values),
       signal: abort.signal,
       fetch: outboundFetch(values),
       emit: (e: RunEvent) => {
@@ -663,7 +664,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
         fetched.map(async (c, i) => {
           if (c.number === null) return;
           try {
-            const m = picker(w, values)([options.model ?? "", (values["models.default"] as string) ?? ""]);
+            const m = (await picker(w, values))([options.model ?? "", (values["models.default"] as string) ?? ""]);
             const d = await runDescribe(m.cfg, {
               title: res.texts[i].title,
               body: res.texts[i].body,
@@ -762,7 +763,7 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
   const agentStore = t.store.agents;
   const agents = await agentStore.agentMap();
   const f = forecast({ changes, options: tuned.options, policy: values, agents, groups: await agentStore.groups() });
-  const pick = picker(w, values);
+  const pick = await picker(w, values);
   const modelOf = new Map<string, string>();
   const model = (agent: string) => {
     if (!modelOf.has(agent)) {

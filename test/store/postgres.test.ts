@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CiHistory } from "../../src/ci/history";
 import { AgentStore } from "../../src/engine/agents";
 import { HistoryStore } from "../../src/engine/history";
+import { ConnectorStore } from "../../src/engine/models";
 import { ChatThreadStore } from "../../src/integrations/chat/threads";
 import { MemoryStore } from "../../src/memory";
 import { PrGroupStore } from "../../src/prs/store";
@@ -248,6 +249,27 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     expect((await threads.byReview("r2"))[0].note).toBe("again");
     await threads.prune(Date.now() + 1);
     expect(await threads.open()).toEqual([]);
+  });
+
+  test("model connectors behave as on SQLite", async () => {
+    const schema = schemaName(cfg, "tenant", "conn-0001");
+    await migratePg(cfg, schema, "tenant");
+    const sealed = new Map<string, string>();
+    const box = { secret: (n: string) => sealed.get(n), setSecret: (n: string, v: string | null | undefined) => void (v ? sealed.set(n, v) : sealed.delete(n)) };
+    const store = new ConnectorStore(tenantOrm(await client(schema)), box);
+    const key = ["sk", "fake", "1"].join("-");
+    await store.save({ id: "zeta", type: "mock", name: "Z" });
+    await store.save({ id: "alpha", type: "mock", name: "A", api_key: key });
+    expect((await store.list()).map((c) => [c.id, c.has_key])).toEqual([["alpha", true], ["zeta", false]]);
+    expect((await store.get("alpha"))?.api_key).toBe(key);
+    await store.saveCapabilities("alpha", "m1", { tools: false });
+    const view = await store.view();
+    expect(view.get("alpha")?.api_key).toBe(key);
+    expect(view.capabilities(view.get("alpha")!, "m1").tools).toBe(false);
+    expect((await store.capabilities(view.get("alpha")!, "m1")).tools).toBe(false);
+    await store.delete("alpha");
+    expect(await store.get("alpha")).toBeUndefined();
+    expect(sealed.size).toBe(0);
   });
 
   test("db check: ok, then pending and drift", async () => {

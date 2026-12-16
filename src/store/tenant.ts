@@ -114,7 +114,7 @@ export class TenantStore {
   }
 
   get connectors() {
-    return new ConnectorStore(this.db, this);
+    return new ConnectorStore(this.orm, this);
   }
 
   get history() {
