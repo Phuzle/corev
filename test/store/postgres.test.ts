@@ -48,7 +48,9 @@ describe.skipIf(!URL)("PostgreSQL", () => {
 
   beforeAll(async () => {
     cfg = dbConfigFromEnv({ COREV_DATABASE_URL: URL, COREV_DATABASE_PREFIX: prefix, COREV_DATABASE_SSLMODE: process.env.COREV_TEST_DATABASE_SSLMODE })!;
-    // A SQLite install with two workspaces, data and a secret, to copy in.
+    // A SQLite install with two workspaces, data and a secret, to copy in. Built on SQLite
+    // even when the whole suite runs with COREV_DATABASE_URL.
+    useDbConfig(null);
     ({ dir: home, done } = tempHome("corev-pg-"));
     const control = new ControlStore();
     const vault = await Vault.open(control);
@@ -62,6 +64,7 @@ describe.skipIf(!URL)("PostgreSQL", () => {
       t.close();
     }
     control.close();
+    useDbConfig(undefined);
   });
 
   afterAll(async () => {

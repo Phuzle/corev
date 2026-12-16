@@ -77,7 +77,7 @@ CI runs these on every pull request: `ci.yml` (checks and tests on Linux, macOS 
 ## Conventions
 
 - **Every API method needs a rule** in `src/auth/methods.ts`, or it is refused. Enterprise permissions are in `src/auth/rbac.ts`.
-- **Migrations** come from Drizzle: change the table in both `src/store/schema/sqlite/` and `src/store/schema/pg/`, then run `bun run db:generate`. `test/store/schema.test.ts` fails when the two schemas drift apart. The old numbered migrations are frozen (`LEGACY_MIGRATIONS`); never add to them.
+- **Migrations** come from Drizzle: change the table in both `src/store/schema/sqlite/` and `src/store/schema/pg/`, then run `bun run db:generate`. `test/store/schema.test.ts` fails when the two schemas drift apart. Until the first release the migrations are squashed into one baseline per database now and then, so a dev data folder from before a squash is refused: use a new folder or reseed.
 - **Secrets**: sealed in the vault, never returned by the API, never logged. Tests build fake tokens at run time (`["xoxb", "1", "fake"].join("-")`), so no secret-shaped string is committed. Tokens can contain `_`: never `split("_")` one.
 - **Isolation**: tenant data goes through the tenant's own worker and store. Subprocesses get the sandbox environment, never the host's credentials (Enterprise).
 - **Model input is data**: PR content, repo files and skills go to the model as data, after never-send paths and redaction. Agents get read-only tools.
