@@ -2,6 +2,8 @@ import { Database } from "bun:sqlite";
 import type { SQL } from "bun";
 import { drizzle as pgDrizzle } from "drizzle-orm/bun-sql";
 import { drizzle as sqliteDrizzle, type SQLiteBunDatabase } from "drizzle-orm/bun-sqlite";
+import { type SQL as SQLExpr, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import * as pgControl from "./schema/pg/control";
 import * as pgTenant from "./schema/pg/tenant";
 import * as sqliteControl from "./schema/sqlite/control";
@@ -99,6 +101,12 @@ type KeyedTable = TenantTables["agents"];
 export async function upsertKeyed(o: Orm<unknown>, table: KeyedTable, id: string, data: unknown, db: OrmDb = o.db): Promise<void> {
   const row = { id, data: JSON.stringify(data), updated_at: Date.now() };
   await db.insert(table).values(row).onConflictDoUpdate({ target: table.id, set: { data: row.data, updated_at: row.updated_at } });
+}
+
+/** A top-level string field of a JSON text column, as SQL text (null when missing). `key` is a constant, never input. */
+export function jsonText(o: Orm<unknown>, column: SQLiteColumn, key: string): SQLExpr<string | null> {
+  if (!/^\w+$/.test(key)) throw new Error(`bad JSON key "${key}"`);
+  return o.dialect === "postgres" ? sql<string | null>`(${column}::jsonb ->> ${sql.raw(`'${key}'`)})` : sql<string | null>`json_extract(${column}, ${sql.raw(`'$.${key}'`)})`;
 }
 
 /** Tables of a schema module, for code that walks all of them (backup, copy, check). */

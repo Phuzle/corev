@@ -4,6 +4,8 @@ import { tenantActor } from "../../auth/request";
 import { HttpError } from "../../exec";
 import type { McpGrantRow } from "../../shared/mcp";
 import type { IntegrationDeps } from "../main-routes";
+import { jsonText } from "../../store/orm";
+import { and, count, desc, eq, gt, inArray, isNull, lt, min, notInArray, asc } from "drizzle-orm";
 import { clientAddress, esc, originOf, sameSecret, secret, sha256, sha256url, shortId } from "./util";
 
 // OAuth 2.1 for corev's MCP server (Enterprise), as the MCP authorization spec asks:
@@ -119,15 +121,17 @@ function redirectMatches(registered: string, asked: string): boolean {
   }
 }
 
-function clientOf(deps: IntegrationDeps, id: string): (ClientData & { id: string }) | null {
+async function clientOf(deps: IntegrationDeps, id: string): Promise<(ClientData & { id: string }) | null> {
   if (!id || id.length > 100) return null;
-  const r = deps.control.db.query("SELECT id, data FROM oauth_clients WHERE id = ?").get(id) as { id: string; data: string } | null;
+  const k = deps.control.orm.t.oauth_clients;
+  const [r] = await deps.control.orm.db.select({ id: k.id, data: k.data }).from(k).where(eq(k.id, id));
   return r ? { id: r.id, ...parse<ClientData>(r.data, { client_name: "MCP client", redirect_uris: [], grant_types: [], created_ip: null }) } : null;
 }
 
 /** A user as an actor (no org yet), when they still exist and aren't disabled. */
-function userActor(deps: IntegrationDeps, id: string): Actor | null {
-  const u = deps.control.db.query("SELECT id, email, name, instance_admin, disabled FROM users WHERE id = ?").get(id) as { id: string; email: string; name: string; instance_admin: number; disabled: number } | null;
+async function userActor(deps: IntegrationDeps, id: string): Promise<Actor | null> {
+  const t = deps.control.orm.t.users;
+  const [u] = await deps.control.orm.db.select({ id: t.id, email: t.email, name: t.name, instance_admin: t.instance_admin, disabled: t.disabled }).from(t).where(eq(t.id, id));
   if (!u || u.disabled) return null;
   return { kind: "user", id: u.id, name: u.name || u.email, email: u.email, instance_admin: !!u.instance_admin, perms: [] };
 }
@@ -139,37 +143,63 @@ async function memberWith(deps: IntegrationDeps, base: Actor, tenant: string, sc
   return { ...m, perms: m.perms.filter((p) => scopes.includes(p)) };
 }
 
-function revokeFamily(deps: IntegrationDeps, family: string) {
-  deps.control.db.query("DELETE FROM oauth_grants WHERE json_extract(data, '$.family') = ?").run(family);
+const grants = (deps: IntegrationDeps) => deps.control.orm.t.oauth_grants;
+const familyOf = (deps: IntegrationDeps) => jsonText(deps.control.orm, grants(deps).data, "family");
+
+async function grantRow(deps: IntegrationDeps, hash: string, kinds: string[]): Promise<GrantRow | null> {
+  const g = grants(deps);
+  return ((await deps.control.orm.db.select().from(g).where(and(eq(g.hash, hash), inArray(g.kind, kinds))))[0] as GrantRow | undefined) ?? null;
 }
 
-function issue(deps: IntegrationDeps, g: { client_id: string; tenant: string; user_id: string; scopes: string[]; family: string }) {
+/** Marks a code or refresh token used; false when another request used it first. */
+async function claim(deps: IntegrationDeps, hash: string): Promise<boolean> {
+  const g = grants(deps);
+  return (await deps.control.orm.db.update(g).set({ used_at: Date.now() }).where(and(eq(g.hash, hash), isNull(g.used_at))).returning({ hash: g.hash })).length > 0;
+}
+
+async function revokeFamily(deps: IntegrationDeps, family: string) {
+  await deps.control.orm.db.delete(grants(deps)).where(eq(familyOf(deps), family));
+}
+
+async function issue(deps: IntegrationDeps, g: { client_id: string; tenant: string; user_id: string; scopes: string[]; family: string }) {
   const access = `${ACCESS_PREFIX}${secret()}`;
   const refresh = `${REFRESH_PREFIX}${secret()}`;
   const now = Date.now();
-  const ins = deps.control.db.query("INSERT INTO oauth_grants (hash, kind, client_id, tenant, user_id, scopes, created_at, expires_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const data = JSON.stringify({ family: g.family });
-  ins.run(sha256(access), "access", g.client_id, g.tenant, g.user_id, JSON.stringify(g.scopes), now, now + ACCESS_MS, data);
-  ins.run(sha256(refresh), "refresh", g.client_id, g.tenant, g.user_id, JSON.stringify(g.scopes), now, now + REFRESH_MS, data);
+  const row = { client_id: g.client_id, tenant: g.tenant, user_id: g.user_id, scopes: JSON.stringify(g.scopes), created_at: now, data };
+  await deps.control.orm.db.insert(grants(deps)).values([
+    { ...row, hash: sha256(access), kind: "access", expires_at: now + ACCESS_MS },
+    { ...row, hash: sha256(refresh), kind: "refresh", expires_at: now + REFRESH_MS },
+  ]);
   // Expired rows go now and then.
-  if (Math.random() < 0.05) deps.control.db.query("DELETE FROM oauth_grants WHERE expires_at < ?").run(now - 86_400_000);
+  if (Math.random() < 0.05) await deps.control.orm.db.delete(grants(deps)).where(lt(grants(deps).expires_at, now - 86_400_000));
   return { access_token: access, token_type: "Bearer", expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: g.scopes.join(" ") };
 }
 
 /** The member behind an OAuth access token, in its org with its scopes; null when not valid. */
 export async function oauthActor(deps: IntegrationDeps, token: string, ip: string | null): Promise<{ ws: string; who: Actor; client: string } | null> {
   if (!deps.auth || !token.startsWith(ACCESS_PREFIX) || token.length > 200) return null;
-  const r = deps.control.db.query("SELECT * FROM oauth_grants WHERE hash = ? AND kind = 'access'").get(sha256(token)) as GrantRow | null;
+  const r = await grantRow(deps, sha256(token), ["access"]);
   if (!r || r.expires_at <= Date.now()) return null;
-  const base = userActor(deps, r.user_id);
+  const base = await userActor(deps, r.user_id);
   const who = base && await memberWith(deps, base, r.tenant, parse<string[]>(r.scopes, []), ip);
   if (!who) return null;
   const d = parse<GrantData>(r.data, { family: "" });
   if (!d.last_used || d.last_used < Date.now() - 60_000) {
-    deps.control.db.query("UPDATE oauth_grants SET data = json_set(data, '$.last_used', ?) WHERE json_extract(data, '$.family') = ? AND kind = 'refresh' AND used_at IS NULL").run(Date.now(), d.family);
-    deps.control.db.query("UPDATE oauth_grants SET data = json_set(data, '$.last_used', ?) WHERE hash = ?").run(Date.now(), r.hash);
+    // last_used on this token and its family's live refresh token (the connected-apps list shows it).
+    const g = grants(deps);
+    const now = Date.now();
+    await deps.control.orm.tx(async (db) => {
+      const rows = await db
+        .select({ hash: g.hash, data: g.data })
+        .from(g)
+        .where(and(eq(familyOf(deps), d.family), eq(g.kind, "refresh"), isNull(g.used_at)));
+      for (const x of [...rows, { hash: r.hash, data: r.data }]) {
+        await db.update(g).set({ data: JSON.stringify({ ...parse<GrantData>(x.data, { family: d.family }), last_used: now }) }).where(eq(g.hash, x.hash));
+      }
+    });
   }
-  return { ws: r.tenant, who, client: clientOf(deps, r.client_id)?.client_name ?? "OAuth client" };
+  return { ws: r.tenant, who, client: (await clientOf(deps, r.client_id))?.client_name ?? "OAuth client" };
 }
 
 const scopesFrom = (v: unknown): Perm[] => {
@@ -296,17 +326,19 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     if (grants.some((g) => g !== "authorization_code" && g !== "refresh_token")) return tokenError(c, "invalid_client_metadata", "grant_types are authorization_code and refresh_token");
     const responses = Array.isArray(b.response_types) ? b.response_types.map(String) : ["code"];
     if (responses.some((r) => r !== "code")) return tokenError(c, "invalid_client_metadata", "response_types is code");
-    const count = (control.db.query("SELECT COUNT(*) AS n FROM oauth_clients").get() as { n: number }).n;
-    if (count >= 5000) {
+    const k = control.orm.t.oauth_clients;
+    const clients = async () => Number((await control.orm.db.select({ n: count() }).from(k))[0]?.n ?? 0);
+    if ((await clients()) >= 5000) {
       // Clients registered over a week ago that never got a grant go first.
-      control.db.query("DELETE FROM oauth_clients WHERE created_at < ? AND id NOT IN (SELECT DISTINCT client_id FROM oauth_grants)").run(now - 7 * 86_400_000);
-      if ((control.db.query("SELECT COUNT(*) AS n FROM oauth_clients").get() as { n: number }).n >= 5000) return tokenError(c, "temporarily_unavailable", "too many registered clients", 429);
+      const used = control.orm.db.selectDistinct({ id: control.orm.t.oauth_grants.client_id }).from(control.orm.t.oauth_grants);
+      await control.orm.db.delete(k).where(and(lt(k.created_at, now - 7 * 86_400_000), notInArray(k.id, used)));
+      if ((await clients()) >= 5000) return tokenError(c, "temporarily_unavailable", "too many registered clients", 429);
     }
     registrations.push(now);
     const id = `mcp_${secret(16)}`;
     const name = (typeof b.client_name === "string" && b.client_name.trim() ? b.client_name.trim() : "MCP client").slice(0, 100);
     const data: ClientData = { client_name: name, redirect_uris: uris, grant_types: grants, created_ip: clientAddress(c) };
-    control.db.query("INSERT INTO oauth_clients (id, data, created_at) VALUES (?, ?, ?)").run(id, JSON.stringify(data), now);
+    await control.orm.db.insert(k).values({ id, data: JSON.stringify(data), created_at: now });
     c.header("Cache-Control", "no-store");
     return c.json({ client_id: id, client_id_issued_at: Math.floor(now / 1000), client_name: name, redirect_uris: uris, grant_types: grants, response_types: ["code"], token_endpoint_auth_method: "none" }, 201);
   });
@@ -324,7 +356,13 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       if (!me || me.kind !== "user") return next();
       p.user = me.id;
       const ip = clientAddress(c);
-      const mine = control.db.query("SELECT m.tenant AS id, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ? ORDER BY t.position, t.name").all(me.id) as { id: string; name: string }[];
+      const { t: tb } = control.orm;
+      const mine = await control.orm.db
+        .select({ id: tb.memberships.tenant, name: tb.tenants.name })
+        .from(tb.memberships)
+        .innerJoin(tb.tenants, eq(tb.tenants.id, tb.memberships.tenant))
+        .where(eq(tb.memberships.user_id, me.id))
+        .orderBy(asc(tb.tenants.position), asc(tb.tenants.name));
       const orgs: { id: string; name: string; m: Actor | null }[] = [];
       for (const o of mine) {
         const m = await deps.auth!.inTenant(me, o.id, { ip });
@@ -355,7 +393,7 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     }
 
     if (!deps.auth) return c.notFound();
-    const client = clientOf(deps, q.client_id ?? "");
+    const client = await clientOf(deps, q.client_id ?? "");
     if (!client) return errorPage(c, "This app isn't registered with corev (unknown client_id).");
     const redirect = q.redirect_uri ?? (client.redirect_uris.length === 1 ? client.redirect_uris[0]! : "");
     if (!redirect || !client.redirect_uris.some((r) => redirectMatches(r, redirect))) return errorPage(c, "The app's redirect address doesn't match the one it registered.");
@@ -389,9 +427,17 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     if (!await memberWith(deps, me, org, scopes, clientAddress(c))) return errorPage(c, "You can't use corev's MCP server in that organization.", 403);
     const code = secret();
     const now = Date.now();
-    control.db
-      .query("INSERT INTO oauth_grants (hash, kind, client_id, tenant, user_id, scopes, created_at, expires_at, data) VALUES (?, 'code', ?, ?, ?, ?, ?, ?, ?)")
-      .run(sha256(code), p.client_id, org, me.id, JSON.stringify(scopes), now, now + CODE_MS, JSON.stringify({ family: shortId() + shortId(), challenge: p.challenge, redirect_uri: p.redirect_uri }));
+    await control.orm.db.insert(grants(deps)).values({
+      hash: sha256(code),
+      kind: "code",
+      client_id: p.client_id,
+      tenant: org,
+      user_id: me.id,
+      scopes: JSON.stringify(scopes),
+      created_at: now,
+      expires_at: now + CODE_MS,
+      data: JSON.stringify({ family: shortId() + shortId(), challenge: p.challenge, redirect_uri: p.redirect_uri }),
+    });
     await control.audit({ tenant: org, actor: me.name, action: "mcp.oauth.approved", target: p.client_id, detail: { client: p.client_name, scopes } });
     const u = new URL(p.redirect_uri);
     u.searchParams.set("code", code);
@@ -408,18 +454,18 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     let clientId = f.client_id ?? "";
     const basic = c.req.header("authorization")?.match(/^Basic\s+(\S+)$/i);
     if (basic) clientId = decodeURIComponent(Buffer.from(basic[1]!, "base64").toString().split(":")[0] ?? "");
-    const client = clientOf(deps, clientId);
+    const client = await clientOf(deps, clientId);
     if (!client) return tokenError(c, "invalid_client", "unknown client_id", 401);
     if (f.resource && !sameResource(f.resource, resourceOf(c))) return tokenError(c, "invalid_target", `this server's resource is ${resourceOf(c)}`);
     const ip = clientAddress(c);
 
     if (f.grant_type === "authorization_code") {
-      const r = control.db.query("SELECT * FROM oauth_grants WHERE hash = ? AND kind = 'code'").get(sha256(f.code ?? "")) as GrantRow | null;
+      const r = await grantRow(deps, sha256(f.code ?? ""), ["code"]);
       if (!r) return tokenError(c, "invalid_grant", "unknown or expired code");
       const d = parse<GrantData>(r.data, { family: "" });
       if (r.used_at) {
         // A code used twice: someone else may hold it. Everything issued from it goes.
-        revokeFamily(deps, d.family);
+        await revokeFamily(deps, d.family);
         return tokenError(c, "invalid_grant", "this code was already used");
       }
       if (r.expires_at <= Date.now()) return tokenError(c, "invalid_grant", "the code expired");
@@ -427,21 +473,24 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       if (f.redirect_uri && f.redirect_uri !== d.redirect_uri) return tokenError(c, "invalid_grant", "redirect_uri doesn't match the authorization request");
       const v = f.code_verifier ?? "";
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(v) || !d.challenge || !sameSecret(sha256url(v), d.challenge)) return tokenError(c, "invalid_grant", "code_verifier doesn't match the code_challenge");
-      control.db.query("UPDATE oauth_grants SET used_at = ? WHERE hash = ?").run(Date.now(), r.hash);
+      if (!(await claim(deps, r.hash))) {
+        await revokeFamily(deps, d.family);
+        return tokenError(c, "invalid_grant", "this code was already used");
+      }
       const scopes = parse<string[]>(r.scopes, []);
-      const base = userActor(deps, r.user_id);
-      if (!base || !await memberWith(deps, base, r.tenant, scopes, ip)) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
+      const base = await userActor(deps, r.user_id);
+      if (!base || !(await memberWith(deps, base, r.tenant, scopes, ip))) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
       c.header("Cache-Control", "no-store");
-      return c.json(issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
+      return c.json(await issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
     }
 
     if (f.grant_type === "refresh_token") {
-      const r = control.db.query("SELECT * FROM oauth_grants WHERE hash = ? AND kind = 'refresh'").get(sha256(f.refresh_token ?? "")) as GrantRow | null;
+      const r = await grantRow(deps, sha256(f.refresh_token ?? ""), ["refresh"]);
       if (!r) return tokenError(c, "invalid_grant", "unknown or revoked refresh token");
       const d = parse<GrantData>(r.data, { family: "" });
       if (r.used_at) {
         // Rotation: an old refresh token coming back means it leaked. Revoke the whole family.
-        revokeFamily(deps, d.family);
+        await revokeFamily(deps, d.family);
         await control.audit({ tenant: r.tenant, actor: "corev", action: "mcp.oauth.refresh_reused", target: r.client_id });
         return tokenError(c, "invalid_grant", "this refresh token was already used; the app must sign in again");
       }
@@ -453,13 +502,16 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
         if (asked.some((s) => !scopes.includes(s))) return tokenError(c, "invalid_scope", "a refresh can't add scopes");
         scopes = asked.includes("mcp.use") ? asked : ["mcp.use", ...asked];
       }
-      control.db.query("UPDATE oauth_grants SET used_at = ? WHERE hash = ?").run(Date.now(), r.hash);
+      if (!(await claim(deps, r.hash))) {
+        await revokeFamily(deps, d.family);
+        return tokenError(c, "invalid_grant", "this refresh token was already used; the app must sign in again");
+      }
       // The access tokens of the old pair go with it.
-      control.db.query("DELETE FROM oauth_grants WHERE kind = 'access' AND json_extract(data, '$.family') = ?").run(d.family);
-      const base = userActor(deps, r.user_id);
-      if (!base || !await memberWith(deps, base, r.tenant, scopes, ip)) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
+      await control.orm.db.delete(grants(deps)).where(and(eq(grants(deps).kind, "access"), eq(familyOf(deps), d.family)));
+      const base = await userActor(deps, r.user_id);
+      if (!base || !(await memberWith(deps, base, r.tenant, scopes, ip))) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
       c.header("Cache-Control", "no-store");
-      return c.json(issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
+      return c.json(await issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
     }
 
     return tokenError(c, "unsupported_grant_type", "grant_type is authorization_code or refresh_token");
@@ -469,36 +521,52 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
   app.post("/oauth/revoke", async (c) => {
     if (!deps.auth) return c.notFound();
     const { f } = await formOf(c);
-    const r = control.db.query("SELECT * FROM oauth_grants WHERE hash = ? AND kind IN ('access', 'refresh')").get(sha256(f.token ?? "")) as GrantRow | null;
-    if (r && (!f.client_id || f.client_id === r.client_id)) revokeFamily(deps, parse<GrantData>(r.data, { family: "" }).family);
+    const r = await grantRow(deps, sha256(f.token ?? ""), ["access", "refresh"]);
+    if (r && (!f.client_id || f.client_id === r.client_id)) await revokeFamily(deps, parse<GrantData>(r.data, { family: "" }).family);
     return c.body(null, 200);
   });
 
   // ---- the member's connected apps (Integrations → MCP)
 
-  app.get("/api/w/:ws/mcp/grants", (c) => {
+  app.get("/api/w/:ws/mcp/grants", async (c) => {
     if (!deps.auth) return c.json([]);
     const me = tenantActor(c);
     if (!me || me.kind !== "user") return c.json([]);
-    const rows = control.db
-      .query("SELECT * FROM oauth_grants WHERE tenant = ? AND user_id = ? AND kind = 'refresh' AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC")
-      .all(c.req.param("ws"), me.id, Date.now()) as GrantRow[];
-    const out: McpGrantRow[] = rows.map((r) => {
+    const g = grants(deps);
+    const rows = (await control.orm.db
+      .select()
+      .from(g)
+      .where(and(eq(g.tenant, c.req.param("ws")), eq(g.user_id, me.id), eq(g.kind, "refresh"), isNull(g.used_at), gt(g.expires_at, Date.now())))
+      .orderBy(desc(g.created_at), asc(g.hash))) as GrantRow[];
+    const out: McpGrantRow[] = [];
+    for (const r of rows) {
       const d = parse<GrantData>(r.data, { family: "" });
-      const first = control.db.query("SELECT MIN(created_at) AS t FROM oauth_grants WHERE json_extract(data, '$.family') = ?").get(d.family) as { t: number | null };
-      return { id: d.family, client_name: clientOf(deps, r.client_id)?.client_name ?? "MCP client", scopes: parse<string[]>(r.scopes, []), created_at: first.t ?? r.created_at, last_used: d.last_used ?? null, expires_at: r.expires_at };
-    });
+      const [first] = await control.orm.db.select({ t: min(g.created_at) }).from(g).where(eq(familyOf(deps), d.family));
+      out.push({
+        id: d.family,
+        client_name: (await clientOf(deps, r.client_id))?.client_name ?? "MCP client",
+        scopes: parse<string[]>(r.scopes, []),
+        created_at: first?.t == null ? r.created_at : Number(first.t),
+        last_used: d.last_used ?? null,
+        expires_at: r.expires_at,
+      });
+    }
     return c.json(out);
   });
 
-  app.delete("/api/w/:ws/mcp/grants/:id", (c) => {
+  app.delete("/api/w/:ws/mcp/grants/:id", async (c) => {
     if (!deps.auth) throw new HttpError(404, "OAuth is an Enterprise feature");
     const me = tenantActor(c);
     if (!me || me.kind !== "user") throw new HttpError(403, "only people can disconnect their apps");
     const id = c.req.param("id");
-    const mine = control.db.query("SELECT 1 FROM oauth_grants WHERE tenant = ? AND user_id = ? AND json_extract(data, '$.family') = ? LIMIT 1").get(c.req.param("ws"), me.id, id);
-    if (!mine) throw new HttpError(404, "no such connected app");
-    revokeFamily(deps, id);
+    const g = grants(deps);
+    const mine = await control.orm.db
+      .select({ hash: g.hash })
+      .from(g)
+      .where(and(eq(g.tenant, c.req.param("ws")), eq(g.user_id, me.id), eq(familyOf(deps), id)))
+      .limit(1);
+    if (!mine.length) throw new HttpError(404, "no such connected app");
+    await revokeFamily(deps, id);
     deps.audit(c, "mcp.oauth.revoked", id, undefined, c.req.param("ws"));
     return c.json({ ok: true });
   });
