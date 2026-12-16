@@ -175,17 +175,17 @@ function subscriptionInput(b: AlertSubscriptionWrite) {
 
 async function sendTest(channelId: string) {
   const { bus, store } = alerts();
-  const ch = await withSmtp(store.channel(channelId));
+  const ch = await withSmtp(await store.channel(channelId));
   if (!ch) throw new HttpError(404, `no alert channel "${channelId}"`);
   if (ch.type === "email" && !(ch.config as { smtp: { host: string } }).smtp.host) throw new HttpError(409, "set up email in Integrations → Email first");
   try {
     const r = await bus.test(ch);
     const out = { ok: true, status: r.status, response: r.response ?? (r.status ? `HTTP ${r.status}` : "accepted") };
-    logTest(channelId, out);
+    await logTest(channelId, out);
     return out;
   } catch (e) {
     const out = { ok: false, error: (e as Error).message };
-    logTest(channelId, out);
+    await logTest(channelId, out);
     return out;
   }
 }
@@ -262,7 +262,7 @@ export const governance: ApiArea = {
 
     "governance.alerts.channels": async (p) => {
       await rememberOrigin(p.origin);
-      return alerts().store.channels();
+      return await alerts().store.channels();
     },
 
     "governance.alerts.channel.create": async (p) => {
@@ -271,7 +271,7 @@ export const governance: ApiArea = {
       if (!isChannelType(b.type)) throw new HttpError(400, `type must be one of ${CHANNEL_TYPES.join(", ")}`);
       const { name, config } = channelInput(b, b.type);
       checkChannel(b.type, config);
-      const item = alerts().store.saveChannel({ type: b.type, name: name || DRIVERS[b.type].label, enabled: b.enabled !== false, config });
+      const item = await alerts().store.saveChannel({ type: b.type, name: name || DRIVERS[b.type].label, enabled: b.enabled !== false, config });
       await tenant().store.audit({ actor: "user", action: "alerts.channel.create", target: item.id, detail: { type: item.type, name: item.name } });
       return item;
     },
@@ -279,7 +279,7 @@ export const governance: ApiArea = {
     "governance.alerts.channel.update": async (p) => {
       const { store } = alerts();
       const id = str(p.id);
-      const cur = store.channel(id);
+      const cur = await store.channel(id);
       if (!cur) throw new HttpError(404, `no alert channel "${id}"`);
       const b = (p.channel ?? {}) as AlertChannelWrite;
       if (b.type !== undefined && b.type !== cur.type) throw new HttpError(400, "a channel's type can't change; add a new channel");
@@ -294,14 +294,14 @@ export const governance: ApiArea = {
       const secret = new Set(secretKeys(cur.type));
       const plain = Object.fromEntries(Object.entries(merged).filter(([k]) => !secret.has(k)));
       const secrets = Object.fromEntries(Object.entries(sent).filter(([k]) => secret.has(k)));
-      const item = store.saveChannel({ id, type: cur.type, name: name ?? cur.name ?? cur.type, enabled: b.enabled ?? cur.enabled !== false, config: { ...plain, ...secrets } });
+      const item = await store.saveChannel({ id, type: cur.type, name: name ?? cur.name ?? cur.type, enabled: b.enabled ?? cur.enabled !== false, config: { ...plain, ...secrets } });
       await tenant().store.audit({ actor: "user", action: "alerts.channel.update", target: id, detail: { fields: Object.keys(b.config ?? {}), enabled: item.enabled } });
       return item;
     },
 
     "governance.alerts.channel.delete": async (p) => {
       const id = str(p.id);
-      if (!alerts().store.deleteChannel(id)) throw new HttpError(404, `no alert channel "${id}"`);
+      if (!await alerts().store.deleteChannel(id)) throw new HttpError(404, `no alert channel "${id}"`);
       await tenant().store.audit({ actor: "user", action: "alerts.channel.delete", target: id });
       return { ok: true };
     },
@@ -311,42 +311,42 @@ export const governance: ApiArea = {
       return sendTest(str(p.id));
     },
 
-    "governance.alerts.subscriptions": () => alerts().store.subscriptions(),
+    "governance.alerts.subscriptions": async () => await alerts().store.subscriptions(),
 
     "governance.alerts.subscription.create": async (p) => {
       const s = subscriptionInput((p.subscription ?? {}) as AlertSubscriptionWrite);
       const full = { id: "new", channel_id: s.channel_id ?? "", events: s.events ?? [], filters: s.filters ?? {}, scope: { tenant: tenant().id } };
       const errs = validateSubscription(full);
       if (errs.length) throw new HttpError(400, errs.join("; "));
-      const item = alerts().store.saveSubscription({ channel_id: full.channel_id, events: full.events, filters: full.filters, enabled: s.enabled !== false });
+      const item = await alerts().store.saveSubscription({ channel_id: full.channel_id, events: full.events, filters: full.filters, enabled: s.enabled !== false });
       await tenant().store.audit({ actor: "user", action: "alerts.subscription.create", target: item.id, detail: { channel: item.channel_id, events: item.events } });
       return item;
     },
 
     "governance.alerts.subscription.update": async (p) => {
       const { store } = alerts();
-      const cur = store.subscription(str(p.id));
+      const cur = await store.subscription(str(p.id));
       const s = subscriptionInput((p.subscription ?? {}) as AlertSubscriptionWrite);
       const next = { ...cur, ...s, scope: { tenant: tenant().id } };
       const errs = validateSubscription(next);
       if (errs.length) throw new HttpError(400, errs.join("; "));
       // Personal workspaces have no locks, but keep the check where Enterprise will need it.
       checkEdit({ ...cur, scope: { tenant: tenant().id } }, { tenant: tenant().id }, next);
-      const item = store.saveSubscription({ id: cur.id, channel_id: next.channel_id, events: next.events, filters: next.filters, enabled: next.enabled });
+      const item = await store.saveSubscription({ id: cur.id, channel_id: next.channel_id, events: next.events, filters: next.filters, enabled: next.enabled });
       await tenant().store.audit({ actor: "user", action: "alerts.subscription.update", target: item.id, detail: { events: item.events, enabled: item.enabled } });
       return item;
     },
 
     "governance.alerts.subscription.delete": async (p) => {
       const id = str(p.id);
-      if (!alerts().store.deleteSubscription(id)) throw new HttpError(404, `no alert subscription "${id}"`);
+      if (!await alerts().store.deleteSubscription(id)) throw new HttpError(404, `no alert subscription "${id}"`);
       await tenant().store.audit({ actor: "user", action: "alerts.subscription.delete", target: id });
       return { ok: true };
     },
 
-    "governance.alerts.log": (p) => {
+    "governance.alerts.log": async (p) => {
       const status = str(p.status);
-      return alerts().store.listLog({
+      return await alerts().store.listLog({
         ...(p.channel ? { channel_id: str(p.channel) } : {}),
         ...(status === "sent" || status === "failed" || status === "retrying" ? { status } : {}),
         ...(p.event && isEventType(p.event) ? { event_type: str(p.event) } : p.event === "test" ? { event_type: "test" } : {}),
@@ -357,11 +357,11 @@ export const governance: ApiArea = {
 
     // One delivery: the message as rendered for its channel, and every attempt. Rendered
     // messages hold no secrets: webhook signatures and channel URLs are added at send time.
-    "governance.alerts.delivery": (p) => {
+    "governance.alerts.delivery": async (p) => {
       const { store } = alerts();
       const id = str(p.delivery);
-      const job = store.getJob(id);
-      const attempts = store.listLog({ delivery_id: id, limit: 50 });
+      const job = await store.getJob(id);
+      const attempts = await store.listLog({ delivery_id: id, limit: 50 });
       if (!job && !attempts.length) throw new HttpError(404, `no delivery "${id}"`);
       const rendered = job ? (job.channel_type === "email" ? { ...(job.rendered as { subject: string; text: string }), html: undefined } : job.rendered) : null;
       return {
@@ -373,7 +373,7 @@ export const governance: ApiArea = {
 
     "governance.alerts.retry": async (p) => {
       const { bus, store } = alerts();
-      const job = store.requeue(str(p.delivery));
+      const job = await store.requeue(str(p.delivery));
       const r = await bus.queue.attempt(job);
       if (!r) throw new HttpError(409, "this delivery is being sent right now");
       return r;

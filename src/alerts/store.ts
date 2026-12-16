@@ -1,9 +1,9 @@
 // Alerts on tenant.db: channels (secret fields sealed in the tenant's vault),
-// subscriptions, delivery jobs and the delivery log. The SQL is plain so it can
-// move to Postgres with the rest of the tenant store.
+// subscriptions, delivery jobs and the delivery log. Drizzle, on SQLite or Postgres.
 
-import type { Database } from "bun:sqlite";
+import { and, asc, count, desc, eq, inArray, lt, lte, ne, type SQL } from "drizzle-orm";
 import { HttpError } from "../exec";
+import type { Orm, OrmDb, TenantTables } from "../store/orm";
 import type { AlertDelivery, AlertChannelItem, AlertSeverity, AlertSubscriptionItem } from "../shared/governance";
 import type { AlertStore, DeliveryJob, DeliveryRecord, LogQuery } from "./deliver";
 import { newId } from "./events";
@@ -57,10 +57,12 @@ export const ALERTS_MIGRATION = `
 
 /** The tenant store's secret API (TenantStore implements it). */
 export interface SecretBox {
-  secret(name: string): string | undefined;
-  hasSecret(name: string): boolean;
-  setSecret(name: string, value: string | null | undefined): void;
+  secret(name: string): Awaitable<string | undefined>;
+  hasSecret(name: string): Awaitable<boolean>;
+  setSecret(name: string, value: string | null | undefined): Awaitable<void>;
 }
+
+type Awaitable<T> = T | Promise<T>;
 
 const secretName = (channel: string, field: string) => `alert_channel:${channel}:${field}`;
 
@@ -72,26 +74,8 @@ export function secretKeys(type: ChannelType): string[] {
   return type === "email" ? [] : [...new Set(["url", ...SECRET_FIELDS[type].map((f) => f.split(".")[0]!)])];
 }
 
-interface ChannelRow {
-  id: string;
-  type: ChannelType;
-  name: string;
-  enabled: number;
-  config: string;
-  created_at: number;
-  updated_at: number;
-}
-
-interface SubRow {
-  id: string;
-  channel_id: string;
-  events: string;
-  filters: string;
-  enabled: number;
-  locked: number;
-  created_at: number;
-  updated_at: number;
-}
+type ChannelRow = { id: string; type: string; name: string; enabled: number; config: string; created_at: number; updated_at: number };
+type SubRow = { id: string; channel_id: string; events: string; filters: string; enabled: number; locked: number; created_at: number; updated_at: number };
 
 /** What a row shows of an otherwise secret URL: its host, never the path or query (they carry the token). */
 export function targetOf(type: ChannelType, config: Record<string, unknown>, url?: string): string {
@@ -106,56 +90,66 @@ export function targetOf(type: ChannelType, config: Record<string, unknown>, url
 
 export class SqlAlertStore implements AlertStore {
   constructor(
-    private db: Database,
+    private orm: Orm<TenantTables>,
     private tenant: string,
     private box: SecretBox,
   ) {}
 
   // ---- channels
 
-  private channelRow(id: string): ChannelRow | null {
-    return this.db.query("SELECT * FROM alert_channels WHERE id = ?").get(id) as ChannelRow | null;
+  private async channelRow(id: string, db: OrmDb = this.orm.db): Promise<ChannelRow | null> {
+    const c = this.orm.t.alert_channels;
+    const [r] = await db.select().from(c).where(eq(c.id, id));
+    return r ?? null;
   }
 
   /** A channel with its secret fields opened, for sending. Null if it doesn't exist. */
-  channel(id: string): Channel | null {
-    const r = this.channelRow(id);
+  async channel(id: string): Promise<Channel | null> {
+    const r = await this.channelRow(id);
     if (!r) return null;
+    const type = r.type as ChannelType;
     const config = JSON.parse(r.config) as Record<string, unknown>;
-    for (const f of secretKeys(r.type)) {
-      const v = this.box.secret(secretName(r.id, f));
+    for (const f of secretKeys(type)) {
+      const v = await this.box.secret(secretName(r.id, f));
       if (v !== undefined) config[f] = f === "headers" ? JSON.parse(v) : v;
     }
-    return { id: r.id, type: r.type, name: r.name, enabled: !!r.enabled, config } as unknown as Channel;
+    return { id: r.id, type, name: r.name, enabled: !!r.enabled, config } as unknown as Channel;
   }
 
-  private item(r: ChannelRow): AlertChannelItem {
+  private async item(r: ChannelRow): Promise<AlertChannelItem> {
+    const { db, t } = this.orm;
+    const type = r.type as ChannelType;
     const config = JSON.parse(r.config) as Record<string, unknown>;
-    const secrets = Object.fromEntries(secretKeys(r.type).map((f) => [f, this.box.hasSecret(secretName(r.id, f))]));
-    const url = r.type === "email" ? undefined : this.box.secret(secretName(r.id, "url"));
-    const subs = (this.db.query("SELECT COUNT(*) AS n FROM alert_subscriptions WHERE channel_id = ?").get(r.id) as { n: number }).n;
-    const last = this.db.query("SELECT status, at, last_error FROM alert_delivery_log WHERE channel_id = ? ORDER BY at DESC LIMIT 1").get(r.id) as { status: "sent" | "failed" | "retrying"; at: string; last_error: string | null } | null;
+    const secrets: Record<string, boolean> = {};
+    for (const f of secretKeys(type)) secrets[f] = await this.box.hasSecret(secretName(r.id, f));
+    const url = type === "email" ? undefined : await this.box.secret(secretName(r.id, "url"));
+    const [subs] = await db.select({ n: count() }).from(t.alert_subscriptions).where(eq(t.alert_subscriptions.channel_id, r.id));
+    const lg = t.alert_delivery_log;
+    const [last] = await db.select({ status: lg.status, at: lg.at, last_error: lg.last_error }).from(lg).where(eq(lg.channel_id, r.id)).orderBy(desc(lg.at), desc(lg.attempts), desc(lg.id)).limit(1);
     return {
       id: r.id,
-      type: r.type,
+      type,
       name: r.name,
       enabled: !!r.enabled,
       config,
       secrets,
-      target: targetOf(r.type, config, url),
-      subscriptions: subs,
-      ...(last ? { last: { status: last.status, at: last.at, error: last.last_error } } : {}),
+      target: targetOf(type, config, url),
+      subscriptions: subs?.n ?? 0,
+      ...(last ? { last: { status: last.status as "sent" | "failed" | "retrying", at: last.at, error: last.last_error } } : {}),
       created_at: r.created_at,
       updated_at: r.updated_at,
     };
   }
 
-  channels(): AlertChannelItem[] {
-    return (this.db.query("SELECT * FROM alert_channels ORDER BY created_at").all() as ChannelRow[]).map((r) => this.item(r));
+  async channels(): Promise<AlertChannelItem[]> {
+    const c = this.orm.t.alert_channels;
+    const out: AlertChannelItem[] = [];
+    for (const r of await this.orm.db.select().from(c).orderBy(asc(c.created_at), asc(c.id))) out.push(await this.item(r));
+    return out;
   }
 
-  channelItem(id: string): AlertChannelItem {
-    const r = this.channelRow(id);
+  async channelItem(id: string): Promise<AlertChannelItem> {
+    const r = await this.channelRow(id);
     if (!r) throw new HttpError(404, `no alert channel "${id}"`);
     return this.item(r);
   }
@@ -164,7 +158,7 @@ export class SqlAlertStore implements AlertStore {
    * Saves a channel. `config` is the full config the caller validated, with secret
    * fields set to a string (replace), null (clear) or undefined (keep).
    */
-  saveChannel(c: { id?: string; type: ChannelType; name: string; enabled: boolean; config: Record<string, unknown> }): AlertChannelItem {
+  async saveChannel(c: { id?: string; type: ChannelType; name: string; enabled: boolean; config: Record<string, unknown> }): Promise<AlertChannelItem> {
     const now = Date.now();
     const id = c.id ?? newId("ch");
     const plain = { ...c.config };
@@ -173,30 +167,27 @@ export class SqlAlertStore implements AlertStore {
       secrets[f] = plain[f];
       delete plain[f];
     }
-    this.db.transaction(() => {
-      this.db
-        .query(
-          `INSERT INTO alert_channels (id, type, name, enabled, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, enabled = excluded.enabled, config = excluded.config, updated_at = excluded.updated_at`,
-        )
-        .run(id, c.type, c.name, c.enabled ? 1 : 0, JSON.stringify(plain), now, now);
-      for (const [f, v] of Object.entries(secrets)) {
-        if (v === undefined) continue;
-        this.box.setSecret(secretName(id, f), v === null ? null : f === "headers" ? JSON.stringify(v) : String(v));
-      }
-    })();
+    const ch = this.orm.t.alert_channels;
+    const row = { id, type: c.type, name: c.name, enabled: c.enabled ? 1 : 0, config: JSON.stringify(plain), created_at: now, updated_at: now };
+    await this.orm.db.insert(ch).values(row).onConflictDoUpdate({ target: ch.id, set: { name: row.name, enabled: row.enabled, config: row.config, updated_at: row.updated_at } });
+    for (const [f, v] of Object.entries(secrets)) {
+      if (v === undefined) continue;
+      await this.box.setSecret(secretName(id, f), v === null ? null : f === "headers" ? JSON.stringify(v) : String(v));
+    }
     return this.channelItem(id);
   }
 
-  deleteChannel(id: string): boolean {
-    const r = this.channelRow(id);
+  async deleteChannel(id: string): Promise<boolean> {
+    const r = await this.channelRow(id);
     if (!r) return false;
-    this.db.transaction(() => {
-      this.db.query("DELETE FROM alert_channels WHERE id = ?").run(id);
-      for (const f of secretKeys(r.type)) this.box.setSecret(secretName(id, f), null);
+    const { t } = this.orm;
+    await this.orm.tx(async (db) => {
+      await db.delete(t.alert_channels).where(eq(t.alert_channels.id, id));
       // Pending retries would only fail with "the channel was deleted".
-      this.db.query("UPDATE alert_deliveries SET status = 'failed', last_error = 'the channel was deleted', updated_at = ? WHERE channel_id = ? AND status = 'pending'").run(Date.now(), id);
-    })();
+      const d = t.alert_deliveries;
+      await db.update(d).set({ status: "failed", last_error: "the channel was deleted", updated_at: Date.now() }).where(and(eq(d.channel_id, id), eq(d.status, "pending")));
+    });
+    for (const f of secretKeys(r.type as ChannelType)) await this.box.setSecret(secretName(id, f), null);
     return true;
   }
 
@@ -206,19 +197,22 @@ export class SqlAlertStore implements AlertStore {
     return { id: r.id, channel_id: r.channel_id, events: JSON.parse(r.events), filters: JSON.parse(r.filters), enabled: !!r.enabled, created_at: r.created_at, updated_at: r.updated_at };
   }
 
-  subscriptions(): AlertSubscriptionItem[] {
-    return (this.db.query("SELECT * FROM alert_subscriptions ORDER BY created_at").all() as SubRow[]).map((r) => this.sub(r));
+  async subscriptions(): Promise<AlertSubscriptionItem[]> {
+    const s = this.orm.t.alert_subscriptions;
+    return (await this.orm.db.select().from(s).orderBy(asc(s.created_at), asc(s.id))).map((r) => this.sub(r));
   }
 
-  subscription(id: string): AlertSubscriptionItem {
-    const r = this.db.query("SELECT * FROM alert_subscriptions WHERE id = ?").get(id) as SubRow | null;
+  async subscription(id: string): Promise<AlertSubscriptionItem> {
+    const s = this.orm.t.alert_subscriptions;
+    const [r] = await this.orm.db.select().from(s).where(eq(s.id, id));
     if (!r) throw new HttpError(404, `no alert subscription "${id}"`);
     return this.sub(r);
   }
 
   /** Enabled subscriptions as the bus matches them. */
-  active(): Subscription[] {
-    return (this.db.query("SELECT * FROM alert_subscriptions WHERE enabled = 1").all() as SubRow[]).map((r) => ({
+  async active(): Promise<Subscription[]> {
+    const s = this.orm.t.alert_subscriptions;
+    return (await this.orm.db.select().from(s).where(eq(s.enabled, 1)).orderBy(asc(s.created_at), asc(s.id))).map((r) => ({
       id: r.id,
       channel_id: r.channel_id,
       events: JSON.parse(r.events),
@@ -228,90 +222,102 @@ export class SqlAlertStore implements AlertStore {
     }));
   }
 
-  saveSubscription(s: { id?: string; channel_id: string; events: string[]; filters: { repos?: string[]; min_severity?: AlertSeverity }; enabled: boolean }): AlertSubscriptionItem {
-    if (!this.channelRow(s.channel_id)) throw new HttpError(400, `no alert channel "${s.channel_id}"`);
+  async saveSubscription(s: { id?: string; channel_id: string; events: string[]; filters: { repos?: string[]; min_severity?: AlertSeverity }; enabled: boolean }): Promise<AlertSubscriptionItem> {
+    if (!(await this.channelRow(s.channel_id))) throw new HttpError(400, `no alert channel "${s.channel_id}"`);
     const now = Date.now();
     const id = s.id ?? newId("sub");
-    this.db
-      .query(
-        `INSERT INTO alert_subscriptions (id, channel_id, events, filters, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET channel_id = excluded.channel_id, events = excluded.events, filters = excluded.filters, enabled = excluded.enabled, updated_at = excluded.updated_at`,
-      )
-      .run(id, s.channel_id, JSON.stringify(s.events), JSON.stringify(s.filters), s.enabled ? 1 : 0, now, now);
+    const t = this.orm.t.alert_subscriptions;
+    const row = { id, channel_id: s.channel_id, events: JSON.stringify(s.events), filters: JSON.stringify(s.filters), enabled: s.enabled ? 1 : 0, created_at: now, updated_at: now };
+    await this.orm.db
+      .insert(t)
+      .values(row)
+      .onConflictDoUpdate({ target: t.id, set: { channel_id: row.channel_id, events: row.events, filters: row.filters, enabled: row.enabled, updated_at: row.updated_at } });
     return this.subscription(id);
   }
 
-  deleteSubscription(id: string): boolean {
-    return this.db.query("DELETE FROM alert_subscriptions WHERE id = ?").run(id).changes > 0;
+  async deleteSubscription(id: string): Promise<boolean> {
+    const s = this.orm.t.alert_subscriptions;
+    return (await this.orm.db.delete(s).where(eq(s.id, id)).returning({ id: s.id })).length > 0;
   }
 
   // ---- AlertStore: jobs
 
-  insertJob(j: DeliveryJob) {
-    this.db
-      .query(
-        `INSERT INTO alert_deliveries (id, event_id, event_type, severity, channel_id, channel_type, rendered, status, attempts, next_at, last_error, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(j.id, j.event_id, j.event_type, j.severity, j.channel_id, j.channel_type, JSON.stringify(j.rendered), j.status, j.attempts, j.next_at, j.last_error, j.created_at, j.updated_at);
+  async insertJob(j: DeliveryJob) {
+    await this.orm.db.insert(this.orm.t.alert_deliveries).values({
+      id: j.id, event_id: j.event_id, event_type: j.event_type, severity: j.severity, channel_id: j.channel_id, channel_type: j.channel_type,
+      rendered: JSON.stringify(j.rendered), status: j.status, attempts: j.attempts, next_at: j.next_at, last_error: j.last_error, created_at: j.created_at, updated_at: j.updated_at,
+    });
   }
 
-  updateJob(j: DeliveryJob) {
-    const r = this.db
-      .query("UPDATE alert_deliveries SET status = ?, attempts = ?, next_at = ?, last_error = ?, updated_at = ? WHERE id = ?")
-      .run(j.status, j.attempts, j.next_at, j.last_error, j.updated_at, j.id);
-    if (!r.changes) throw new Error(`delivery ${j.id} not found`);
+  async updateJob(j: DeliveryJob) {
+    const d = this.orm.t.alert_deliveries;
+    const r = await this.orm.db.update(d).set({ status: j.status, attempts: j.attempts, next_at: j.next_at, last_error: j.last_error, updated_at: j.updated_at }).where(eq(d.id, j.id)).returning({ id: d.id });
+    if (!r.length) throw new Error(`delivery ${j.id} not found`);
   }
 
-  private job(r: any): DeliveryJob {
-    return { ...r, tenant: this.tenant, rendered: JSON.parse(r.rendered) };
+  private job(r: typeof this.orm.t.alert_deliveries.$inferSelect): DeliveryJob {
+    return { ...r, tenant: this.tenant, rendered: JSON.parse(r.rendered) } as DeliveryJob;
   }
 
-  getJob(id: string): DeliveryJob | null {
-    const r = this.db.query("SELECT * FROM alert_deliveries WHERE id = ?").get(id);
+  async getJob(id: string): Promise<DeliveryJob | null> {
+    const d = this.orm.t.alert_deliveries;
+    const [r] = await this.orm.db.select().from(d).where(eq(d.id, id));
     return r ? this.job(r) : null;
   }
 
-  dueJobs(now: number, limit: number): DeliveryJob[] {
-    return this.db.query("SELECT * FROM alert_deliveries WHERE status = 'pending' AND next_at <= ? ORDER BY next_at LIMIT ?").all(now, limit).map((r) => this.job(r));
+  async dueJobs(now: number, limit: number): Promise<DeliveryJob[]> {
+    const d = this.orm.t.alert_deliveries;
+    const rows = await this.orm.db.select().from(d).where(and(eq(d.status, "pending"), lte(d.next_at, now))).orderBy(asc(d.next_at), asc(d.id)).limit(limit);
+    return rows.map((r) => this.job(r));
   }
 
   /** Puts a finished job back in the queue, due now (the log's "Retry"). */
-  requeue(id: string): DeliveryJob {
-    const j = this.getJob(id);
+  async requeue(id: string): Promise<DeliveryJob> {
+    const j = await this.getJob(id);
     if (!j) throw new HttpError(404, `no delivery "${id}"`);
     if (j.status === "sent") throw new HttpError(409, "this delivery was already sent");
     if (j.status === "pending") return j;
     const now = Date.now();
+    const d = this.orm.t.alert_deliveries;
     // One more try: the queue fails it again at once if that try fails too.
-    this.db.query("UPDATE alert_deliveries SET status = 'pending', next_at = ?, updated_at = ? WHERE id = ? AND status = 'failed'").run(now, now, id);
-    return this.getJob(id)!;
+    await this.orm.db.update(d).set({ status: "pending", next_at: now, updated_at: now }).where(and(eq(d.id, id), eq(d.status, "failed")));
+    return (await this.getJob(id))!;
   }
 
   // ---- AlertStore: log
 
-  appendLog(r: DeliveryRecord & { response?: string | null }) {
-    this.db
-      .query("INSERT INTO alert_delivery_log (id, delivery_id, event_type, channel_id, status, attempts, last_error, response, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(r.id, r.delivery_id, r.event_type, r.channel_id, r.status, r.attempts, r.last_error, r.response ?? null, r.at);
+  async appendLog(r: DeliveryRecord & { response?: string | null }) {
+    await this.orm.db.insert(this.orm.t.alert_delivery_log).values({
+      id: r.id, delivery_id: r.delivery_id, event_type: r.event_type, channel_id: r.channel_id, status: r.status, attempts: r.attempts, last_error: r.last_error, response: r.response ?? null, at: r.at,
+    });
   }
 
-  listLog(q: LogQuery & { channel_ids?: string[] } = {}): AlertDelivery[] {
-    const where: string[] = [];
-    const args: (string | number)[] = [];
-    if (q.channel_id) where.push("channel_id = ?"), args.push(q.channel_id);
-    if (q.channel_ids) where.push(`channel_id IN (${q.channel_ids.map(() => "?").join(", ") || "''"})`), args.push(...q.channel_ids);
-    if (q.event_type) where.push("event_type = ?"), args.push(q.event_type);
-    if (q.delivery_id) where.push("delivery_id = ?"), args.push(q.delivery_id);
-    if (q.status) where.push("status = ?"), args.push(q.status);
-    if (q.before) where.push("at < ?"), args.push(q.before);
-    args.push(Math.min(Math.max(1, q.limit ?? 100), 1000));
-    return this.db.query(`SELECT * FROM alert_delivery_log ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY at DESC, rowid DESC LIMIT ?`).all(...args) as AlertDelivery[];
+  /** Newest first; records of the same millisecond by attempt, latest first. */
+  async listLog(q: LogQuery & { channel_ids?: string[] } = {}): Promise<AlertDelivery[]> {
+    const lg = this.orm.t.alert_delivery_log;
+    if (q.channel_ids && !q.channel_ids.length) return [];
+    const where: SQL[] = [];
+    if (q.channel_id) where.push(eq(lg.channel_id, q.channel_id));
+    if (q.channel_ids) where.push(inArray(lg.channel_id, q.channel_ids));
+    if (q.event_type) where.push(eq(lg.event_type, q.event_type));
+    if (q.delivery_id) where.push(eq(lg.delivery_id, q.delivery_id));
+    if (q.status) where.push(eq(lg.status, q.status));
+    if (q.before) where.push(lt(lg.at, q.before));
+    const rows = await this.orm.db
+      .select()
+      .from(lg)
+      .where(where.length ? and(...where) : undefined)
+      .orderBy(desc(lg.at), desc(lg.attempts), desc(lg.id))
+      .limit(Math.min(Math.max(1, q.limit ?? 100), 1000));
+    return rows as AlertDelivery[];
   }
 
-  prune(before: number) {
-    const jobs = this.db.query("DELETE FROM alert_deliveries WHERE status != 'pending' AND updated_at < ?").run(before).changes;
-    const log = this.db.query("DELETE FROM alert_delivery_log WHERE at < ?").run(new Date(before).toISOString()).changes;
+  async prune(before: number) {
+    const { t } = this.orm;
+    const d = t.alert_deliveries;
+    const lg = t.alert_delivery_log;
+    const jobs = (await this.orm.db.delete(d).where(and(ne(d.status, "pending"), lt(d.updated_at, before))).returning({ id: d.id })).length;
+    const log = (await this.orm.db.delete(lg).where(lt(lg.at, new Date(before).toISOString())).returning({ id: lg.id })).length;
     return { jobs, log };
   }
 }

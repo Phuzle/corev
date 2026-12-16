@@ -80,7 +80,7 @@ export async function withSmtp(ch: Channel | null): Promise<Channel | null> {
 export function alerts(): Alerts {
   if (current) return current;
   const t = tenant();
-  const store = new SqlAlertStore(t.store.db, t.id, t.store);
+  const store = new SqlAlertStore(t.store.orm, t.id, t.store);
   // Each delivery attempt also counts in main's /metrics (src/metrics.ts).
   const appendLog = store.appendLog.bind(store);
   store.appendLog = (r) => {
@@ -89,7 +89,7 @@ export function alerts(): Alerts {
   };
   const bus = createAlertBus({
     store,
-    channels: (id) => withSmtp(store.channel(id)),
+    channels: async (id) => withSmtp(await store.channel(id)),
     subscriptions: () => store.active(),
     baseUrl,
     tenant: t.id,
@@ -99,15 +99,15 @@ export function alerts(): Alerts {
   current = { bus, store };
   if (inWorker()) {
     bus.start();
-    const prune = () => {
+    const prune = async () => {
       try {
-        store.prune(Date.now() - RETENTION_DAYS * DAY);
+        await store.prune(Date.now() - RETENTION_DAYS * DAY);
       } catch (e) {
         console.error("[alerts] prune:", (e as Error).message);
       }
     };
-    prune();
-    setInterval(prune, DAY).unref();
+    void prune();
+    setInterval(() => void prune(), DAY).unref();
   }
   return current;
 }
@@ -267,9 +267,9 @@ export function wireAlerts() {
 }
 
 /** Logs a test send in the delivery log, so the Email and Alerts pages show it. */
-export function logTest(channelId: string, result: { ok: boolean; response?: string; error?: string }) {
+export async function logTest(channelId: string, result: { ok: boolean; response?: string; error?: string }) {
   const id = newId("tst");
-  alerts().store.appendLog({
+  await alerts().store.appendLog({
     id: newId("dla"),
     delivery_id: id,
     event_type: "test",

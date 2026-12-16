@@ -162,21 +162,21 @@ export const integrations: ApiArea = {
       try {
         const r = await DRIVERS.email.test({ to: [to], smtp }, { baseUrl: (p.origin as string) || undefined, tenant: tenant().id });
         const out = { ok: true, status: r.status, response: r.response ?? `${r.status ?? 250}` };
-        logTest(TEST_CHANNEL, out);
+        await logTest(TEST_CHANNEL, out);
         return out;
       } catch (e) {
         const out = { ok: false, error: (e as Error).message };
-        logTest(TEST_CHANNEL, out);
+        await logTest(TEST_CHANNEL, out);
         return out;
       }
     },
 
     "integrations.email.sender": async (p) => senderCheck(str(p.from) || (await settings()).from, str(p.preset) || (await settings()).preset, p.selector ? str(p.selector) : null),
 
-    "integrations.email.log": (p) => {
+    "integrations.email.log": async (p) => {
       const { store } = alerts();
-      const ids = [TEST_CHANNEL, ...store.channels().filter((c) => c.type === "email").map((c) => c.id)];
-      return store.listLog({ channel_ids: ids, limit: Number(p.limit) || 100 });
+      const ids = [TEST_CHANNEL, ...(await store.channels()).filter((c) => c.type === "email").map((c) => c.id)];
+      return await store.listLog({ channel_ids: ids, limit: Number(p.limit) || 100 });
     },
   }),
 };

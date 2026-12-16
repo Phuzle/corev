@@ -18,6 +18,7 @@ import { tenantOrm } from "../../src/store/orm";
 import { appliedPg, connectPg, migratePg, quoteIdent } from "../../src/store/pg";
 import { createTenant } from "../../src/store/tenants";
 import { TenantStore } from "../../src/store/tenant";
+import { SqlAlertStore } from "../../src/alerts/store";
 import { IntegrationStore } from "../../src/integrations/store";
 import { cleanConfig, TriggerStore } from "../../src/triggers/store";
 import { Vault } from "../../src/vault";
@@ -316,6 +317,37 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     await ints.remove(r.id);
     expect(await ints.get(r.id)).toBeUndefined();
     expect(sealed.size).toBe(0);
+  });
+
+  test("alert channels, deliveries and the log behave as on SQLite", async () => {
+    const schema = schemaName(cfg, "tenant", "alrt-0001");
+    await migratePg(cfg, schema, "tenant");
+    const sealed = new Map<string, string>();
+    const box = { secret: (n: string) => sealed.get(n), hasSecret: (n: string) => sealed.has(n), setSecret: (n: string, v: string | null | undefined) => void (v ? sealed.set(n, v) : sealed.delete(n)) };
+    const store = new SqlAlertStore(tenantOrm(await client(schema)), "alrt-0001", box);
+    const url = `https://hooks.example.test/${["t", "fake"].join("-")}`;
+    const ch = await store.saveChannel({ type: "webhook", name: "W", enabled: true, config: { url } });
+    expect(ch).toMatchObject({ target: "hooks.example.test", secrets: { url: true }, subscriptions: 0 });
+    expect((await store.channel(ch.id))?.config).toMatchObject({ url });
+    const sub = await store.saveSubscription({ channel_id: ch.id, events: ["review.failed"], filters: {}, enabled: true });
+    expect((await store.active()).map((s) => s.id)).toEqual([sub.id]);
+    const job = { id: "dl_1", tenant: "alrt-0001", event_id: "ev_1", event_type: "review.failed", severity: "warning", channel_id: ch.id, channel_type: "webhook", rendered: { text: "x" }, status: "pending", attempts: 0, next_at: 10, last_error: null, created_at: 1, updated_at: 1 } as any;
+    await store.insertJob(job);
+    expect((await store.dueJobs(10, 5)).map((j) => j.id)).toEqual(["dl_1"]);
+    await store.updateJob({ ...job, status: "failed", attempts: 1, updated_at: 2 });
+    expect((await store.requeue("dl_1")).status).toBe("pending");
+    const at = new Date(5000).toISOString();
+    await store.appendLog({ id: "la", delivery_id: "dl_1", event_type: "review.failed", channel_id: ch.id, status: "retrying", attempts: 1, last_error: "503", at });
+    await store.appendLog({ id: "lb", delivery_id: "dl_1", event_type: "review.failed", channel_id: ch.id, status: "sent", attempts: 2, last_error: null, at });
+    expect((await store.listLog({ channel_ids: [ch.id] })).map((r) => r.id)).toEqual(["lb", "la"]);
+    expect(await store.listLog({ channel_ids: [] })).toEqual([]);
+    expect((await store.channelItem(ch.id)).last?.status).toBe("sent");
+    expect(await store.deleteChannel(ch.id)).toBe(true);
+    expect(await store.subscriptions()).toEqual([]);
+    expect(sealed.size).toBe(0);
+    // Deleting the channel failed its pending job, so pruning removes it with the log.
+    expect((await store.getJob("dl_1"))?.last_error).toBe("the channel was deleted");
+    expect(await store.prune(Date.now() + 1)).toEqual({ jobs: 1, log: 2 });
   });
 
   test("db check: ok, then pending and drift", async () => {
