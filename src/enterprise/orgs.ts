@@ -3,6 +3,7 @@ import { requestActor, tenantActor } from "../auth/request";
 import { HttpError } from "../exec";
 import type { OrgSettings, OrgSummary } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
+import { and, asc, count, eq } from "drizzle-orm";
 import { createTenant, deleteTenant } from "../store/tenants";
 import { clientIp, ipAllowed, validCidr } from "../auth/client-ip";
 import { sessionMethod } from "./signin/session";
@@ -24,8 +25,9 @@ export const DEFAULT_ORG_SETTINGS: OrgSettings = {
 };
 
 /** An org's access settings, with defaults for anything unset. */
-export function orgSettings(control: ControlStore, tenant: string): OrgSettings {
-  const r = control.db.query("SELECT data FROM org_settings WHERE tenant = ?").get(tenant) as { data: string } | null;
+export async function orgSettings(control: ControlStore, tenant: string): Promise<OrgSettings> {
+  const s = control.orm.t.org_settings;
+  const [r] = await control.orm.db.select({ data: s.data }).from(s).where(eq(s.tenant, tenant));
   const d = parseJson<Partial<OrgSettings>>(r?.data, {});
   return {
     allowed_domains: Array.isArray(d.allowed_domains) ? d.allowed_domains.map(String) : [],
@@ -78,11 +80,17 @@ function cleanSettings(cur: OrgSettings, patch: Partial<OrgSettings>): OrgSettin
 async function summary(control: ControlStore, id: string): Promise<OrgSummary> {
   const t = await control.tenant(id);
   if (!t) throw new HttpError(404, `no organization "${id}"`);
-  const n = (sql: string) => (control.db.query(sql).get(id) as { n: number }).n;
-  const owners = control.db
-    .query("SELECT u.id, u.email, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant = ? AND m.role = 'owner' ORDER BY m.created_at")
-    .all(id) as OrgSummary["owners"];
-  return { id, name: t.name, created_at: t.created_at, members: n("SELECT COUNT(*) AS n FROM memberships WHERE tenant = ?"), teams: n("SELECT COUNT(*) AS n FROM teams WHERE tenant = ?"), owners };
+  const { db, t: tb } = control.orm;
+  const m = tb.memberships;
+  const owners = await db
+    .select({ id: tb.users.id, email: tb.users.email, name: tb.users.name })
+    .from(m)
+    .innerJoin(tb.users, eq(tb.users.id, m.user_id))
+    .where(and(eq(m.tenant, id), eq(m.role, "owner")))
+    .orderBy(asc(m.created_at), asc(m.user_id));
+  const [members] = await db.select({ n: count() }).from(m).where(eq(m.tenant, id));
+  const [teams] = await db.select({ n: count() }).from(tb.teams).where(eq(tb.teams.tenant, id));
+  return { id, name: t.name, created_at: t.created_at, members: Number(members?.n ?? 0), teams: Number(teams?.n ?? 0), owners };
 }
 
 export function orgRoutes(app: Hono, d: EnterpriseDeps) {
@@ -111,7 +119,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
     }
     const id = await createTenant(control, vault, name);
     const first = owner ?? await ensureUser(control, String(b.owner_email));
-    control.db.query("INSERT INTO memberships (tenant, user_id, role, created_at, invited_by) VALUES (?, ?, 'owner', ?, ?)").run(id, first.id, Date.now(), requestActor(c)?.name ?? null);
+    await control.orm.db.insert(control.orm.t.memberships).values({ tenant: id, user_id: first.id, role: "owner", created_at: Date.now(), invited_by: requestActor(c)?.name ?? null });
     audit(c, "org.created", id, { name, owner: first.email }, id);
     audit(c, "member.added", first.email, { role: "owner" }, id);
     return c.json(await summary(control, id), 201);
@@ -146,7 +154,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
   app.get("/api/w/:ws/org/settings", async (c) => {
     const a = tenantActor(c);
     if (!a?.perms.includes("members.manage") && !a?.perms.includes("org.manage")) await need(c, "members.manage");
-    return c.json(orgSettings(control, c.req.param("ws")));
+    return c.json(await orgSettings(control, c.req.param("ws")));
   });
 
   app.put("/api/w/:ws/org/settings", async (c) => {
@@ -157,7 +165,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
     for (const k of keys) await need(c, MEMBER_KEYS.has(k) ? "members.manage" : "org.manage");
     const a = tenantActor(c)!;
     if (isRole(patch.auto_join_role)) mustGrant(a, patch.auto_join_role);
-    const cur = orgSettings(control, ws);
+    const cur = await orgSettings(control, ws);
     const next = cleanSettings(cur, patch);
     // Don't lock out the person saving it (sign-in applies both to every request: signin/users.ts orgBlock).
     const ip = clientIp(c);
@@ -169,9 +177,9 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
     if (patch.required_provider !== undefined && next.required_provider && method !== undefined && method !== next.required_provider) {
       throw new HttpError(400, `you signed in with ${method || "another method"}: sign in with ${next.required_provider} first, or you'd be locked out`);
     }
-    control.db
-      .query("INSERT INTO org_settings (tenant, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(tenant) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at")
-      .run(ws, JSON.stringify(next), Date.now());
+    const s = control.orm.t.org_settings;
+    const row = { tenant: ws, data: JSON.stringify(next), updated_at: Date.now() };
+    await control.orm.db.insert(s).values(row).onConflictDoUpdate({ target: s.tenant, set: { data: row.data, updated_at: row.updated_at } });
     const changed = Object.fromEntries(keys.map((k) => [k, next[k]]));
     audit(c, "org.settings", ws, changed, ws);
     return c.json(next);

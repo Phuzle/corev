@@ -153,7 +153,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     const emails = [...new Set(list)];
     if (!emails.length) throw new HttpError(400, "add at least one email address");
     if (emails.length > 100) throw new HttpError(400, "invite at most 100 people at once");
-    const settings = orgSettings(control, ws);
+    const settings = await orgSettings(control, ws);
     for (const e of emails) {
       if (!EMAIL_RE.test(e)) throw new HttpError(400, `"${e}" isn't an email address`);
       if (!emailAllowed(settings, e)) throw new HttpError(400, `${e} isn't in the org's allowed domains (${settings.allowed_domains.join(", ")})`);
@@ -252,7 +252,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
       audit(c, "invite.refused", user.email, { reason: "different email", invited: r.email }, ws);
       throw new HttpError(403, `this invite is for ${r.email}: sign in with that address`);
     }
-    if (!emailAllowed(orgSettings(control, ws), user.email)) {
+    if (!emailAllowed(await orgSettings(control, ws), user.email)) {
       audit(c, "invite.refused", user.email, { reason: "domain not allowed" }, ws);
       throw new HttpError(403, `${user.email} isn't in this organization's allowed email domains`);
     }
