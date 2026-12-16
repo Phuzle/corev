@@ -5,6 +5,7 @@ import { TenantStore } from "../../src/store/tenant";
 import { enterprise, type TestUser } from "../enterprise/orgs-helpers";
 import { HOST } from "../helpers";
 import { rpc, tool } from "./mcp-helpers";
+import { sqlAll, sqlRun } from "../db";
 
 // corev's MCP server in the Enterprise edition: org API tokens (mcp.use), OAuth 2.1 with PKCE
 // (metadata, registration, approval, S256 only, single-use codes, refresh rotation, revocation),
@@ -40,21 +41,21 @@ describe("MCP in an organization", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    rev = e.user("rita@acme.dev");
-    scoped = e.user("sam@acme.dev");
-    viewer = e.user("vic@acme.dev");
+    root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    rev = await e.user("rita@acme.dev");
+    scoped = await e.user("sam@acme.dev");
+    viewer = await e.user("vic@acme.dev");
     ws = await e.org(root, "Acme", owner);
     other = await e.org(root, "Other", owner);
-    e.join(ws, rev, "reviewer");
-    e.join(ws, scoped, "reviewer");
-    e.join(ws, viewer, "viewer");
+    await e.join(ws, rev, "reviewer");
+    await e.join(ws, scoped, "reviewer");
+    await e.join(ws, viewer, "viewer");
     // Sam's team sees acme/web only.
     const team = await e.req("POST", `/api/w/${ws}/teams`, { as: owner, body: { name: "Web", repos: ["github:acme/web"], members: [scoped.id] } });
     expect(team.status).toBe(201);
     teamId = team.body.id;
-    const store = new TenantStore(ws, await e.inst.vault.tenantKey(ws));
+    const store = await TenantStore.open(ws, await e.inst.vault.tenantKey(ws));
     await store.saveReview(job(ORDERS, "acme/orders", 42, "Orders change"));
     await store.saveReview(job(WEB, "acme/web", 17, "Web change"));
     store.close();
@@ -272,7 +273,7 @@ describe("MCP in an organization", () => {
       expect(ok.status).toBe(200);
       expect(ok.body).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "mcp.use review.view review.run" });
       // Stored as hashes only.
-      const rows = JSON.stringify(e.inst.control.db.query("SELECT * FROM oauth_grants").all());
+      const rows = JSON.stringify(await sqlAll(e.inst.control, "SELECT * FROM oauth_grants"));
       expect(rows).not.toContain(ok.body.access_token);
       expect(rows).not.toContain(ok.body.refresh_token);
       expect(rows).not.toContain(a.code);
@@ -318,7 +319,7 @@ describe("MCP in an organization", () => {
       expect((await e.req("DELETE", `/api/w/${ws}/mcp/grants/${grants.body[0].id}`, { as: owner })).status).toBe(404);
       // Expiry.
       const hash = createHash("sha256").update(t.access_token).digest("hex");
-      e.inst.control.db.query("UPDATE oauth_grants SET expires_at = ? WHERE hash = ?").run(Date.now() - 1, hash);
+      await sqlRun(e.inst.control, "UPDATE oauth_grants SET expires_at = ? WHERE hash = ?", Date.now() - 1, hash);
       expect((await rpc(e.inst.app, "tools/list", {}, { token: t.access_token })).status).toBe(401);
       // RFC 7009 revocation: the refresh token (and its family) is gone.
       expect((await form("/oauth/revoke", { token: t.refresh_token, client_id: clientId })).status).toBe(200);
@@ -335,7 +336,7 @@ describe("MCP in an organization", () => {
       const a = await authorize(scoped);
       const t = (await json(await form("/oauth/token", { grant_type: "authorization_code", code: a.code, client_id: clientId, code_verifier: a.verifier }))).body;
       expect((await rpc(e.inst.app, "tools/list", {}, { token: t.access_token })).status).toBe(200);
-      e.inst.control.db.query("DELETE FROM memberships WHERE tenant = ? AND user_id = ?").run(ws, scoped.id);
+      await sqlRun(e.inst.control, "DELETE FROM memberships WHERE tenant = ? AND user_id = ?", ws, scoped.id);
       expect((await rpc(e.inst.app, "tools/list", {}, { token: t.access_token })).status).toBe(401);
       expect((await json(await form("/oauth/token", { grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: clientId }))).body.error).toBe("invalid_grant");
     });

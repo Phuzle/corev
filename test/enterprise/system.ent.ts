@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { HOST } from "../helpers";
 import { enterprise, type TestUser } from "./orgs-helpers";
+import { sqlAll } from "../db";
 
 // System page and /metrics in Enterprise: instance admins only, and /metrics needs a token or
 // an allowlist. Run by test/api/system.test.ts with COREV_BUILD_EDITION=enterprise.
@@ -12,8 +13,8 @@ describe("System (Enterprise)", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
+    root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
     ws = await e.org(root, "Acme Secret Org", owner);
   });
   afterAll(async () => {
@@ -48,7 +49,7 @@ describe("System (Enterprise)", () => {
     expect((await e.req("POST", "/api/instance/system/drain", { as: root, body: { on: false } })).status).toBe(200);
     const after = await e.req("POST", `/api/w/${ws}/reviews`, { as: owner, body: { refs: ["github:acme/web#1"] } });
     expect(after.status).not.toBe(503);
-    const log = e.inst.control.db.query("SELECT actor FROM audit WHERE action = 'system.drain'").all() as { actor: string }[];
+    const log = await sqlAll(e.inst.control, "SELECT actor FROM audit WHERE action = 'system.drain'") as { actor: string }[];
     expect(log.map((x) => x.actor)).toEqual(["root", "root"]);
   });
 

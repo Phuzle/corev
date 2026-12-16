@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { tenantDbFile } from "../../src/store/tenant";
 import { HOST, tempHome, testInstance, W } from "../helpers";
+import { tenantAtRest } from "../db";
 
 // Git host accounts (Gitea / Forgejo, Bitbucket, Azure DevOps) through the HTTP API
 // and a real tenant worker, against a fake Gitea on loopback that serves recorded
@@ -103,7 +103,7 @@ describe("hosts API: accounts", () => {
     expect(JSON.stringify((await get("/hosts")).body)).not.toContain(TOKEN);
     expect(gitea.seen.find((s) => s.path === "/api/v1/user")?.auth).toBe(`token ${TOKEN}`);
     // At rest it's sealed: the plain token isn't in the tenant database.
-    expect(readFileSync(tenantDbFile(ws)).includes(Buffer.from(TOKEN))).toBe(false);
+    expect((await tenantAtRest(ws)).includes(Buffer.from(TOKEN))).toBe(false);
   });
 
   test("several accounts per kind; ids stay unique", async () => {

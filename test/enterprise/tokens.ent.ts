@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { enterprise, type TestUser } from "./orgs-helpers";
+import { sqlGet, sqlRun } from "../db";
 
 // API tokens: shown once, hash stored, scopes within the creator's permissions, one org,
 // expiry, revocation, last used, and the audit trail. Run by orgs.test.ts with
@@ -13,14 +14,14 @@ describe("API tokens", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    admin = e.user("ada@acme.dev");
-    rev = e.user("rita@acme.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    admin = await e.user("ada@acme.dev");
+    rev = await e.user("rita@acme.dev");
     ws = await e.org(root, "Acme", owner);
     other = await e.org(root, "Other", owner);
-    e.join(ws, admin, "admin");
-    e.join(ws, rev, "reviewer");
+    await e.join(ws, admin, "admin");
+    await e.join(ws, rev, "reviewer");
   });
   afterAll(() => e.close());
 
@@ -33,7 +34,7 @@ describe("API tokens", () => {
     expect(r.body.token.startsWith(`${r.body.prefix}_`)).toBe(true);
     expect(r.body.status).toBe("active");
     expect(r.body.expires_at - Date.now()).toBeGreaterThan(29 * 86_400_000);
-    const row = e.inst.control.db.query("SELECT * FROM api_tokens WHERE id = ?").get(r.body.id) as any;
+    const row = await sqlGet(e.inst.control, "SELECT * FROM api_tokens WHERE id = ?", r.body.id) as any;
     // The secret may itself contain "_": everything after the prefix.
     expect(JSON.stringify(row)).not.toContain(r.body.token.slice(r.body.prefix.length + 1));
     expect(row.hash).toHaveLength(64);
@@ -70,7 +71,7 @@ describe("API tokens", () => {
     // Tokens can't make tokens.
     expect((await e.req("POST", `/api/w/${ws}/tokens`, { bearer: mgr, body: { name: "child", scopes: ["members.manage"] } })).status).toBe(403);
     // last_used is set.
-    const row = e.inst.control.db.query("SELECT last_used FROM api_tokens WHERE name = 'people bot'").get() as { last_used: number };
+    const row = await sqlGet(e.inst.control, "SELECT last_used FROM api_tokens WHERE name = 'people bot'") as { last_used: number };
     expect(row.last_used).toBeGreaterThan(Date.now() - 10_000);
     // Garbage and unknown tokens: 401.
     expect((await e.req("GET", `/api/w/${ws}/members`, { bearer: "corev_nothex_zzz" })).status).toBe(401);
@@ -79,10 +80,10 @@ describe("API tokens", () => {
 
   test("a demoted creator's tokens shrink with them (removal: members.ent.ts)", async () => {
     const tok = (await make(admin, { name: "shrinks", scopes: ["members.manage", "review.view"] })).body.token as string;
-    e.inst.control.db.query("UPDATE memberships SET role = 'reviewer' WHERE tenant = ? AND user_id = ?").run(ws, admin.id);
+    await sqlRun(e.inst.control, "UPDATE memberships SET role = 'reviewer' WHERE tenant = ? AND user_id = ?", ws, admin.id);
     expect((await e.req("GET", `/api/w/${ws}/access`, { bearer: tok })).body.perms).toEqual(["review.view"]);
     expect((await e.req("GET", `/api/w/${ws}/invites`, { bearer: tok })).status).toBe(403);
-    e.inst.control.db.query("UPDATE memberships SET role = 'admin' WHERE tenant = ? AND user_id = ?").run(ws, admin.id);
+    await sqlRun(e.inst.control, "UPDATE memberships SET role = 'admin' WHERE tenant = ? AND user_id = ?", ws, admin.id);
   });
 
   test("a token gets its creator's team policies, and loses a team its creator has left", async () => {
@@ -103,11 +104,11 @@ describe("API tokens", () => {
 
   test("expired tokens are refused and the failure is audited", async () => {
     const r = await make(rev, { name: "old", scopes: ["review.view"], expires_days: 1 });
-    e.inst.control.db.query("UPDATE api_tokens SET expires_at = ? WHERE id = ?").run(Date.now() - 1, r.body.id);
+    await sqlRun(e.inst.control, "UPDATE api_tokens SET expires_at = ? WHERE id = ?", Date.now() - 1, r.body.id);
     expect((await e.req("GET", `/api/w/${ws}/members`, { bearer: r.body.token })).status).toBe(401);
     const list = (await e.req("GET", `/api/w/${ws}/tokens`, { as: rev })).body as any[];
     expect(list.find((t) => t.id === r.body.id).status).toBe("expired");
-    const fail = e.audit(ws).find((a) => a.action === "token.rejected" && a.target === r.body.prefix)!;
+    const fail = (await e.audit(ws)).find((a) => a.action === "token.rejected" && a.target === r.body.prefix)!;
     expect(JSON.parse(fail.detail!).reason).toBe("expired");
   });
 
@@ -125,14 +126,14 @@ describe("API tokens", () => {
     expect((await e.req("DELETE", `/api/w/${ws}/tokens/nope`, { as: owner })).status).toBe(404);
     const list = (await e.req("GET", `/api/w/${ws}/tokens`, { as: owner })).body as any[];
     expect(list.find((t) => t.id === mine.id).status).toBe("revoked");
-    const reasons = e.audit(ws).filter((a) => a.action === "token.rejected").map((a) => JSON.parse(a.detail!).reason);
+    const reasons = (await e.audit(ws)).filter((a) => a.action === "token.rejected").map((a) => JSON.parse(a.detail!).reason);
     expect(reasons).toContain("revoked");
   });
 
   test("creation, revocation and failures are in the audit log", async () => {
-    const actions = e.audit(ws).map((a) => a.action);
+    const actions = (await e.audit(ws)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["token.created", "token.revoked", "token.rejected"]));
-    const created = e.audit(ws).find((a) => a.action === "token.created")!;
+    const created = (await e.audit(ws)).find((a) => a.action === "token.created")!;
     expect(created.target).toMatch(/^corev_[a-f0-9]{12}$/);
     expect(JSON.parse(created.detail!).scopes).toEqual(["review.view", "review.run", "members.manage"]);
   });

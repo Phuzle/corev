@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verify as verifyWebhook } from "../../src/alerts/channels/webhook";
-import { tenantDbFile } from "../../src/store/tenant";
 import { HOST, tempHome, testInstance, W } from "../helpers";
+import { tenantAtRest } from "../db";
 
 // Policies, usage history and alerts through the HTTP API and a real tenant
 // worker. Alerts go to a webhook receiver in this process.
@@ -131,7 +131,7 @@ describe("governance API", () => {
     const list = JSON.stringify((await get("/alerts/channels")).body);
     expect(list).not.toContain(SECRET);
     expect(list).not.toContain(TOKEN_PATH);
-    const db = readFileSync(tenantDbFile(ws));
+    const db = (await tenantAtRest(ws));
     expect(db.includes(SECRET)).toBe(false);
     expect(db.includes(TOKEN_PATH)).toBe(false);
   });

@@ -32,10 +32,10 @@ describe("PR pages in the worker: team repo scopes", () => {
 
   beforeAll(async () => {
     home = tempHome("corev-prs-ent-");
-    control = new ControlStore();
+    control = await ControlStore.open();
     const vault = await Vault.open(control);
     const ws = await seed(control, vault);
-    store = new TenantStore(ws, await vault.tenantKey(ws));
+    store = await TenantStore.open(ws, await vault.tenantKey(ws));
     const main: Endpoint = new Endpoint((m) => {
       if (m.t !== "req") return;
       queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: m.method === "policy.upper" ? [] : m.method === "members.hosts" ? [] : null }));
@@ -153,13 +153,13 @@ describe("PR pages over HTTP: who may do what", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    rev = e.user("rita@acme.dev");
-    viewer = e.user("vic@acme.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    rev = await e.user("rita@acme.dev");
+    viewer = await e.user("vic@acme.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, rev, "reviewer");
-    e.join(ws, viewer, "viewer");
+    await e.join(ws, rev, "reviewer");
+    await e.join(ws, viewer, "viewer");
   });
   afterAll(() => e.close());
 

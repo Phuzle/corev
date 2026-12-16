@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { enterprise, type TestUser } from "../enterprise/orgs-helpers";
 import { APP_TOKEN, BOT_TOKEN, fakeSlack, type FakeSlack, TEAM, until } from "./slack-fake";
+import { sqlAll, sqlRun } from "../db";
 
 // Enterprise: Slack users are members through a linked identity (Sign in with Slack, or a
 // one-time link the bot sends) or a verified email when the org turns that on, and every
@@ -16,8 +17,8 @@ describe("Slack in an organization", () => {
   let id = "";
   let owner: TestUser, ada: TestUser, val: TestUser, max: TestUser, sam: TestUser, outsider: TestUser;
 
-  const identity = (u: TestUser, slackId: string, data = "{}") =>
-    e.inst.control.db.query("INSERT INTO identities (provider, subject, user_id, created_at, data) VALUES ('slack', ?, ?, ?, ?)").run(`${TEAM}:${slackId}`, u.id, Date.now(), data);
+  const identity = async (u: TestUser, slackId: string, data = "{}") =>
+    await sqlRun(e.inst.control, "INSERT INTO identities (provider, subject, user_id, created_at, data) VALUES ('slack', ?, ?, ?, ?)", `${TEAM}:${slackId}`, u.id, Date.now(), data);
   const item = async () => ((await e.req("GET", `/api/w/${ws}/integrations/items?kind=slack`, { as: owner })).body as any[]).find((x) => x.id === id);
   /** The newest private reply to a Slack user, after `n` earlier ones. */
   const reply = (user: string, n = 0) => until(() => slack.sent("ephemeral").filter((p) => p.user === user)[n], 10_000, `reply ${n} to ${user}`);
@@ -34,20 +35,20 @@ describe("Slack in an organization", () => {
         UNEW: { name: "Newbie" },
       },
     });
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    ada = e.user("ada@acme.dev");
-    val = e.user("val@acme.dev");
-    max = e.user("max@acme.dev");
-    sam = e.user("sam@acme.dev");
-    outsider = e.user("eve@evil.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    ada = await e.user("ada@acme.dev");
+    val = await e.user("val@acme.dev");
+    max = await e.user("max@acme.dev");
+    sam = await e.user("sam@acme.dev");
+    outsider = await e.user("eve@evil.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, ada, "reviewer");
-    e.join(ws, val, "viewer");
-    e.join(ws, max, "maintainer");
-    e.join(ws, sam, "reviewer");
-    identity(ada, "UADA");
-    identity(val, "UVAL");
+    await e.join(ws, ada, "reviewer");
+    await e.join(ws, val, "viewer");
+    await e.join(ws, max, "maintainer");
+    await e.join(ws, sam, "reviewer");
+    await identity(ada, "UADA");
+    await identity(val, "UVAL");
   });
   afterAll(async () => {
     await e.close();
@@ -92,7 +93,7 @@ describe("Slack in an organization", () => {
     expect(msg.text).toContain(`/w/${ws}/link/chat/`);
     const token = tokenIn(msg.text);
     // Only the hash is stored.
-    const rows = e.inst.control.db.query("SELECT * FROM chat_links").all() as any[];
+    const rows = await sqlAll(e.inst.control, "SELECT * FROM chat_links") as any[];
     expect(JSON.stringify(rows)).not.toContain(token);
     expect(rows.find((r) => r.hash === sha256(token))).toMatchObject({ tenant: ws, provider: "slack", subject: `${TEAM}:UNEW`, used_at: null });
 
@@ -101,7 +102,7 @@ describe("Slack in an organization", () => {
     const look = await e.req("GET", `/api/w/${ws}/chat/links/${token}`, { as: sam });
     expect(look.body).toMatchObject({ app: "Slack", account: "Newbie", user_id: "UNEW", state: "ready", linked: null });
     expect((await e.req("POST", `/api/w/${ws}/chat/links/${token}`, { as: sam })).status).toBe(200);
-    expect(e.audit(ws).some((a) => a.action === "chat.linked")).toBe(true);
+    expect((await e.audit(ws)).some((a) => a.action === "chat.linked")).toBe(true);
     // Single use.
     expect((await e.req("POST", `/api/w/${ws}/chat/links/${token}`, { as: sam })).status).toBe(409);
     expect((await e.req("GET", `/api/w/${ws}/chat/links/${token}`, { as: sam })).body.state).toBe("used");
@@ -125,7 +126,7 @@ describe("Slack in an organization", () => {
     const second = tokenIn((await reply("UFAKE", 2)).text);
     // A newer link replaces the older one.
     expect((await e.req("GET", `/api/w/${ws}/chat/links/${first}`, { as: max })).status).toBe(404);
-    e.inst.control.db.query("UPDATE chat_links SET expires_at = ? WHERE hash = ?").run(Date.now() - 1, sha256(second));
+    await sqlRun(e.inst.control, "UPDATE chat_links SET expires_at = ? WHERE hash = ?", Date.now() - 1, sha256(second));
     expect((await e.req("POST", `/api/w/${ws}/chat/links/${second}`, { as: max })).status).toBe(410);
 
     // UADA is Ada's through Sign in with Slack: nobody else can link it, and unlink leaves it.

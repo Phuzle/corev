@@ -3,6 +3,7 @@ import { enterprise, type TestUser } from "../enterprise/orgs-helpers";
 import { until } from "./bots-helpers";
 import { DISCORD_TOKEN, fakeDiscord, type FakeDiscord, GUILD } from "./discord-fake";
 import { fakeTeams, type FakeTeams, TEAMS_APP_ID, TEAMS_SECRET } from "./teams-fake";
+import { sqlRun } from "../db";
 
 // Enterprise: Discord and Teams users are org members through a linked identity (provider
 // "discord", subject "<guild>:<user>"), a link the bot sends, or, for Teams, the Entra UPN
@@ -19,8 +20,8 @@ describe("Discord and Teams in an organization", () => {
   let owner: TestUser, ada: TestUser, val: TestUser, max: TestUser, sam: TestUser;
   const MAX_AAD = "0b6f1c1e-1111-4a4a-9b9b-000000000001";
 
-  const identity = (u: TestUser, provider: string, subject: string) =>
-    e.inst.control.db.query("INSERT INTO identities (provider, subject, user_id, created_at, data) VALUES (?, ?, ?, ?, '{}')").run(provider, subject, u.id, Date.now());
+  const identity = async (u: TestUser, provider: string, subject: string) =>
+    await sqlRun(e.inst.control, "INSERT INTO identities (provider, subject, user_id, created_at, data) VALUES (?, ?, ?, ?, '{}')", provider, subject, u.id, Date.now());
   /** The private answers a Discord user got (by DM: mentions can't be ephemeral). */
   const dms = (user: string) => dc.messages.filter((m) => m.channel === dc.dms.get(user)).map((m) => String(m.body.content));
   const reply = (user: string, n = 0) => until(() => dms(user)[n], 15_000, `reply ${n} to ${user}`);
@@ -30,19 +31,19 @@ describe("Discord and Teams in an organization", () => {
     e = await enterprise();
     dc = await fakeDiscord();
     teams = await fakeTeams({ members: { "29:max": { aad: MAX_AAD, upn: "MAX@acme.dev" } } });
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    ada = e.user("ada@acme.dev");
-    val = e.user("val@acme.dev");
-    max = e.user("max@acme.dev");
-    sam = e.user("sam@acme.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    ada = await e.user("ada@acme.dev");
+    val = await e.user("val@acme.dev");
+    max = await e.user("max@acme.dev");
+    sam = await e.user("sam@acme.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, ada, "reviewer");
-    e.join(ws, val, "viewer");
-    e.join(ws, max, "maintainer");
-    e.join(ws, sam, "reviewer");
-    identity(ada, "discord", `${GUILD}:2001`);
-    identity(val, "discord", `${GUILD}:2002`);
+    await e.join(ws, ada, "reviewer");
+    await e.join(ws, val, "viewer");
+    await e.join(ws, max, "maintainer");
+    await e.join(ws, sam, "reviewer");
+    await identity(ada, "discord", `${GUILD}:2001`);
+    await identity(val, "discord", `${GUILD}:2002`);
   });
   afterAll(async () => {
     await e.close();

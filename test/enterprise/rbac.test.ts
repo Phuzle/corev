@@ -12,6 +12,7 @@ import { decide } from "../../src/triggers/engine";
 import { clearTenant, setTenant } from "../../src/worker/context";
 import { tempHome } from "../helpers";
 import { enterpriseOnly, isEnterprise, seedMember, seedTeam, seedUser } from "./enterprise";
+import { sqlRun } from "../db";
 
 // setTenant makes this process look like a worker; later suites in the same run must not.
 afterAll(clearTenant);
@@ -30,21 +31,21 @@ if (isEnterprise)
     const audits: any[] = [];
     const member = (role: keyof typeof ROLE_PERMS, extra: Partial<Actor> = {}): Actor => ({ kind: "user", id: "u1", name: "a@b.c", role, perms: [...ROLE_PERMS[role]], ...extra });
 
-    beforeAll(() => {
+    beforeAll(async () => {
       home = tempHome("corev-rbac-");
-      control = new ControlStore();
-      control.db.query("INSERT INTO tenants (id, name, created_at, wrapped_key, host_credentials, position) VALUES (?, ?, ?, ?, 0, 0)").run(T, "Acme", Date.now(), "x");
-      seedUser(control, { id: "u_ann", email: "ann@acme.test" });
-      seedUser(control, { id: "u_ben", email: "ben@acme.test" });
-      seedUser(control, { id: "u_own", email: "own@acme.test" });
-      seedMember(control, T, "u_ann", "reviewer", { budget: { daily_tokens: 5000 } });
-      seedMember(control, T, "u_ben", "viewer");
-      seedMember(control, T, "u_own", "owner");
-      seedTeam(control, T, "t_web", "Web", { repos: ["github:acme/web*"], groups: ["quick", "standard"], connectors: ["anthropic"], budget: { reviews_per_day: 10 } }, ["u_ann", "u_own"]);
-      seedTeam(control, T, "t_api", "API", { repos: ["github:acme/api"], groups: null, connectors: ["anthropic", "openai"] }, ["u_ann"]);
+      control = await ControlStore.open();
+      await sqlRun(control, "INSERT INTO tenants (id, name, created_at, wrapped_key, host_credentials, position) VALUES (?, ?, ?, ?, 0, 0)", T, "Acme", Date.now(), "x");
+      await seedUser(control, { id: "u_ann", email: "ann@acme.test" });
+      await seedUser(control, { id: "u_ben", email: "ben@acme.test" });
+      await seedUser(control, { id: "u_own", email: "own@acme.test" });
+      await seedMember(control, T, "u_ann", "reviewer", { budget: { daily_tokens: 5000 } });
+      await seedMember(control, T, "u_ben", "viewer");
+      await seedMember(control, T, "u_own", "owner");
+      await seedTeam(control, T, "t_web", "Web", { repos: ["github:acme/web*"], groups: ["quick", "standard"], connectors: ["anthropic"], budget: { reviews_per_day: 10 } }, ["u_ann", "u_own"]);
+      await seedTeam(control, T, "t_api", "API", { repos: ["github:acme/api"], groups: null, connectors: ["anthropic", "openai"] }, ["u_ann"]);
       const now = Date.now();
       for (const [p, s, uid, login] of [["github", "1", "u_ann", "Ann-GH"], ["gitlab:gitlab.acme.test", "2", "u_ann", "ann"], ["github", "3", "u_ben", "benny"]] as const) {
-        control.db.query("INSERT INTO identities (provider, subject, user_id, login, created_at) VALUES (?, ?, ?, ?, ?)").run(p, s, uid, login, now);
+        await sqlRun(control, "INSERT INTO identities (provider, subject, user_id, login, created_at) VALUES (?, ?, ?, ?, ?)", p, s, uid, login, now);
       }
       // A worker context good enough for the comment-command hook: main answers from this control.db.
       store = new TenantStore(T, randomBytes(32));
@@ -142,7 +143,7 @@ if (isEnterprise)
     });
 
     test("comment commands: a removed member stops matching after a refresh", async () => {
-      control.db.query("DELETE FROM memberships WHERE tenant = ? AND user_id = ?").run(T, "u_ben");
+      await sqlRun(control, "DELETE FROM memberships WHERE tenant = ? AND user_id = ?", T, "u_ben");
       await refreshHostMembers(true);
       expect(hostMember({ provider: "github", login: "benny" })).toBeNull();
     });

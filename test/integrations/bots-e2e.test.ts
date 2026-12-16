@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { tenantDbFile } from "../../src/store/tenant";
 import { runEnterprise } from "../enterprise/orgs-helpers";
 import { HOST, tempHome, testInstance, W } from "../helpers";
 import { until } from "./bots-helpers";
@@ -8,6 +6,7 @@ import { APP_ID, DISCORD_TOKEN, fakeDiscord, type FakeDiscord } from "./discord-
 import { fakeGoogle, type FakeGoogle, PROJECT_NUMBER } from "./googlechat-fake";
 import { fakeMattermost, type FakeMattermost, MM_TOKEN, mmId } from "./mattermost-fake";
 import { fakeTeams, type FakeTeams, TEAMS_APP_ID, TEAMS_SECRET } from "./teams-fake";
+import { tenantAtRest } from "../db";
 
 // Teams, Discord, Google Chat and Mattermost in a real tenant worker (Personal), through the
 // shared integrations API and main's POST /hooks/chat/<ws>/<integration>, against fakes:
@@ -59,7 +58,7 @@ describe("chat apps in a Personal worker", () => {
     await until(async () => (await item(ids.discord!))?.status.state === "connected", 15_000, "connected");
     expect((await item(ids.discord!)).status.detail).toBe("Connected as @corev (Gateway)");
     expect(JSON.stringify((await api("GET", "/integrations/items")).body)).not.toContain(DISCORD_TOKEN);
-    expect(readFileSync(tenantDbFile(ws)).includes(DISCORD_TOKEN)).toBe(false);
+    expect((await tenantAtRest(ws)).includes(DISCORD_TOKEN)).toBe(false);
     expect((await api("POST", `/integrations/items/${ids.discord}/test`)).body).toEqual({ ok: true, detail: "Connected as @corev (corev), in 1 server." });
     const info = (await api("GET", `/integrations/chat/discord/info?id=${ids.discord}`)).body;
     expect(info.application_id).toBe(APP_ID);

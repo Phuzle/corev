@@ -23,11 +23,11 @@ describe("local repos in Enterprise", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    root = e.user("root@corp.dev", { admin: true });
-    admin = e.user("ada@acme.dev");
-    owner = e.user("olivia@acme.dev");
+    root = await e.user("root@corp.dev", { admin: true });
+    admin = await e.user("ada@acme.dev");
+    owner = await e.user("olivia@acme.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, admin, "admin");
+    await e.join(ws, admin, "admin");
     base = mkdtempSync(join(tmpdir(), "corev-local-"));
     allowed = join(base, "allowed");
     inside = join(allowed, "shop");

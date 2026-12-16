@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { EDITION } from "../../src/edition";
 import { ROLE_PERMS } from "../../src/auth/rbac";
 import { enterprise, type TestUser } from "./orgs-helpers";
+import { sqlGet } from "../db";
 
 // Organizations (instance admins), org access settings, roles and the org audit log.
 // Run by orgs.test.ts with COREV_BUILD_EDITION=enterprise.
@@ -13,9 +14,9 @@ describe("organizations", () => {
   beforeAll(async () => {
     expect(EDITION).toBe("enterprise");
     e = await enterprise();
-    admin = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    someone = e.user("sam@acme.dev");
+    admin = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    someone = await e.user("sam@acme.dev");
   });
   afterAll(() => e.close());
 
@@ -37,7 +38,7 @@ describe("organizations", () => {
 
   test("list shows member and team counts; rename; members see only their orgs in meta", async () => {
     const ws = await e.org(admin, "Acme", owner);
-    e.join(ws, someone, "viewer");
+    await e.join(ws, someone, "viewer");
     const list = (await e.req("GET", "/api/instance/orgs", { as: admin })).body as any[];
     const acme = list.find((o) => o.id === ws);
     expect(acme.members).toBe(2);
@@ -48,7 +49,7 @@ describe("organizations", () => {
     expect(r.body.name).toBe("Acme Inc.");
     const meta = (await e.req("GET", "/api/meta", { as: someone })).body;
     expect(meta.workspaces.map((w: any) => w.id)).toEqual([ws]);
-    expect(e.audit(ws).map((a) => a.action)).toEqual(expect.arrayContaining(["org.created", "member.added", "org.renamed"]));
+    expect((await e.audit(ws)).map((a) => a.action)).toEqual(expect.arrayContaining(["org.created", "member.added", "org.renamed"]));
   });
 
   test("delete needs the org's name typed, stops its worker and removes it", async () => {
@@ -59,9 +60,9 @@ describe("organizations", () => {
     const r = await e.req("DELETE", `/api/instance/orgs/${ws}`, { as: admin, body: { confirm: "Doomed" } });
     expect(r.status).toBe(200);
     expect(await e.inst.control.tenant(ws)).toBeUndefined();
-    expect(e.inst.control.db.query("SELECT COUNT(*) AS n FROM memberships WHERE tenant = ?").get(ws)).toEqual({ n: 0 });
+    expect(await sqlGet(e.inst.control, "SELECT COUNT(*) AS n FROM memberships WHERE tenant = ?", ws)).toEqual({ n: 0 });
     expect((await e.req("GET", `/api/w/${ws}`, { as: owner })).status).toBe(404);
-    const row = e.inst.control.db.query("SELECT * FROM audit WHERE action = 'org.deleted' AND target = ?").get(ws);
+    const row = await sqlGet(e.inst.control, "SELECT * FROM audit WHERE action = 'org.deleted' AND target = ?", ws);
     expect(row).toBeTruthy();
   });
 });
@@ -73,13 +74,13 @@ describe("org settings and roles", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    adminM = e.user("ada@acme.dev");
-    maint = e.user("max@acme.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    adminM = await e.user("ada@acme.dev");
+    maint = await e.user("max@acme.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, adminM, "admin");
-    e.join(ws, maint, "maintainer");
+    await e.join(ws, adminM, "admin");
+    await e.join(ws, maint, "maintainer");
   });
   afterAll(() => e.close());
 
@@ -104,7 +105,7 @@ describe("org settings and roles", () => {
     r = await put(owner, { required_provider: "dev", team_scoped_repos: true });
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ allowed_domains: ["acme.dev", "contractor.io"], auto_join_role: "reviewer", required_provider: "dev", ip_allowlist: [], team_scoped_repos: true });
-    const stored = e.inst.control.db.query("SELECT data FROM org_settings WHERE tenant = ?").get(ws) as { data: string };
+    const stored = await sqlGet(e.inst.control, "SELECT data FROM org_settings WHERE tenant = ?", ws) as { data: string };
     expect(JSON.parse(stored.data).auto_join_role).toBe("reviewer");
   });
 
@@ -139,7 +140,7 @@ describe("org settings and roles", () => {
     expect((await put(owner, {})).status).toBe(400);
     const r = await put(owner, { auto_join_role: null, required_provider: null, ip_allowlist: [] });
     expect(r.body.auto_join_role).toBeNull();
-    expect(e.audit(ws).filter((a) => a.action === "org.settings").length).toBeGreaterThanOrEqual(3);
+    expect((await e.audit(ws)).filter((a) => a.action === "org.settings").length).toBeGreaterThanOrEqual(3);
   });
 
   test("roles: the matrix is ROLE_PERMS, with how many hold each role", async () => {

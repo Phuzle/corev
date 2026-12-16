@@ -5,6 +5,7 @@ import { issueSetupToken } from "../../src/enterprise/signin/setup";
 import { fakeSmtp, parseMail } from "../alerts/helpers";
 import { HOST, tempHome, testInstance } from "../helpers";
 import { fakeIdp } from "./signin-fakes";
+import { sqlAll, sqlGet, sqlRun } from "../db";
 
 // Enterprise sign-in end to end, against a fake identity provider and a fake SMTP server on
 // loopback. Run by signin.test.ts in a child process with COREV_BUILD_EDITION=enterprise.
@@ -124,7 +125,7 @@ describe("enterprise sign-in", () => {
     expect(put.body.providers[0]).toMatchObject({ id: "okta", has_secret: true, enabled: true });
     expect(JSON.stringify(put.body)).not.toContain("s3cret-oidc");
     // The secret is sealed, not stored in the clear.
-    const sealed = inst.control.db.query("SELECT sealed FROM instance_secrets WHERE name = 'signin.okta.client_secret'").get() as { sealed: string };
+    const sealed = await sqlGet(inst.control, "SELECT sealed FROM instance_secrets WHERE name = 'signin.okta.client_secret'") as { sealed: string };
     expect(sealed.sealed).toStartWith("v1.");
     expect(sealed.sealed).not.toContain("s3cret");
 
@@ -155,7 +156,7 @@ describe("enterprise sign-in", () => {
     expect(sc).toMatch(/SameSite=Lax/i);
     expect(sc).not.toMatch(/Secure/i); // plain http here
     const token = sc.split(";")[0]!.split("=")[1]!;
-    expect(inst.control.db.query("SELECT 1 FROM sessions WHERE hash = ?").get(token)).toBeNull();
+    expect(await sqlGet(inst.control, "SELECT 1 FROM sessions WHERE hash = ?", token)).toBeNull();
     // Behind TLS the cookie is Secure.
     const t = new Browser();
     const u2 = await start(t, "okta");
@@ -222,7 +223,7 @@ describe("enterprise sign-in", () => {
       expect(errorOf(res)).toContain(msg);
     }
     expect((await b.meta()).me).toBeNull();
-    const fails = inst.control.db.query("SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.signin_failed'").get() as { n: number };
+    const fails = await sqlGet(inst.control, "SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.signin_failed'") as { n: number };
     expect(fails.n).toBeGreaterThanOrEqual(cases.length + 3);
   });
 
@@ -265,7 +266,7 @@ describe("enterprise sign-in", () => {
     expect(r.headers.get("location")).toBe("/");
     const me = (await b.meta()).me;
     expect(me.instance_admin).toBe(true);
-    const ids = inst.control.db.query("SELECT provider FROM identities WHERE user_id = ? ORDER BY provider").all(me.id) as { provider: string }[];
+    const ids = await sqlAll(inst.control, "SELECT provider FROM identities WHERE user_id = ? ORDER BY provider", me.id) as { provider: string }[];
     expect(ids.map((x) => x.provider)).toEqual(["github", "okta"]);
   });
 
@@ -350,7 +351,7 @@ describe("email sign-in", () => {
     const token = decodeURIComponent(linkIn(mail.text)!);
     expect(codeIn(mail.text)).toMatch(/^\d{6}$/);
     // The stored row is a hash, never the token.
-    expect(inst.control.db.query("SELECT 1 FROM signin_codes WHERE hash = ?").get(token)).toBeNull();
+    expect(await sqlGet(inst.control, "SELECT 1 FROM signin_codes WHERE hash = ?", token)).toBeNull();
     const ok = await b.json("POST", "/api/auth/email/link", { token });
     expect(ok.status).toBe(200);
     expect((await b.meta()).me).toMatchObject({ email: "octo@acme.test", method: "email" });
@@ -385,7 +386,7 @@ describe("email sign-in", () => {
     const b = new Browser();
     await b.json("POST", "/api/auth/email/start", { email: "gil@acme.test" });
     const code = codeIn(lastMail().text)!;
-    inst.control.db.query("UPDATE signin_codes SET expires_at = ? WHERE email = 'gil@acme.test' AND used_at IS NULL").run(Date.now() - 1000);
+    await sqlRun(inst.control, "UPDATE signin_codes SET expires_at = ? WHERE email = 'gil@acme.test' AND used_at IS NULL", Date.now() - 1000);
     const r = await b.json("POST", "/api/auth/email/code", { email: "gil@acme.test", code });
     expect(r.status).toBe(410);
     expect(r.body.error).toContain("expired");
@@ -441,7 +442,7 @@ describe("sessions", () => {
     expect((await a.json("POST", "/api/auth/signout")).status).toBe(200);
     expect((await a.meta()).me).toBeNull();
     expect((await a.json("GET", "/api/auth/sessions")).status).toBe(401);
-    const outs = inst.control.db.query("SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.signout' AND actor = 'multi@acme.test'").get() as { n: number };
+    const outs = await sqlGet(inst.control, "SELECT COUNT(*) AS n FROM audit WHERE action = 'auth.signout' AND actor = 'multi@acme.test'") as { n: number };
     expect(outs.n).toBe(1);
   });
 
@@ -460,17 +461,17 @@ describe("sessions", () => {
     const a = new Browser();
     await signInWith(a, "okta", oidcClaims("idle", "idle@acme.test"));
     const uid = (await a.meta()).me.id;
-    inst.control.db.query("UPDATE sessions SET last_seen = ? WHERE user_id = ?").run(Date.now() - 13 * 3_600_000, uid);
+    await sqlRun(inst.control, "UPDATE sessions SET last_seen = ? WHERE user_id = ?", Date.now() - 13 * 3_600_000, uid);
     expect((await a.meta()).me).toBeNull();
     await signInWith(a, "okta", oidcClaims("idle", "idle@acme.test"));
-    inst.control.db.query("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(Date.now() - 1, uid);
+    await sqlRun(inst.control, "UPDATE sessions SET expires_at = ? WHERE user_id = ?", Date.now() - 1, uid);
     expect((await a.meta()).me).toBeNull();
     // A shorter idle timeout applies to sessions at once.
     await signInWith(a, "okta", oidcClaims("idle", "idle@acme.test"));
-    inst.control.db.query("UPDATE sessions SET last_seen = ? WHERE user_id = ?").run(Date.now() - 2 * 3_600_000, uid);
+    await sqlRun(inst.control, "UPDATE sessions SET last_seen = ? WHERE user_id = ?", Date.now() - 2 * 3_600_000, uid);
     expect((await a.meta()).me).not.toBeNull();
     await admin.json("PUT", "/api/instance/signin", { idle_hours: 1 });
-    inst.control.db.query("UPDATE sessions SET last_seen = ? WHERE user_id = ?").run(Date.now() - 2 * 3_600_000, uid);
+    await sqlRun(inst.control, "UPDATE sessions SET last_seen = ? WHERE user_id = ?", Date.now() - 2 * 3_600_000, uid);
     expect((await a.meta()).me).toBeNull();
     await admin.json("PUT", "/api/instance/signin", { idle_hours: 12 });
   });
@@ -486,32 +487,32 @@ describe("sessions", () => {
     const mails = smtp.messages.slice(n).filter((m) => m.to.includes("devices@acme.test"));
     expect(mails).toHaveLength(1);
     expect(parseMail(mails[0]!.data).text).toContain("Safari on iOS");
-    const audits = inst.control.db.query("SELECT ip FROM audit WHERE action = 'auth.signin.new_device' AND actor = 'devices@acme.test'").all() as { ip: string }[];
+    const audits = await sqlAll(inst.control, "SELECT ip FROM audit WHERE action = 'auth.signin.new_device' AND actor = 'devices@acme.test'") as { ip: string }[];
     expect(audits.map((x) => x.ip)).toEqual(["192.0.2.55"]);
   });
 });
 
 describe("org sign-in policy", () => {
-  const setPolicy = (tenant: string, data: unknown) =>
-    inst.control.db.query("INSERT INTO org_settings (tenant, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(tenant) DO UPDATE SET data = excluded.data").run(tenant, JSON.stringify(data), Date.now());
+  const setPolicy = async (tenant: string, data: unknown) =>
+    await sqlRun(inst.control, "INSERT INTO org_settings (tenant, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(tenant) DO UPDATE SET data = excluded.data", tenant, JSON.stringify(data), Date.now());
 
   test("auto-join by verified email domain, with the org's default role", async () => {
     const { createTenant } = await import("../../src/store/tenants");
     await createTenant(inst.control, inst.vault, "Acme", { id: "acme" });
-    setPolicy("acme", { allowed_domains: ["acme.test"], auto_join_role: "reviewer" });
+    await setPolicy("acme", { allowed_domains: ["acme.test"], auto_join_role: "reviewer" });
     const b = new Browser();
     // Restricted sign-up still lets an auto-join domain in.
     const r = await signInWith(b, "okta", oidcClaims("aj", "newbie@eng.acme.test"));
     expect(r.headers.get("location")).toBe("/");
     const meta = await b.meta();
     expect(meta.workspaces.map((w: any) => w.id)).toEqual(["acme"]);
-    const m = inst.control.db.query("SELECT role FROM memberships WHERE tenant = 'acme' AND user_id = ?").get(meta.me.id) as { role: string };
+    const m = await sqlGet(inst.control, "SELECT role FROM memberships WHERE tenant = 'acme' AND user_id = ?", meta.me.id) as { role: string };
     expect(m.role).toBe("reviewer");
     expect((await b.json("GET", "/api/w/acme")).status).toBe(200);
   });
 
   test("a required provider keeps other sessions out of the org, and says which one it wants", async () => {
-    setPolicy("acme", { allowed_domains: ["acme.test"], auto_join_role: "reviewer", required_provider: "okta" });
+    await setPolicy("acme", { allowed_domains: ["acme.test"], auto_join_role: "reviewer", required_provider: "okta" });
     const b = new Browser();
     await signInWith(b, "github", { user: { id: 31337, login: "nb" }, emails: [{ email: "newbie@eng.acme.test", primary: true, verified: true }], orgs: ["acme"] });
     const meta = await b.meta();
@@ -524,7 +525,7 @@ describe("org sign-in policy", () => {
   });
 
   test("the org's IP allowlist", async () => {
-    setPolicy("acme", { ip_allowlist: ["10.0.0.0/8", "2001:db8::/32"] });
+    await setPolicy("acme", { ip_allowlist: ["10.0.0.0/8", "2001:db8::/32"] });
     const b = new Browser("10.1.2.3");
     await signInWith(b, "okta", oidcClaims("aj", "newbie@eng.acme.test"));
     expect((await b.json("GET", "/api/w/acme")).status).toBe(200);
@@ -533,7 +534,7 @@ describe("org sign-in policy", () => {
     expect((await b.meta()).me.blocked_orgs[0]).toMatchObject({ id: "acme", reason: "ip" });
     b.ip = "2001:db8::42";
     expect((await b.json("GET", "/api/w/acme")).status).toBe(200);
-    setPolicy("acme", {});
+    await setPolicy("acme", {});
   });
 });
 
@@ -548,7 +549,7 @@ describe("dev sign-in", () => {
     expect((await b.json("POST", "/api/auth/dev/signin", { user_id: rev.id })).status).toBe(200);
     expect((await b.meta()).me).toMatchObject({ email: "raj.reviewer@corev.test", method: "dev" });
     // A real user can't be impersonated this way.
-    const real = (inst.control.db.query("SELECT id FROM users WHERE email = 'ines@acme.test'").get() as { id: string }).id;
+    const real = (await sqlGet(inst.control, "SELECT id FROM users WHERE email = 'ines@acme.test'") as { id: string }).id;
     expect((await new Browser().json("POST", "/api/auth/dev/signin", { user_id: real })).status).toBe(404);
   });
 });

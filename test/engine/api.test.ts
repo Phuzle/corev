@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tenantDbFile } from "../../src/store/tenant";
 import { HOST, tempHome, testInstance, W } from "../helpers";
+import { tenantAtRest } from "../db";
 
 // A whole review through the HTTP API and a real tenant worker, on a local git
 // repo, with the mock model (dev builds use it when no model is set up).
@@ -73,7 +73,7 @@ describe("review engine through the API", () => {
     expect(j.options.notes).toBe("focus on retries");
     expect(j.anchors).toBeUndefined();
     expect(JSON.stringify(j)).not.toContain(SECRET);
-    expect(readFileSync(tenantDbFile(ws)).includes(SECRET)).toBe(false);
+    expect((await tenantAtRest(ws)).includes(SECRET)).toBe(false);
     // History was recorded, so the next estimate has something to go on.
     const h = (await (await inst.app.request(`/api/w/${ws}/agents/correctness/history`, { headers: HOST })).json()) as any[];
     expect(h.length).toBeGreaterThan(0);
@@ -139,7 +139,7 @@ describe("review engine through the API", () => {
     const text = await r.text();
     expect(text).not.toContain(KEY);
     expect(JSON.parse(text).connectors[0]).toMatchObject({ id: "local-llm", has_key: true });
-    expect(readFileSync(tenantDbFile(ws)).includes(KEY)).toBe(false);
+    expect((await tenantAtRest(ws)).includes(KEY)).toBe(false);
     r = await inst.app.request(`/api/w/${ws}/connectors/workspace`, { method: "PUT", headers: W, body: JSON.stringify({ type: "ollama", name: "x" }) });
     expect(r.status).toBe(400);
     // A saved connector becomes the default; this one is unreachable, so the run's agents fail but the review finishes.

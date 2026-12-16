@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { enterpriseAuth } from "../../src/enterprise/auth";
 import { teamScope } from "../../src/enterprise/teams";
 import { enterprise, type TestUser } from "./orgs-helpers";
+import { sqlGet } from "../db";
 
 // Teams: CRUD, members, grants and budgets in teams.data, and teamScope (repo scope).
 // Run by orgs.test.ts with COREV_BUILD_EDITION=enterprise.
@@ -14,17 +15,17 @@ describe("teams", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    admin = e.user("ada@acme.dev");
-    maint = e.user("max@acme.dev");
-    rev = e.user("rita@acme.dev");
-    loner = e.user("lone@acme.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    admin = await e.user("ada@acme.dev");
+    maint = await e.user("max@acme.dev");
+    rev = await e.user("rita@acme.dev");
+    loner = await e.user("lone@acme.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, admin, "admin");
-    e.join(ws, maint, "maintainer");
-    e.join(ws, rev, "reviewer");
-    e.join(ws, loner, "reviewer");
+    await e.join(ws, admin, "admin");
+    await e.join(ws, maint, "maintainer");
+    await e.join(ws, rev, "reviewer");
+    await e.join(ws, loner, "reviewer");
   });
   afterAll(() => e.close());
 
@@ -44,7 +45,7 @@ describe("teams", () => {
     expect(r.body.members.map((m: any) => [m.email, m.lead]).sort()).toEqual([["max@acme.dev", true], ["rita@acme.dev", false]]);
     expect((await e.req("POST", `/api/w/${ws}/teams`, { as: admin, body: { name: "web" } })).status).toBe(409);
     // Stored as the JSON shape the RBAC side reads.
-    const data = JSON.parse((e.inst.control.db.query("SELECT data FROM teams WHERE id = ?").get(web) as { data: string }).data);
+    const data = JSON.parse((await sqlGet(e.inst.control, "SELECT data FROM teams WHERE id = ?", web) as { data: string }).data);
     expect(data).toEqual({ repos: ["github:acme/web-*", "github:acme/design"], groups: ["standard"], connectors: null, budget: { daily_tokens: null, monthly_cost_usd: 50, reviews_per_day: null } });
   });
 
@@ -113,12 +114,12 @@ describe("teams", () => {
   });
 
   test("delete a team; teams of another org are out of reach", async () => {
-    const root2 = e.user("root2@corp.dev", { admin: true });
+    const root2 = await e.user("root2@corp.dev", { admin: true });
     const other = await e.org(root2, "Other", root2);
     expect((await e.req("PATCH", `/api/w/${other}/teams/${web}`, { as: root2, body: { name: "Stolen" } })).status).toBe(404);
     expect((await e.req("DELETE", `/api/w/${ws}/teams/${web}`, { as: admin })).status).toBe(200);
     expect((await access(maint)).repos).toBeNull();
-    const actions = e.audit(ws).map((a) => a.action);
+    const actions = (await e.audit(ws)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["team.created", "team.updated", "team.member_added", "team.member_removed", "team.deleted"]));
   });
 });

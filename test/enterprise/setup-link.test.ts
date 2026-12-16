@@ -5,6 +5,7 @@ import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink } fr
 import { openPrivateLog, paths, privateDir } from "../../src/paths";
 import { ControlStore } from "../../src/store/control";
 import { tempHome } from "../helpers";
+import { sqlRun } from "../db";
 
 // The data folder and log are private to corev's user, and the first-run setup link goes in a
 // 0600 file, never in the log. The setup flow itself is in signin.ent.ts.
@@ -14,9 +15,9 @@ const mode = (p: string) => statSync(p).mode & 0o777;
 
 let home: ReturnType<typeof tempHome>;
 let control: ControlStore;
-beforeAll(() => {
+beforeAll(async () => {
   home = tempHome("corev-setup-");
-  control = new ControlStore();
+  control = await ControlStore.open();
 });
 afterAll(() => {
   setSystemTime();
@@ -76,7 +77,7 @@ describe("the setup link", () => {
   test("its file is removed once someone becomes the admin", async () => {
     const token = (await issueSetupToken(control))!;
     saveSetupLink(`http://corev.localhost:4985/setup/${token}`);
-    control.db.query("INSERT INTO users (id, email, created_at) VALUES ('u1', 'ines@acme.test', 0)").run();
+    await sqlRun(control, "INSERT INTO users (id, email, created_at) VALUES ('u1', 'ines@acme.test', 0)");
     expect(await consumeSetupToken(control, token, "u1")).toBe(true);
     expect(existsSync(paths.setupLink)).toBe(false);
     // Later starts make no link and leave no file.

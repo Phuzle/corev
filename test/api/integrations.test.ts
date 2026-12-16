@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { addressOf } from "../../src/api/integrations";
 import { EMAIL_PRESETS } from "../../src/shared/governance";
-import { tenantDbFile } from "../../src/store/tenant";
 import { fakeSmtp } from "../alerts/helpers";
 import { HOST, tempHome, testInstance, W } from "../helpers";
+import { tenantAtRest } from "../db";
 
 // Integrations → Email through the HTTP API and a real tenant worker, against a
 // fake SMTP server on loopback.
@@ -59,7 +58,7 @@ describe("integrations API: email", () => {
     expect(r.body.has_pass).toBe(true);
     expect(JSON.stringify(r.body)).not.toContain(PASS);
     expect(JSON.stringify((await get("/email")).body)).not.toContain(PASS);
-    expect(readFileSync(tenantDbFile(ws)).includes(PASS)).toBe(false);
+    expect((await tenantAtRest(ws)).includes(PASS)).toBe(false);
     // Saving again without `pass` keeps it.
     expect((await send("PUT", "/email", setup())).body.has_pass).toBe(true);
   });

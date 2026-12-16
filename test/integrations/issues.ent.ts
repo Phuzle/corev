@@ -14,6 +14,7 @@ import { Endpoint } from "../../src/worker/rpc";
 import { enterprise, type TestUser } from "../enterprise/orgs-helpers";
 import { tempHome } from "../helpers";
 import { fakeTrackers, JIRA_EMAIL, TOKENS } from "./issues-fakes";
+import { sqlGet } from "../db";
 
 // setTenant makes this process look like a worker; later suites in the same run must not.
 afterAll(clearTenant);
@@ -28,13 +29,13 @@ describe("issue trackers over HTTP: who may set up and file", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    rev = e.user("rita@acme.dev");
-    viewer = e.user("vic@acme.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    rev = await e.user("rita@acme.dev");
+    viewer = await e.user("vic@acme.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, rev, "reviewer");
-    e.join(ws, viewer, "viewer");
+    await e.join(ws, rev, "reviewer");
+    await e.join(ws, viewer, "viewer");
   });
   afterAll(() => e.close());
 
@@ -82,10 +83,10 @@ describe("issue trackers in the worker: repo scope and outbound guardrails", () 
 
   beforeAll(async () => {
     home = tempHome("corev-issues-ent-");
-    control = new ControlStore();
+    control = await ControlStore.open();
     const vault = await Vault.open(control);
     const ws = await seed(control, vault);
-    store = new TenantStore(ws, await vault.tenantKey(ws));
+    store = await TenantStore.open(ws, await vault.tenantKey(ws));
     // Main answers the instance policy layer with nothing: Enterprise defaults (no private addresses, no http).
     const main: Endpoint = new Endpoint((m) => {
       if (m.t !== "req") return;
@@ -127,7 +128,7 @@ describe("issue trackers in the worker: repo scope and outbound guardrails", () 
   });
 
   test("the audit log names the member who tried", async () => {
-    const audit = store.db.query("SELECT actor FROM audit WHERE action = 'issue.failed' ORDER BY id DESC LIMIT 1").get() as { actor: string };
+    const audit = await sqlGet(store, "SELECT actor FROM audit WHERE action = 'issue.failed' ORDER BY id DESC LIMIT 1") as { actor: string };
     expect(audit.actor).toBe("reviewer@acme.dev");
   });
 });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { enterprise, type TestUser } from "./orgs-helpers";
+import { sqlGet, sqlRun } from "../db";
 
 // Members: roles, the last Owner, escalation, suspension and removal.
 // Run by orgs.test.ts with COREV_BUILD_EDITION=enterprise.
@@ -11,22 +12,22 @@ describe("members", () => {
 
   beforeAll(async () => {
     e = await enterprise();
-    const root = e.user("root@corp.dev", { admin: true });
-    owner = e.user("olivia@acme.dev");
-    admin = e.user("ada@acme.dev");
-    maint = e.user("max@acme.dev");
-    viewer = e.user("val@acme.dev");
-    outsider = e.user("eve@evil.dev");
+    const root = await e.user("root@corp.dev", { admin: true });
+    owner = await e.user("olivia@acme.dev");
+    admin = await e.user("ada@acme.dev");
+    maint = await e.user("max@acme.dev");
+    viewer = await e.user("val@acme.dev");
+    outsider = await e.user("eve@evil.dev");
     ws = await e.org(root, "Acme", owner);
-    e.join(ws, admin, "admin");
-    e.join(ws, maint, "maintainer");
-    e.join(ws, viewer, "viewer");
-    e.inst.control.db.query("INSERT INTO identities (provider, subject, user_id, login, created_at) VALUES ('github', '1', ?, 'val-gh', ?)").run(viewer.id, Date.now());
+    await e.join(ws, admin, "admin");
+    await e.join(ws, maint, "maintainer");
+    await e.join(ws, viewer, "viewer");
+    await sqlRun(e.inst.control, "INSERT INTO identities (provider, subject, user_id, login, created_at) VALUES ('github', '1', ?, 'val-gh', ?)", viewer.id, Date.now());
   });
   afterAll(() => e.close());
 
   const patch = (as: TestUser, who: TestUser, body: unknown) => e.req("PATCH", `/api/w/${ws}/members/${who.id}`, { as, body });
-  const roleOf = (u: TestUser) => (e.inst.control.db.query("SELECT role FROM memberships WHERE tenant = ? AND user_id = ?").get(ws, u.id) as { role: string } | null)?.role;
+  const roleOf = async (u: TestUser) => (await sqlGet(e.inst.control, "SELECT role FROM memberships WHERE tenant = ? AND user_id = ?", ws, u.id) as { role: string } | null)?.role;
 
   test("every member sees the list; sign-in identities only with members.manage", async () => {
     const asViewer = (await e.req("GET", `/api/w/${ws}/members`, { as: viewer })).body as any[];
@@ -39,7 +40,7 @@ describe("members", () => {
 
   test("admins change roles below Owner; maintainers can't change roles", async () => {
     expect((await patch(admin, viewer, { role: "reviewer" })).status).toBe(200);
-    expect(roleOf(viewer)).toBe("reviewer");
+    expect(await roleOf(viewer)).toBe("reviewer");
     expect((await patch(maint, viewer, { role: "viewer" })).status).toBe(403);
     expect((await patch(admin, viewer, { role: "emperor" })).status).toBe(400);
   });
@@ -52,8 +53,8 @@ describe("members", () => {
     expect((await patch(admin, admin, { role: "owner" })).status).toBe(403);
     r = await patch(admin, admin, { role: "viewer" });
     expect(r.status).toBe(403);
-    expect(roleOf(admin)).toBe("admin");
-    expect(roleOf(owner)).toBe("owner");
+    expect(await roleOf(admin)).toBe("admin");
+    expect(await roleOf(owner)).toBe("owner");
   });
 
   test("the last Owner stays: can't step down, leave, be suspended or removed", async () => {
@@ -61,12 +62,12 @@ describe("members", () => {
     expect(r.status).toBe(400);
     expect(r.body.error).toContain("at least one Owner");
     expect((await e.req("DELETE", `/api/w/${ws}/members/${owner.id}`, { as: owner })).status).toBe(400);
-    expect(roleOf(owner)).toBe("owner");
+    expect(await roleOf(owner)).toBe("owner");
 
     // With a second Owner, the first can hand over.
     expect((await patch(owner, admin, { role: "owner" })).status).toBe(200);
     expect((await patch(owner, owner, { role: "admin" })).status).toBe(200);
-    expect(roleOf(owner)).toBe("admin");
+    expect(await roleOf(owner)).toBe("admin");
     // Now `admin` is the only Owner.
     expect((await patch(admin, admin, { role: "maintainer" })).status).toBe(400);
     expect((await e.req("DELETE", `/api/w/${ws}/members/${admin.id}`, { as: admin })).status).toBe(400);
@@ -76,8 +77,8 @@ describe("members", () => {
     // Back as before.
     expect((await patch(admin, owner, { role: "owner" })).status).toBe(200);
     expect((await patch(admin, admin, { role: "admin" })).status).toBe(200);
-    expect(roleOf(owner)).toBe("owner");
-    expect(roleOf(admin)).toBe("admin");
+    expect(await roleOf(owner)).toBe("owner");
+    expect(await roleOf(admin)).toBe("admin");
   });
 
   test("suspending cuts access and revokes their tokens; restoring brings access back", async () => {
@@ -105,10 +106,10 @@ describe("members", () => {
     expect((await patch(maint, viewer, { budget: { daily_tokens: 1000 } })).status).toBe(403);
     expect((await patch(admin, viewer, { budget: { daily_tokens: -1 } })).status).toBe(400);
     expect((await patch(admin, viewer, { budget: { daily_tokens: 50_000.7, monthly_cost_usd: 12.345 } })).status).toBe(200);
-    const d = JSON.parse((e.inst.control.db.query("SELECT data FROM memberships WHERE tenant = ? AND user_id = ?").get(ws, viewer.id) as { data: string }).data);
+    const d = JSON.parse((await sqlGet(e.inst.control, "SELECT data FROM memberships WHERE tenant = ? AND user_id = ?", ws, viewer.id) as { data: string }).data);
     expect(d.budget).toEqual({ daily_tokens: 50_000, monthly_cost_usd: 12.35 });
     await patch(admin, viewer, { budget: null });
-    const d2 = JSON.parse((e.inst.control.db.query("SELECT data FROM memberships WHERE tenant = ? AND user_id = ?").get(ws, viewer.id) as { data: string }).data);
+    const d2 = JSON.parse((await sqlGet(e.inst.control, "SELECT data FROM memberships WHERE tenant = ? AND user_id = ?", ws, viewer.id) as { data: string }).data);
     expect(d2.budget).toBeUndefined();
   });
 
@@ -118,19 +119,19 @@ describe("members", () => {
     const tok = await e.req("POST", `/api/w/${ws}/tokens`, { as: viewer, body: { name: "cli", scopes: ["review.view"] } });
     expect((await e.req("DELETE", `/api/w/${ws}/members/${viewer.id}`, { as: maint })).status).toBe(403);
     expect((await e.req("DELETE", `/api/w/${ws}/members/${viewer.id}`, { as: admin })).status).toBe(200);
-    expect(roleOf(viewer)).toBeUndefined();
+    expect(await roleOf(viewer)).toBeUndefined();
     expect((await e.req("GET", `/api/w/${ws}/members`, { as: viewer })).status).toBe(404);
     expect((await e.req("GET", `/api/w/${ws}/members`, { bearer: tok.body.token })).status).toBe(401);
-    expect(e.inst.control.db.query("SELECT COUNT(*) AS n FROM team_members WHERE user_id = ?").get(viewer.id)).toEqual({ n: 0 });
+    expect(await sqlGet(e.inst.control, "SELECT COUNT(*) AS n FROM team_members WHERE user_id = ?", viewer.id)).toEqual({ n: 0 });
 
     expect((await e.req("DELETE", `/api/w/${ws}/members/${maint.id}`, { as: maint })).status).toBe(200);
-    expect(roleOf(maint)).toBeUndefined();
+    expect(await roleOf(maint)).toBeUndefined();
   });
 
-  test("everything is in the org's audit log", () => {
-    const actions = e.audit(ws).map((a) => a.action);
+  test("everything is in the org's audit log", async () => {
+    const actions = (await e.audit(ws)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["member.role", "member.suspended", "member.restored", "member.budget", "member.removed", "member.left", "token.created", "token.rejected"]));
-    const role = e.audit(ws).find((a) => a.action === "member.role")!;
+    const role = (await e.audit(ws)).find((a) => a.action === "member.role")!;
     expect(role.actor).toBe("ada");
     expect(role.target).toBe("val@acme.dev");
     expect(JSON.parse(role.detail!)).toEqual({ from: "viewer", to: "reviewer" });

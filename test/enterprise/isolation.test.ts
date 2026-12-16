@@ -71,27 +71,27 @@ if (isEnterprise)
       process.env.COREV_MASTER_KEY = MASTER;
       inst = await testInstance({ workers: 3 });
       const c = inst.control;
-      u.admin = seedUser(c, { id: "u_admin", email: "root@corp.test", admin: true });
-      u.alice = seedUser(c, { id: "u_alice", email: "alice@a.test" });
-      u.vic = seedUser(c, { id: "u_vic", email: "vic@a.test" });
-      u.rita = seedUser(c, { id: "u_rita", email: "rita@a.test" });
-      u.bob = seedUser(c, { id: "u_bob", email: "bob@b.test" });
+      u.admin = await seedUser(c, { id: "u_admin", email: "root@corp.test", admin: true });
+      u.alice = await seedUser(c, { id: "u_alice", email: "alice@a.test" });
+      u.vic = await seedUser(c, { id: "u_vic", email: "vic@a.test" });
+      u.rita = await seedUser(c, { id: "u_rita", email: "rita@a.test" });
+      u.bob = await seedUser(c, { id: "u_bob", email: "bob@b.test" });
 
       A = (await req("admin", "POST", "/api/workspaces", { name: "Org A" })).json.id;
       B = (await req("admin", "POST", "/api/workspaces", { name: "Org B" })).json.id;
       expect(A).toBeTruthy();
       expect(B).toBeTruthy();
-      seedMember(c, A, u.alice.id, "owner");
-      seedMember(c, A, u.vic.id, "viewer");
-      seedMember(c, A, u.rita.id, "reviewer");
-      seedMember(c, B, u.bob.id, "owner");
+      await seedMember(c, A, u.alice.id, "owner");
+      await seedMember(c, A, u.vic.id, "viewer");
+      await seedMember(c, A, u.rita.id, "reviewer");
+      await seedMember(c, B, u.bob.id, "owner");
 
       // Real paths, as corev stores them (on Windows the temp folder is an 8.3 short name).
       shop = realpathSync.native(gitRepo("shop", "pay.ts", "export const pay = (c: number) => c;\n", `const KEY = "${SECRET}";\nexport const pay = (c: number) => c * 2;\n`));
       vault = realpathSync.native(gitRepo("vault", "keys.ts", "export const k = 1;\n", "export const k = 2;\n"));
       teamId = "team_web";
-      seedTeam(c, A, teamId, "Web", { repos: [`local:${shop}`], groups: ["quick"], budget: { reviews_per_day: 1 } }, [u.rita.id]);
-      tokenRO = seedToken(c, A, u.alice.id, ["review.view"]);
+      await seedTeam(c, A, teamId, "Web", { repos: [`local:${shop}`], groups: ["quick"], budget: { reviews_per_day: 1 } }, [u.rita.id]);
+      tokenRO = await seedToken(c, A, u.alice.id, ["review.view"]);
 
       // Local repos only under folders the instance allows.
       expect((await req("admin", "PUT", "/api/instance/policy/repos.local_paths", { value: [home.dir] })).status).toBe(200);
@@ -219,7 +219,7 @@ if (isEnterprise)
     });
 
     test("route audit: every write under /api/w/:ws refuses a member with no permissions", async () => {
-      const none = seedToken(inst.control, A, u.alice.id, []);
+      const none = await seedToken(inst.control, A, u.alice.id, []);
       const writes = inst.app.routes.filter((r) => r.path.startsWith("/api/w/:ws") && !["GET", "ALL", "HEAD"].includes(r.method));
       expect(writes.length).toBeGreaterThan(60);
       // Writes any member may make about themselves (m6-orgs): leaving an org, their own tokens and sessions.

@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { relative } from "node:path";
 import { EDITION } from "../../src/edition";
 import type { ControlStore } from "../../src/store/control";
+import { sqlRun } from "../db";
 
 // Enterprise tests run in their own `bun test` process with COREV_BUILD_EDITION=enterprise
 // (the edition is fixed when src/edition.ts loads). Run under Personal, a test file with
@@ -29,27 +30,27 @@ export function enterpriseOnly(file: string) {
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 /** A user with a signed-in session, written straight into control.db. Returns the session cookie. */
-export function seedUser(control: ControlStore, u: { id: string; email: string; name?: string; admin?: boolean }): { id: string; cookie: string; token: string } {
+export async function seedUser(control: ControlStore, u: { id: string; email: string; name?: string; admin?: boolean }): Promise<{ id: string; cookie: string; token: string }> {
   const now = Date.now();
-  control.db.query("INSERT INTO users (id, email, name, instance_admin, created_at) VALUES (?, ?, ?, ?, ?)").run(u.id, u.email, u.name ?? u.email.split("@")[0]!, u.admin ? 1 : 0, now);
+  await sqlRun(control, "INSERT INTO users (id, email, name, instance_admin, created_at) VALUES (?, ?, ?, ?, ?)", u.id, u.email, u.name ?? u.email.split("@")[0]!, u.admin ? 1 : 0, now);
   const token = randomBytes(24).toString("base64url");
-  control.db.query("INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, method) VALUES (?, ?, ?, ?, ?, ?)").run(sha256(token), u.id, now, now, now + 86_400_000, "dev");
+  await sqlRun(control, "INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, method) VALUES (?, ?, ?, ?, ?, ?)", sha256(token), u.id, now, now, now + 86_400_000, "dev");
   return { id: u.id, cookie: `corev_sid=${token}`, token };
 }
 
-export function seedMember(control: ControlStore, tenant: string, userId: string, role: string, data: unknown = {}) {
-  control.db.query("INSERT INTO memberships (tenant, user_id, role, created_at, data) VALUES (?, ?, ?, ?, ?)").run(tenant, userId, role, Date.now(), JSON.stringify(data));
+export async function seedMember(control: ControlStore, tenant: string, userId: string, role: string, data: unknown = {}) {
+  await sqlRun(control, "INSERT INTO memberships (tenant, user_id, role, created_at, data) VALUES (?, ?, ?, ?, ?)", tenant, userId, role, Date.now(), JSON.stringify(data));
 }
 
-export function seedTeam(control: ControlStore, tenant: string, id: string, name: string, data: unknown, members: string[]) {
-  control.db.query("INSERT INTO teams (id, tenant, name, created_at, data) VALUES (?, ?, ?, ?, ?)").run(id, tenant, name, Date.now(), JSON.stringify(data));
-  for (const m of members) control.db.query("INSERT INTO team_members (team_id, user_id) VALUES (?, ?)").run(id, m);
+export async function seedTeam(control: ControlStore, tenant: string, id: string, name: string, data: unknown, members: string[]) {
+  await sqlRun(control, "INSERT INTO teams (id, tenant, name, created_at, data) VALUES (?, ?, ?, ?, ?)", id, tenant, name, Date.now(), JSON.stringify(data));
+  for (const m of members) await sqlRun(control, "INSERT INTO team_members (team_id, user_id) VALUES (?, ?)", id, m);
 }
 
 /** An org API token (format of src/enterprise/tokens.ts), stored as its hash. */
-export function seedToken(control: ControlStore, tenant: string, userId: string, scopes: string[]): string {
+export async function seedToken(control: ControlStore, tenant: string, userId: string, scopes: string[]): Promise<string> {
   const id = randomBytes(8).toString("hex");
   const token = `corev_${id}_${randomBytes(24).toString("base64url")}`;
-  control.db.query("INSERT INTO api_tokens (id, hash, tenant, user_id, name, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, sha256(token), tenant, userId, "ci", JSON.stringify(scopes), Date.now());
+  await sqlRun(control, "INSERT INTO api_tokens (id, hash, tenant, user_id, name, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, sha256(token), tenant, userId, "ci", JSON.stringify(scopes), Date.now());
   return token;
 }

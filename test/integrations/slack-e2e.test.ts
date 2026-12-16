@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { runEnterprise } from "../enterprise/orgs-helpers";
-import { tenantDbFile } from "../../src/store/tenant";
 import { HOST, tempHome, testInstance, W } from "../helpers";
 import { APP_TOKEN, BOT_TOKEN, fakeSlack, type FakeSlack, until } from "./slack-fake";
+import { tenantAtRest } from "../db";
 
 // The Slack bot in a real tenant worker (Personal), through the shared integrations API,
 // against a fake Slack: the worker opens the socket, keeps the status, answers commands
@@ -59,7 +58,7 @@ describe("Slack in a Personal worker", () => {
     expect((await item()).status.detail).toBe("Connected as @corev in Acme (Socket Mode)");
     const all = JSON.stringify((await api("GET", "/integrations/items")).body);
     expect(all).not.toContain(BOT_TOKEN);
-    expect(readFileSync(tenantDbFile(ws)).includes(BOT_TOKEN)).toBe(false);
+    expect((await tenantAtRest(ws)).includes(BOT_TOKEN)).toBe(false);
     expect(slack.connected()).toBe(1);
   }, 60_000);
 

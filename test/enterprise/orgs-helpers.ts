@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { HOST, tempHome, testInstance } from "../helpers";
+import { sqlAll, sqlRun } from "../db";
 
 // Enterprise API tests. EDITION is read once, when src/edition.ts loads, and `bun test`
 // shares one module registry across files, so the Enterprise cases live in *.ent.ts files
@@ -38,19 +39,17 @@ export async function enterprise() {
   let n = 0;
 
   /** A signed-in user (instance admin when `admin`). */
-  const user = (email: string, opts: { admin?: boolean; name?: string } = {}): TestUser => {
+  const user = async (email: string, opts: { admin?: boolean; name?: string } = {}): Promise<TestUser> => {
     const id = `u_test${++n}`;
     const now = Date.now();
-    inst.control.db.query("INSERT INTO users (id, email, name, instance_admin, created_at) VALUES (?, ?, ?, ?, ?)").run(id, email, opts.name ?? email.split("@")[0]!, opts.admin ? 1 : 0, now);
-    return { id, email, cookie: session(id) };
+    await sqlRun(inst.control, "INSERT INTO users (id, email, name, instance_admin, created_at) VALUES (?, ?, ?, ?, ?)", id, email, opts.name ?? email.split("@")[0]!, opts.admin ? 1 : 0, now);
+    return { id, email, cookie: await session(id) };
   };
   /** A session for an existing user: control.db keeps the token's SHA-256 (src/enterprise/signin/session.ts). */
-  const session = (userId: string) => {
+  const session = async (userId: string) => {
     const token = randomBytes(24).toString("base64url");
     const now = Date.now();
-    inst.control.db
-      .query("INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, method) VALUES (?, ?, ?, ?, ?, 'dev')")
-      .run(sha256(token), userId, now, now, now + 86_400_000);
+    await sqlRun(inst.control, "INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, method) VALUES (?, ?, ?, ?, ?, 'dev')", sha256(token), userId, now, now, now + 86_400_000);
     return `corev_sid=${token}`;
   };
 
@@ -76,10 +75,10 @@ export async function enterprise() {
   };
 
   /** Puts a user in an org with a role, straight in control.db. */
-  const join = (ws: string, u: TestUser, role: string) =>
-    inst.control.db.query("INSERT INTO memberships (tenant, user_id, role, created_at) VALUES (?, ?, ?, ?)").run(ws, u.id, role, Date.now());
+  const join = async (ws: string, u: TestUser, role: string) =>
+    await sqlRun(inst.control, "INSERT INTO memberships (tenant, user_id, role, created_at) VALUES (?, ?, ?, ?)", ws, u.id, role, Date.now());
 
-  const audit = (ws: string) => inst.control.db.query("SELECT * FROM audit WHERE tenant = ? ORDER BY id").all(ws) as { actor: string; action: string; target: string | null; detail: string | null }[];
+  const audit = async (ws: string) => await sqlAll(inst.control, "SELECT * FROM audit WHERE tenant = ? ORDER BY id", ws) as { actor: string; action: string; target: string | null; detail: string | null }[];
 
   return {
     inst,

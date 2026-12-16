@@ -11,6 +11,7 @@ import { Vault } from "../../src/vault";
 import { clearTenant, setTenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { tempHome } from "../helpers";
+import { sqlAll } from "../db";
 
 // setTenant makes this process look like a worker; later suites in the same run must not.
 afterAll(clearTenant);
@@ -47,10 +48,10 @@ beforeAll(() => (home = tempHome()));
 afterAll(() => home.done());
 
 test("a review with failing CI waits, classifies and posts CI suggestions on their own", async () => {
-  const control = new ControlStore();
+  const control = await ControlStore.open();
   const vault = await Vault.open(control);
   const ws = await seed(control, vault);
-  const store = new TenantStore(ws, await vault.tenantKey(ws));
+  const store = await TenantStore.open(ws, await vault.tenantKey(ws));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;
     if (m.method === "policy.upper") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: [] }));
@@ -132,7 +133,7 @@ test("a review with failing CI waits, classifies and posts CI suggestions on the
     expect(JSON.stringify(await store.review(job.id))).not.toContain(TOKEN);
 
     // History now knows this commit's results.
-    const rows = store.db.query("SELECT check_name, state FROM ci_history WHERE sha = ? ORDER BY check_name").all(HEAD);
+    const rows = await sqlAll(store, "SELECT check_name, state FROM ci_history WHERE sha = ? ORDER BY check_name", HEAD);
     expect(rows).toEqual([{ check_name: "build", state: "passed" }, { check_name: "e2e", state: "flaky" }, { check_name: "lint", state: "failed" }, { check_name: "test", state: "failed" }]);
 
     // Posting the review posts the CI suggestions too, as a separate comment.

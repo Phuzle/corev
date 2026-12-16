@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { EXIT, runReviewCli } from "../../src/cli/review";
 import { tempHome } from "../helpers";
 import { capture, dirtyRepo, served } from "./helpers";
+import { sqlRun } from "../db";
 
 // `corev review` against corev Enterprise with org API tokens, over HTTP. Run by
 // review.test.ts with COREV_BUILD_EDITION=enterprise.
@@ -19,12 +20,12 @@ describe("corev review on corev Enterprise", () => {
   let viewOnly = "";
   let ownerCookie = "";
 
-  const user = (email: string, admin = false) => {
+  const user = async (email: string, admin = false) => {
     const id = `u_${randomBytes(4).toString("hex")}`;
     const now = Date.now();
-    s.control.db.query("INSERT INTO users (id, email, name, instance_admin, created_at) VALUES (?, ?, ?, ?, ?)").run(id, email, email.split("@")[0]!, admin ? 1 : 0, now);
+    await sqlRun(s.control, "INSERT INTO users (id, email, name, instance_admin, created_at) VALUES (?, ?, ?, ?, ?)", id, email, email.split("@")[0]!, admin ? 1 : 0, now);
     const token = randomBytes(24).toString("base64url");
-    s.control.db.query("INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, method) VALUES (?, ?, ?, ?, ?, 'dev')").run(sha256(token), id, now, now, now + 86_400_000);
+    await sqlRun(s.control, "INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, method) VALUES (?, ?, ?, ?, ?, 'dev')", sha256(token), id, now, now, now + 86_400_000);
     return { id, email, cookie: `corev_sid=${token}` };
   };
   const as = async (cookie: string, method: string, path: string, body?: unknown) => {
@@ -40,8 +41,8 @@ describe("corev review on corev Enterprise", () => {
   beforeAll(async () => {
     home = tempHome();
     s = await served();
-    const root = user("root@corp.dev", true);
-    const owner = user("olivia@acme.dev");
+    const root = await user("root@corp.dev", true);
+    const owner = await user("olivia@acme.dev");
     ownerCookie = owner.cookie;
     let r = await as(root.cookie, "POST", "/api/instance/orgs", { name: "Acme", owner_id: owner.id });
     expect(r.status).toBe(201);

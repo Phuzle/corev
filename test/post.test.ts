@@ -18,10 +18,10 @@ beforeAll(() => (home = tempHome()));
 afterAll(() => home.done());
 
 test("two clicks on Post make one post", async () => {
-  const control = new ControlStore();
+  const control = await ControlStore.open();
   const vault = await Vault.open(control);
   const id = await seed(control, vault);
-  const store = new TenantStore(id, await vault.tenantKey(id));
+  const store = await TenantStore.open(id, await vault.tenantKey(id));
   // No main process here: no instance policy layer, and every other call fails.
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;

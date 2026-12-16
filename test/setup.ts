@@ -1,8 +1,12 @@
-import { setDefaultTimeout } from "bun:test";
+import { afterAll, setDefaultTimeout } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { paths } from "../src/paths";
 import { setOutboundResolver } from "../src/policy/outbound";
+import { dbConfig, defaultSchema, setSchemaHook } from "../src/store/config";
+import { connectPg, quoteIdent } from "../src/store/pg";
 
 // Preloaded before every test file (bunfig.toml): tests never touch the real
 // ~/.config/corev, even before a test makes its own temp home.
@@ -17,3 +21,24 @@ for (const k of ["COREV_MASTER_KEY", "COREV_MASTER_KEY_FILE", "COREV_WORKERS", "
 // second to start on a Windows runner (more when it's busy), against ~0.2s elsewhere. Give
 // tests and hooks there the headroom the 5s default leaves on macOS and Linux.
 if (process.platform === "win32") setDefaultTimeout(15_000);
+
+// With COREV_DATABASE_URL the suite runs on PostgreSQL. Each test home gets its own schemas,
+// named from its folder, so suites don't see each other's data; the run's schemas are dropped
+// at the end. Stores opened with their own config (test/store/postgres.test.ts) keep theirs.
+if (process.env.COREV_DATABASE_URL) {
+  const prefix = `cvs${Math.random().toString(36).slice(2, 8)}`;
+  process.env.COREV_DATABASE_PREFIX = prefix;
+  const home = () => createHash("sha256").update(paths.dir).digest("hex").slice(0, 10);
+  setSchemaHook((kind, id, _file, cfg) => defaultSchema(cfg.prefix === prefix ? `${prefix}_${home()}` : cfg.prefix, kind, id));
+  afterAll(async () => {
+    const cfg = dbConfig();
+    if (!cfg) return;
+    const sql = await connectPg(cfg, "public", 1);
+    try {
+      const rows = (await sql`SELECT nspname FROM pg_namespace WHERE nspname LIKE ${`${prefix}\\_%`}`) as { nspname: string }[];
+      for (const r of rows) await sql.unsafe(`DROP SCHEMA IF EXISTS ${quoteIdent(r.nspname)} CASCADE`);
+    } finally {
+      await sql.close();
+    }
+  });
+}

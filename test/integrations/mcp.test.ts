@@ -249,7 +249,7 @@ describe("tools", () => {
   });
 
   test("switches saved before they were policies move to the workspace's policy layer", async () => {
-    const store = new TenantStore(ws, await inst.vault.tenantKey(ws));
+    const store = await TenantStore.open(ws, await inst.vault.tenantKey(ws));
     try {
       await store.setPolicy("tenant", "", "mcp.post_review", null);
       await store.set("mcp.settings", { post_review: true, apply_description: false, updated_by: "user" });

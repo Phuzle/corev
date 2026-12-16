@@ -18,6 +18,7 @@ import { clearTenant, setTenant, tenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { tempHome } from "../helpers";
 import { fakeTrackers, JIRA_EMAIL, TOKENS } from "./issues-fakes";
+import { sqlAll } from "../db";
 
 // setTenant makes this process look like a worker; later suites in the same run must not.
 afterAll(clearTenant);
@@ -42,16 +43,16 @@ const savedGates = { ...gates };
 const call = async <T = any>(m: string, p: Record<string, unknown> = {}): Promise<T> => (await h[m]!(p)) as T;
 const create = (kind: string, config: Record<string, unknown>, secrets: Record<string, string> = {}, name?: string) => call("integrations.items.create", { kind, name, config, secrets });
 const file = (integration: string, findings: string[], extra: Record<string, unknown> = {}) => call("issues.file", { id: REVIEW, integration, findings, origin: ORIGIN, ...extra });
-const audits = (action: string) => tenant().store.db.query("SELECT actor, action, target, detail FROM audit WHERE action = ? ORDER BY id").all(action) as { actor: string; target: string; detail: string }[];
+const audits = async (action: string) => await sqlAll(tenant().store, "SELECT actor, action, target, detail FROM audit WHERE action = ? ORDER BY id", action) as { actor: string; target: string; detail: string }[];
 /** Fake origins in snapshots would change every run. */
 const stable = (v: unknown) => JSON.parse(JSON.stringify(v).replaceAll(fake.base, "http://fake"));
 
 beforeAll(async () => {
   home = tempHome("corev-issues-");
-  control = new ControlStore();
+  control = await ControlStore.open();
   const vault = await Vault.open(control);
   ws = await seed(control, vault);
-  store = new TenantStore(ws, await vault.tenantKey(ws));
+  store = await TenantStore.open(ws, await vault.tenantKey(ws));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;
     if (m.method === "policy.upper") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: [] }));
@@ -162,7 +163,7 @@ describe("Jira", () => {
     expect(fake.seen).toHaveLength(0);
     const links = await call("issues.links", { id: REVIEW });
     expect(links).toHaveLength(1);
-    expect(audits("issue.filed").at(-1)).toMatchObject({ actor: "user", target: REVIEW });
+    expect((await audits("issue.filed")).at(-1)).toMatchObject({ actor: "user", target: REVIEW });
   });
 
   test("two clicks at once file one issue", async () => {
@@ -234,7 +235,7 @@ describe("Jira", () => {
     const late = await file(r.id, [TOTALS]);
     expect(late.filed).toEqual([]);
     expect(late.failed[0].error).toBe("Jira is rate limiting corev; try again in 120s");
-    expect(audits("issue.failed").at(-1)!.detail).toContain("rate limiting");
+    expect((await audits("issue.failed")).at(-1)!.detail).toContain("rate limiting");
     // Failed findings get no link, so they can be filed later.
     expect((await call("issues.links", { id: REVIEW })).some((l: any) => l.integration === r.id && l.finding_id === TOTALS)).toBe(false);
     await call("integrations.items.remove", { id: r.id });
@@ -421,7 +422,7 @@ describe("rules", () => {
     expect(fake.to("jiradc", "POST")).toHaveLength(1);
     const links = (await call("issues.links", { id: REVIEW })).filter((l: any) => l.integration === r.id);
     expect(links.map((l: any) => [l.finding_id, l.rule, l.created_by])).toEqual([[SQLI, "Critical security", "corev"]]);
-    const filed = audits("issue.filed").at(-1)!;
+    const filed = (await audits("issue.filed")).at(-1)!;
     expect(filed.actor).toBe("corev");
     expect(JSON.parse(filed.detail)).toMatchObject({ integration: r.id, rule: "Critical security", findings: [SQLI] });
     const notes = (await tenant().store.review<Job>(REVIEW))!.notes.slice(before);
