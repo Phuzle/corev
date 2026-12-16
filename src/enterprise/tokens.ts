@@ -5,6 +5,7 @@ import { tenantActor } from "../auth/request";
 import { HttpError } from "../exec";
 import type { ApiTokenCreated, ApiTokenRow } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { isSuspended } from "./members";
 import { body, DAY, isPerm, isRole, parseJson, sha256 } from "./org-util";
 import { clientIp } from "../auth/client-ip";
@@ -64,16 +65,19 @@ export async function tokenActor(c: Context, control: ControlStore): Promise<Act
   if (!m || !m[1]!.startsWith(PREFIX)) return null;
   const token = m[1]!;
   if (!TOKEN_RE.test(token)) return null;
-  const r = control.db.query("SELECT * FROM api_tokens WHERE hash = ?").get(sha256(token)) as TokenRow | null;
+  const { db, t } = control.orm;
+  const [r] = (await db.select().from(t.api_tokens).where(eq(t.api_tokens.hash, sha256(token)))) as TokenRow[];
   if (!r) return null;
   const now = Date.now();
   if (r.revoked_at) return reject(c, control, r, "revoked");
   if (r.expires_at && r.expires_at <= now) return reject(c, control, r, "expired");
-  const who = r.user_id
-    ? (control.db
-        .query("SELECT u.email, u.disabled, m.role, m.data FROM users u JOIN memberships m ON m.user_id = u.id AND m.tenant = ? WHERE u.id = ?")
-        .get(r.tenant, r.user_id) as { email: string; disabled: number; role: string; data: string } | null)
-    : null;
+  const [who] = r.user_id
+    ? await db
+        .select({ email: t.users.email, disabled: t.users.disabled, role: t.memberships.role, data: t.memberships.data })
+        .from(t.users)
+        .innerJoin(t.memberships, and(eq(t.memberships.user_id, t.users.id), eq(t.memberships.tenant, r.tenant)))
+        .where(eq(t.users.id, r.user_id))
+    : [];
   if (!who || who.disabled || !isRole(who.role)) return reject(c, control, r, "its creator left the organization");
   if (isSuspended(who.data)) return reject(c, control, r, "its creator is suspended");
   const role = who.role as Role;
@@ -81,7 +85,7 @@ export async function tokenActor(c: Context, control: ControlStore): Promise<Act
   const perms = scopes.filter((p) => ROLE_PERMS[role].includes(p));
   const scope = await teamScope(control, r.tenant, r.user_id!, role);
   const extra = await memberGrants(control, r.tenant, r.user_id!, role);
-  if (!r.last_used || r.last_used < now - 60_000) control.db.query("UPDATE api_tokens SET last_used = ? WHERE id = ?").run(now, r.id);
+  if (!r.last_used || r.last_used < now - 60_000) await db.update(t.api_tokens).set({ last_used: now }).where(eq(t.api_tokens.id, r.id));
   return {
     kind: "token",
     id: r.id,
@@ -100,8 +104,16 @@ export async function tokenActor(c: Context, control: ControlStore): Promise<Act
 export function tokenRoutes(app: Hono, d: EnterpriseDeps) {
   const { control, audit } = d;
 
-  const people = () => new Map((control.db.query("SELECT id, email, name FROM users").all() as { id: string; email: string; name: string }[]).map((u) => [u.id, u]));
-  const view = (r: TokenRow, users: ReturnType<typeof people>): ApiTokenRow => ({
+  const { db, t } = control.orm;
+  const k = t.api_tokens;
+  type Person = { id: string; email: string; name: string };
+  /** The creators of these tokens, by id. */
+  const people = async (rows: TokenRow[]): Promise<Map<string, Person>> => {
+    const ids = [...new Set(rows.flatMap((r) => (r.user_id ? [r.user_id] : [])))];
+    if (!ids.length) return new Map();
+    return new Map((await db.select({ id: t.users.id, email: t.users.email, name: t.users.name }).from(t.users).where(inArray(t.users.id, ids))).map((u) => [u.id, u]));
+  };
+  const view = (r: TokenRow, users: Map<string, Person>): ApiTokenRow => ({
     id: r.id,
     prefix: tokenPrefix(r.id),
     name: r.name,
@@ -114,17 +126,20 @@ export function tokenRoutes(app: Hono, d: EnterpriseDeps) {
     status: tokenStatus(r),
   });
   /** The person behind the caller: a user, or a token's creator. */
-  const ownerOf = (a: Actor) => (a.kind === "user" ? a.id : a.kind === "token" ? ((control.db.query("SELECT user_id FROM api_tokens WHERE id = ?").get(a.id) as { user_id: string } | null)?.user_id ?? null) : null);
+  const ownerOf = async (a: Actor): Promise<string | null> =>
+    a.kind === "user" ? a.id : a.kind === "token" ? ((await db.select({ user_id: k.user_id }).from(k).where(eq(k.id, a.id)))[0]?.user_id ?? null) : null;
 
   /** Everyone sees their own tokens; members.manage sees the whole org's. */
-  app.get("/api/w/:ws/tokens", (c) => {
+  app.get("/api/w/:ws/tokens", async (c) => {
     const ws = c.req.param("ws");
     const a = tenantActor(c)!;
     const all = a.perms.includes("members.manage");
-    const mine = ownerOf(a);
-    const rows = control.db.query("SELECT * FROM api_tokens WHERE tenant = ? ORDER BY created_at DESC LIMIT 1000").all(ws) as TokenRow[];
-    const users = people();
-    return c.json(rows.filter((r) => all || (mine && r.user_id === mine)).map((r) => view(r, users)));
+    const mine = await ownerOf(a);
+    const rows = ((await db.select().from(k).where(eq(k.tenant, ws)).orderBy(desc(k.created_at), desc(k.id)).limit(1000)) as TokenRow[]).filter(
+      (r) => all || (mine && r.user_id === mine),
+    );
+    const users = await people(rows);
+    return c.json(rows.map((r) => view(r, users)));
   });
 
   app.post("/api/w/:ws/tokens", async (c) => {
@@ -144,25 +159,25 @@ export function tokenRoutes(app: Hono, d: EnterpriseDeps) {
     const id = randomBytes(6).toString("hex");
     const token = `${PREFIX}${id}_${randomBytes(24).toString("base64url")}`;
     const now = Date.now();
-    control.db
-      .query("INSERT INTO api_tokens (id, hash, tenant, user_id, name, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, sha256(token), ws, a.id, name, JSON.stringify(scopes), now, days === null ? null : now + days * DAY);
+    const [row] = (await db
+      .insert(k)
+      .values({ id, hash: sha256(token), tenant: ws, user_id: a.id, name, scopes: JSON.stringify(scopes), created_at: now, expires_at: days === null ? null : now + days * DAY })
+      .returning()) as TokenRow[];
     audit(c, "token.created", tokenPrefix(id), { name, scopes, expires_days: days }, ws);
-    const row = control.db.query("SELECT * FROM api_tokens WHERE id = ?").get(id) as TokenRow;
-    const out: ApiTokenCreated = { ...view(row, people()), token };
+    const out: ApiTokenCreated = { ...view(row!, await people([row!])), token };
     return c.json(out, 201);
   });
 
   /** Revoke: your own tokens, or anyone's with members.manage. */
-  app.delete("/api/w/:ws/tokens/:id", (c) => {
+  app.delete("/api/w/:ws/tokens/:id", async (c) => {
     const ws = c.req.param("ws");
     const a = tenantActor(c)!;
-    const r = control.db.query("SELECT * FROM api_tokens WHERE id = ? AND tenant = ?").get(c.req.param("id"), ws) as TokenRow | null;
+    const [r] = (await db.select().from(k).where(and(eq(k.id, c.req.param("id")), eq(k.tenant, ws)))) as TokenRow[];
     if (!r) throw new HttpError(404, "no such token");
-    const own = r.user_id !== null && r.user_id === ownerOf(a);
+    const own = r.user_id !== null && r.user_id === (await ownerOf(a));
     if (!own && !a.perms.includes("members.manage")) throw new HttpError(403, "you need the members.manage permission to revoke someone else's token");
     if (!r.revoked_at) {
-      control.db.query("UPDATE api_tokens SET revoked_at = ? WHERE id = ?").run(Date.now(), r.id);
+      await db.update(k).set({ revoked_at: Date.now() }).where(eq(k.id, r.id));
       audit(c, "token.revoked", tokenPrefix(r.id), { name: r.name }, ws);
     }
     return c.json({ ok: true });
