@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CiHistory } from "../../src/ci/history";
 import { AgentStore } from "../../src/engine/agents";
 import { HistoryStore } from "../../src/engine/history";
+import { ChatThreadStore } from "../../src/integrations/chat/threads";
 import { MemoryStore } from "../../src/memory";
 import { PrGroupStore } from "../../src/prs/store";
 import { librarySkills, SkillStore } from "../../src/skills/store";
@@ -229,6 +230,24 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     // Deleting a group takes its members with it (ON DELETE CASCADE).
     expect(await groups.delete(g.id)).toBe(true);
     expect((await groups.groupsByRef()).size).toBe(0);
+  });
+
+  test("chat threads behave as on SQLite", async () => {
+    const schema = schemaName(cfg, "tenant", "chat-0001");
+    await migratePg(cfg, schema, "tenant");
+    const threads = new ChatThreadStore({ orm: tenantOrm(await client(schema)) });
+    const user = { provider: "slack" as const, id: "U1", name: "ana" };
+    const t = await threads.add({ integration: "slack-1", place: { conversation: "C1", thread: "T1" }, message: "M1", review_id: "r1", user, post: true });
+    await threads.add({ integration: "slack-1", place: { conversation: "C1", thread: "T1" }, message: "M2", review_id: "r2", user });
+    // The same bot message again replaces its row.
+    await threads.add({ integration: "slack-1", place: { conversation: "C1", thread: "T1" }, message: "M2", review_id: "r2", user, note: "again" });
+    expect((await threads.open()).sort()).toEqual(["r1", "r2"]);
+    await threads.update(t, { finished: true });
+    expect(await threads.open()).toEqual(["r2"]);
+    expect(await threads.byReview("r1")).toMatchObject([{ message: "M1", post: true, finished: true, user }]);
+    expect((await threads.byReview("r2"))[0].note).toBe("again");
+    await threads.prune(Date.now() + 1);
+    expect(await threads.open()).toEqual([]);
   });
 
   test("db check: ok, then pending and drift", async () => {

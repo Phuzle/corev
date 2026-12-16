@@ -34,7 +34,7 @@ export interface ChatDeps {
   /** Starts a review as `who`; throws an HttpError with the reason when refused. */
   start(who: Actor, refs: string[], options: { group?: string }): Promise<Job>;
   /** A review as corev sees it (not filtered by any member), or undefined. */
-  review(id: string): Job | undefined;
+  review(id: string): Job | undefined | Promise<Job | undefined>;
   /** Reviews `who` may see that are still running. */
   running(who: Actor): { id: string; title: string; state: string }[];
   /** May `who` post this review (review.post on every repo)? Decides whether the Post button shows. */
@@ -169,7 +169,10 @@ export class ChatRuntime {
   private adapters = new Map<string, { record: IntegrationRecord; adapter: ChatAdapter }>();
   private hits = new Map<string, number[]>();
   private members = new Map<string, { who: Actor | null; at: number }>();
-  private tracked: Set<string> | null = null;
+  /** Review ids with a chat message to keep current, loaded once from chat_threads. */
+  private tracked: Promise<Set<string>> | null = null;
+  /** changed() calls still working out what to do; settle() waits for them. */
+  private pending = new Set<Promise<void>>();
   private lastEdit = new Map<string, number>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private chains = new Map<string, Promise<void>>();
@@ -188,7 +191,7 @@ export class ChatRuntime {
     this.adapters.set(record.id, { record, adapter });
     // Reviews that finished while the connection was down still get their final edit.
     setTimeout(() => {
-      for (const id of [...this.track()]) this.changed(id);
+      this.watch(this.track().then((ids) => [...ids].forEach((id) => this.changed(id))));
     }, 0);
     return () => {
       if (this.adapters.get(record.id)?.adapter === adapter) this.adapters.delete(record.id);
@@ -296,8 +299,8 @@ export class ChatRuntime {
     const id = await adapter.send(place, reviewReply(job, url, { mayPost, note }), user);
     this.deps.audit(who.name, "chat.review_started", job.id, { integration: record.id, refs: cmd.refs, post });
     if (!id) return;
-    this.threads().add({ integration: record.id, place, message: id, review_id: job.id, user, ...(post ? { post: true } : {}), ...(note ? { note } : {}), ...(mayPost ? {} : { may_post: false }) });
-    this.track().add(job.id);
+    await this.threads().add({ integration: record.id, place, message: id, review_id: job.id, user, ...(post ? { post: true } : {}), ...(note ? { note } : {}), ...(mayPost ? {} : { may_post: false }) });
+    (await this.track()).add(job.id);
     // It may have finished (or been running) already: show where it is now.
     this.changed(job.id);
   }
@@ -329,8 +332,21 @@ export class ChatRuntime {
 
   /** The worker saved or advanced a review: edit the chat messages that follow it. */
   changed(reviewId: string) {
-    if (!this.track().has(reviewId)) return;
-    const job = this.deps.review(reviewId);
+    this.watch(this.onChange(reviewId));
+  }
+
+  private watch(p: Promise<unknown>) {
+    const done: Promise<void> = p.then(
+      () => {},
+      (e) => console.error("[chat] update:", message(e)),
+    );
+    this.pending.add(done);
+    void done.then(() => this.pending.delete(done));
+  }
+
+  private async onChange(reviewId: string) {
+    if (!(await this.track()).has(reviewId)) return;
+    const job = await this.deps.review(reviewId);
     if (!job) return;
     if (FINAL.has(job.state)) {
       const t = this.timers.get(reviewId);
@@ -352,8 +368,8 @@ export class ChatRuntime {
 
   /** Waits for every pending edit (tests, shutdown). */
   async settle() {
-    while (this.timers.size || this.chains.size) {
-      await Promise.all([...this.chains.values()]);
+    while (this.timers.size || this.chains.size || this.pending.size) {
+      await Promise.all([...this.pending, ...this.chains.values()]);
       if (this.timers.size) await Bun.sleep(5);
     }
   }
@@ -370,10 +386,10 @@ export class ChatRuntime {
   }
 
   private async renderNow(reviewId: string, o: { final?: boolean; force?: boolean }) {
-    const job = this.deps.review(reviewId);
+    const job = await this.deps.review(reviewId);
     if (!job) return;
     const final = FINAL.has(job.state);
-    const rows = this.threads().byReview(reviewId).filter((t) => o.force || !t.finished);
+    const rows = (await this.threads().byReview(reviewId)).filter((t) => o.force || !t.finished);
     for (const t of rows) {
       const a = this.adapters.get(t.integration);
       if (!a) continue;
@@ -381,14 +397,14 @@ export class ChatRuntime {
       let latest = job;
       if (final && !t.finished && t.post && job.state === "done") {
         note = await this.autopost(a.record, a.adapter, t, job);
-        latest = this.deps.review(reviewId) ?? job;
+        latest = (await this.deps.review(reviewId)) ?? job;
       }
       await a.adapter.edit(t.place, t.message, reviewReply(latest, this.reviewUrl(reviewId), { mayPost: t.may_post !== false, note })).catch((e) => console.error(`[chat] ${t.integration}: edit failed:`, message(e)));
-      if (final && !t.finished) this.threads().update(t, { finished: true, ...(note ? { note } : {}) });
+      if (final && !t.finished) await this.threads().update(t, { finished: true, ...(note ? { note } : {}) });
     }
     this.lastEdit.set(reviewId, Date.now());
     if (final) {
-      this.track().delete(reviewId);
+      (await this.track()).delete(reviewId);
       this.lastEdit.delete(reviewId);
     }
   }
@@ -412,8 +428,10 @@ export class ChatRuntime {
     return this.deps.url(`/w/${encodeURIComponent(this.deps.ws())}/reviews/${encodeURIComponent(id)}`);
   }
 
-  private track(): Set<string> {
-    this.tracked ??= new Set(this.threads().open());
+  private track(): Promise<Set<string>> {
+    this.tracked ??= this.threads()
+      .open()
+      .then((ids) => new Set(ids));
     return this.tracked;
   }
 
@@ -561,11 +579,7 @@ export function chatRuntime(): ChatRuntime {
     };
     // Threads older than a month are long finished.
     const prune = () => {
-      try {
-        new ChatThreadStore(c.store).prune(Date.now() - 30 * 86_400_000);
-      } catch (e) {
-        console.error("[chat] prune:", message(e));
-      }
+      new ChatThreadStore(c.store).prune(Date.now() - 30 * 86_400_000).catch((e) => console.error("[chat] prune:", message(e)));
     };
     prune();
     setInterval(prune, 86_400_000).unref();

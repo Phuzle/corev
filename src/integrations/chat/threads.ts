@@ -1,4 +1,6 @@
-import type { TenantStore } from "../../store/tenant";
+import { and, asc, eq, isNotNull, lt } from "drizzle-orm";
+import type { Orm, TenantTables } from "../../store/orm";
+import type { chat_threads } from "../../store/schema/sqlite/tenant";
 import type { ChatPlace, ChatUser } from "./types";
 
 // chat_threads (tenant migration 7): one row per review a chat message started, so the
@@ -25,16 +27,7 @@ export interface ChatThread {
   may_post?: boolean;
 }
 
-interface Row {
-  integration: string;
-  conversation: string;
-  thread: string;
-  review_id: string | null;
-  message: string | null;
-  user: string | null;
-  created_at: number;
-  data: string;
-}
+type Row = typeof chat_threads.$inferSelect;
 
 interface Data {
   thread: string;
@@ -63,40 +56,56 @@ const fromRow = (r: Row): ChatThread => {
 };
 
 export class ChatThreadStore {
-  constructor(private store: TenantStore) {}
+  constructor(private store: { orm: Orm<TenantTables> }) {}
 
-  private get db() {
-    return this.store.db;
+  private get o() {
+    return this.store.orm;
   }
 
-  add(t: Omit<ChatThread, "created_at">): ChatThread {
+  /** The row of one bot message. */
+  private key(t: Pick<ChatThread, "integration" | "place" | "message">) {
+    const c = this.o.t.chat_threads;
+    return and(eq(c.integration, t.integration), eq(c.conversation, t.place.conversation), eq(c.thread, `${t.place.thread}|${t.message}`));
+  }
+
+  async add(t: Omit<ChatThread, "created_at">): Promise<ChatThread> {
     const now = Date.now();
     const data: Data = { thread: t.place.thread, ...(t.place.direct ? { direct: true } : {}), user: t.user, ...(t.post ? { post: true } : {}), ...(t.note ? { note: t.note } : {}), ...(t.may_post === false ? { may_post: false } : {}) };
-    this.db
-      .query("INSERT OR REPLACE INTO chat_threads (integration, conversation, thread, review_id, message, user, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(t.integration, t.place.conversation, `${t.place.thread}|${t.message}`, t.review_id, t.message, t.user.id, now, JSON.stringify(data));
+    const c = this.o.t.chat_threads;
+    const row = { integration: t.integration, conversation: t.place.conversation, thread: `${t.place.thread}|${t.message}`, review_id: t.review_id, message: t.message, user: t.user.id, created_at: now, data: JSON.stringify(data) };
+    await this.o.db
+      .insert(c)
+      .values(row)
+      .onConflictDoUpdate({ target: [c.integration, c.conversation, c.thread], set: { review_id: row.review_id, message: row.message, user: row.user, created_at: row.created_at, data: row.data } });
     return { ...t, created_at: now };
   }
 
   /** Every chat message following a review (a review can be asked for in two places). */
-  byReview(reviewId: string): ChatThread[] {
-    return (this.db.query("SELECT * FROM chat_threads WHERE review_id = ? ORDER BY created_at").all(reviewId) as Row[]).map(fromRow);
+  async byReview(reviewId: string): Promise<ChatThread[]> {
+    const c = this.o.t.chat_threads;
+    return (await this.o.db.select().from(c).where(eq(c.review_id, reviewId)).orderBy(asc(c.created_at))).map(fromRow);
   }
 
   /** Review ids whose final state hasn't been rendered yet. */
-  open(): string[] {
-    return (this.db.query("SELECT DISTINCT review_id FROM chat_threads WHERE review_id IS NOT NULL AND COALESCE(json_extract(data, '$.finished'), 0) != 1").all() as { review_id: string }[]).map((r) => r.review_id);
+  async open(): Promise<string[]> {
+    const c = this.o.t.chat_threads;
+    const rows = await this.o.db.select({ review_id: c.review_id, data: c.data }).from(c).where(isNotNull(c.review_id));
+    const out = new Set<string>();
+    for (const r of rows) if ((JSON.parse(r.data) as Data).finished !== true) out.add(r.review_id!);
+    return [...out];
   }
 
-  update(t: ChatThread, patch: Partial<Pick<ChatThread, "finished" | "note">>) {
-    const cur = this.db.query("SELECT data FROM chat_threads WHERE integration = ? AND conversation = ? AND thread = ?").get(t.integration, t.place.conversation, `${t.place.thread}|${t.message}`) as { data: string } | null;
+  async update(t: ChatThread, patch: Partial<Pick<ChatThread, "finished" | "note">>) {
+    const c = this.o.t.chat_threads;
+    const [cur] = await this.o.db.select({ data: c.data }).from(c).where(this.key(t));
     if (!cur) return;
     const d = { ...(JSON.parse(cur.data) as Data), ...patch };
-    this.db.query("UPDATE chat_threads SET data = ? WHERE integration = ? AND conversation = ? AND thread = ?").run(JSON.stringify(d), t.integration, t.place.conversation, `${t.place.thread}|${t.message}`);
+    await this.o.db.update(c).set({ data: JSON.stringify(d) }).where(this.key(t));
   }
 
   /** Rows older than `before` (finished or not) are dropped: their reviews are long done. */
-  prune(before: number) {
-    this.db.query("DELETE FROM chat_threads WHERE created_at < ?").run(before);
+  async prune(before: number) {
+    const c = this.o.t.chat_threads;
+    await this.o.db.delete(c).where(lt(c.created_at, before));
   }
 }
