@@ -7,7 +7,6 @@ import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
 import { openPrivateLog, paths, privateDir } from "./paths";
 import { selfCommand } from "./self";
 import { createApp } from "./server";
-import { dbConfig } from "./store/config";
 import { ControlStore } from "./store/control";
 import { TenantStore } from "./store/tenant";
 import { ensureDefaultTenant } from "./store/tenants";
@@ -189,7 +188,7 @@ async function key(o: Opts) {
   if (!ws || !await control.tenant(ws)) die(`no workspace "${ws}" (have: ${tenants.map((t) => t.id).join(", ")})`);
   const k = await readHidden(`${which} API key for workspace "${ws}": `);
   if (!k) die("no key entered");
-  const store = new TenantStore(ws, await vault.tenantKey(ws));
+  const store = await TenantStore.open(ws, await vault.tenantKey(ws));
   const w = await readWorkspace(store);
   if (which === "anthropic") w.llm.anthropic_key = k;
   else {
@@ -208,9 +207,8 @@ const inContainer = () => process.env.COREV_IN_CONTAINER === "1" || existsSync("
 /** Opens control.db and the vault, turning setup problems into one clear line. */
 async function openStores() {
   try {
-    // Phase 1 of T-03: corev db and corev backup run on PostgreSQL; the server's stores move in phase 2.
-    if (dbConfig()) die("COREV_DATABASE_URL is set, but the server doesn't run on PostgreSQL yet: corev db migrate, db check and backup work with it. Unset it to use SQLite.");
-    const control = new ControlStore();
+    // control.db, or the control schema on PostgreSQL with COREV_DATABASE_URL (src/store/open.ts).
+    const control = await ControlStore.open();
     return { control, vault: await Vault.open(control) };
   } catch (e) {
     die((e as Error).message);

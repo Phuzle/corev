@@ -1,9 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { type ControlTables, controlOrm, type Orm, type OrmDb } from "./orm";
+
+const sqliteOpened = (db: Database): OpenedDb<ControlTables> => ({ orm: controlOrm(db), sqlite: db, close: async () => db.close() });
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
 import { openStoreDb } from "./sqlite";
+import { openControlDb, type OpenedDb } from "./open";
 
 // control.db belongs to the main process: the tenant list (with each tenant's
 // wrapped data key), instance settings and policies, and the instance audit log.
@@ -120,18 +123,35 @@ export interface AuditEntry {
 const row = (r: { id: string; name: string; created_at: number; wrapped_key: string; host_credentials: number; position: number }): TenantRow => ({ ...r, host_credentials: !!r.host_credentials });
 
 export class ControlStore {
-  readonly db: Database;
-  constructor(file = paths.control) {
-    this.db = openStoreDb(file, "control", LEGACY_MIGRATIONS);
+  readonly orm: Orm<ControlTables>;
+  private readonly sqlite: Database | null;
+  private readonly closeDb: () => Promise<void>;
+
+  /** A SQLite control.db (tests and tools); the server opens with ControlStore.open(). */
+  constructor(src: string | OpenedDb<ControlTables> = paths.control) {
+    const o = typeof src === "string" ? sqliteOpened(openStoreDb(src, "control", LEGACY_MIGRATIONS)) : src;
+    this.orm = o.orm;
+    this.sqlite = o.sqlite;
+    this.closeDb = o.close;
   }
 
-  /** control.db through Drizzle: SQLite here, the control schema on Postgres once the store opens there. */
-  get orm(): Orm<ControlTables> {
-    return controlOrm(this.db);
+  /** control.db, or the control schema on PostgreSQL when COREV_DATABASE_URL is set; migrated first. */
+  static async open(file = paths.control): Promise<ControlStore> {
+    return new ControlStore(await openControlDb(file, LEGACY_MIGRATIONS));
+  }
+
+  /** The SQLite handle, for SQLite-only maintenance (PRAGMA, VACUUM). Throws on PostgreSQL: check `dialect` first. */
+  get db(): Database {
+    if (!this.sqlite) throw new Error("the control store is on PostgreSQL: this needs the SQLite file");
+    return this.sqlite;
+  }
+
+  get dialect() {
+    return this.orm.dialect;
   }
 
   close() {
-    this.db.close();
+    this.closeDb().catch((e) => console.error("[store] closing control:", (e as Error).message));
   }
 
   // ---- settings

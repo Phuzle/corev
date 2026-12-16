@@ -11,7 +11,7 @@ import { MAIN } from "../helpers";
 // so `corev review` talks to it over HTTP like it would from CI. Call after tempHome().
 
 export async function served() {
-  const control = new ControlStore();
+  const control = await ControlStore.open();
   const vault = await Vault.open(control);
   const capacity = await Capacity.open(control, { workers: 2 });
   const sup = new Supervisor({ control, vault, capacity, command: [process.execPath, MAIN] });

@@ -14,6 +14,7 @@ import { INTEGRATIONS_MIGRATION } from "../integrations/store";
 import { and, asc, desc, eq, like, notInArray } from "drizzle-orm";
 import { type Orm, type OrmDb, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
+import { type OpenedDb, openTenantDb } from "./open";
 
 // tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
 // sealed with the tenant's data key, bound to the tenant id and secret name.
@@ -86,6 +87,8 @@ export const LEGACY_MIGRATIONS = [
 
 export const tenantDbFile = (id: string) => join(paths.tenant(id), "tenant.db");
 
+const sqliteTenant = (db: Database): OpenedDb<TenantTables> => ({ orm: tenantOrm(db), sqlite: db, close: async () => db.close() });
+
 export interface StoredReview {
   id: string;
   created: number;
@@ -94,23 +97,44 @@ export interface StoredReview {
 }
 
 export class TenantStore {
-  readonly db: Database;
-  constructor(readonly id: string, private key: Buffer, file = tenantDbFile(id)) {
-    this.db = openStoreDb(file, "tenant", LEGACY_MIGRATIONS);
+  readonly orm: Orm<TenantTables>;
+  private readonly sqlite: Database | null;
+  private readonly closeDb: () => Promise<void>;
+
+  /** A SQLite tenant.db (tests and tools); workers and the server open with TenantStore.open(). */
+  constructor(
+    readonly id: string,
+    private key: Buffer,
+    src: string | OpenedDb<TenantTables> = tenantDbFile(id),
+  ) {
+    const o = typeof src === "string" ? sqliteTenant(openStoreDb(src, "tenant", LEGACY_MIGRATIONS)) : src;
+    this.orm = o.orm;
+    this.sqlite = o.sqlite;
+    this.closeDb = o.close;
+  }
+
+  /** tenant.db, or the tenant's schema on PostgreSQL when a database is configured; migrated first. */
+  static async open(id: string, key: Buffer, file = tenantDbFile(id)): Promise<TenantStore> {
+    return new TenantStore(id, key, await openTenantDb(id, file, LEGACY_MIGRATIONS));
+  }
+
+  /** The SQLite handle, for SQLite-only maintenance. Throws on PostgreSQL: check `dialect` first. */
+  get db(): Database {
+    if (!this.sqlite) throw new Error(`workspace ${this.id} is on PostgreSQL: this needs the SQLite file`);
+    return this.sqlite;
+  }
+
+  get dialect() {
+    return this.orm.dialect;
   }
 
   close() {
-    this.db.close();
-  }
-
-  /** The database handle for code on the ORM. */
-  get orm(): Orm<TenantTables> {
-    return tenantOrm(this.db);
+    this.closeDb().catch((e) => console.error(`[store] closing ${this.id}:`, (e as Error).message));
   }
 
   /** Agents and groups: built-ins plus this tenant's copies. */
   get agents() {
-    return new AgentStore(this.db);
+    return new AgentStore(this.orm);
   }
 
   get connectors() {
@@ -118,12 +142,12 @@ export class TenantStore {
   }
 
   get history() {
-    return new HistoryStore(this.db);
+    return new HistoryStore(this.orm);
   }
 
   /** Memory, with every change in this tenant's audit log. Pass the policy's redaction so saved notes are masked. */
   memory(redact?: RedactOptions) {
-    return new MemoryStore(this.db, { redact, onAudit: (e) => this.audit({ actor: e.actor, action: e.action, target: e.target, detail: { scope: e.scope, ...e.detail } }) });
+    return new MemoryStore(this.orm, { redact, onAudit: (e) => this.audit({ actor: e.actor, action: e.action, target: e.target, detail: { scope: e.scope, ...e.detail } }) });
   }
 
   // ---- key/value settings (never secrets)

@@ -490,7 +490,7 @@ async function ciWaitFirst(w: Workspace, job: Job, refs: string[], abort: AbortC
   const r = await waitForCi(fetched, {
     ws: job.ws,
     host,
-    history: new CiHistory(tenant().store.db),
+    history: new CiHistory(tenant().store.orm),
     settings,
     signal: abort.signal,
     onUpdate: (i, wait) => {
@@ -584,7 +584,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     if (fetched.some((c) => c.provider !== "local" && c.number !== null)) {
       try {
         const settings = ciSettings(values, { option: options.ci_wait, triggered: !!options.trigger, locked: false });
-        ci = await gatherCi(fetched, { host: hostFor(w), history: new CiHistory(t.store.db), settings, redact: redactFromPolicy(values), waits: ciWaits });
+        ci = await gatherCi(fetched, { host: hostFor(w), history: new CiHistory(t.store.orm), settings, redact: redactFromPolicy(values), waits: ciWaits });
         ci.reports.forEach((r, i) => {
           if (r) job.changes[i].ci = r;
         });

@@ -5,6 +5,7 @@ import { HttpError } from "../exec";
 import { paths } from "../paths";
 import type { Vault } from "../vault";
 import type { ControlStore } from "./control";
+import { dropTenantDb } from "./open";
 import { TenantStore } from "./tenant";
 
 // Creating and deleting tenants. Runs in the main process, which opens a
@@ -29,7 +30,7 @@ export async function createTenant(control: ControlStore, vault: Vault, name: st
   if (await control.tenant(id)) throw new HttpError(409, `${id} already exists`);
   const { key, wrapped } = vault.newTenantKey(id);
   mkdirSync(paths.tenant(id), { recursive: true, mode: 0o700 });
-  const store = new TenantStore(id, key);
+  const store = await TenantStore.open(id, key);
   try {
     const w = newWorkspace(clean, id);
     opts.seed?.(w);
@@ -47,6 +48,7 @@ export async function deleteTenant(control: ControlStore, id: string) {
   if (!await control.tenant(id)) throw new HttpError(404, `no workspace "${id}"`);
   await control.removeTenant(id);
   rmSync(paths.tenant(id), { recursive: true, force: true });
+  await dropTenantDb(id);
 }
 
 /** A fresh install starts with one workspace (Personal edition). */

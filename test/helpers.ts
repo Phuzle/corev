@@ -24,7 +24,7 @@ export const W = { ...HOST, "x-corev": "1", "content-type": "application/json" }
 
 /** A full corev (stores, vault, workers) on a temp home, with an in-process app. */
 export async function testInstance(opts: { workers?: number; idleMs?: number } = {}) {
-  const control = new ControlStore();
+  const control = await ControlStore.open();
   const vault = await Vault.open(control);
   const capacity = await Capacity.open(control, { workers: opts.workers ?? 4 });
   const sup = new Supervisor({ control, vault, capacity, idleMs: opts.idleMs, command: [process.execPath, MAIN] });

@@ -24,38 +24,48 @@ export function runWorker(tenantId: string) {
     process.send!(m);
   };
   let ep: Endpoint | null = null;
+  let started = false;
+
+  /** Opens the tenant's store (its SQLite file, or its schema on PostgreSQL), then serves. */
+  const start = async (m: Extract<Msg, { t: "init" }>) => {
+    useDbConfig(m.db ?? null);
+    const store = await TenantStore.open(tenantId, Buffer.from(m.key, "base64"));
+    ep = new Endpoint(send, tenantId, {}, (req) => {
+      if (req.tenant !== tenantId) {
+        // The guard is synchronous: refuse at once, and the audit row follows.
+        store.audit({ actor: "system", action: "isolation.rejected", target: req.tenant, detail: { method: req.method } }).catch((e) => console.error("[audit]", (e as Error).message));
+        throw new HttpError(403, "this worker serves another tenant");
+      }
+    });
+    setTenant({
+      id: tenantId,
+      store,
+      hostCredentials: m.host_credentials,
+      main: ep,
+      emit: (name, data) => send({ t: "evt", name, data }),
+      setBusy: (jobs) => send({ t: "busy", jobs }),
+      metric: (kind, data) => send({ t: "metric", kind, data }),
+    });
+    ep.setHandlers(withWho(handlers()));
+    setBackgroundSender((reasons) => send({ t: "bg", reasons }));
+    void (async () => {
+      const n = await store.failUnfinished("interrupted by a restart");
+      if (n) await store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
+    })().catch((e) => console.error("[worker] marking interrupted reviews:", (e as Error).message));
+    // Git host accounts are parsed synchronously from a cache: fill it before saying ready.
+    void loadHostAccounts(store)
+      .catch((e) => console.error("[worker] reading git host accounts:", (e as Error).message))
+      .finally(() => send({ t: "ready", pid: process.pid }));
+  };
 
   process.on("message", (m: Msg) => {
     if (m.t === "init") {
-      if (ep || m.tenant !== tenantId) process.exit(3);
-      useDbConfig(m.db ?? null);
-      const store = new TenantStore(tenantId, Buffer.from(m.key, "base64"));
-      ep = new Endpoint(send, tenantId, {}, (req) => {
-        if (req.tenant !== tenantId) {
-          // The guard is synchronous: refuse at once, and the audit row follows.
-          store.audit({ actor: "system", action: "isolation.rejected", target: req.tenant, detail: { method: req.method } }).catch((e) => console.error("[audit]", (e as Error).message));
-          throw new HttpError(403, "this worker serves another tenant");
-        }
+      if (started || m.tenant !== tenantId) process.exit(3);
+      started = true;
+      start(m).catch((e) => {
+        console.error(`[worker] ${tenantId}: can't open its database:`, (e as Error).message);
+        process.exit(1);
       });
-      setTenant({
-        id: tenantId,
-        store,
-        hostCredentials: m.host_credentials,
-        main: ep,
-        emit: (name, data) => send({ t: "evt", name, data }),
-        setBusy: (jobs) => send({ t: "busy", jobs }),
-        metric: (kind, data) => send({ t: "metric", kind, data }),
-      });
-      ep.setHandlers(withWho(handlers()));
-      setBackgroundSender((reasons) => send({ t: "bg", reasons }));
-      void (async () => {
-        const n = await store.failUnfinished("interrupted by a restart");
-        if (n) await store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
-      })().catch((e) => console.error("[worker] marking interrupted reviews:", (e as Error).message));
-      // Git host accounts are parsed synchronously from a cache: fill it before saying ready.
-      void loadHostAccounts(store)
-        .catch((e) => console.error("[worker] reading git host accounts:", (e as Error).message))
-        .finally(() => send({ t: "ready", pid: process.pid }));
       return;
     }
     void ep?.receive(m);
