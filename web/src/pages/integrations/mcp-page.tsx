@@ -484,7 +484,7 @@ function AppsCard({ ws }: { ws: string }) {
       icon={<AppWindow />}
       description="Apps you signed in to corev through OAuth. Each acts as you, with your role and your teams' repos."
       footer={
-        <Button variant="outline" size="sm" asChild>
+        <Button variant="outline" size="sm" className="h-auto min-h-8 shrink whitespace-normal py-1.5 text-left" asChild>
           <Link to="/w/$ws/tokens" params={{ ws }}>
             <KeyRound data-icon="inline-start" /> API tokens (for CI and headless clients: add the mcp.use scope)
           </Link>

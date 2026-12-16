@@ -34,6 +34,11 @@ import { toast } from "sonner";
 import { useCrumb } from "@/app/crumbs";
 import { useMeta } from "@/app/meta";
 import { BrandIcon, type BrandId } from "@/components/brand-icon";
+import { ConfirmBulk } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, useSelection } from "@/components/data/use-collection";
+import { BulkBar } from "@/components/data/view-toggle";
 import { Code, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -49,10 +54,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type AgentsResponse, ago, api, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
+import { useCan } from "@/lib/can";
 import { Need } from "@/lib/can-gate";
 import { cn } from "@/lib/utils";
 
@@ -811,6 +816,77 @@ function ChannelsCard({ ws, spec, record }: { ws: string; spec: AppSpec; record:
         onError: (e) => setError(e.message),
       },
     );
+  // A table only: a short settings list inside this card. Removing several is one config write, like removing one.
+  const can = useCan(ws);
+  const [groupFilter, setGroupFilter] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  type ChRow = { id: string; c: ChannelConf };
+  const rows: ChRow[] = channels.map(([id, c]) => ({ id, c }));
+  const chName = (r: ChRow) => r.c.name ?? r.id;
+  const shown = rows.filter((r) => !groupFilter.length || groupFilter.includes(r.c.group ?? ""));
+  const { selected, setSelected, clear } = useSelection(shown.map((r) => r.id));
+  const picked = shown.filter((r) => selected.has(r.id));
+  const groupOpts: FilterOption[] = [...countBy(rows, (r) => r.c.group ?? "")].map(([g, n]) => ({ value: g, label: groupName(g) ?? "Default", icon: <Workflow />, count: n }));
+  const removeIds = (ids: string[], done?: () => void) => {
+    const next = { ...(cfg.channels ?? {}) };
+    for (const id of ids) delete next[id];
+    put(next, done);
+  };
+  const removePicked = () => removeIds(picked.map((r) => r.id), () => (clear(), setConfirmRemove(false), toast.success(`Removed ${countOf(picked.length, `${lower} default`)}`)));
+  // Long names and repo lists truncate instead of pushing the table wider than its card; the Group
+  // column shows by the card's width (it sits in a narrow column on wide screens).
+  const columns: Column<ChRow>[] = [
+    {
+      id: "name",
+      header: word,
+      sortValue: chName,
+      className: "max-w-40 font-medium @md:max-w-56",
+      cell: (r) => (
+        <>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Hash className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{r.c.name ?? <span className="font-mono text-xs">{r.id}</span>}</span>
+          </span>
+          {r.c.name && <span className="block truncate font-mono text-xs text-muted-foreground">{r.id}</span>}
+        </>
+      ),
+    },
+    {
+      id: "repos",
+      header: "Repos",
+      sortValue: (r) => r.c.repos?.join(", ") || null,
+      className: "w-full max-w-0 truncate font-mono text-xs",
+      cell: (r) => <span title={r.c.repos?.join(", ")}>{r.c.repos?.join(", ") || <span className="text-muted-foreground">—</span>}</span>,
+    },
+    {
+      id: "group",
+      header: "Group",
+      hideBelow: "@xl",
+      sortValue: (r) => groupName(r.c.group) ?? "",
+      className: "max-w-32",
+      cell: (r) =>
+        r.c.group ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Workflow className="size-4 shrink-0 text-muted-foreground" /> <span className="truncate">{groupName(r.c.group)}</span>
+          </span>
+        ) : (
+          <span className="text-muted-foreground">Default</span>
+        ),
+    },
+    {
+      id: "remove",
+      header: <span className="sr-only">Remove</span>,
+      className: "w-8",
+      cell: (r) => (
+        <Need ws={ws} perm="integrations.manage">
+          <Button variant="ghost" size="icon-xs" aria-label={`Remove ${r.c.name ?? r.id}`} disabled={save.isPending} onClick={() => removeIds([r.id])}>
+            <X />
+          </Button>
+        </Need>
+      ),
+    },
+  ];
   const add = () => {
     const id = form.id.trim();
     const repos = form.repos.split(/[\s,]+/).map((r) => r.trim()).filter(Boolean);
@@ -842,62 +918,43 @@ function ChannelsCard({ ws, spec, record }: { ws: string; spec: AppSpec; record:
     >
       <div className="space-y-3">
         {channels.length ? (
-          <div className="@container overflow-hidden rounded-lg border">
-            {/* Fixed layout: long names and repo lists truncate instead of pushing the table wider than its card.
-                The Group column shows by the card's width (it sits in a narrow column on wide screens). */}
-            <Table className="table-fixed">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>{word}</TableHead>
-                  <TableHead className="w-[42%] @md:w-[36%]">Repos</TableHead>
-                  <TableHead className="hidden w-32 @md:table-cell">Group</TableHead>
-                  <TableHead className="w-11" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {channels.map(([id, c]) => (
-                  <TableRow key={id}>
-                    <TableCell className="font-medium">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <Hash className="size-4 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{c.name ?? <span className="font-mono text-xs">{id}</span>}</span>
-                      </span>
-                      {c.name && <span className="block truncate font-mono text-xs text-muted-foreground">{id}</span>}
-                    </TableCell>
-                    <TableCell className="truncate font-mono text-xs" title={c.repos?.join(", ")}>
-                      {c.repos?.join(", ") || <span className="text-muted-foreground">—</span>}
-                    </TableCell>
-                    <TableCell className="hidden @md:table-cell">
-                      {c.group ? (
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <Workflow className="size-4 shrink-0 text-muted-foreground" /> <span className="truncate">{groupName(c.group)}</span>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">Default</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Need ws={ws} perm="integrations.manage">
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label={`Remove ${c.name ?? id}`}
-                          disabled={save.isPending}
-                          onClick={() => {
-                            const next = { ...(cfg.channels ?? {}) };
-                            delete next[id];
-                            put(next);
-                          }}
-                        >
-                          <X />
-                        </Button>
-                      </Need>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <>
+            {channels.length > 3 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <MultiSelectFilter label="Group" icon={Workflow} options={groupOpts} value={groupFilter} onChange={setGroupFilter} />
+                {groupFilter.length > 0 && (
+                  <Button size="sm" variant="ghost" className="h-8" onClick={() => setGroupFilter([])}>
+                    Reset
+                  </Button>
+                )}
+                <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+                  {shown.length} of {rows.length}
+                </span>
+              </div>
+            )}
+            <div className="overflow-hidden rounded-lg border">
+              <DataTable
+                label={`${word} defaults`}
+                rows={shown}
+                columns={columns}
+                rowId={(r) => r.id}
+                rowLabel={chName}
+                selected={can("integrations.manage") ? selected : undefined}
+                onSelectedChange={setSelected}
+                sort={sort}
+                onSortChange={setSort}
+                empty={`No ${lower} matches.`}
+              />
+            </div>
+            <BulkBar count={picked.length} onClear={clear}>
+              <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={save.isPending} onClick={() => setConfirmRemove(true)}>
+                <Trash2 /> Remove
+              </Button>
+            </BulkBar>
+            <ConfirmBulk open={confirmRemove} onOpenChange={setConfirmRemove} title={`Remove ${countOf(picked.length, `${lower} default`)}?`} confirm="Remove" onConfirm={removePicked}>
+              {`Those ${lower}s go back to no default repos or group. Links and owner/repo#123 still work there.`}
+            </ConfirmBulk>
+          </>
         ) : (
           !adding && <p className="text-sm text-muted-foreground">No {lower} defaults: links and <Code>owner/repo#123</Code> work everywhere.</p>
         )}
