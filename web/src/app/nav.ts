@@ -1,4 +1,4 @@
-import { Bell, BookOpen, Bot, Brain, Building2, ChartColumn, FileClock, FolderGit2, GitBranch, Inbox, Layers, KeyRound, LogIn, type LucideIcon, Blocks, Mail, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, UserCog, Users, UsersRound, Workflow } from "lucide-react";
+import { Bell, BookOpen, Bot, Brain, Building2, ChartColumn, FileClock, FolderGit2, GitBranch, GitPullRequest, Inbox, Layers, KeyRound, LogIn, type LucideIcon, Blocks, Mail, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, UserCog, Users, UsersRound, Workflow } from "lucide-react";
 
 export interface NavItem {
   id: string;
@@ -15,6 +15,7 @@ export const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Pull requests",
     items: [
+      { id: "prs", label: "Pull requests", icon: GitPullRequest, to: "/w/$ws/prs", keywords: "pr mr merge requests ci next step" },
       { id: "pr-groups", label: "PR groups", icon: Layers, to: "/w/$ws/pr-groups", keywords: "pull request groups change across repos progress" },
     ],
   },
