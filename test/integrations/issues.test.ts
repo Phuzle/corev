@@ -14,10 +14,13 @@ import type { Job } from "../../src/review";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { Vault } from "../../src/vault";
-import { setTenant, tenant } from "../../src/worker/context";
+import { clearTenant, setTenant, tenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { tempHome } from "../helpers";
 import { fakeTrackers, JIRA_EMAIL, TOKENS } from "./issues-fakes";
+
+// setTenant makes this process look like a worker; later suites in the same run must not.
+afterAll(clearTenant);
 
 // Issue trackers in a tenant worker context (no main process): the four drivers against
 // fake APIs on loopback, through the real outbound guard (Personal allows loopback).

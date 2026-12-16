@@ -7,10 +7,13 @@ import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { fixedReply, replyWhenFixed } from "../../src/triggers/fixed";
 import { Vault } from "../../src/vault";
-import { setTenant } from "../../src/worker/context";
+import { clearTenant, setTenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { tempHome } from "../helpers";
 import { tempStore } from "./helpers";
+
+// setTenant makes this process look like a worker; later suites in the same run must not.
+afterAll(clearTenant);
 
 const THREAD = "github:acme/app#4";
 const finding = (id: string, title: string) => ({ id, change: 0, path: "src/a.ts", old_path: "src/a.ts", side: "RIGHT", line: 3, start_line: 0, severity: "major", category: "correctness", title, body: "b", suggestion: "", inline: true, snippet: [], agents: ["correctness"] });

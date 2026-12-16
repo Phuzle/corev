@@ -1,6 +1,7 @@
 import { createHmac, createSign, randomBytes, timingSafeEqual } from "node:crypto";
 import { type GitHubApp, type Workspace, updateWorkspace } from "../config";
 import { HttpError, run } from "../exec";
+import { instanceFetch } from "../policy/outbound-fetch";
 import { inWorker, tenant } from "../worker/context";
 import { githubPulls, githubPullsByRef } from "./github-pulls";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
@@ -151,12 +152,26 @@ export async function send(host: string, auth: string | null, method: string, pa
   };
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  const url = /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : apiBase(host) + pathOrUrl;
+  const url = /^https?:\/\//.test(pathOrUrl) ? sameOrigin(host, pathOrUrl) : apiBase(host) + pathOrUrl;
   try {
-    return await fetch(url, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), redirect: opts.redirect, signal: AbortSignal.timeout(60_000) });
+    return await instanceFetch(url, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), redirect: opts.redirect, signal: AbortSignal.timeout(60_000) });
   } catch (e) {
+    if (e instanceof HttpError) throw e;
     throw new HttpError(502, `can't reach ${host}: ${(e as Error).message}`);
   }
+}
+
+/** A full URL (a Link header, a GraphQL endpoint) only when it's on the configured host's API: the token goes with it. */
+function sameOrigin(host: string, url: string): string {
+  const want = new URL(apiBase(host)).origin;
+  let got: string;
+  try {
+    got = new URL(url).origin;
+  } catch {
+    throw new HttpError(502, `GitHub (${host}) sent a link corev can't read`);
+  }
+  if (got !== want) throw new HttpError(502, `GitHub (${host}) sent a link to ${got}; corev only sends the token to ${want}`);
+  return url;
 }
 
 export async function failure(res: Response, method: string, path: string): Promise<HttpError> {
@@ -646,7 +661,7 @@ export const github: Provider = {
       const to = res.headers.get("location");
       if (res.status >= 300 && res.status < 400 && to?.startsWith("https://")) {
         try {
-          body = await fetch(to, { headers: { "User-Agent": "corev" }, signal: AbortSignal.timeout(60_000) });
+          body = await instanceFetch(to, { headers: { "User-Agent": "corev" }, signal: AbortSignal.timeout(60_000) });
         } catch (e) {
           throw new HttpError(502, `can't download the log: ${(e as Error).message}`);
         }

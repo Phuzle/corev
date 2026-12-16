@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Workspace } from "../config";
 import { HttpError, run } from "../exec";
+import { instanceFetch } from "../policy/outbound-fetch";
 import { nextLink, tailText } from "./github";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 import { gitlabPulls, gitlabPullsByRef } from "./gitlab-pulls";
@@ -46,12 +47,26 @@ function authHeaders(tok: string): Record<string, string> {
 async function glSend(host: string, tok: string, method: string, pathOrUrl: string, opts: GlOpts = {}): Promise<Response> {
   const headers: Record<string, string> = { "User-Agent": "corev", ...authHeaders(tok), ...opts.headers };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  const url = /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : `https://${host}/api/v4${pathOrUrl}`;
+  const url = /^https?:\/\//.test(pathOrUrl) ? sameOrigin(host, pathOrUrl) : `https://${host}/api/v4${pathOrUrl}`;
   try {
-    return await fetch(url, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout(60_000) });
+    return await instanceFetch(url, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout(60_000) });
   } catch (e) {
+    if (e instanceof HttpError) throw e;
     throw new HttpError(502, `can't reach ${host}: ${(e as Error).message}`);
   }
+}
+
+/** A full URL from a Link header only when it's on the configured host: the token goes with it. */
+function sameOrigin(host: string, url: string): string {
+  const want = `https://${host}`;
+  let got: string;
+  try {
+    got = new URL(url).origin;
+  } catch {
+    throw new HttpError(502, `GitLab (${host}) sent a link corev can't read`);
+  }
+  if (got !== new URL(want).origin) throw new HttpError(502, `GitLab (${host}) sent a link to ${got}; corev only sends the token to ${want}`);
+  return url;
 }
 
 async function glFailure(res: Response, method: string, path: string): Promise<HttpError> {

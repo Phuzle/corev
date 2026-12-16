@@ -164,11 +164,13 @@ What this doesn't stop: a model that is persuaded anyway can still write a misle
 
 ## Outbound requests
 
-A URL an org sets (a model connector's base URL, a git host account, an alert webhook) makes corev send requests, with that org's key, wherever it points. Those requests go through a guard that:
+A URL an org sets (a model connector's base URL, a git host or its host name, a Mattermost server, an alert webhook) makes corev send requests, with that org's key, wherever it points. Those requests go through a guard that:
 
 - allows only `http` and `https`, and `http` only when policy allows it;
 - resolves the host name and checks every address: cloud metadata addresses (such as `169.254.169.254`), multicast, unspecified and reserved addresses are always refused; loopback, private, link-local, carrier-grade NAT and unique-local addresses are refused unless the instance allows them or the range;
 - follows redirects only to the same host, never from `https` to `http`, at most 5, checking each hop again.
+
+Git host clients send the token only to the configured host: a pagination `Link` or other full URL on another origin is refused, so a hostile git server can't redirect the token elsewhere.
 
 In Personal, private addresses and plain `http` are allowed by default (a local Ollama, a self-hosted Gitea). In Enterprise both start off, and only an instance admin can allow them. See the gaps under [known limits](#known-limits).
 
@@ -216,7 +218,7 @@ Admin actions, sign-ins, posts, policy changes, secret changes (never values), g
 - **Personal without a passphrase** has no authentication: any program or user on the machine that can reach the loopback port can use corev and its keys.
 - **The first-run setup link** grants instance admin to whoever uses it first. Anyone who can read the server's output during first run can claim the instance.
 - **DNS between check and connect.** The outbound guard resolves a name, then the request resolves it again. A name that answers differently each time (zero TTL) can slip a private address past the check.
-- **Not every outbound request is guarded yet.** The built-in GitHub and GitLab connections (with a custom host name), the Mattermost server URL and a few chat callbacks use a plain fetch with a timeout, without the private-address check.
+- **Not every outbound request is guarded yet.** A few chat requests (Slack response URLs, the Teams and Google Chat callbacks, key downloads for chat sign-in checks) use a plain fetch with a timeout, without the private-address check. Mattermost's WebSocket connects after its REST check passes, so it isn't checked again on its own.
 - **Redaction is pattern-based.** It misses secrets it has no pattern for, and a diff hunk that shows only the middle of a pasted private key (no `BEGIN` or `END` line) isn't masked. Organization regexes for redaction and forbidden suggestions run without a time limit; a pathological pattern can stall a worker.
 - **Local repos.** Anyone who may add a local repo can point corev at any git repository the server's user can read.
 - **The `gh` login** made inside corev is stored by `gh` in plain text in the workspace's sandbox home.

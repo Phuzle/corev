@@ -13,7 +13,7 @@ import type { Fetch } from "../../src/providers/host";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { Vault } from "../../src/vault";
-import { setTenant } from "../../src/worker/context";
+import { clearTenant, setTenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { tempHome } from "../helpers";
 import { fixtureJson, rejection, replay } from "./replay";
@@ -53,6 +53,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  clearTenant();
   setSystemTime();
   globalThis.fetch = realFetch;
   Object.assign(gates, savedGates);

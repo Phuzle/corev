@@ -8,10 +8,13 @@ import type { PrGroupDetail, PrGroupsResponse, PrListResponse, PrOverviewRespons
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { Vault } from "../../src/vault";
-import { setTenant } from "../../src/worker/context";
+import { clearTenant, setTenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { enterprise, type TestUser } from "../enterprise/orgs-helpers";
 import { tempHome } from "../helpers";
+
+// setTenant makes this process look like a worker; later suites in the same run must not.
+afterAll(clearTenant);
 
 // The PR pages in the Enterprise edition: team repo scopes decide which PRs a member sees;
 // a PR group's PRs outside them are left out of its list and progress and only counted;

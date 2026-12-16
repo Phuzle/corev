@@ -220,6 +220,12 @@ export function checkOutboundUrl(url: string | URL, opts: OutboundPolicy): URL {
 export type Resolver = (host: string) => Promise<string[]>;
 
 const systemResolve: Resolver = async (host) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
+let defaultResolve: Resolver = systemResolve;
+
+/** Tests: answer the check's DNS lookups without the network (null: the system resolver again). The request itself still resolves on its own. */
+export function setOutboundResolver(r: Resolver | null) {
+  defaultResolve = r ?? systemResolve;
+}
 
 /** checkOutboundUrl, then every address the host resolves to. */
 export async function checkOutboundResolved(url: string | URL, opts: OutboundPolicy & { resolve?: Resolver }): Promise<URL> {
@@ -227,7 +233,7 @@ export async function checkOutboundResolved(url: string | URL, opts: OutboundPol
   const host = u.hostname.replace(/\.$/, "");
   const bare = host.replace(/^\[|\]$/g, "");
   if (parseIp(bare)) return u;
-  const addrs = await (opts.resolve ?? systemResolve)(bare);
+  const addrs = await (opts.resolve ?? defaultResolve)(bare);
   if (!addrs.length) throw new OutboundError(host, `${host} doesn't resolve to any address`);
   for (const a of addrs) checkAddress(host, a, opts, false);
   return u;

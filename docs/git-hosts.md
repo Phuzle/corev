@@ -166,7 +166,9 @@ Nothing is posted for local repos. Use **Copy as Markdown** on the review and pa
 
 Gitea, Bitbucket and Azure DevOps take several accounts each, for example Codeberg plus your own Forgejo. corev picks the account whose host matches the change (for Azure, also its organization). Use **Test** on an account to ask the host who it acts as.
 
-Every call to these hosts goes through the instance's outbound policy. corev Personal may reach private addresses and plain `http://`; Enterprise refuses both unless an instance admin allows them under **Limits & guardrails** (Allow private addresses, Private ranges allowed, Allow plain http). See [configuration](configuration.md).
+Every call to a git host (GitHub and GitLab with any **Host** too) goes through the instance's outbound policy. corev Personal may reach private addresses and plain `http://`; Enterprise refuses both unless an instance admin allows them under **Limits & guardrails** (Allow private addresses, Private ranges allowed, Allow plain http). A GitHub Enterprise Server or self-managed GitLab on a private network needs Allow private addresses, or its range under Private ranges allowed. See [configuration](configuration.md).
+
+corev sends a host's token only to that host: it follows pagination links and redirects only when they stay on the host you set.
 
 ## Triggers
 

@@ -8,9 +8,12 @@ import { getJob, type Job, postCiSuggestions, postReview, startReview } from "..
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { Vault } from "../../src/vault";
-import { setTenant } from "../../src/worker/context";
+import { clearTenant, setTenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { tempHome } from "../helpers";
+
+// setTenant makes this process look like a worker; later suites in the same run must not.
+afterAll(clearTenant);
 
 // A whole mock review on a fake GitHub with failing CI: it waits for the checks
 // (skipping a known-failing one), classifies the failures, gives the CI doctor the

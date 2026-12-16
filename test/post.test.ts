@@ -6,9 +6,12 @@ import { postReview, type Job } from "../src/review";
 import { ControlStore } from "../src/store/control";
 import { TenantStore } from "../src/store/tenant";
 import { Vault } from "../src/vault";
-import { setTenant } from "../src/worker/context";
+import { clearTenant, setTenant } from "../src/worker/context";
 import { Endpoint } from "../src/worker/rpc";
 import { tempHome } from "./helpers";
+
+// setTenant makes this process look like a worker; later suites in the same run must not.
+afterAll(clearTenant);
 
 let home: ReturnType<typeof tempHome>;
 beforeAll(() => (home = tempHome()));

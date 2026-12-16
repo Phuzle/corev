@@ -30,6 +30,11 @@ export function tenant(): TenantContext {
 
 export const inWorker = () => !!ctx;
 
+/** Tests: forget the tenant setTenant installed, so later suites in the same process aren't "in a worker". */
+export function clearTenant() {
+  ctx = null;
+}
+
 /** Throws unless `id` is this worker's tenant. A second check behind main's routing. */
 export function assertTenant(id: string) {
   if (tenant().id !== id) {

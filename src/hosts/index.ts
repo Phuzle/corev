@@ -1,12 +1,13 @@
 import { HttpError } from "../exec";
-import { guardedFetch, OUTBOUND_DEFAULTS, type OutboundPolicy } from "../policy/outbound";
+import { guardedFetch } from "../policy/outbound";
+import { outboundPolicy } from "../policy/outbound-fetch";
 import { azure, azureAccountFor } from "../providers/azure";
 import { bitbucket } from "../providers/bitbucket";
 import { gitea } from "../providers/gitea";
 import { accountFor, type Fetch, type HostAccount, type HostProvider, type HostRef } from "../providers/host";
 import type { Provider } from "../providers/types";
 import type { V2HostKind } from "../shared/hosts";
-import { inWorker, policy, tenant } from "../worker/context";
+import { inWorker, tenant } from "../worker/context";
 import { hostAccounts, isV2Kind, V2_KINDS } from "./accounts";
 
 // The v2 git hosts (Gitea / Forgejo, Bitbucket, Azure DevOps) behind the v1
@@ -16,6 +17,7 @@ import { hostAccounts, isV2Kind, V2_KINDS } from "./accounts";
 // request and redirect, after DNS); the providers add a 60s timeout and size caps.
 
 export { isV2Kind, V2_KINDS } from "./accounts";
+export { outboundPolicy } from "../policy/outbound-fetch";
 
 export const HOSTS: Record<V2HostKind, HostProvider> = { gitea, bitbucket, azure };
 
@@ -32,17 +34,6 @@ export function setHostTesting(o: { fetch?: Fetch | null; accounts?: HostAccount
 export function tenantAccounts(): HostAccount[] {
   if (accountsOverride) return accountsOverride;
   return inWorker() ? hostAccounts(tenant().store) : [];
-}
-
-/** The instance's outbound URL policy, as this worker sees it. */
-export async function outboundPolicy(): Promise<OutboundPolicy> {
-  if (!inWorker()) return OUTBOUND_DEFAULTS;
-  const [priv, ranges, http] = await Promise.all([
-    policy<boolean>("guardrails.outbound_allow_private"),
-    policy<string[]>("guardrails.outbound_private_ranges"),
-    policy<boolean>("guardrails.outbound_allow_http"),
-  ]);
-  return { allowPrivate: priv === true ? true : ranges?.length ? ranges : false, allowHttp: http === true };
 }
 
 /** The fetch every v2 host call uses. */

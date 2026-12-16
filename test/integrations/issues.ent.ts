@@ -9,11 +9,14 @@ import { unwireIssueRules } from "../../src/integrations/issues/rules";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { Vault } from "../../src/vault";
-import { setTenant } from "../../src/worker/context";
+import { clearTenant, setTenant } from "../../src/worker/context";
 import { Endpoint } from "../../src/worker/rpc";
 import { enterprise, type TestUser } from "../enterprise/orgs-helpers";
 import { tempHome } from "../helpers";
 import { fakeTrackers, JIRA_EMAIL, TOKENS } from "./issues-fakes";
+
+// setTenant makes this process look like a worker; later suites in the same run must not.
+afterAll(clearTenant);
 
 // Issue trackers in the Enterprise edition. Run by issues-ent.test.ts with
 // COREV_BUILD_EDITION=enterprise.

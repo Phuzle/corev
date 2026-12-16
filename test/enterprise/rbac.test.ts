@@ -9,9 +9,12 @@ import { TRIGGER_DEFAULTS } from "../../src/shared/triggers";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { decide } from "../../src/triggers/engine";
-import { setTenant } from "../../src/worker/context";
+import { clearTenant, setTenant } from "../../src/worker/context";
 import { tempHome } from "../helpers";
 import { enterpriseOnly, isEnterprise, seedMember, seedTeam, seedUser } from "./enterprise";
+
+// setTenant makes this process look like a worker; later suites in the same run must not.
+afterAll(clearTenant);
 
 // Enterprise permission rules below the HTTP layer: the worker's actor context, team
 // grants and budgets as main computes them, and comment commands mapped to members.

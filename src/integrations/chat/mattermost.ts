@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { IS_DEV } from "../../edition";
+import { instanceFetch } from "../../policy/outbound-fetch";
 import { runAs, SYSTEM_ACTOR } from "../../auth/worker";
 import { tenant } from "../../worker/context";
 import type { IntegrationDriver, IntegrationRecord, IntegrationStatus } from "../types";
@@ -54,7 +55,7 @@ export class MattermostApi {
 
   async call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(`${this.url}/api/v4${path}`, {
+      const res = await instanceFetch(`${this.url}/api/v4${path}`, {
         method,
         headers: { authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }), "x-requested-with": "XMLHttpRequest" },
         body: body === undefined ? undefined : JSON.stringify(body),
