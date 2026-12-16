@@ -166,21 +166,16 @@ function nsLock(layer: string, edition: Edition) {
   return { layer, by: "Kenji Tanaka" };
 }
 
-function eventIcon(text: string) {
-  if (text.includes("redacted")) return EyeOff;
-  if (text.startsWith("Post blocked")) return Ban;
-  if (text.startsWith("Forbidden")) return ShieldX;
-  if (text.includes("budget")) return CircleDollarSign;
-  return FileX;
+function eventIcon(text: string, className: string) {
+  if (text.includes("redacted")) return <EyeOff className={className} />;
+  if (text.startsWith("Post blocked")) return <Ban className={className} />;
+  if (text.startsWith("Forbidden")) return <ShieldX className={className} />;
+  if (text.includes("budget")) return <CircleDollarSign className={className} />;
+  return <FileX className={className} />;
 }
 
 function EventIcon({ text }: { text: string }) {
-  const Icon = eventIcon(text);
-  return (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted">
-      <Icon className="size-3.5 text-muted-foreground" />
-    </span>
-  );
+  return <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted">{eventIcon(text, "size-3.5 text-muted-foreground")}</span>;
 }
 
 // ───────────────────────── add pattern ─────────────────────────
@@ -347,10 +342,7 @@ function LimitsPage() {
   const kindCount = countBy(guardrailEvents, kindOf);
   const kindOpts: FilterOption[] = Object.keys(KIND)
     .filter((k) => kindCount.has(k))
-    .map((k) => {
-      const Icon = eventIcon(guardrailEvents.find((e) => kindOf(e) === k)!.text);
-      return { value: k, label: KIND[k], icon: <Icon />, count: kindCount.get(k) };
-    });
+    .map((k) => ({ value: k, label: KIND[k], icon: eventIcon(guardrailEvents.find((e) => kindOf(e) === k)!.text, ""), count: kindCount.get(k) }));
   const eventCols: Column<Ev>[] = [
     {
       id: "event",
