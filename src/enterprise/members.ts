@@ -4,6 +4,8 @@ import { tenantActor } from "../auth/request";
 import { HttpError } from "../exec";
 import type { MyAccess, OrgMember, RolesInfo, TeamBudget } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
+import type { OrmDb } from "../store/orm";
+import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { body, isRole, mustGrant, parseJson } from "./org-util";
 import type { EnterpriseDeps } from "./routes";
 import { cleanBudget } from "./teams";
@@ -30,26 +32,37 @@ interface MemberRow {
 export const isSuspended = (data: string | null | undefined) => !!parseJson<{ suspended?: boolean }>(data, {}).suspended;
 
 /** Active Owners of an org (suspended ones don't count). */
-export function activeOwners(control: ControlStore, tenant: string): string[] {
-  return (control.db.query("SELECT user_id, data FROM memberships WHERE tenant = ? AND role = 'owner'").all(tenant) as { user_id: string; data: string }[])
+export async function activeOwners(control: ControlStore, tenant: string): Promise<string[]> {
+  const m = control.orm.t.memberships;
+  return (await control.orm.db.select({ user_id: m.user_id, data: m.data }).from(m).where(and(eq(m.tenant, tenant), eq(m.role, "owner"))).orderBy(asc(m.user_id)))
     .filter((r) => !isSuspended(r.data))
     .map((r) => r.user_id);
 }
 
-export function listMembers(control: ControlStore, tenant: string, withIdentities: boolean): OrgMember[] {
-  const rows = control.db
-    .query(
-      `SELECT m.user_id, m.role, m.created_at, m.invited_by, m.data, u.email, u.name, u.avatar, u.last_seen
-       FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant = ? ORDER BY u.name COLLATE NOCASE, u.email`,
-    )
-    .all(tenant) as MemberRow[];
-  const teams = control.db
-    .query("SELECT tm.user_id, t.id, t.name, tm.role FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE t.tenant = ? ORDER BY t.name COLLATE NOCASE")
-    .all(tenant) as { user_id: string; id: string; name: string; role: string }[];
+export async function listMembers(control: ControlStore, tenant: string, withIdentities: boolean): Promise<OrgMember[]> {
+  const { db, t: tb } = control.orm;
+  const m = tb.memberships;
+  const u = tb.users;
+  const rows = (await db
+    .select({ user_id: m.user_id, role: m.role, created_at: m.created_at, invited_by: m.invited_by, data: m.data, email: u.email, name: u.name, avatar: u.avatar, last_seen: u.last_seen })
+    .from(m)
+    .innerJoin(u, eq(u.id, m.user_id))
+    .where(eq(m.tenant, tenant))
+    .orderBy(asc(sql`lower(${u.name})`), asc(u.email))) as MemberRow[];
+  const teams = await db
+    .select({ user_id: tb.team_members.user_id, id: tb.teams.id, name: tb.teams.name, role: tb.team_members.role })
+    .from(tb.team_members)
+    .innerJoin(tb.teams, eq(tb.teams.id, tb.team_members.team_id))
+    .where(eq(tb.teams.tenant, tenant))
+    .orderBy(asc(sql`lower(${tb.teams.name})`), asc(tb.teams.id));
+  const i = tb.identities;
   const ids = withIdentities
-    ? (control.db
-        .query("SELECT i.user_id, i.provider, i.login, i.email FROM identities i JOIN memberships m ON m.user_id = i.user_id WHERE m.tenant = ? ORDER BY i.created_at")
-        .all(tenant) as { user_id: string; provider: string; login: string | null; email: string | null }[])
+    ? await db
+        .select({ user_id: i.user_id, provider: i.provider, login: i.login, email: i.email })
+        .from(i)
+        .innerJoin(m, eq(m.user_id, i.user_id))
+        .where(eq(m.tenant, tenant))
+        .orderBy(asc(i.created_at), asc(i.provider), asc(i.subject))
     : [];
   return rows.map((r) => ({
     id: r.user_id,
@@ -67,17 +80,24 @@ export function listMembers(control: ControlStore, tenant: string, withIdentitie
 }
 
 /** Revokes a person's API tokens in one org (removed or suspended). */
-export function revokeTokensOf(control: ControlStore, tenant: string, userId: string): number {
-  return control.db.query("UPDATE api_tokens SET revoked_at = ? WHERE tenant = ? AND user_id = ? AND revoked_at IS NULL").run(Date.now(), tenant, userId).changes;
+export async function revokeTokensOf(control: ControlStore, tenant: string, userId: string, db: OrmDb = control.orm.db): Promise<number> {
+  const k = control.orm.t.api_tokens;
+  return (await db.update(k).set({ revoked_at: Date.now() }).where(and(eq(k.tenant, tenant), eq(k.user_id, userId), isNull(k.revoked_at))).returning({ id: k.id })).length;
 }
 
 export function memberRoutes(app: Hono, d: EnterpriseDeps) {
   const { control, audit, need } = d;
 
-  const target = (ws: string, uid: string) => {
-    const r = control.db
-      .query("SELECT m.user_id, m.role, m.data, u.email FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant = ? AND m.user_id = ?")
-      .get(ws, uid) as { user_id: string; role: Role; data: string; email: string } | null;
+  const { t: tb } = control.orm;
+  const mem = tb.memberships;
+  const ofMember = (ws: string, uid: string) => and(eq(mem.tenant, ws), eq(mem.user_id, uid));
+  const setMember = (ws: string, uid: string, set: { role?: string; data?: string }) => control.orm.db.update(mem).set(set).where(ofMember(ws, uid));
+  const target = async (ws: string, uid: string) => {
+    const [r] = (await control.orm.db
+      .select({ user_id: mem.user_id, role: mem.role, data: mem.data, email: tb.users.email })
+      .from(mem)
+      .innerJoin(tb.users, eq(tb.users.id, mem.user_id))
+      .where(ofMember(ws, uid))) as { user_id: string; role: Role; data: string; email: string }[];
     if (!r) throw new HttpError(404, "they aren't in this org");
     return r;
   };
@@ -85,8 +105,8 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
   const mayTouch = (a: Actor, t: { role: Role }) => {
     if (t.role === "owner" && a.role !== "owner") throw new HttpError(403, "only Owners can change an Owner");
   };
-  const keepsAnOwner = (ws: string, uid: string) => {
-    const owners = activeOwners(control, ws);
+  const keepsAnOwner = async (ws: string, uid: string) => {
+    const owners = await activeOwners(control, ws);
     if (owners.length === 1 && owners[0] === uid) throw new HttpError(400, "an organization needs at least one Owner: make someone else an Owner first");
   };
   const me = (c: Context) => tenantActor(c)!;
@@ -108,17 +128,17 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
   });
 
   /** The read-only role matrix (src/auth/rbac.ts ROLE_PERMS) with how many hold each role. */
-  app.get("/api/w/:ws/roles", (c) => {
+  app.get("/api/w/:ws/roles", async (c) => {
     const counts = Object.fromEntries(ROLES.map((r) => [r, 0])) as RolesInfo["counts"];
-    for (const r of control.db.query("SELECT role, COUNT(*) AS n FROM memberships WHERE tenant = ? GROUP BY role").all(c.req.param("ws")) as { role: Role; n: number }[]) {
-      if (r.role in counts) counts[r.role] = r.n;
+    for (const r of await control.orm.db.select({ role: mem.role, n: count() }).from(mem).where(eq(mem.tenant, c.req.param("ws"))).groupBy(mem.role)) {
+      if (r.role in counts) counts[r.role as Role] = Number(r.n);
     }
     const out: RolesInfo = { roles: [...ROLES], perms: [...PERMS], matrix: Object.fromEntries(ROLES.map((r) => [r, [...ROLE_PERMS[r]]])) as RolesInfo["matrix"], counts };
     return c.json(out);
   });
 
   // Every member can see who's in the org; sign-in identities only with members.manage.
-  app.get("/api/w/:ws/members", (c) => c.json(listMembers(control, c.req.param("ws"), me(c).perms.includes("members.manage"))));
+  app.get("/api/w/:ws/members", async (c) => c.json(await listMembers(control, c.req.param("ws"), me(c).perms.includes("members.manage"))));
 
   app.patch("/api/w/:ws/members/:user", async (c) => {
     const ws = c.req.param("ws");
@@ -128,7 +148,7 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
     if (b.role !== undefined || b.suspended !== undefined) await need(c, "members.manage");
     if (b.budget !== undefined) await need(c, "policy.manage");
     if (b.role === undefined && b.suspended === undefined && b.budget === undefined) throw new HttpError(400, "nothing to change");
-    const t = target(ws, c.req.param("user"));
+    const t = await target(ws, c.req.param("user"));
     mayTouch(a, t);
 
     if (b.role !== undefined && b.role !== t.role) {
@@ -137,50 +157,51 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
       // Stepping down is the one change to your own role: an Owner handing over.
       if (self && a.role !== "owner") throw new HttpError(403, "you can't change your own role");
       mustGrant(a, b.role);
-      if (t.role === "owner") keepsAnOwner(ws, t.user_id);
-      control.db.query("UPDATE memberships SET role = ? WHERE tenant = ? AND user_id = ?").run(b.role, ws, t.user_id);
+      if (t.role === "owner") await keepsAnOwner(ws, t.user_id);
+      await setMember(ws, t.user_id, { role: b.role });
       audit(c, "member.role", t.email, { from: t.role, to: b.role }, ws);
     }
 
     if (b.suspended !== undefined && !!b.suspended !== isSuspended(t.data)) {
       if (a.kind === "user" && a.id === t.user_id) throw new HttpError(403, "you can't suspend yourself");
-      if (b.suspended && t.role === "owner") keepsAnOwner(ws, t.user_id);
+      if (b.suspended && t.role === "owner") await keepsAnOwner(ws, t.user_id);
       const { suspended: _, ...rest } = parseJson<Record<string, unknown>>(t.data, {});
       const data = b.suspended ? { ...rest, suspended: true } : rest;
-      control.db.query("UPDATE memberships SET data = ? WHERE tenant = ? AND user_id = ?").run(JSON.stringify(data), ws, t.user_id);
-      const revoked = b.suspended ? revokeTokensOf(control, ws, t.user_id) : 0;
+      await setMember(ws, t.user_id, { data: JSON.stringify(data) });
+      const revoked = b.suspended ? await revokeTokensOf(control, ws, t.user_id) : 0;
       audit(c, b.suspended ? "member.suspended" : "member.restored", t.email, revoked ? { tokens_revoked: revoked } : undefined, ws);
     }
     if (b.budget !== undefined) {
       // memberships.data { budget }: read with the team budgets by src/auth/grants.ts.
-      const row = control.db.query("SELECT data FROM memberships WHERE tenant = ? AND user_id = ?").get(ws, t.user_id) as { data: string };
-      const cur = parseJson<Record<string, unknown>>(row.data, {});
+      const [row] = await control.orm.db.select({ data: mem.data }).from(mem).where(ofMember(ws, t.user_id));
+      const cur = parseJson<Record<string, unknown>>(row?.data, {});
       const { budget: old, ...rest } = cur;
       const next = b.budget === null ? null : cleanBudget((old ?? {}) as TeamBudget, b.budget);
       const data = next && Object.values(next).some((v) => typeof v === "number") ? { ...rest, budget: next } : rest;
-      control.db.query("UPDATE memberships SET data = ? WHERE tenant = ? AND user_id = ?").run(JSON.stringify(data), ws, t.user_id);
+      await setMember(ws, t.user_id, { data: JSON.stringify(data) });
       audit(c, "member.budget", t.email, { budget: next }, ws);
     }
-    return c.json(listMembers(control, ws, true).find((m) => m.id === t.user_id));
+    return c.json((await listMembers(control, ws, true)).find((m) => m.id === t.user_id));
   });
 
   app.delete("/api/w/:ws/members/:user", async (c) => {
     const ws = c.req.param("ws");
     const a = me(c);
-    const t = target(ws, c.req.param("user"));
+    const t = await target(ws, c.req.param("user"));
     const self = a.kind === "user" && a.id === t.user_id;
     // Anyone may leave; removing someone else takes members.manage.
     if (!self) {
       await need(c, "members.manage");
       mayTouch(a, t);
     }
-    if (t.role === "owner") keepsAnOwner(ws, t.user_id);
-    let revoked = 0;
-    control.db.transaction(() => {
-      control.db.query("DELETE FROM team_members WHERE user_id = ? AND team_id IN (SELECT id FROM teams WHERE tenant = ?)").run(t.user_id, ws);
-      revoked = revokeTokensOf(control, ws, t.user_id);
-      control.db.query("DELETE FROM memberships WHERE tenant = ? AND user_id = ?").run(ws, t.user_id);
-    })();
+    if (t.role === "owner") await keepsAnOwner(ws, t.user_id);
+    const revoked = await control.orm.tx(async (db) => {
+      const orgTeams = db.select({ id: tb.teams.id }).from(tb.teams).where(eq(tb.teams.tenant, ws));
+      await db.delete(tb.team_members).where(and(eq(tb.team_members.user_id, t.user_id), inArray(tb.team_members.team_id, orgTeams)));
+      const n = await revokeTokensOf(control, ws, t.user_id, db);
+      await db.delete(mem).where(ofMember(ws, t.user_id));
+      return n;
+    });
     audit(c, self ? "member.left" : "member.removed", t.email, { role: t.role, ...(revoked ? { tokens_revoked: revoked } : {}) }, ws);
     return c.json({ ok: true });
   });
