@@ -1,5 +1,5 @@
-// System → Database: the SQLite files as a collection (check, compact and prune them one by one or
-// in bulk), and a slot for PostgreSQL (T-03). Built from the mockup's system/database.tsx (Sqlite).
+// System → Database: the stores as a collection (check, compact and prune them one by one or in
+// bulk): SQLite files, or schemas on PostgreSQL. Built from the mockup's system/database.tsx (Sqlite).
 import type { MaintenanceResult, PerTenant, TenantDbCheck } from "@shared/connections";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, CircleDashed, Database, DatabaseZap, Eraser, Lock, Minimize2, ScrollText, Stethoscope } from "lucide-react";
@@ -58,6 +58,10 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
   const [checks, setChecks] = useState<{ control?: boolean; tenants: Map<string, PerTenant<TenantDbCheck>> }>({ tenants: new Map() });
   const [freed, setFreed] = useState<Map<string, number>>(new Map());
 
+  // On PostgreSQL each store is a schema, and control.db is the control schema.
+  const pg = db.data?.backend === "postgres";
+  const unit = pg ? "schema" : "file";
+  const controlName = pg ? (db.data?.control.path ?? "control") : "control.db";
   const names = (ids: string[] | undefined) => (ids ? `${ids.length} ${word}${ids.length === 1 ? "" : "s"}` : `every ${word}`);
   const failed = (t: PerTenant<unknown>[]) => t.filter((x) => x.error).map((x) => x.name);
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: databaseKey }), qc.invalidateQueries({ queryKey: infoKey })]);
@@ -66,10 +70,10 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
     mutationFn: (tenants?: string[]) => api<{ ok: boolean; control: string[]; tenants: PerTenant<TenantDbCheck>[] }>("/api/instance/system/check", { method: "POST", body: { tenants } }),
     onSuccess: (r, tenants) => {
       setChecks((c) => ({ control: r.control.join() === "ok", tenants: new Map([...c.tenants, ...r.tenants.map((t) => [t.tenant, t] as const)]) }));
-      if (r.ok) toast.success("All files OK", { description: `quick_check passed on control.db and ${names(tenants)}.` });
-      else toast.error("Some files need attention", { description: [r.control.join() !== "ok" ? "control.db" : "", ...r.tenants.filter((t) => t.error || !t.result?.ok).map((t) => t.name)].filter(Boolean).join(", ") });
+      if (r.ok) toast.success(`All ${unit}s OK`, { description: `The check passed on ${controlName} and ${names(tenants)}.` });
+      else toast.error(`Some ${unit}s need attention`, { description: [r.control.join() !== "ok" ? controlName : "", ...r.tenants.filter((t) => t.error || !t.result?.ok).map((t) => t.name)].filter(Boolean).join(", ") });
     },
-    onError: (e) => toast.error("Couldn't check the files", { description: e.message }),
+    onError: (e) => toast.error(`Couldn't check the ${unit}s`, { description: e.message }),
   });
   const vacuum = useMutation({
     mutationFn: (tenants?: string[]) => api<MaintenanceResult>("/api/instance/system/vacuum", { method: "POST", body: { tenants } }),
@@ -77,7 +81,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
       setFreed((f) => new Map([...f, ...r.tenants.filter((t) => t.result).map((t) => [t.tenant, Math.max(0, t.result!.before - t.result!.after)] as const)]));
       await refresh();
       const bad = failed(r.tenants);
-      toast.success(r.freed_bytes ? `Freed ${fmtBytes(r.freed_bytes)}` : "Compacted", { description: `control.db and ${names(tenants)}.${bad.length ? ` Couldn't run in ${bad.join(", ")}.` : ""}` });
+      toast.success(r.freed_bytes ? `Freed ${fmtBytes(r.freed_bytes)}` : "Compacted", { description: `${controlName} and ${names(tenants)}.${bad.length ? ` Couldn't run in ${bad.join(", ")}.` : ""}` });
     },
     onError: (e) => toast.error("Couldn't compact", { description: e.message }),
   });
@@ -143,14 +147,14 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
   return (
     <div className="flex flex-col gap-4">
       <Section
-        title="SQLite"
-        icon={<BrandIcon brand="sqlite" />}
-        description={d ? `${d.version} · journal ${d.journal_mode} · one file per ${word} plus control.db` : "Loading…"}
+        title={pg ? "PostgreSQL" : "SQLite"}
+        icon={<BrandIcon brand={pg ? "postgresql" : "sqlite"} />}
+        description={!d ? "Loading…" : pg ? `${d.version} · one schema per ${word} plus ${controlName}` : `${d.version} · journal ${d.journal_mode} · one file per ${word} plus control.db`}
         action={<ViewToggle value={view} onChange={setView} />}
         footer={
           <>
             <Button size="sm" disabled={busy || !d} onClick={() => check.mutate(undefined)}>
-              {check.isPending ? <Spinner data-icon="inline-start" /> : <Stethoscope data-icon="inline-start" />} Check all files
+              {check.isPending ? <Spinner data-icon="inline-start" /> : <Stethoscope data-icon="inline-start" />} Check all {unit}s
             </Button>
             <p className="text-xs text-muted-foreground">Select {word}s to check, compact or prune only those.</p>
           </>
@@ -165,7 +169,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
         ) : (
           <div className="flex flex-col gap-4">
             <div className="divide-y rounded-lg border px-3">
-              <Kv k="control.db">
+              <Kv k={controlName}>
                 <span className="flex items-center gap-2">
                   {checks.control === undefined ? <Database className="size-4 text-muted-foreground" /> : healthOf(checks.control ? "ok" : "problem").icon}
                   <span className="tabular-nums">{fmtBytes(d.control.bytes)}</span>
@@ -180,10 +184,10 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
 
             {view === "table" ? (
               <div className="-mx-4 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
-                <DataTable label={`${word} databases`} rows={rows} columns={columns} rowId={(r) => r.id} selected={selected} onSelectedChange={setSelected} defaultSort={{ id: "name", dir: "asc" }} empty="No files match." />
+                <DataTable label={`${word} databases`} rows={rows} columns={columns} rowId={(r) => r.id} selected={selected} onSelectedChange={setSelected} defaultSort={{ id: "name", dir: "asc" }} empty={`No s match.`} />
               </div>
             ) : !rows.length ? (
-              <p className="text-sm text-muted-foreground">No files match.</p>
+              <p className="text-sm text-muted-foreground">No {unit}s match.</p>
             ) : (
               <CardGrid>
                 {rows.map((r) => (
@@ -255,7 +259,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
         </Button>
       </BulkBar>
 
-      {personal ? (
+      {pg ? null : personal ? (
         <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <Lock className="mt-0.5 size-4 shrink-0" /> SQLite is all a single person needs. PostgreSQL is for teams running several web or worker processes.
         </p>

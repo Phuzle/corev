@@ -198,7 +198,7 @@ function Overview({ onTab }: { onTab: (t: TabId) => void }) {
             <Stat icon={<Server />} label="Version" value={i.version} detail={`${i.edition === "personal" ? "Personal" : "Enterprise"} · ${i.runtime}`} />
             <Stat icon={<Clock />} label="Uptime" value={fmtDuration(i.uptime_s)} detail={`since ${new Date(i.started_at).toLocaleString()}`} tone="ok" />
             <Stat icon={deployIcon(i.deploy.kind)} label="Runs on" value={deployLabel[i.deploy.kind]} detail={`${i.platform} · ${i.arch}`} />
-            <Stat icon={<Database />} label="Database" value={db.data?.version ?? "SQLite"} detail={db.data ? `journal ${db.data.journal_mode} · ${db.data.tenants.length + 1} files` : "loading"} tone="ok" />
+            <Stat icon={<Database />} label="Database" value={db.data?.version ?? "SQLite"} detail={!db.data ? "loading" : db.data.backend === "postgres" ? `${db.data.tenants.length + 1} schemas` : `journal ${db.data.journal_mode} · ${db.data.tenants.length + 1} files`} tone="ok" />
             <Stat icon={<Inbox />} label="Reviews" value={running ? `${running} running` : "None running"} detail={i.drain ? "draining: new ones refused" : "queued or running in workers"} tone={i.drain ? "warn" : undefined} />
             <Stat
               icon={<ListOrdered />}

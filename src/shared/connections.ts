@@ -240,7 +240,7 @@ export interface InstanceInfo {
 
 /** GET /api/instance/database. PostgreSQL (T-03) adds its own backend shape. */
 export interface InstanceDatabase {
-  backend: "sqlite";
+  backend: "sqlite" | "postgres";
   version: string;
   journal_mode: string;
   control: { path: string; bytes: number; schema: number; migrated_at: number | null };

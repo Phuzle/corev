@@ -137,9 +137,12 @@ describe("System API", () => {
     expect(i.drain).toBeNull();
     expect(i.metrics.enabled).toBe(false);
     const d = await getJson("/api/instance/database");
-    expect(d.backend).toBe("sqlite");
-    expect(d.version).toMatch(/^SQLite \d/);
+    // The suite also runs with COREV_DATABASE_URL set (docs/postgresql.md).
+    const pg = !!process.env.COREV_DATABASE_URL;
+    expect(d.backend).toBe(pg ? "postgres" : "sqlite");
+    expect(d.version).toMatch(pg ? /^PostgreSQL \d/ : /^SQLite \d/);
     expect(d.control.schema).toBeGreaterThan(0);
+    expect(d.control.migrated_at).toBeGreaterThan(0);
     expect(d.tenants.map((t: any) => t.id)).toContain(ws);
   });
 

@@ -11,7 +11,8 @@ import { MemoryStore } from "../../src/memory";
 import { PrGroupStore } from "../../src/prs/store";
 import { librarySkills, SkillStore } from "../../src/skills/store";
 import { backup, checkDatabase, copySqliteToPg, migrateAll, pgTenantIds } from "../../src/store/admin";
-import { type DbConfig, dbConfigFromEnv, schemaName } from "../../src/store/config";
+import { type DbConfig, dbConfigFromEnv, schemaName, useDbConfig } from "../../src/store/config";
+import { checkStore, migrationState, serverVersion, storeBytes, vacuumStore } from "../../src/store/info";
 import { ControlStore } from "../../src/store/control";
 import { MIGRATIONS } from "../../src/store/migrations";
 import { tenantOrm } from "../../src/store/orm";
@@ -351,6 +352,37 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     // Deleting the channel failed its pending job, so pruning removes it with the log.
     expect((await store.getJob("dl_1"))?.last_error).toBe("the channel was deleted");
     expect(await store.prune(Date.now() + 1)).toEqual({ jobs: 1, log: 2 });
+  });
+
+  test("the stores open on Postgres, and the System page reads their schema version, size and health", async () => {
+    useDbConfig(cfg);
+    try {
+      const control = await ControlStore.open();
+      const t = await TenantStore.open(ids[0], keys[ids[0]]);
+      try {
+        expect(control.dialect).toBe("postgres");
+        expect(() => control.db).toThrow("PostgreSQL");
+        expect(await t.get("who")).toBe(ids[0]);
+        expect(await t.secret("token")).toBe(`${token}_${ids[0]}`);
+        expect(await serverVersion(control.orm)).toMatch(/^PostgreSQL \d/);
+        for (const [o, kind] of [[control.orm, "control"], [t.orm, "tenant"]] as const) {
+          const m = await migrationState(o);
+          expect(m.schema).toBe(MIGRATIONS[`pg_${kind}`].length);
+          expect(m.migrated_at).toBeGreaterThan(Date.now() - 3_600_000);
+          expect(await storeBytes(o, "")).toBeGreaterThan(0);
+          expect(await checkStore(o)).toEqual(["ok"]);
+          await vacuumStore(o);
+        }
+        // Another schema's size, as the instance database view reads each tenant's.
+        const other = schemaName(cfg, "tenant", ids[1]);
+        expect(await storeBytes(control.orm, "", other)).toBeGreaterThan(0);
+      } finally {
+        t.close();
+        control.close();
+      }
+    } finally {
+      useDbConfig(undefined);
+    }
   });
 
   test("db check: ok, then pending and drift", async () => {

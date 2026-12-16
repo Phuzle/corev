@@ -9,9 +9,10 @@ import { metricsAccess, type Metrics } from "../metrics";
 import { paths } from "../paths";
 import type { InstanceDatabase, InstanceInfo, MaintenanceResult, TenantDbCheck } from "../shared/connections";
 import type { ControlStore } from "../store/control";
-import { lastMigratedAt, schemaVersion } from "../store/sqlite";
+import { dbConfig, schemaName } from "../store/config";
+import { checkStore, migrationState, serverVersion, sqliteBytes, storeBytes, storeSchema, vacuumStore } from "../store/info";
 import { tenantDbFile } from "../store/tenant";
-import { CiHistory } from "../ci/history";
+import { and, lt, ne } from "drizzle-orm";
 import { tenant } from "../worker/context";
 import type { Supervisor } from "../worker/supervisor";
 import type { ApiArea } from "./types";
@@ -38,12 +39,10 @@ function sizeOf(p: string, depth = 12): number {
   }
 }
 
-/** A SQLite file with its -wal and -shm. */
-const dbBytes = (file: string) => ["", "-wal", "-shm"].reduce((n, x) => n + sizeOf(file + x), 0);
-
+/** The data folder's parts; control.db is one of them only on SQLite. */
 function dataFolder(): InstanceInfo["data"] {
   const dir = paths.dir;
-  const db = dbBytes(paths.control);
+  const db = sqliteBytes(paths.control);
   const tenants = sizeOf(paths.tenants);
   const log = sizeOf(paths.log);
   const total = sizeOf(dir);
@@ -145,15 +144,21 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
   });
 
   app.get("/api/instance/database", async (c) => {
-    const db = control.db;
-    const version = (db.query("SELECT sqlite_version() AS v").get() as { v: string }).v;
-    const journal = (db.query("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
+    const o = control.orm;
+    const cfg = dbConfig();
+    // On PostgreSQL each store is a schema: its name is the "path", its tables' size the bytes.
+    const tenantPath = (id: string) => (o.dialect === "postgres" && cfg ? schemaName(cfg, "tenant", id) : tenantDbFile(id));
+    const tenants: InstanceDatabase["tenants"] = [];
+    for (const t of await control.tenants()) {
+      const path = tenantPath(t.id);
+      tenants.push({ id: t.id, name: t.name, path, bytes: await storeBytes(o, path, path) });
+    }
     const out: InstanceDatabase = {
-      backend: "sqlite",
-      version: `SQLite ${version}`,
-      journal_mode: journal,
-      control: { path: paths.control, bytes: dbBytes(paths.control), schema: schemaVersion(db), migrated_at: lastMigratedAt(db) },
-      tenants: (await control.tenants()).map((t) => ({ id: t.id, name: t.name, path: tenantDbFile(t.id), bytes: dbBytes(tenantDbFile(t.id)) })),
+      backend: o.dialect,
+      version: await serverVersion(o),
+      journal_mode: o.dialect === "sqlite" ? control.db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()!.journal_mode : "",
+      control: { path: (await storeSchema(o)) ?? paths.control, bytes: await storeBytes(o, paths.control), ...(await migrationState(o)) },
+      tenants,
     };
     return c.json(out);
   });
@@ -178,7 +183,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
 
   app.post("/api/instance/system/check", async (c) => {
     const only = picked(await body(c));
-    const control_check = (control.db.query("PRAGMA quick_check").all() as { quick_check: string }[]).map((r) => r.quick_check);
+    const control_check = await checkStore(control.orm);
     const tenants = await eachTenant<TenantDbCheck>("system.check", {}, only);
     const ok = control_check.join() === "ok" && tenants.every((t) => t.result?.ok);
     d.audit(c, "system.check", undefined, { ok });
@@ -187,10 +192,9 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
 
   app.post("/api/instance/system/vacuum", async (c) => {
     const only = picked(await body(c));
-    const before = dbBytes(paths.control);
-    control.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    control.db.exec("VACUUM");
-    const controlResult = { before, after: dbBytes(paths.control) };
+    const before = await storeBytes(control.orm, paths.control);
+    await vacuumStore(control.orm);
+    const controlResult = { before, after: await storeBytes(control.orm, paths.control) };
     const tenants = await eachTenant<{ before: number; after: number }>("system.vacuum", {}, only);
     const freed = [controlResult, ...tenants.map((t) => t.result).filter((r) => !!r)].reduce((n, r) => n + Math.max(0, r!.before - r!.after), 0);
     const result: MaintenanceResult = { freed_bytes: freed, control: controlResult, tenants };
@@ -229,25 +233,22 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
 
 // ---------------------------------------------------------------- worker side
 
-const changes = (r: { changes: number }) => r.changes;
-
 export const system: ApiArea = {
   routes() {},
   handlers: () => ({
-    /** quick_check, schema version and size of this tenant's database. */
-    "system.check": (): TenantDbCheck => {
-      const db = tenant().store.db;
-      const rows = (db.query("PRAGMA quick_check").all() as { quick_check: string }[]).map((r) => r.quick_check);
-      return { ok: rows.join() === "ok", messages: rows.slice(0, 5), schema: schemaVersion(db), bytes: dbBytes(tenantDbFile(tenant().id)) };
+    /** The health check, schema version and size of this tenant's database (its file, or its schema). */
+    "system.check": async (): Promise<TenantDbCheck> => {
+      const o = tenant().store.orm;
+      const rows = await checkStore(o);
+      return { ok: rows.join() === "ok", messages: rows.slice(0, 5), schema: (await migrationState(o)).schema, bytes: await storeBytes(o, tenantDbFile(tenant().id)) };
     },
-    /** Folds the write-ahead log back in and rebuilds the file, returning its size before and after. */
-    "system.vacuum": () => {
+    /** Compacts this tenant's database (see vacuumStore), returning its size before and after. */
+    "system.vacuum": async () => {
+      const o = tenant().store.orm;
       const file = tenantDbFile(tenant().id);
-      const before = dbBytes(file);
-      const db = tenant().store.db;
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      db.exec("VACUUM");
-      return { before, after: dbBytes(file) };
+      const before = await storeBytes(o, file);
+      await vacuumStore(o);
+      return { before, after: await storeBytes(o, file) };
     },
     /**
      * Deletes log rows older than `days`: trigger history, webhook ids seen, CI check history,
@@ -256,21 +257,21 @@ export const system: ApiArea = {
     "system.prune": async (p: { days?: number }) => {
       const days = Math.min(3650, Math.max(1, Math.floor(Number(p?.days) || 30)));
       const before = Date.now() - days * DAY;
-      const db = tenant().store.db;
-      const has = (t: string) => !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
-      let rows = 0;
-      db.transaction(() => {
-        if (has("trigger_events")) rows += changes(db.query("DELETE FROM trigger_events WHERE at < ?").run(before));
-        if (has("webhook_seen")) rows += changes(db.query("DELETE FROM webhook_seen WHERE at < ?").run(before));
-        if (has("ci_history")) {
-          const n = (db.query("SELECT COUNT(*) AS n FROM ci_history WHERE at < ?").get(before) as { n: number }).n;
-          new CiHistory(db).prune(days);
-          rows += n;
-        }
-        if (has("alert_delivery_log")) rows += changes(db.query("DELETE FROM alert_delivery_log WHERE at < ?").run(new Date(before).toISOString()));
-        if (has("alert_deliveries")) rows += changes(db.query("DELETE FROM alert_deliveries WHERE status != 'pending' AND updated_at < ?").run(before));
-        if (has("mcp_calls")) rows += changes(db.query("DELETE FROM mcp_calls WHERE at < ?").run(before));
-      })();
+      const o = tenant().store.orm;
+      const t = o.t;
+      const rows = await o.tx(async (db) => {
+        let n = 0;
+        n += (await db.delete(t.trigger_events).where(lt(t.trigger_events.at, before)).returning({ k: t.trigger_events.id })).length;
+        n += (await db.delete(t.webhook_seen).where(lt(t.webhook_seen.at, before)).returning({ k: t.webhook_seen.id })).length;
+        n += (await db.delete(t.ci_history).where(lt(t.ci_history.at, before)).returning({ k: t.ci_history.sha })).length;
+        n += (await db.delete(t.alert_delivery_log).where(lt(t.alert_delivery_log.at, new Date(before).toISOString())).returning({ k: t.alert_delivery_log.id })).length;
+        n += (await db
+          .delete(t.alert_deliveries)
+          .where(and(ne(t.alert_deliveries.status, "pending"), lt(t.alert_deliveries.updated_at, before)))
+          .returning({ k: t.alert_deliveries.id })).length;
+        n += (await db.delete(t.mcp_calls).where(lt(t.mcp_calls.at, before)).returning({ k: t.mcp_calls.id })).length;
+        return n;
+      });
       if (rows) await tenant().store.audit({ actor: "system", action: "system.prune", detail: { days, rows } });
       return { rows };
     },
