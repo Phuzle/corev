@@ -73,9 +73,9 @@ async function afterRun(id: string) {
       if (!c?.can_post) throw new Error("this change can't be posted");
       if (!findings.length && !job.summary.trim()) throw new Error("nothing to post");
       await postReview(t.id, id, { change: 0, summary: job.summary, findings }, { auto: true });
-      triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c.ref, outcome: "started", review_id: id, detail: `auto-posted ${findings.length} ${findings.length === 1 ? "finding" : "findings"}` });
+      await triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c.ref, outcome: "started", review_id: id, detail: `auto-posted ${findings.length} ${findings.length === 1 ? "finding" : "findings"}` });
     } catch (e) {
-      triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c?.ref ?? null, outcome: "skipped", review_id: id, detail: `not auto-posted: ${(e as Error).message}` });
+      await triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c?.ref ?? null, outcome: "skipped", review_id: id, detail: `not auto-posted: ${(e as Error).message}` });
     }
   }
   const latest = (await t.store.review<Job>(id)) ?? job;

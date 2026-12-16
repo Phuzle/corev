@@ -90,7 +90,7 @@ export async function act(
   const source: TriggerSource = d.source === "poll" ? delivery : d.source;
   const base = { repo: key, source, kind: ev.kind, ref: ev.ref, actor: d.actor };
   if (!d.start) {
-    store.log({ ...base, outcome: d.outcome, detail: d.detail });
+    await store.log({ ...base, outcome: d.outcome, detail: d.detail });
     return { outcome: d.outcome, detail: d.detail };
   }
   try {
@@ -98,19 +98,19 @@ export async function act(
     if (!r.fresh) {
       // startReview hands back the running job; one waiting for CI moves its wait to the new head.
       const detail = `${d.detail}: a review of this PR is already running (one waiting for CI now waits on the new head)`;
-      store.log({ ...base, outcome: "skipped", review_id: r.id, detail });
+      await store.log({ ...base, outcome: "skipped", review_id: r.id, detail });
       return { outcome: "skipped", review_id: r.id, detail };
     }
-    store.markStarted(key, ev.ref, deps.now());
+    await store.markStarted(key, ev.ref, deps.now());
     const detail = `${d.detail}${d.options.group ? ` · ${d.options.group}` : ""}${d.options.mode !== "review" ? ` · ${d.options.mode === "autopost" ? "auto-post" : "post after approval"}` : ""}`;
-    store.log({ ...base, outcome: "started", review_id: r.id, detail });
+    await store.log({ ...base, outcome: "started", review_id: r.id, detail });
     return { outcome: "started", review_id: r.id, detail };
   } catch (e) {
     // Limits (429) and policy (403) are decisions too: the review was skipped, not broken.
     const status = e instanceof HttpError ? e.status : 0;
     const outcome: TriggerOutcome = status === 429 || status === 403 ? "skipped" : "error";
     const detail = `${d.detail}: ${(e as Error).message}`;
-    store.log({ ...base, outcome, detail });
+    await store.log({ ...base, outcome, detail });
     return { outcome, detail };
   }
 }

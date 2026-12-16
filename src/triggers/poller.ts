@@ -35,7 +35,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provider: TriggerHost; repo: string; key: string; config: RepoTriggers }): Promise<PollResult> {
   const now = deps.now();
-  const st = store.poll(r.key);
+  const st = await store.poll(r.key);
   const { etag: oldEtag, polled_at: lastPoll, ...data } = st;
   const interval = r.config.interval_min * 60_000;
 
@@ -48,16 +48,16 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     data.failures += 1;
     data.next_at = now + (unsupported ? UNSUPPORTED_RETRY_MS : Math.min(MAX_BACKOFF_MS, interval * 2 ** Math.min(data.failures, 8)));
     // One line per new problem, not one per retry.
-    if (data.error !== msg) store.log({ repo: r.key, source: "poll", kind: "poll", outcome: "error", detail: unsupported ? `${msg}; polling again in an hour` : `polling failed: ${msg}` });
+    if (data.error !== msg) await store.log({ repo: r.key, source: "poll", kind: "poll", outcome: "error", detail: unsupported ? `${msg}; polling again in an hour` : `polling failed: ${msg}` });
     data.error = msg;
-    store.savePoll(r.key, data, oldEtag, lastPoll ?? 0);
+    await store.savePoll(r.key, data, oldEtag, lastPoll ?? 0);
     return { started: 0, error: msg };
   }
   data.failures = 0;
   data.error = null;
   data.next_at = now + interval;
   if (res.notModified) {
-    store.savePoll(r.key, data, oldEtag, now);
+    await store.savePoll(r.key, data, oldEtag, now);
     return { started: 0, notModified: true };
   }
 
@@ -68,8 +68,8 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     for (const it of items) prs[it.ref] = { head: it.head_sha, labels: it.labels, updated: it.updated, draft: it.draft, comments_at: iso(now), comment_ids: [] };
     data.baseline = true;
     data.prs = prs;
-    store.log({ repo: r.key, source: "poll", kind: "poll", outcome: "skipped", detail: `watching ${items.length} open ${items.length === 1 ? "PR" : "PRs"}; reviews start on the next change` });
-    store.savePoll(r.key, data, res.etag ?? null, now);
+    await store.log({ repo: r.key, source: "poll", kind: "poll", outcome: "skipped", detail: `watching ${items.length} open ${items.length === 1 ? "PR" : "PRs"}; reviews start on the next change` });
+    await store.savePoll(r.key, data, res.etag ?? null, now);
     return { started: 0 };
   }
 
@@ -117,7 +117,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
       const d = decide(r.config, ev, { provider: r.provider, allow, self: self ?? null, repo: r.key });
       if (!d) continue;
       if (d.start && startedHere) {
-        store.log({ repo: r.key, source: d.source === "poll" ? "poll" : d.source, kind: ev.kind, ref: ev.ref, actor: d.actor, outcome: "skipped", detail: `${d.detail}: a review of this PR just started` });
+        await store.log({ repo: r.key, source: d.source === "poll" ? "poll" : d.source, kind: ev.kind, ref: ev.ref, actor: d.actor, outcome: "skipped", detail: `${d.detail}: a review of this PR just started` });
         continue;
       }
       const out = await act(store, deps, r.key, ev, d, "poll");
@@ -127,7 +127,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
       }
     }
 
-    const after = store.poll(r.key).prs[it.ref];
+    const after = (await store.poll(r.key)).prs[it.ref];
     seen.head = it.head_sha;
     seen.labels = it.labels;
     seen.updated = commentsRead || !r.config.comment ? it.updated : seen.updated;
@@ -141,17 +141,19 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     prs[it.ref] = seen;
   }
   data.prs = prs;
-  store.savePoll(r.key, data, res.etag ?? null, now);
+  await store.savePoll(r.key, data, res.etag ?? null, now);
   return { started };
 }
 
 /** Repos due for a poll now. */
-export function duePolls(store: TriggerStore, now: number) {
-  return store.list().filter((r) => {
-    if (!r.config.poll || !anyOn(r.config)) return false;
-    const next = store.poll(r.key).next_at;
-    return next === null || next <= now;
-  });
+export async function duePolls(store: TriggerStore, now: number) {
+  const due = [];
+  for (const r of await store.list()) {
+    if (!r.config.poll || !anyOn(r.config)) continue;
+    const next = (await store.poll(r.key)).next_at;
+    if (next === null || next <= now) due.push(r);
+  }
+  return due;
 }
 
 /**
@@ -161,13 +163,13 @@ export function duePolls(store: TriggerStore, now: number) {
 export function startPoller(store: TriggerStore, deps: PollDeps, tickMs = 20_000) {
   let busy = false;
   // Repos with polling on keep this worker running (and bring it back after a restart).
-  const hold = () => holdBackground("triggers.poll", store.list().some((r) => !!r.config.poll && anyOn(r.config)));
+  const hold = async () => holdBackground("triggers.poll", (await store.list()).some((r) => !!r.config.poll && anyOn(r.config)));
   const tick = async () => {
-    hold();
+    await hold();
     if (busy) return;
     busy = true;
     try {
-      for (const r of duePolls(store, deps.now())) {
+      for (const r of await duePolls(store, deps.now())) {
         try {
           await pollRepo(store, deps, r);
         } catch (e) {
@@ -179,7 +181,7 @@ export function startPoller(store: TriggerStore, deps: PollDeps, tickMs = 20_000
     }
   };
   const timer = setInterval(() => void tick(), tickMs);
-  setTimeout(hold, 0);
+  setTimeout(() => void hold().catch((e) => console.error("[triggers] reading repos:", (e as Error).message)), 0);
   timer.unref?.();
   return { tick, stop: () => clearInterval(timer) };
 }

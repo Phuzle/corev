@@ -14,7 +14,9 @@ import { actorOf, type ApiArea, str } from "./types";
 async function list(): Promise<TriggersResponse> {
   const s = triggerStore();
   const ws = tenant().id;
-  return { repos: s.list().filter((r) => visible(r.key)).map((r) => s.view(ws, r)), allow: await s.allow(), edition: EDITION };
+  const repos = [];
+  for (const r of await s.list()) if (visible(r.key)) repos.push(await s.view(ws, r));
+  return { repos, allow: await s.allow(), edition: EDITION };
 }
 
 export const triggers: ApiArea = {
@@ -40,25 +42,25 @@ export const triggers: ApiArea = {
         requireOn("repos.manage", key);
         const s = triggerStore();
         const config = cleanConfig(p.config);
-        const before = s.get(key);
-        s.save(key, config);
+        const before = await s.get(key);
+        await s.save(key, config);
         let secret: string | undefined;
-        if (config.webhook && !s.hasSecret(key)) secret = s.rotateSecret(key);
+        if (config.webhook && !(await s.hasSecret(key))) secret = await s.rotateSecret(key);
         // New settings take effect on the next tick, not after the old interval.
         if (!before || before.interval_min !== config.interval_min || before.poll !== config.poll) {
-          const st = s.poll(key);
+          const st = await s.poll(key);
           const { etag, polled_at, ...data } = st;
-          s.savePoll(key, { ...data, next_at: null }, etag, polled_at ?? 0);
+          await s.savePoll(key, { ...data, next_at: null }, etag, polled_at ?? 0);
         }
         await tenant().store.audit({ actor: actorOf(p), action: before ? "triggers.update" : "triggers.create", target: key, detail: { config } });
-        const view = s.view(tenant().id, { provider, repo, key, config, updated_at: Date.now() });
+        const view = await s.view(tenant().id, { provider, repo, key, config, updated_at: Date.now() });
         return secret ? { ...view, secret } : view;
       },
 
       "triggers.remove": async (p) => {
         const { key } = checkRepo(p.provider, p.repo);
         requireOn("repos.manage", key);
-        if (!triggerStore().remove(key)) throw new HttpError(404, "this repo has no triggers");
+        if (!(await triggerStore().remove(key))) throw new HttpError(404, "this repo has no triggers");
         await tenant().store.audit({ actor: actorOf(p), action: "triggers.delete", target: key });
         return { ok: true };
       },
@@ -68,8 +70,8 @@ export const triggers: ApiArea = {
         const { provider, key } = checkRepo(p.provider, p.repo);
         requireOn("repos.manage", key);
         const s = triggerStore();
-        if (!s.get(key)) throw new HttpError(404, "save the repo's triggers first");
-        const secret = s.rotateSecret(key);
+        if (!(await s.get(key))) throw new HttpError(404, "save the repo's triggers first");
+        const secret = await s.rotateSecret(key);
         await tenant().store.audit({ actor: actorOf(p), action: "triggers.secret_rotated", target: key });
         return { secret, webhook_path: webhookPath(tenant().id, provider) };
       },
@@ -85,16 +87,16 @@ export const triggers: ApiArea = {
         const { provider, repo, key } = checkRepo(p.provider, p.repo);
         requireOn("repos.manage", key);
         const s = triggerStore();
-        const config = s.get(key);
+        const config = await s.get(key);
         if (!config) throw new HttpError(404, "this repo has no triggers");
         const r = await pollRepo(s, workerDeps(), { provider, repo, key, config });
-        return { ...r, poll: s.pollStatus(key) };
+        return { ...r, poll: await s.pollStatus(key) };
       },
 
-      "triggers.events": (p): TriggerEventsResponse => {
+      "triggers.events": async (p): Promise<TriggerEventsResponse> => {
         const repo = p.provider || p.repo ? checkRepo(p.provider, p.repo).key : undefined;
         if (repo && !visible(repo)) return { events: [] };
-        return { events: triggerStore().events({ repo, limit: Number(p.limit) || 100 }).filter((e) => !e.repo || visible(e.repo)) };
+        return { events: (await triggerStore().events({ repo, limit: Number(p.limit) || 100 })).filter((e) => !e.repo || visible(e.repo)) };
       },
 
       /** A webhook delivery from POST /hooks/:ws/:provider. Never throws: the host gets a status and a short outcome. */

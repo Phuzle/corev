@@ -18,6 +18,8 @@ import { tenantOrm } from "../../src/store/orm";
 import { appliedPg, connectPg, migratePg, quoteIdent } from "../../src/store/pg";
 import { createTenant } from "../../src/store/tenants";
 import { TenantStore } from "../../src/store/tenant";
+import { IntegrationStore } from "../../src/integrations/store";
+import { cleanConfig, TriggerStore } from "../../src/triggers/store";
 import { Vault } from "../../src/vault";
 import { tempHome } from "../helpers";
 
@@ -269,6 +271,50 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     expect((await store.capabilities(view.get("alpha")!, "m1")).tools).toBe(false);
     await store.delete("alpha");
     expect(await store.get("alpha")).toBeUndefined();
+    expect(sealed.size).toBe(0);
+  });
+
+  test("triggers and integrations behave as on SQLite", async () => {
+    const schema = schemaName(cfg, "tenant", "trig-0001");
+    await migratePg(cfg, schema, "tenant");
+    const sealed = new Map<string, string>();
+    const host = {
+      orm: tenantOrm(await client(schema)),
+      secret: (n: string) => sealed.get(n),
+      hasSecret: (n: string) => sealed.has(n),
+      setSecret: (n: string, v: string | null) => void (v ? sealed.set(n, v) : sealed.delete(n)),
+      secretNames: () => [...sealed.keys()].sort(),
+    } as unknown as TenantStore;
+
+    const tr = new TriggerStore(host);
+    const config = cleanConfig({ on_open: true, webhook: true });
+    await tr.save("github:acme/b", config);
+    await tr.save("github:acme/a", config);
+    expect((await tr.list()).map((r) => r.key)).toEqual(["github:acme/a", "github:acme/b"]);
+    const secret = await tr.rotateSecret("github:acme/a");
+    expect(await tr.secret("github:acme/a")).toBe(secret);
+    expect(await tr.firstDelivery("d1", 1000)).toBe(true);
+    expect(await tr.firstDelivery("d1", 1001)).toBe(false);
+    await tr.markStarted("github:acme/a", "acme/a#1", 5000);
+    expect((await tr.poll("github:acme/a")).prs["acme/a#1"]?.started_at).toBe(5000);
+    const e1 = await tr.log({ repo: "github:acme/a", source: "poll", kind: "poll", outcome: "skipped" });
+    const e2 = await tr.log({ repo: "github:acme/b", source: "webhook", kind: "pr.opened", outcome: "started" });
+    expect(e2.id).toBeGreaterThan(e1.id);
+    expect((await tr.events()).map((e) => e.id)).toEqual([e2.id, e1.id]);
+    expect((await tr.events({ repo: "github:acme/a" })).map((e) => e.id)).toEqual([e1.id]);
+    expect(await tr.remove("github:acme/a")).toBe(true);
+    expect(await tr.remove("github:acme/a")).toBe(false);
+    expect((await tr.poll("github:acme/a")).polled_at).toBeNull();
+    expect(sealed.size).toBe(0);
+
+    const ints = new IntegrationStore(host);
+    const r = await ints.create("slack", { name: "S" });
+    await ints.setSecret(r.id, "bot_token", ["xoxb", "1", "fake"].join("-"));
+    expect((await ints.list("slack")).map((x) => [x.id, x.secrets])).toEqual([[r.id, ["bot_token"]]]);
+    await ints.setStatus(r.id, { state: "connected" });
+    expect((await ints.get(r.id))?.status.state).toBe("connected");
+    await ints.remove(r.id);
+    expect(await ints.get(r.id)).toBeUndefined();
     expect(sealed.size).toBe(0);
   });
 

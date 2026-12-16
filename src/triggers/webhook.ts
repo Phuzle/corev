@@ -54,9 +54,9 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
   const headers = Object.fromEntries(Object.entries(input.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
   const guess = guessRepo(input.body)?.toLowerCase();
   const named = (repo: string) => !!guess && (repo.toLowerCase() === guess || repo.toLowerCase().endsWith(`/${guess}`));
-  const candidates = store
-    .list()
-    .filter((r) => r.provider === provider && r.config.webhook && store.hasSecret(r.key))
+  const withSecret = [];
+  for (const r of await store.list()) if (r.provider === provider && r.config.webhook && (await store.hasSecret(r.key))) withSecret.push(r);
+  const candidates = withSecret
     .sort((a, b) => Number(named(b.repo)) - Number(named(a.repo)))
     .slice(0, MAX_CANDIDATES);
   if (!candidates.length) return { status: 404, outcome: `no repo here takes webhooks from ${provider}` };
@@ -65,7 +65,7 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
   let match: (typeof candidates)[number] | null = null;
   for (const c of candidates) {
     try {
-      event = deps.parse(provider, headers, input.body, store.secret(c.key)!);
+      event = deps.parse(provider, headers, input.body, (await store.secret(c.key))!);
       match = c;
       break;
     } catch (e) {
@@ -75,15 +75,15 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
   }
   if (!match) {
     const known = candidates.find((c) => named(c.repo));
-    store.log({ repo: known?.key ?? "", source: "webhook", kind: "webhook", outcome: "denied", detail: "the signature didn't match any repo's webhook secret" });
+    await store.log({ repo: known?.key ?? "", source: "webhook", kind: "webhook", outcome: "denied", detail: "the signature didn't match any repo's webhook secret" });
     return { status: 401, outcome: "bad signature" };
   }
 
-  if (!store.firstDelivery(`${provider}:${deliveryId(headers, input.body)}`, deps.now())) return { status: 200, outcome: "duplicate delivery" };
+  if (!await store.firstDelivery(`${provider}:${deliveryId(headers, input.body)}`, deps.now())) return { status: 200, outcome: "duplicate delivery" };
   if (!event) return { status: 202, outcome: "ignored: not an event corev acts on" };
 
   if (!refInRepo(event.ref, match.repo)) {
-    store.log({ repo: match.key, source: "webhook", kind: event.kind, ref: event.ref, outcome: "denied", detail: `the delivery is about ${repoOfRef(event.ref)?.repo ?? "another repo"}, not ${match.repo}` });
+    await store.log({ repo: match.key, source: "webhook", kind: event.kind, ref: event.ref, outcome: "denied", detail: `the delivery is about ${repoOfRef(event.ref)?.repo ?? "another repo"}, not ${match.repo}` });
     return { status: 403, outcome: "this secret belongs to another repo" };
   }
 
@@ -93,7 +93,7 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
       await deps.ciFinished(event.ref, sha);
       return { status: 202, outcome: "ci noted" };
     } catch (e) {
-      store.log({ repo: match.key, source: "webhook", kind: event.kind, ref: event.ref, outcome: "error", detail: (e as Error).message });
+      await store.log({ repo: match.key, source: "webhook", kind: event.kind, ref: event.ref, outcome: "error", detail: (e as Error).message });
       return { status: 202, outcome: "ci noted with an error" };
     }
   }

@@ -8,11 +8,11 @@ import { cfg, fakeHost, tempStore } from "./helpers";
 let t: ReturnType<typeof tempStore>;
 let h: ReturnType<typeof fakeHost>;
 let secret = "";
-beforeEach(() => {
+beforeEach(async () => {
   t = tempStore();
   h = fakeHost(t.store);
-  t.store.save("github:acme/app", cfg({ on_open: true, on_push: true, comment: true, webhook: true, poll: false }));
-  secret = t.store.rotateSecret("github:acme/app");
+  await t.store.save("github:acme/app", cfg({ on_open: true, on_push: true, comment: true, webhook: true, poll: false }));
+  secret = await t.store.rotateSecret("github:acme/app");
 });
 afterEach(() => t.done());
 
@@ -23,14 +23,14 @@ describe("webhooks", () => {
     const r = await handleWebhook(t.store, h.deps, h.deliver(opened(), secret));
     expect(r).toEqual({ status: 202, outcome: "started review rev1" });
     expect(h.s.started).toEqual([{ ref: "github.com/acme/app#1", options: { mode: "review", trigger: "webhook" } }]);
-    expect(t.store.events()[0]).toMatchObject({ repo: "github:acme/app", source: "webhook", kind: "pr.opened", outcome: "started", review_id: "rev1" });
+    expect((await t.store.events())[0]).toMatchObject({ repo: "github:acme/app", source: "webhook", kind: "pr.opened", outcome: "started", review_id: "rev1" });
   });
 
   test("a bad signature is refused, logged, and changes nothing", async () => {
     const r = await handleWebhook(t.store, h.deps, h.deliver(opened(), "not-the-secret"));
     expect(r).toEqual({ status: 401, outcome: "bad signature" });
     expect(h.s.started).toEqual([]);
-    expect(t.store.events()[0]).toMatchObject({ repo: "github:acme/app", source: "webhook", outcome: "denied", detail: "the signature didn't match any repo's webhook secret" });
+    expect((await t.store.events())[0]).toMatchObject({ repo: "github:acme/app", source: "webhook", outcome: "denied", detail: "the signature didn't match any repo's webhook secret" });
   });
 
   test("a redelivery is ignored; a forged one can't use up its id first", async () => {
@@ -43,20 +43,20 @@ describe("webhooks", () => {
   });
 
   test("finds the right repo's secret among several", async () => {
-    t.store.save("github:acme/api", cfg({ on_open: true, webhook: true }));
-    const other = t.store.rotateSecret("github:acme/api");
+    await t.store.save("github:acme/api", cfg({ on_open: true, webhook: true }));
+    const other = await t.store.rotateSecret("github:acme/api");
     const r = await handleWebhook(t.store, h.deps, h.deliver(opened(2, "acme/api"), other));
     expect(r.status).toBe(202);
-    expect(t.store.events()[0].repo).toBe("github:acme/api");
+    expect((await t.store.events())[0].repo).toBe("github:acme/api");
   });
 
   test("one repo's secret can't start reviews in another repo", async () => {
-    t.store.save("github:acme/api", cfg({ on_open: true, webhook: true }));
-    t.store.rotateSecret("github:acme/api");
+    await t.store.save("github:acme/api", cfg({ on_open: true, webhook: true }));
+    await t.store.rotateSecret("github:acme/api");
     const r = await handleWebhook(t.store, h.deps, h.deliver(opened(3, "acme/api"), secret));
     expect(r).toEqual({ status: 403, outcome: "this secret belongs to another repo" });
     expect(h.s.started).toEqual([]);
-    expect(t.store.events()[0]).toMatchObject({ repo: "github:acme/app", outcome: "denied", detail: "the delivery is about acme/api, not acme/app" });
+    expect((await t.store.events())[0]).toMatchObject({ repo: "github:acme/app", outcome: "denied", detail: "the delivery is about acme/api, not acme/app" });
   });
 
   test("comment commands follow the allowlist", async () => {
@@ -109,8 +109,8 @@ describe("comment commands and permissions", () => {
 
   test("setAllow checks entries", async () => {
     expect(await t.store.setAllow(["GitHub:@Dana", "gitlab:ops-bot", "github:dana"])).toEqual(["github:dana", "gitlab:ops-bot"]);
-    await expect(t.store.setAllow(["dana"])).rejects.toThrow(/isn't host:login/);
-    await expect(t.store.setAllow(["svn:dana"])).rejects.toThrow(/isn't host:login/);
+    (await expect(t.store.setAllow(["dana"]))).rejects.toThrow(/isn't host:login/);
+    (await expect(t.store.setAllow(["svn:dana"]))).rejects.toThrow(/isn't host:login/);
   });
 
   test("labels nobody asked for and plain comments aren't decisions", () => {

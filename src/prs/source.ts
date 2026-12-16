@@ -86,7 +86,7 @@ export async function prRepos(): Promise<PrRepo[]> {
   };
   for (const key of await groupStore().trackedRepos()) add(key, "tracked");
   for (const k of await t.store.keys("repo_setup:")) add(k.slice("repo_setup:".length), "setup");
-  for (const r of triggerStore().list()) add(r.key, "triggers");
+  for (const r of await triggerStore().list()) add(r.key, "triggers");
   return [...out.values()].filter((r) => visible(r.key)).sort((a, b) => a.key.localeCompare(b.key));
 }
 
@@ -217,7 +217,7 @@ export async function gather(opts: { refresh?: boolean; states?: PrState[] } = {
   const keys = new Set<string>();
   for (const key of await new PrGroupStore(t.store).trackedRepos()) keys.add(key);
   for (const k of await t.store.keys("repo_setup:")) keys.add(k.slice("repo_setup:".length));
-  for (const r of triggerStore().list()) keys.add(r.key);
+  for (const r of await triggerStore().list()) keys.add(r.key);
   for (const key of keys) {
     if (!hosted(key)) continue;
     for (const state of states) {
