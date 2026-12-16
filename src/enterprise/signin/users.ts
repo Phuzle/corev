@@ -57,7 +57,7 @@ export async function maySignUp(control: ControlStore, email: string, method: st
   const valid = "revoked_at IS NULL AND expires_at > ? AND uses < max_uses";
   if (control.db.query(`SELECT 1 FROM invites WHERE email = ? COLLATE NOCASE AND ${valid}`).get(normalEmail(email), now)) return true;
   if (opts.invite && control.db.query(`SELECT 1 FROM invites WHERE hash = ? AND ${valid}`).get(createHash("sha256").update(opts.invite).digest("hex"), now)) return true;
-  return autoJoinOrgs(control, email, method).length > 0;
+  return (await autoJoinOrgs(control, email, method)).length > 0;
 }
 
 export interface SignInResult {
@@ -107,20 +107,23 @@ export async function upsertUser(control: ControlStore, p: Profile, opts: { setu
 const safeAvatar = (u?: string) => (u && /^https:\/\/[^\s"'<>]{1,500}$/.test(u) ? u : null);
 
 /** Joins the orgs whose policy auto-joins this email; returns the org ids joined now. */
-export function applyAutoJoin(control: ControlStore, userId: string, email: string, method: string): { tenant: string; role: Role }[] {
+export async function applyAutoJoin(control: ControlStore, userId: string, email: string, method: string): Promise<{ tenant: string; role: Role }[]> {
   const joined: { tenant: string; role: Role }[] = [];
-  for (const o of autoJoinOrgs(control, email, method)) {
-    const r = control.db
-      .query("INSERT INTO memberships (tenant, user_id, role, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT(tenant, user_id) DO NOTHING RETURNING tenant")
-      .get(o.tenant, userId, o.role, Date.now(), JSON.stringify({ via: "auto_join", domain: emailDomain(email) }));
-    if (r) joined.push(o);
+  const { db, t } = control.orm;
+  for (const o of await autoJoinOrgs(control, email, method)) {
+    const r = await db
+      .insert(t.memberships)
+      .values({ tenant: o.tenant, user_id: userId, role: o.role, created_at: Date.now(), data: JSON.stringify({ via: "auto_join", domain: emailDomain(email) }) })
+      .onConflictDoNothing()
+      .returning({ tenant: t.memberships.tenant });
+    if (r.length) joined.push(o);
   }
   return joined;
 }
 
 /** Why an org's policy keeps this session out (its IP allowlist, or a required provider), or null. */
-export function orgBlock(control: ControlStore, tenant: string, method: string | undefined, ip: string | null): "provider" | "ip" | null {
-  const p = orgSignInPolicy(control, tenant);
+export async function orgBlock(control: ControlStore, tenant: string, method: string | undefined, ip: string | null): Promise<"provider" | "ip" | null> {
+  const p = await orgSignInPolicy(control, tenant);
   if (p.ip_allowlist.length && !ipAllowed(ip, p.ip_allowlist)) return "ip";
   if (p.required_provider && method !== undefined && method !== p.required_provider) return "provider";
   return null;

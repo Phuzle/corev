@@ -3,6 +3,7 @@ import type { Role } from "../auth/rbac";
 import { HttpError } from "../exec";
 import type { OrgTeam, TeamBudget, TeamGrants } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
+import { and, asc, eq } from "drizzle-orm";
 import { body, newId, parseJson } from "./org-util";
 import type { EnterpriseDeps } from "./routes";
 
@@ -32,13 +33,19 @@ export function teamGrants(data: string | null | undefined): TeamGrants {
  * - In no team (or only teams without patterns): every repo, unless the org turned on
  *   `team_scoped_repos`, which leaves them none.
  */
-export function teamScope(control: ControlStore, tenant: string, userId: string, role: Role): { repos?: string[]; teams: string[] } {
-  const rows = control.db.query("SELECT t.id, t.data FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE t.tenant = ? AND tm.user_id = ?").all(tenant, userId) as { id: string; data: string }[];
+export async function teamScope(control: ControlStore, tenant: string, userId: string, role: Role): Promise<{ repos?: string[]; teams: string[] }> {
+  const { db, t } = control.orm;
+  const rows = await db
+    .select({ id: t.teams.id, data: t.teams.data })
+    .from(t.team_members)
+    .innerJoin(t.teams, eq(t.teams.id, t.team_members.team_id))
+    .where(and(eq(t.teams.tenant, tenant), eq(t.team_members.user_id, userId)))
+    .orderBy(asc(t.teams.id));
   const teams = rows.map((r) => r.id);
   if (role === "owner" || role === "admin") return { teams };
   const repos = [...new Set(rows.flatMap((r) => teamGrants(r.data).repos))];
   if (repos.length) return { repos, teams };
-  const s = control.db.query("SELECT data FROM org_settings WHERE tenant = ?").get(tenant) as { data: string } | null;
+  const [s] = await db.select({ data: t.org_settings.data }).from(t.org_settings).where(eq(t.org_settings.tenant, tenant));
   return parseJson<{ team_scoped_repos?: boolean }>(s?.data, {}).team_scoped_repos ? { repos: [], teams } : { teams };
 }
 

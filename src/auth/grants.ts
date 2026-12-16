@@ -1,5 +1,6 @@
 import { teamGrants } from "../enterprise/teams";
 import type { ControlStore } from "../store/control";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { Actor, Role } from "./rbac";
 
 // Main-process side of team grants: what a member's teams allow beyond repo patterns
@@ -26,10 +27,14 @@ function union(lists: (string[] | null)[]): string[] | undefined {
  * The member's teams (ordered by name: the order their policy layers apply), grants and
  * budgets in one org. Owners and Admins aren't limited by team grants; budgets apply to everyone.
  */
-export function memberGrants(control: ControlStore, tenant: string, userId: string, role: Role): Extra {
-  const teams = control.db
-    .query("SELECT t.id, t.name, t.data FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE t.tenant = ? AND tm.user_id = ? ORDER BY t.name COLLATE NOCASE, t.id")
-    .all(tenant, userId) as { id: string; name: string; data: string }[];
+export async function memberGrants(control: ControlStore, tenant: string, userId: string, role: Role): Promise<Extra> {
+  const { db, t: tb } = control.orm;
+  const teams = await db
+    .select({ id: tb.teams.id, name: tb.teams.name, data: tb.teams.data })
+    .from(tb.team_members)
+    .innerJoin(tb.teams, eq(tb.teams.id, tb.team_members.team_id))
+    .where(and(eq(tb.teams.tenant, tenant), eq(tb.team_members.user_id, userId)))
+    .orderBy(asc(sql`lower(${tb.teams.name})`), asc(tb.teams.id));
   const g = teams.map((t) => ({ ...t, grants: teamGrants(t.data) }));
   const free = role === "owner" || role === "admin";
   const groups = free ? undefined : union(g.map((t) => t.grants.groups));
@@ -39,11 +44,11 @@ export function memberGrants(control: ControlStore, tenant: string, userId: stri
     !!b && [b.daily_tokens, b.monthly_cost_usd, b.reviews_per_day].some((v) => typeof v === "number");
   for (const t of g) {
     if (!set(t.grants.budget)) continue;
-    const members = (control.db.query("SELECT user_id FROM team_members WHERE team_id = ?").all(t.id) as { user_id: string }[]).map((r) => r.user_id);
+    const members = (await db.select({ user_id: tb.team_members.user_id }).from(tb.team_members).where(eq(tb.team_members.team_id, t.id)).orderBy(asc(tb.team_members.user_id))).map((r) => r.user_id);
     budgets.push({ scope: "team", id: t.id, name: t.name, ...t.grants.budget, members });
   }
   // A member's own budget: memberships.data { budget: { daily_tokens, monthly_cost_usd, reviews_per_day } }.
-  const m = control.db.query("SELECT data FROM memberships WHERE tenant = ? AND user_id = ?").get(tenant, userId) as { data: string } | null;
+  const [m] = await db.select({ data: tb.memberships.data }).from(tb.memberships).where(and(eq(tb.memberships.tenant, tenant), eq(tb.memberships.user_id, userId)));
   const own = parse<{ budget?: Record<string, unknown> }>(m?.data, {}).budget;
   if (own && set(own as any)) {
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);

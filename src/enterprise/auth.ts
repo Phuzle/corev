@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { type Actor, type Perm, PERMS, ROLE_PERMS, type Role, ROLES } from "../auth/rbac";
 import type { ControlStore } from "../store/control";
+import { and, asc, eq } from "drizzle-orm";
 import { sessionActor, sessionMethod } from "./signin/session";
 import { orgBlock } from "./signin/users";
 import { teamScope } from "./teams";
@@ -26,26 +27,29 @@ export function enterpriseAuth(control: ControlStore): EnterpriseAuth {
   return {
     actorOf: async (c) => (await sessionActor(c, control)) ?? (await tokenActor(c, control)),
     async inTenant(a, tenant, net) {
-      if (net && orgBlock(control, tenant, a.kind === "user" ? (sessionMethod(a) ?? "") : undefined, net.ip)) return null;
+      if (net && (await orgBlock(control, tenant, a.kind === "user" ? (sessionMethod(a) ?? "") : undefined, net.ip))) return null;
       if (a.kind === "token") {
         // A token belongs to one org and carries its own scopes (set by tokenActor).
         return a.teams?.includes(`tenant:${tenant}`) ? a : null;
       }
       if (a.kind !== "user") return null;
-      const m = control.db.query("SELECT role, data FROM memberships WHERE tenant = ? AND user_id = ?").get(tenant, a.id) as { role: string; data: string } | null;
+      const { db, t } = control.orm;
+      const [m] = await db.select({ role: t.memberships.role, data: t.memberships.data }).from(t.memberships).where(and(eq(t.memberships.tenant, tenant), eq(t.memberships.user_id, a.id)));
       if (!m || !(ROLES as readonly string[]).includes(m.role) || isSuspended(m.data)) return null;
       const role = m.role as Role;
-      const scope = teamScope(control, tenant, a.id, role);
+      const scope = await teamScope(control, tenant, a.id, role);
       // Teams in name order (their policy layers apply in that order), grants and budgets: src/auth/grants.ts.
-      return { ...a, role, perms: [...ROLE_PERMS[role]] as Perm[], repos: scope.repos, ...memberGrants(control, tenant, a.id, role) };
+      return { ...a, role, perms: [...ROLE_PERMS[role]] as Perm[], repos: scope.repos, ...(await memberGrants(control, tenant, a.id, role)) };
     },
   };
 }
 
 /** Org ids this user belongs to. */
-export function userTenants(control: ControlStore, userId: string): string[] {
+export async function userTenants(control: ControlStore, userId: string): Promise<string[]> {
   // A suspended membership is hidden too (inTenant already refuses it).
-  return (control.db.query("SELECT tenant FROM memberships WHERE user_id = ? AND COALESCE(json_extract(data, '$.suspended'), 0) != 1").all(userId) as { tenant: string }[]).map((r) => r.tenant);
+  const { db, t } = control.orm;
+  const rows = await db.select({ tenant: t.memberships.tenant, data: t.memberships.data }).from(t.memberships).where(eq(t.memberships.user_id, userId)).orderBy(asc(t.memberships.tenant));
+  return rows.filter((r) => !isSuspended(r.data)).map((r) => r.tenant);
 }
 
 export const ALL_PERMS: readonly Perm[] = PERMS;

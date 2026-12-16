@@ -79,8 +79,8 @@ export async function tokenActor(c: Context, control: ControlStore): Promise<Act
   const role = who.role as Role;
   const scopes = parseJson<string[]>(r.scopes, []).filter(isPerm);
   const perms = scopes.filter((p) => ROLE_PERMS[role].includes(p));
-  const scope = teamScope(control, r.tenant, r.user_id!, role);
-  const extra = memberGrants(control, r.tenant, r.user_id!, role);
+  const scope = await teamScope(control, r.tenant, r.user_id!, role);
+  const extra = await memberGrants(control, r.tenant, r.user_id!, role);
   if (!r.last_used || r.last_used < now - 60_000) control.db.query("UPDATE api_tokens SET last_used = ? WHERE id = ?").run(now, r.id);
   return {
     kind: "token",

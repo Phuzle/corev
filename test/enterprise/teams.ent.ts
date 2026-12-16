@@ -62,7 +62,7 @@ describe("teams", () => {
     await e.req("PUT", `/api/w/${ws}/teams/${web}/members/${admin.id}`, { as: admin, body: {} });
     expect((await access(admin)).repos).toBeNull();
     expect((await access(owner)).repos).toBeNull();
-    expect(teamScope(e.inst.control, ws, rev.id, "reviewer").teams).toEqual([web]);
+    expect((await teamScope(e.inst.control, ws, rev.id, "reviewer")).teams).toEqual([web]);
   });
 
   test("team_scoped_repos: members in no team see no repos; teams without patterns don't widen it", async () => {

@@ -199,7 +199,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     const me = requestActor(c);
     const signedIn = ent ? !!me : !vault.hasPassphrase || sessionOk(c);
     // Enterprise: only the orgs this person belongs to.
-    const mine = ent && me ? new Set(me.kind === "user" ? userTenants(control, me.id) : (me.teams ?? []).flatMap((t) => (t.startsWith("tenant:") ? [t.slice(7)] : []))) : null;
+    const mine = ent && me ? new Set(me.kind === "user" ? await userTenants(control, me.id) : (me.teams ?? []).flatMap((t) => (t.startsWith("tenant:") ? [t.slice(7)] : []))) : null;
     // Orgs whose IP allowlist or required provider keeps this session out are listed apart (src/enterprise/signin/routes.ts).
     const signin = ent && me ? await signInMeta(control, c, me) : null;
     for (const b of signin?.blocked_orgs ?? []) mine?.delete(b.id);

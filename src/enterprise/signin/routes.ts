@@ -96,7 +96,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
     const { user, created, linked } = await upsertUser(control, profile, { setup, invite: extras.invite });
     const admin = setup && await consumeSetupToken(control, extras.setup, user.id);
     const ip = clientIp(c);
-    for (const j of applyAutoJoin(control, user.id, user.email, method)) await log(c, "member.auto_joined", user.email, { role: j.role, via: "auto_join" }, user.id, j.tenant);
+    for (const j of await applyAutoJoin(control, user.id, user.email, method)) await log(c, "member.auto_joined", user.email, { role: j.role, via: "auto_join" }, user.id, j.tenant);
 
     // A browser this person hasn't signed in from before: tell them.
     let device = getCookie(c, DEVICE_COOKIE);
@@ -118,7 +118,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
       const what = deviceName(c.req.header("user-agent") ?? null);
       await log(c, "auth.signin.new_device", user.email, { method, device: what }, user.id);
       // The alert goes to each of their orgs' alert subscriptions (src/enterprise/signin/alerts-area.ts).
-      for (const t of userTenants(control, user.id))
+      for (const t of await userTenants(control, user.id))
         void deps.sup.call(t, "alerts.raise", { type: "auth.signin.new_device", data: { user: user.email, ...(ip ? { ip } : {}), device: what, method } }).catch((e) => console.error("[signin] new-device alert:", (e as Error).message));
       if (await instanceMailReady(control))
         void sendInstanceMail(control, vault, newDeviceMail(await instanceName(control), await instanceBaseUrl(control, c), what, ip, method, user.email)).catch((e) =>
@@ -308,14 +308,14 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
     const id = c.req.param("id");
     const cur = sessionHashOf(c);
     if (cur && cur.startsWith(id)) throw new HttpError(400, "to end this session, sign out");
-    if (!revokeSession(control, a.id, id)) throw new HttpError(404, "no such session");
+    if (!await revokeSession(control, a.id, id)) throw new HttpError(404, "no such session");
     await log(c, "auth.session_revoked", a.email ?? a.id, { session: id }, a.id);
     return c.json({ ok: true });
   });
 
   app.post("/api/auth/sessions/revoke-others", async (c) => {
     const a = me(c);
-    const n = revokeOtherSessions(control, a.id, sessionHashOf(c));
+    const n = await revokeOtherSessions(control, a.id, sessionHashOf(c));
     await log(c, "auth.session_revoked", a.email ?? a.id, { others: n }, a.id);
     return c.json({ revoked: n });
   });
@@ -413,9 +413,9 @@ export async function signInMeta(control: ControlStore, c: Context, me: Actor | 
   const blocked: BlockedOrg[] = [];
   if (me.kind === "user") {
     for (const r of control.db.query("SELECT m.tenant, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ?").all(me.id) as { tenant: string; name: string }[]) {
-      const why = orgBlock(control, r.tenant, method ?? undefined, ip);
+      const why = await orgBlock(control, r.tenant, method ?? undefined, ip);
       if (!why) continue;
-      const req = orgSignInPolicy(control, r.tenant).required_provider;
+      const req = (await orgSignInPolicy(control, r.tenant)).required_provider;
       const p = why === "provider" && req ? await providerById(control, req) : undefined;
       blocked.push({ id: r.tenant, name: r.name, reason: why, ...(p ? { provider: { id: p.id, name: p.name, kind: p.kind } } : req ? { provider: { id: req, name: req, kind: "oidc" as const } } : {}) });
     }

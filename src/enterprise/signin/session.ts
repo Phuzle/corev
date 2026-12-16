@@ -5,6 +5,7 @@ import type { Actor } from "../../auth/rbac";
 import { randomToken } from "../../crypto";
 import type { SessionView } from "../../shared/signin";
 import type { ControlStore } from "../../store/control";
+import { and, desc, eq, lte, ne, or, sql } from "drizzle-orm";
 import { signInSettings } from "../instance/settings";
 
 // Sign-in sessions: a random token in an HttpOnly cookie; control.db `sessions` keeps only
@@ -70,21 +71,23 @@ export async function sessionActor(c: Context, control: ControlStore): Promise<A
   const token = getCookie(c, SESSION_COOKIE);
   if (!token || token.length > 100) return null;
   const hash = sha256(token);
-  const s = control.db.query("SELECT * FROM sessions WHERE hash = ?").get(hash) as SessionRow | null;
+  const { db, t } = control.orm;
+  const [s] = (await db.select().from(t.sessions).where(eq(t.sessions.hash, hash))) as SessionRow[];
   if (!s) return null;
   const now = Date.now();
   const { idle } = await lifetimes(control);
   if (s.expires_at <= now || s.last_seen + idle <= now) {
-    control.db.query("DELETE FROM sessions WHERE hash = ?").run(hash);
+    await db.delete(t.sessions).where(eq(t.sessions.hash, hash));
     return null;
   }
-  const u = control.db.query("SELECT id, email, name, avatar, instance_admin, disabled FROM users WHERE id = ?").get(s.user_id) as UserRow | null;
-  if (!u || u.disabled) return null;
+  const u = t.users;
+  const [user] = (await db.select({ id: u.id, email: u.email, name: u.name, avatar: u.avatar, instance_admin: u.instance_admin, disabled: u.disabled }).from(u).where(eq(u.id, s.user_id))) as UserRow[];
+  if (!user || user.disabled) return null;
   if (now - s.last_seen > TOUCH_MS) {
-    control.db.query("UPDATE sessions SET last_seen = ? WHERE hash = ?").run(now, hash);
-    control.db.query("UPDATE users SET last_seen = ? WHERE id = ?").run(now, u.id);
+    await db.update(t.sessions).set({ last_seen: now }).where(eq(t.sessions.hash, hash));
+    await db.update(u).set({ last_seen: now }).where(eq(u.id, user.id));
   }
-  const a: Actor = { kind: "user", id: u.id, name: u.name || u.email, email: u.email, instance_admin: !!u.instance_admin, perms: [] };
+  const a: Actor = { kind: "user", id: user.id, name: user.name || user.email, email: user.email, instance_admin: !!user.instance_admin, perms: [] };
   methods.set(a, s.method ?? "");
   hashes.set(c.req.raw, hash);
   return a;
@@ -92,16 +95,15 @@ export async function sessionActor(c: Context, control: ControlStore): Promise<A
 
 /** Starts a session for `userId`, replacing the one this browser had (rotation). */
 export async function startSession(c: Context, control: ControlStore, userId: string, method: string, ip: string | null): Promise<string> {
+  const { db, t } = control.orm;
   const old = getCookie(c, SESSION_COOKIE);
-  if (old && old.length <= 100) control.db.query("DELETE FROM sessions WHERE hash = ?").run(sha256(old));
+  if (old && old.length <= 100) await db.delete(t.sessions).where(eq(t.sessions.hash, sha256(old)));
   const token = randomToken();
   const now = Date.now();
   const { lifetime } = await lifetimes(control);
   const ua = (c.req.header("user-agent") ?? "").slice(0, 300);
-  control.db
-    .query("INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, ip, user_agent, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(sha256(token), userId, now, now, now + lifetime, ip, ua, method);
-  control.db.query("UPDATE users SET last_seen = ? WHERE id = ?").run(now, userId);
+  await db.insert(t.sessions).values({ hash: sha256(token), user_id: userId, created_at: now, last_seen: now, expires_at: now + lifetime, ip, user_agent: ua, method });
+  await db.update(t.users).set({ last_seen: now }).where(eq(t.users.id, userId));
   setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", path: "/", secure: await secureCookies(c, control), maxAge: Math.floor(lifetime / 1000) });
   return sha256(token);
 }
@@ -112,9 +114,8 @@ export async function createSession(control: ControlStore, userId: string, opts:
   const token = randomToken();
   const now = Date.now();
   const { lifetime } = await lifetimes(control);
-  control.db
-    .query("INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, ip, user_agent, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(sha256(token), userId, now, now, now + lifetime, opts.ip ?? null, opts.userAgent ?? null, opts.method ?? "dev");
+  const { db, t } = control.orm;
+  await db.insert(t.sessions).values({ hash: sha256(token), user_id: userId, created_at: now, last_seen: now, expires_at: now + lifetime, ip: opts.ip ?? null, user_agent: opts.userAgent ?? null, method: opts.method ?? "dev" });
   return token;
 }
 
@@ -124,7 +125,8 @@ export async function endSession(c: Context, control: ControlStore): Promise<str
   deleteCookie(c, SESSION_COOKIE, { path: "/", secure: await secureCookies(c, control) });
   if (!token || token.length > 100) return null;
   const hash = sha256(token);
-  const r = control.db.query("DELETE FROM sessions WHERE hash = ? RETURNING user_id").get(hash) as { user_id: string } | null;
+  const { db, t } = control.orm;
+  const [r] = await db.delete(t.sessions).where(eq(t.sessions.hash, hash)).returning({ user_id: t.sessions.user_id });
   return r?.user_id ?? null;
 }
 
@@ -139,7 +141,8 @@ export function deviceName(ua: string | null): string {
 export async function listSessions(control: ControlStore, userId: string, currentHash?: string): Promise<SessionView[]> {
   const now = Date.now();
   const { idle } = await lifetimes(control);
-  const rows = control.db.query("SELECT * FROM sessions WHERE user_id = ? ORDER BY last_seen DESC").all(userId) as SessionRow[];
+  const { db, t } = control.orm;
+  const rows = (await db.select().from(t.sessions).where(eq(t.sessions.user_id, userId)).orderBy(desc(t.sessions.last_seen), desc(t.sessions.hash))) as SessionRow[];
   return rows
     .filter((s) => s.expires_at > now && s.last_seen + idle > now)
     .map((s) => ({
@@ -155,20 +158,26 @@ export async function listSessions(control: ControlStore, userId: string, curren
 }
 
 /** Revokes one of the user's sessions by its id; false when there's no such session. */
-export function revokeSession(control: ControlStore, userId: string, id: string): boolean {
+export async function revokeSession(control: ControlStore, userId: string, id: string): Promise<boolean> {
   if (!/^[0-9a-f]{16}$/.test(id)) return false;
-  const r = control.db.query("DELETE FROM sessions WHERE user_id = ? AND substr(hash, 1, 16) = ? RETURNING hash").all(userId, id);
+  const { db, t } = control.orm;
+  const r = await db
+    .delete(t.sessions)
+    .where(and(eq(t.sessions.user_id, userId), sql`substr(${t.sessions.hash}, 1, 16) = ${id}`))
+    .returning({ hash: t.sessions.hash });
   return r.length > 0;
 }
 
 /** Revokes every session of the user except `keepHash`; returns how many ended. */
-export function revokeOtherSessions(control: ControlStore, userId: string, keepHash?: string): number {
-  return control.db.query("DELETE FROM sessions WHERE user_id = ? AND hash != ? RETURNING hash").all(userId, keepHash ?? "").length;
+export async function revokeOtherSessions(control: ControlStore, userId: string, keepHash?: string): Promise<number> {
+  const { db, t } = control.orm;
+  return (await db.delete(t.sessions).where(and(eq(t.sessions.user_id, userId), ne(t.sessions.hash, keepHash ?? ""))).returning({ hash: t.sessions.hash })).length;
 }
 
 /** Drops expired sessions (called now and then). */
 export async function pruneSessions(control: ControlStore) {
   const now = Date.now();
   const { idle } = await lifetimes(control);
-  control.db.query("DELETE FROM sessions WHERE expires_at <= ? OR last_seen <= ?").run(now, now - idle);
+  const { db, t } = control.orm;
+  await db.delete(t.sessions).where(or(lte(t.sessions.expires_at, now), lte(t.sessions.last_seen, now - idle)));
 }
