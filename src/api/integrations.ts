@@ -35,7 +35,7 @@ async function settings(): Promise<EmailSettings> {
     security: s?.security ?? "starttls",
     user: s?.user ?? "",
     from: s?.from ?? "",
-    has_pass: t.store.hasSecret(SMTP_PASS),
+    has_pass: await t.store.hasSecret(SMTP_PASS),
     updated_at: s?.updated_at ?? null,
   };
 }
@@ -55,8 +55,8 @@ async function save(b: Record<string, unknown>): Promise<EmailSettings> {
   if (preset && !EMAIL_PRESETS.some((p) => p.id === preset)) throw new HttpError(400, `unknown preset "${preset}"`);
   const t = tenant();
   await t.store.set(SMTP_KEY, { preset: preset || "custom", host, port, security, user, from, updated_at: Date.now() } satisfies SmtpSettings);
-  if (typeof b.pass === "string" && b.pass) t.store.setSecret(SMTP_PASS, b.pass);
-  else if (b.pass === null) t.store.setSecret(SMTP_PASS, null);
+  if (typeof b.pass === "string" && b.pass) await t.store.setSecret(SMTP_PASS, b.pass);
+  else if (b.pass === null) await t.store.setSecret(SMTP_PASS, null);
   await t.store.audit({ actor: "user", action: "email.settings", target: host, detail: { preset: preset || "custom", port, security, pass: typeof b.pass === "string" ? "replaced" : b.pass === null ? "cleared" : "kept" } });
   return await settings();
 }
@@ -139,7 +139,7 @@ export const integrations: ApiArea = {
     "integrations.email.remove": async () => {
       const t = tenant();
       await t.store.set(SMTP_KEY, null);
-      t.store.setSecret(SMTP_PASS, null);
+      await t.store.setSecret(SMTP_PASS, null);
       await t.store.audit({ actor: "user", action: "email.removed" });
       return await settings();
     },

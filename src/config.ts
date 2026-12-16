@@ -100,7 +100,7 @@ export async function readWorkspace(store: TenantStore, fallbackName = store.id,
     ? { ...d, ...saved, id: store.id, llm: { ...d.llm, ...saved.llm }, github: { ...d.github, ...saved.github }, gitlab: { ...d.gitlab, ...saved.gitlab } }
     : d;
   for (const [name, [, set]] of Object.entries(SECRETS)) {
-    const v = store.secret(name);
+    const v = await store.secret(name, db);
     if (v !== undefined) set(w, v);
   }
   return w;
@@ -109,7 +109,7 @@ export async function readWorkspace(store: TenantStore, fallbackName = store.id,
 export async function writeWorkspace(store: TenantStore, w: Workspace, db?: OrmDb): Promise<void> {
   const plain: Workspace = structuredClone(w);
   for (const [name, [get, set]] of Object.entries(SECRETS)) {
-    store.setSecret(name, get(w) || null);
+    await store.setSecret(name, get(w) || null, db);
     set(plain, undefined);
   }
   if (plain.github.app) {

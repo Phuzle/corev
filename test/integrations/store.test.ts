@@ -36,7 +36,7 @@ describe("integration store", () => {
     expect((await s.get(r!.id))!.status).toMatchObject({ state: "error", detail: "invalid_auth" });
     await s.remove(r!.id);
     expect(await s.get(r!.id)).toBeUndefined();
-    expect(tenant.secretNames().filter((n) => n.startsWith("integration:"))).toEqual([]);
+    expect((await tenant.secretNames()).filter((n) => n.startsWith("integration:"))).toEqual([]);
     await expect(s.require(r!.id)).rejects.toThrow("no integration");
   });
 });

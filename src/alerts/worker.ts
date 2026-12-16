@@ -35,7 +35,7 @@ export const SMTP_PASS = "email.smtp.pass";
 export async function smtpConfig(): Promise<SmtpConfig | null> {
   const s = await tenant().store.get<SmtpSettings>(SMTP_KEY);
   if (!s?.host) return null;
-  const pass = tenant().store.secret(SMTP_PASS);
+  const pass = await tenant().store.secret(SMTP_PASS);
   return { host: s.host, port: s.port, security: s.security, from: s.from, ...(s.user ? { user: s.user } : {}), ...(pass ? { pass } : {}), timeoutMs: 20_000 };
 }
 

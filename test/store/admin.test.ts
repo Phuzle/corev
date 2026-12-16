@@ -25,7 +25,7 @@ describe("database admin on SQLite", () => {
     id = await createTenant(control, vault, "Acme");
     key = vault.tenantKey(id);
     const t = new TenantStore(id, key);
-    t.setSecret("token", ["ghp", "fake", "1"].join("_"));
+    await t.setSecret("token", ["ghp", "fake", "1"].join("_"));
     await t.set("x", { a: 1 });
     await t.audit({ actor: "me", action: "test" });
     t.close();
@@ -83,7 +83,7 @@ describe("database admin on SQLite", () => {
     raw.close();
     const copy = new TenantStore(id, key, join(home, "bk", "tenants", id, "tenant.db"));
     try {
-      expect(copy.secret("token")).toBe(["ghp", "fake", "1"].join("_"));
+      expect(await copy.secret("token")).toBe(["ghp", "fake", "1"].join("_"));
       expect(await copy.get("x")).toEqual({ a: 1 });
     } finally {
       copy.close();

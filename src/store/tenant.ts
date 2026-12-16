@@ -171,22 +171,30 @@ export class TenantStore {
 
   private aad = (name: string) => `secret:${this.id}:${name}`;
 
-  secret(name: string): string | undefined {
-    const r = this.db.query("SELECT sealed FROM secrets WHERE name = ?").get(name) as { sealed: string } | null;
+  async secret(name: string, db: OrmDb = this.orm.db): Promise<string | undefined> {
+    const s = this.orm.t.secrets;
+    const [r] = await db.select({ sealed: s.sealed }).from(s).where(eq(s.name, name));
     return r ? open(this.key, r.sealed, this.aad(name)).toString("utf8") : undefined;
   }
 
-  hasSecret(name: string): boolean {
-    return !!this.db.query("SELECT 1 FROM secrets WHERE name = ?").get(name);
+  async hasSecret(name: string, db: OrmDb = this.orm.db): Promise<boolean> {
+    const s = this.orm.t.secrets;
+    return (await db.select({ name: s.name }).from(s).where(eq(s.name, name))).length > 0;
   }
 
-  setSecret(name: string, value: string | null | undefined) {
-    if (!value) this.db.query("DELETE FROM secrets WHERE name = ?").run(name);
-    else this.db.query("INSERT INTO secrets (name, sealed, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at").run(name, seal(this.key, value, this.aad(name)), Date.now());
+  async setSecret(name: string, value: string | null | undefined, db: OrmDb = this.orm.db) {
+    const s = this.orm.t.secrets;
+    if (!value) {
+      await db.delete(s).where(eq(s.name, name));
+      return;
+    }
+    const r = { name, sealed: seal(this.key, value, this.aad(name)), updated_at: Date.now() };
+    await db.insert(s).values(r).onConflictDoUpdate({ target: s.name, set: { sealed: r.sealed, updated_at: r.updated_at } });
   }
 
-  secretNames(): string[] {
-    return (this.db.query("SELECT name FROM secrets ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+  async secretNames(): Promise<string[]> {
+    const s = this.orm.t.secrets;
+    return (await this.orm.db.select({ name: s.name }).from(s).orderBy(asc(s.name))).map((r) => r.name);
   }
 
   // ---- reviews (the whole job as JSON for now; split into tables with the M3 engine)

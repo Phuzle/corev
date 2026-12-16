@@ -55,7 +55,7 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     keys = Object.fromEntries(ids.map((id) => [id, vault.tenantKey(id)]));
     for (const id of ids) {
       const t = new TenantStore(id, keys[id]);
-      t.setSecret("token", `${token}_${id}`);
+      await t.setSecret("token", `${token}_${id}`);
       await t.set("who", id);
       for (let i = 0; i < 3; i++) await t.audit({ actor: id, action: `a${i}` });
       t.close();
@@ -385,7 +385,7 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     // The backup is a working SQLite data folder: the secret opens with the tenant's key.
     const t = new TenantStore(ids[0], keys[ids[0]], join(out, "tenants", ids[0], "tenant.db"));
     try {
-      expect(t.secret("token")).toBe(`${token}_${ids[0]}`);
+      expect(await t.secret("token")).toBe(`${token}_${ids[0]}`);
     } finally {
       t.close();
     }
