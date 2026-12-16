@@ -31,11 +31,11 @@ let app: GitHubApp;
 const savedGates = { ...gates };
 const realFetch = globalThis.fetch;
 
-beforeAll(() => {
+beforeAll(async () => {
   home = tempHome();
   control = new ControlStore();
   const vault = new Vault(control);
-  id = seed(control, vault);
+  id = await seed(control, vault);
   store = new TenantStore(id, vault.tenantKey(id));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;

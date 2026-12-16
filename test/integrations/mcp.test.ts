@@ -34,7 +34,7 @@ const api = async (method: string, path: string, body?: unknown) => {
 beforeAll(async () => {
   home = tempHome("corev-mcp-");
   inst = testInstance({ workers: 2 });
-  ws = seed(inst.control, inst.vault);
+  ws = await seed(inst.control, inst.vault);
   const r = await api("POST", `/api/w/${ws}/mcp/tokens`, { name: "Claude Code" });
   expect(r.status).toBe(201);
   token = r.body.token;

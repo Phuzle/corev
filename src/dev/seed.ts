@@ -86,7 +86,7 @@ function job(id: string, created: number, title: string, changes: { ref: string;
   };
 }
 
-export function seed(control: ControlStore, vault: Vault): string {
+export async function seed(control: ControlStore, vault: Vault): Promise<string> {
   const id = control.tenant("demo") ? "demo" : createTenant(control, vault, "Demo", { id: "demo", seed: (w) => (w.orgs = ["acme"]) });
   const store = new TenantStore(id, vault.tenantKey(id));
   try {
@@ -105,7 +105,7 @@ export function seed(control: ControlStore, vault: Vault): string {
         finding(0, "web/src/Checkout.tsx", 12, "major", "maintainability", "A div is not a button", "Keyboard and screen-reader users can't pay: a `<div onClick>` isn't focusable and has no role.", "  return <button type=\"button\" onClick={pay} disabled={loading}>Pay {cart.total}</button>;"),
         finding(0, "web/src/Checkout.tsx", 8, "minor", "reliability", "A failed payment leaves the button stuck", "If `api.pay` throws, nothing catches it, so the error state is never set and the spinner never stops."),
       ]));
-    seedHistory(store, now);
+    await seedHistory(store, now);
     seedPrs(store, now);
     store.audit({ actor: "cli", action: "dev.seed" });
   } finally {
@@ -130,7 +130,7 @@ function rng(seed: number) {
  * agents, so Usage and agent history have something to chart. Rows use review
  * ids `seed-hist-<n>`; reseeding skips the ones already there.
  */
-function seedHistory(store: TenantStore, now: number) {
+async function seedHistory(store: TenantStore, now: number) {
   const rand = rng(482);
   const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)]!;
   const repos = [
@@ -168,7 +168,7 @@ function seedHistory(store: TenantStore, now: number) {
     const count = 1 + Math.floor(rand() * 3);
     for (let i = 0; i < count; i++, n++) {
       const review = `seed-hist-${n}`;
-      if (store.history.forReview(review).length) continue;
+      if ((await store.history.forReview(review)).length) continue;
       const { repo, languages } = pick(repos);
       const model = pick(models);
       const group = pick(["quick", "standard", "standard", "deep"] as const);
@@ -204,7 +204,7 @@ function seedHistory(store: TenantStore, now: number) {
         t += g.task === "review" ? 0 : ms;
         return run;
       });
-      store.history.record(review, repo, runs, new Map(), kept);
+      await store.history.record(review, repo, runs, new Map(), kept);
     }
   }
 }

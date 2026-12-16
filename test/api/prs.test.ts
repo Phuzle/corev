@@ -21,10 +21,10 @@ describe("PR pages through the API", () => {
     return { status: r.status, body: (await r.json()) as T };
   };
 
-  beforeAll(() => {
+  beforeAll(async () => {
     home = tempHome("corev-prs-");
     inst = testInstance({ workers: 1 });
-    ws = seed(inst.control, inst.vault);
+    ws = await seed(inst.control, inst.vault);
   });
   afterAll(async () => {
     await inst.close();

@@ -49,7 +49,7 @@ afterAll(() => home.done());
 test("a review with failing CI waits, classifies and posts CI suggestions on their own", async () => {
   const control = new ControlStore();
   const vault = new Vault(control);
-  const ws = seed(control, vault);
+  const ws = await seed(control, vault);
   const store = new TenantStore(ws, vault.tenantKey(ws));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;

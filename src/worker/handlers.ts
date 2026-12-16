@@ -207,8 +207,8 @@ export function handlers(): Record<string, Handler> {
       tenant().store.audit({ actor: str(p.actor) || "user", action: "group.delete", target: str(p.id) });
       return { ok: true };
     },
-    "agents.history": (p) =>
-      visibleRuns(tenant().store.history.forAgent(str(p.id), {
+    "agents.history": async (p) =>
+      visibleRuns(await tenant().store.history.forAgent(str(p.id), {
         repo: p.repo ? str(p.repo) : undefined,
         model: p.model ? str(p.model) : undefined,
         effort: p.effort ? str(p.effort) : undefined,

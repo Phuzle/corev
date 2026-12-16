@@ -50,7 +50,7 @@ beforeAll(async () => {
   home = tempHome("corev-issues-");
   control = new ControlStore();
   const vault = new Vault(control);
-  ws = seed(control, vault);
+  ws = await seed(control, vault);
   store = new TenantStore(ws, vault.tenantKey(ws));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;

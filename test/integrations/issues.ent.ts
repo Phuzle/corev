@@ -84,7 +84,7 @@ describe("issue trackers in the worker: repo scope and outbound guardrails", () 
     home = tempHome("corev-issues-ent-");
     control = new ControlStore();
     const vault = new Vault(control);
-    const ws = seed(control, vault);
+    const ws = await seed(control, vault);
     store = new TenantStore(ws, vault.tenantKey(ws));
     // Main answers the instance policy layer with nothing: Enterprise defaults (no private addresses, no http).
     const main: Endpoint = new Endpoint((m) => {

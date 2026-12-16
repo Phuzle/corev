@@ -1,4 +1,7 @@
 import type { Database } from "bun:sqlite";
+import { and, asc, count, countDistinct, desc, eq, gte, like, ne, sql } from "drizzle-orm";
+import { type Orm, type TenantTables, tenantOrm } from "../store/orm";
+import type { agent_runs } from "../store/schema/sqlite/tenant";
 import type { Effort } from "../connectors";
 import type { ForecastRun } from "./run";
 import type { AgentRun } from "./types";
@@ -50,62 +53,91 @@ export const DEFAULT_PRICES: Record<string, Price> = {
 };
 
 export class HistoryStore {
-  constructor(private db: Database) {}
+  private o: Orm<TenantTables>;
+  constructor(db: Database | Orm<TenantTables>) {
+    this.o = tenantOrm(db);
+  }
 
   /** `kept`: per agent, how many of its findings survived verification. */
-  record(review: string, repo: string, runs: AgentRun[], versions: Map<string, number>, kept: Map<string, number>) {
-    const q = this.db.query(
-      `INSERT INTO agent_runs (review_id, at, node, agent, agent_version, task, state, model, effort, repo, languages, files, changed_lines,
-        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, ms, tool_calls, findings, kept)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
+  async record(review: string, repo: string, runs: AgentRun[], versions: Map<string, number>, kept: Map<string, number>) {
     const credited = new Set<string>();
-    this.db.transaction(() => {
-      for (const r of runs) {
-        if (r.state === "queued" || r.state === "running") continue;
-        q.run(
-          review, r.started ?? Date.now(), r.node, r.agent, versions.get(r.agent) ?? 1, r.task, r.state, r.model, r.effort, repo, JSON.stringify(r.languages),
-          r.files, r.lines, r.usage.input_tokens, r.usage.output_tokens, r.usage.cache_read_tokens, r.usage.cache_write_tokens,
-          r.started && r.finished ? r.finished - r.started : 0, r.tool_calls, r.findings,
-          // Kept findings are credited once per agent, to its first run, so fan-out copies don't count them twice.
-          r.task === "review" && !credited.has(r.agent) && credited.add(r.agent) ? (kept.get(r.agent) ?? 0) : 0,
-        );
-      }
-    })();
+    const rows = runs
+      .filter((r) => r.state !== "queued" && r.state !== "running")
+      .map((r) => ({
+        review_id: review,
+        at: r.started ?? Date.now(),
+        node: r.node,
+        agent: r.agent,
+        agent_version: versions.get(r.agent) ?? 1,
+        task: r.task,
+        state: r.state,
+        model: r.model,
+        effort: r.effort,
+        repo,
+        languages: JSON.stringify(r.languages),
+        files: r.files,
+        changed_lines: r.lines,
+        input_tokens: r.usage.input_tokens,
+        output_tokens: r.usage.output_tokens,
+        cache_read_tokens: r.usage.cache_read_tokens,
+        cache_write_tokens: r.usage.cache_write_tokens,
+        ms: r.started && r.finished ? r.finished - r.started : 0,
+        tool_calls: r.tool_calls,
+        findings: r.findings,
+        // Kept findings are credited once per agent, to its first run, so fan-out copies don't count them twice.
+        kept: r.task === "review" && !credited.has(r.agent) && credited.add(r.agent) ? (kept.get(r.agent) ?? 0) : 0,
+      }));
+    if (rows.length) await this.o.db.insert(this.o.t.agent_runs).values(rows);
   }
 
   /** Runs of one agent, newest first, with optional filters. */
-  forAgent(agent: string, f: { repo?: string; model?: string; effort?: string; language?: string; since?: number; limit?: number } = {}): HistoryRow[] {
-    const where = ["agent = ?"];
-    const args: (string | number)[] = [agent];
-    if (f.repo) where.push("repo = ?"), args.push(f.repo);
-    if (f.model) where.push("model = ?"), args.push(f.model);
-    if (f.effort) where.push("effort = ?"), args.push(f.effort);
-    if (f.since) where.push("at >= ?"), args.push(f.since);
-    if (f.language) where.push("languages LIKE ?"), args.push(`%"${f.language.replace(/[%_"]/g, "")}"%`);
-    args.push(Math.min(f.limit ?? 500, 5000));
-    return (this.db.query(`SELECT * FROM agent_runs WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT ?`).all(...args) as any[]).map(row);
+  async forAgent(agent: string, f: { repo?: string; model?: string; effort?: string; language?: string; since?: number; limit?: number } = {}): Promise<HistoryRow[]> {
+    const r = this.o.t.agent_runs;
+    const where = [eq(r.agent, agent)];
+    if (f.repo) where.push(eq(r.repo, f.repo));
+    if (f.model) where.push(eq(r.model, f.model));
+    if (f.effort) where.push(eq(r.effort, f.effort));
+    if (f.since) where.push(gte(r.at, f.since));
+    if (f.language) where.push(like(r.languages, `%"${f.language.replace(/[%_"\\]/g, "")}"%`));
+    const rows = await this.o.db.select().from(r).where(and(...where)).orderBy(desc(r.at)).limit(Math.min(f.limit ?? 500, 5000));
+    return rows.map(row);
   }
 
   /** Recent finished runs for the agents in a forecast, for the estimate. */
-  recent(agents: string[], perAgent = 50): HistoryRow[] {
-    const q = this.db.query("SELECT * FROM agent_runs WHERE agent = ? AND state = 'done' ORDER BY at DESC LIMIT ?");
-    return [...new Set(agents)].flatMap((a) => (q.all(a, perAgent) as any[]).map(row));
+  async recent(agents: string[], perAgent = 50): Promise<HistoryRow[]> {
+    const r = this.o.t.agent_runs;
+    const out: HistoryRow[] = [];
+    for (const a of new Set(agents)) {
+      const rows = await this.o.db.select().from(r).where(and(eq(r.agent, a), eq(r.state, "done"))).orderBy(desc(r.at)).limit(perAgent);
+      out.push(...rows.map(row));
+    }
+    return out;
   }
 
-  forReview(review: string): HistoryRow[] {
-    return (this.db.query("SELECT * FROM agent_runs WHERE review_id = ? ORDER BY id").all(review) as any[]).map(row);
+  async forReview(review: string): Promise<HistoryRow[]> {
+    const r = this.o.t.agent_runs;
+    return (await this.o.db.select().from(r).where(eq(r.review_id, review)).orderBy(asc(r.id))).map(row);
   }
 
   /** Tokens per model since `at`, for limits and the usage page. */
-  usageSince(at: number): { model: string; input: number; output: number; cache_read: number; cache_write: number; runs: number; reviews: number }[] {
-    return this.db
-      .query(
-        `SELECT model, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read_tokens) AS cache_read,
-                SUM(cache_write_tokens) AS cache_write, COUNT(*) AS runs, COUNT(DISTINCT review_id) AS reviews
-         FROM agent_runs WHERE at >= ? AND model != '' GROUP BY model ORDER BY model`,
-      )
-      .all(at) as any[];
+  async usageSince(at: number): Promise<{ model: string; input: number; output: number; cache_read: number; cache_write: number; runs: number; reviews: number }[]> {
+    const r = this.o.t.agent_runs;
+    // SUM of a bigint is numeric on Postgres (a string through the driver): map to numbers.
+    const total = (c: typeof r.input_tokens) => sql<number>`COALESCE(SUM(${c}), 0)`.mapWith(Number);
+    return this.o.db
+      .select({
+        model: r.model,
+        input: total(r.input_tokens),
+        output: total(r.output_tokens),
+        cache_read: total(r.cache_read_tokens),
+        cache_write: total(r.cache_write_tokens),
+        runs: count(),
+        reviews: countDistinct(r.review_id),
+      })
+      .from(r)
+      .where(and(gte(r.at, at), ne(r.model, "")))
+      .groupBy(r.model)
+      .orderBy(asc(r.model));
   }
 }
 
@@ -114,7 +146,7 @@ export function costOf(u: { input: number; output: number; cache_read: number; c
   return (u.input * p.input + u.output * p.output + u.cache_read * p.cache_read + u.cache_write * p.cache_write) / 1_000_000;
 }
 
-function row(r: any): HistoryRow {
+function row(r: typeof agent_runs.$inferSelect): HistoryRow {
   const { changed_lines, languages, ...rest } = r;
   return { ...rest, lines: changed_lines, languages: JSON.parse(languages) };
 }

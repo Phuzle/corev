@@ -272,8 +272,8 @@ export async function usageNow(ws: string) {
   assertTenant(ws);
   const t = tenant();
   const values = await policyValues();
-  const today = t.store.history.usageSince(startOfDay());
-  const month = t.store.history.usageSince(startOfMonth());
+  const today = await t.store.history.usageSince(startOfDay());
+  const month = await t.store.history.usageSince(startOfMonth());
   const tokensToday = today.reduce((n, m) => n + m.input + m.output, 0);
   const reviewsToday = t.store.reviews<Job>(1000).filter((j) => j.created >= startOfDay()).length;
   const unpriced = new Set<string>();
@@ -668,7 +668,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     if (redactions) t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.id, detail: { count: redactions } });
     const kept = new Map<string, number>();
     for (const f of res.findings) for (const a of f.agents) kept.set(a, (kept.get(a) ?? 0) + 1);
-    t.store.history.record(job.id, repo, res.runs, new Map([...agents.values()].map((a) => [a.id, a.version])), kept);
+    await t.store.history.record(job.id, repo, res.runs, new Map([...agents.values()].map((a) => [a.id, a.version])), kept);
   } catch (e) {
     if (e instanceof ConnectorError && e.code === "aborted") {
       job.state = "cancelled";
@@ -751,7 +751,7 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
     }
     return modelOf.get(agent)!;
   };
-  const est = estimate(f.runs, t.store.history.recent(f.runs.map((r) => r.agent)), {
+  const est = estimate(f.runs, await t.store.history.recent(f.runs.map((r) => r.agent)), {
     model,
     version: (a) => agents.get(a)?.version ?? 1,
     price: priceOf,

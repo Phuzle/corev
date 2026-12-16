@@ -13,7 +13,7 @@ let token = "";
 beforeAll(async () => {
   home = tempHome("corev-mcp-prs-");
   inst = testInstance({ workers: 1 });
-  const ws = seed(inst.control, inst.vault);
+  const ws = await seed(inst.control, inst.vault);
   const r = await inst.app.request(`/api/w/${ws}/mcp/tokens`, { method: "POST", headers: W, body: JSON.stringify({ name: "Claude Code" }) });
   token = ((await r.json()) as any).token;
 });

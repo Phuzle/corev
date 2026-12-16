@@ -30,11 +30,11 @@ describe("PR pages in the worker: team repo scopes", () => {
   const as = async <T = any>(who: Actor, m: string, p: Record<string, unknown> = {}): Promise<T> => h[m]!({ ...p, who, actor: who.name });
   const platform = member("reviewer", ["github:acme/api", "github:acme/web", "gitlab:acme/*"]);
 
-  beforeAll(() => {
+  beforeAll(async () => {
     home = tempHome("corev-prs-ent-");
     control = new ControlStore();
     const vault = new Vault(control);
-    const ws = seed(control, vault);
+    const ws = await seed(control, vault);
     store = new TenantStore(ws, vault.tenantKey(ws));
     const main: Endpoint = new Endpoint((m) => {
       if (m.t !== "req") return;

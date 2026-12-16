@@ -20,7 +20,7 @@ afterAll(() => home.done());
 test("two clicks on Post make one post", async () => {
   const control = new ControlStore();
   const vault = new Vault(control);
-  const id = seed(control, vault);
+  const id = await seed(control, vault);
   const store = new TenantStore(id, vault.tenantKey(id));
   // No main process here: no instance policy layer, and every other call fails.
   const main: Endpoint = new Endpoint((m) => {
