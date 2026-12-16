@@ -152,20 +152,20 @@ export function handlers(): Record<string, Handler> {
     "memory.list": async (p) => {
       const m = await memoryStore();
       const scope = str(p.scope) || "tenant";
-      const entries = m.entries({ scope });
-      return { tabs: m.tabs(scope), entries, sizes: m.sizes(scope), stale: staleEntries(entries, null, Date.now(), 90), proposals: m.proposals({ scope, state: "pending" }) };
+      const entries = await m.entries({ scope });
+      return { tabs: await m.tabs(scope), entries, sizes: await m.sizes(scope), stale: staleEntries(entries, null, Date.now(), 90), proposals: await m.proposals({ scope, state: "pending" }) };
     },
     "memory.tab.create": async (p) => (await memoryStore()).createTab(actor(p), { scope: str(p.scope), name: str(p.name) }),
     "memory.tab.rename": async (p) => (await memoryStore()).renameTab(actor(p), str(p.id), str(p.name)),
     "memory.tab.reorder": async (p) => (await memoryStore()).reorderTabs(actor(p), str(p.scope), Array.isArray(p.ids) ? p.ids.map(String) : []),
     "memory.tab.delete": async (p) => {
-      (await memoryStore()).deleteTab(actor(p), str(p.id), { withEntries: p.withEntries === true });
+      await (await memoryStore()).deleteTab(actor(p), str(p.id), { withEntries: p.withEntries === true });
       return { ok: true };
     },
     "memory.entry.create": async (p) => (await memoryStore()).createEntry(actor(p), p.entry),
     "memory.entry.update": async (p) => (await memoryStore()).updateEntry(actor(p), str(p.id), p.patch ?? {}),
     "memory.entry.delete": async (p) => {
-      (await memoryStore()).deleteEntry(actor(p), str(p.id));
+      await (await memoryStore()).deleteEntry(actor(p), str(p.id));
       return { ok: true };
     },
     "memory.proposal.approve": async (p) => (await memoryStore()).approveProposal(actor(p), str(p.id), p.edits ?? {}),

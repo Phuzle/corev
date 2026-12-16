@@ -3,10 +3,14 @@ import type { SQL } from "bun";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { CiHistory } from "../../src/ci/history";
+import { AgentStore } from "../../src/engine/agents";
+import { HistoryStore } from "../../src/engine/history";
+import { MemoryStore } from "../../src/memory";
 import { backup, checkDatabase, copySqliteToPg, migrateAll, pgTenantIds } from "../../src/store/admin";
 import { type DbConfig, dbConfigFromEnv, schemaName } from "../../src/store/config";
 import { ControlStore } from "../../src/store/control";
 import { MIGRATIONS } from "../../src/store/migrations";
+import { tenantOrm } from "../../src/store/orm";
 import { appliedPg, connectPg, migratePg, quoteIdent } from "../../src/store/pg";
 import { createTenant } from "../../src/store/tenants";
 import { TenantStore } from "../../src/store/tenant";
@@ -138,6 +142,50 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     expect(typeof b[0].at).toBe("number");
     await h.prune(0);
     expect((await h.commit("r", "abc")).size).toBe(0);
+  });
+
+  test("agents, run history and memory behave as on SQLite", async () => {
+    const schema = schemaName(cfg, "tenant", "stores-0001");
+    await migratePg(cfg, schema, "tenant");
+    const o = tenantOrm(await client(schema));
+
+    const agents = new AgentStore(o);
+    const base = (await agents.agents()).find((a) => a.builtin)!;
+    await agents.saveAgent({ ...base, id: "custom-one", name: "Custom" });
+    await agents.saveAgent({ ...base, id: "custom-one", name: "Custom 2" });
+    expect((await agents.agentMap()).get("custom-one")).toMatchObject({ name: "Custom 2", builtin: false });
+    await agents.deleteAgent("custom-one");
+    expect((await agents.agentMap()).has("custom-one")).toBe(false);
+
+    const history = new HistoryStore(o);
+    const run = (agent: string, state: string, started: number) =>
+      ({ node: agent, agent, task: "review", state, model: "mock/m", effort: "medium", languages: ["ts"], files: 1, lines: 10, usage: { input_tokens: 100, output_tokens: 20, cache_read_tokens: 0, cache_write_tokens: 0 }, started, finished: started + 5, tool_calls: 0, findings: 2 }) as never;
+    await history.record("rev1", "acme/app", [run("a", "done", 10), run("a", "done", 20), run("b", "failed", 30)], new Map(), new Map([["a", 1]]));
+    expect((await history.forReview("rev1")).map((r) => [r.agent, r.kept, r.lines])).toEqual([["a", 1, 10], ["a", 0, 10], ["b", 0, 10]]);
+    expect((await history.forAgent("a", { language: "ts" })).map((r) => r.at)).toEqual([20, 10]);
+    expect((await history.recent(["a", "b"])).length).toBe(2);
+    expect(await history.usageSince(0)).toEqual([{ model: "mock/m", input: 300, output: 60, cache_read: 0, cache_write: 0, runs: 3, reviews: 1 }]);
+
+    const events: string[] = [];
+    const memory = new MemoryStore(o, { onAudit: (e) => void events.push(e.action) });
+    const tab = await memory.createTab("ana", { scope: "tenant", name: "Notes" });
+    const { entry } = await memory.createEntry("ana", { tab: tab.id, body: "Use UTC." });
+    expect(await memory.markUsed([entry.id, "nope"], 7)).toBe(1);
+    const { proposal } = await memory.propose("corev", { scope: "tenant", tab_name: "Ideas", body: "Prefer CTEs.", source: "proposed:cori", evidence: { text: "", links: [] } });
+    expect((await memory.approveProposal("ana", proposal.id)).entry.tab_name).toBe("Ideas");
+    expect(await memory.sizes()).toEqual([{ scope: "tenant", tabs: 2, entries: 2, bytes: 20, limit: 256 * 1024, pending: 0 }]);
+    // A throwing audit hook rolls the change back inside the Postgres transaction.
+    const failing = new MemoryStore(o, { onAudit: () => { throw new Error("audit down"); } });
+    await expect(failing.createTab("a", { scope: "tenant", name: "Lost" })).rejects.toThrow("audit down");
+    expect((await memory.tabs("tenant")).map((t) => t.name)).toEqual(["Notes", "Ideas"]);
+    // Export, then import into a fresh schema.
+    const data = await memory.exportJson();
+    const other = schemaName(cfg, "tenant", "stores-0002");
+    await migratePg(cfg, other, "tenant");
+    const into = new MemoryStore(tenantOrm(await client(other)));
+    expect((await into.importJson("bo", data)).map((i) => i.action)).toEqual(["create", "create", "create", "create"]);
+    expect(await into.entry(entry.id)).toMatchObject({ body: "Use UTC.", use_count: 1, last_used: 7 });
+    expect(events).toEqual(["memory.tab.create", "memory.entry.create", "memory.proposal.create", "memory.proposal.approve"]);
   });
 
   test("db check: ok, then pending and drift", async () => {

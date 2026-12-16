@@ -550,7 +550,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     const selected = values["memory.enabled"] === false
       ? { text: "", used: [] }
       : selectMemory({
-          scopes: memoryScopes.map((m) => ({ scope: m.scope, entries: [...memory.entries({ scope: m.scope }), ...(m.scope === extras.memoryScope ? extras.memory : [])], budgetTokens: m.budget })),
+          scopes: await Promise.all(memoryScopes.map(async (m) => ({ scope: m.scope, entries: [...(await memory.entries({ scope: m.scope })), ...(m.scope === extras.memoryScope ? extras.memory : [])], budgetTokens: m.budget }))),
           changedPaths,
           languages: languagesOf(changedPaths),
         });
@@ -621,7 +621,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       if (merged.suppressed.length) res.notes.push(`${merged.suppressed.length} finding(s) you rejected before were not raised again.`);
     }
     job.memory_used = selected.used.map((u) => ({ id: u.id, scope: u.scope, tab_name: u.tab_name }));
-    if (selected.used.length) memory.markUsed(selected.used.map((u) => u.id));
+    if (selected.used.length) await memory.markUsed(selected.used.map((u) => u.id));
     job.dropped = res.dropped;
     job.summary = res.summary;
     job.runs = res.runs;
@@ -899,8 +899,8 @@ export async function setFindingState(ws: string, id: string, findingId: string,
       const rejections = recent.flatMap((j) => j.findings.filter((x) => x.state === "rejected" && x.reason).map((x) => ({ id: `${j.id}/${x.id}`, path: x.path, category: x.category, title: x.title, reason: x.reason! })));
       const memory = t.store.memory(redactFromPolicy(values));
       for (const draft of proposeFromRejections(rejections)) {
-        const { proposal, created } = memory.propose("corev", { ...draft, scope: repoScope(c) });
-        if (created && values["memory.auto_accept"] === true) memory.approveProposal("corev", proposal.id);
+        const { proposal, created } = await memory.propose("corev", { ...draft, scope: repoScope(c) });
+        if (created && values["memory.auto_accept"] === true) await memory.approveProposal("corev", proposal.id);
       }
     }
   }

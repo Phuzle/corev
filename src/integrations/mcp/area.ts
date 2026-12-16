@@ -201,8 +201,7 @@ export const mcpArea: ApiArea = {
         const f = job.findings.find((x) => x.id === findingId)!;
         const c = job.changes[f.change];
         const m = await memoryStore();
-        const memory = (f.memory ?? [])
-          .map((id) => m.entry(id.replace(/^memory:/, "").split(" ")[0]!))
+        const memory = (await Promise.all((f.memory ?? []).map((id) => m.entry(id.replace(/^memory:/, "").split(" ")[0]!))))
           .filter((e): e is NonNullable<typeof e> => !!e && scopeVisible(e.scope))
           .map((e) => ({ id: e.id, scope: e.scope, tab: e.tab_name, body: e.body }));
         const siblings = job.findings.filter((x) => x.id !== f.id && x.path === f.path).map((x) => ({ id: x.id, line: x.line, severity: x.severity, title: x.title }));
@@ -226,7 +225,7 @@ export const mcpArea: ApiArea = {
       const tags = strs(p.tags).map((t) => t.toLowerCase());
       const limit = Math.min(Math.max(Number(p.limit) || 20, 1), 100);
       if (scope && !scopeVisible(scope)) throw new HttpError(403, `you can't read memory of ${scope}`);
-      const entries = m.entries(scope ? { scope } : {}).filter((e) => scopeVisible(e.scope));
+      const entries = (await m.entries(scope ? { scope } : {})).filter((e) => scopeVisible(e.scope));
       const hits = entries.filter((e) => matches(e, words) && (!tags.length || tags.every((t) => e.tags.map((x) => x.toLowerCase()).includes(t))));
       return {
         entries: hits.slice(0, limit).map((e) => ({ id: e.id, scope: e.scope, tab: e.tab_name, body: e.body, paths: e.paths, languages: e.languages, tags: e.tags, source: e.source, updated: e.updated })),
@@ -237,7 +236,7 @@ export const mcpArea: ApiArea = {
       const scope = str(p.scope) || "tenant";
       if (!scopeVisible(scope)) throw new HttpError(403, `you can't propose memory for ${scope}`);
       const m = await memoryStore();
-      const r = m.propose(`mcp:${actorOf(p)}`, {
+      const r = await m.propose(`mcp:${actorOf(p)}`, {
         scope,
         tab_name: str(p.tab_name).trim() || "From agents",
         body: str(p.body),

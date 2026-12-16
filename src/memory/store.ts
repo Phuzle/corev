@@ -1,4 +1,7 @@
 import type { Database } from "bun:sqlite";
+import { and, asc, count, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { type Orm, type OrmDb, type TenantTables, tenantOrm } from "../store/orm";
+import type { memory_proposals } from "../store/schema/sqlite/tenant";
 import { randomBytes } from "node:crypto";
 import { redactText, type RedactHit, type RedactOptions } from "../policy/redact";
 import {
@@ -58,7 +61,7 @@ export const MEMORY_MIGRATION = `CREATE TABLE memory_tabs (
 
 export interface MemoryStoreOptions {
   /** Called inside the change's transaction, so a throwing hook rolls the change back. */
-  onAudit?: (event: MemoryAuditEvent) => void;
+  onAudit?: (event: MemoryAuditEvent) => void | Promise<void>;
   limits?: Partial<MemoryLimits>;
   /** From the guardrail policy (redact_secrets, redact_emails, custom patterns). Secrets are masked by default. */
   redact?: RedactOptions;
@@ -154,7 +157,8 @@ interface EntryRow {
   review_by: number | null;
 }
 
-const ENTRY_SELECT = `SELECT e.*, t.name AS tab_name FROM memory_entries e JOIN memory_tabs t ON t.id = e.tab`;
+/** SUM of an integer column, 0 when there are no rows (Postgres SUM is numeric, a string through the driver). */
+const total = (c: Parameters<typeof sql>[1]) => sql<number>`COALESCE(SUM(${c}), 0)`.mapWith(Number);
 
 const toEntry = (r: EntryRow): MemoryEntry => ({
   id: r.id,
@@ -174,7 +178,7 @@ const toEntry = (r: EntryRow): MemoryEntry => ({
   review_by: r.review_by,
 });
 
-const toProposal = (r: any): MemoryProposal => ({
+const toProposal = (r: typeof memory_proposals.$inferSelect): MemoryProposal => ({
   id: r.id,
   scope: r.scope,
   tab_name: r.tab_name,
@@ -182,11 +186,11 @@ const toProposal = (r: any): MemoryProposal => ({
   paths: JSON.parse(r.paths),
   languages: JSON.parse(r.languages),
   tags: JSON.parse(r.tags),
-  source: r.source,
+  source: r.source as ProposalSource,
   evidence: JSON.parse(r.evidence),
   proposer: r.proposer,
   key: r.proposal_key,
-  state: r.state,
+  state: r.state as ProposalState,
   created: r.created_at,
   decided: r.decided_at,
   decided_by: r.decided_by,
@@ -200,23 +204,29 @@ const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.
 
 export class MemoryStore {
   readonly limits: MemoryLimits;
-  private onAudit?: (event: MemoryAuditEvent) => void;
+  private onAudit?: (event: MemoryAuditEvent) => void | Promise<void>;
   private redact: RedactOptions;
   private now: () => number;
+  private o: Orm<TenantTables>;
 
-  constructor(private db: Database, opts: MemoryStoreOptions = {}) {
+  constructor(db: Database | Orm<TenantTables>, opts: MemoryStoreOptions = {}) {
+    this.o = tenantOrm(db);
     this.limits = { ...MEMORY_LIMITS, ...opts.limits, scopeBytes: { ...MEMORY_LIMITS.scopeBytes, ...opts.limits?.scopeBytes } };
     this.onAudit = opts.onAudit;
     this.redact = opts.redact ?? {};
     this.now = opts.now ?? Date.now;
   }
 
-  private tx<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
+  private get t() {
+    return this.o.t;
   }
 
-  private audit(event: MemoryAuditEvent) {
-    this.onAudit?.(event);
+  private tx<T>(fn: (db: OrmDb) => Promise<T>): Promise<T> {
+    return this.o.tx(fn);
+  }
+
+  private async audit(event: MemoryAuditEvent) {
+    await this.onAudit?.(event);
   }
 
   /** Validates, redacts, then checks the length again: a placeholder can be longer than the value it replaced. */
@@ -229,136 +239,170 @@ export class MemoryStore {
     return this.limits.scopeBytes[scopeKind(scope)];
   }
 
-  private scopeBytes(scope: MemoryScope): number {
-    return (this.db.query("SELECT COALESCE(SUM(bytes), 0) AS n FROM memory_entries WHERE scope = ?").get(scope) as { n: number }).n;
+  private async scopeBytes(scope: MemoryScope, db = this.o.db): Promise<number> {
+    const e = this.t.memory_entries;
+    const [r] = await db.select({ n: total(e.bytes) }).from(e).where(eq(e.scope, scope));
+    return r?.n ?? 0;
   }
 
-  private checkRoom(scope: MemoryScope, adding: number, freeing = 0) {
-    const used = this.scopeBytes(scope);
+  private async checkRoom(db: OrmDb, scope: MemoryScope, adding: number, freeing = 0) {
+    const used = await this.scopeBytes(scope, db);
     const limit = this.scopeLimit(scope);
     if (used - freeing + adding > limit) {
       throw new MemoryError(413, `${scope} holds ${kb(used)} of memory; this would take it past its ${kb(limit)} limit. Remove or shorten entries first.`);
     }
   }
 
+  private tabCols() {
+    const t = this.t.memory_tabs;
+    return { id: t.id, scope: t.scope, name: t.name, position: t.position };
+  }
+
   // ---------------------------------------------------------------- tabs
 
-  tabs(scope: MemoryScope): MemoryTab[] {
+  async tabs(scope: MemoryScope, db = this.o.db): Promise<MemoryTab[]> {
     scopeKind(scope);
-    return this.db.query("SELECT id, scope, name, position FROM memory_tabs WHERE scope = ? ORDER BY position, name").all(scope) as MemoryTab[];
+    const t = this.t.memory_tabs;
+    return db.select(this.tabCols()).from(t).where(eq(t.scope, scope)).orderBy(asc(t.position), asc(t.name));
   }
 
-  tab(id: string): MemoryTab | null {
-    return (this.db.query("SELECT id, scope, name, position FROM memory_tabs WHERE id = ?").get(id) as MemoryTab | null) ?? null;
+  async tab(id: string, db = this.o.db): Promise<MemoryTab | null> {
+    const t = this.t.memory_tabs;
+    const [r] = await db.select(this.tabCols()).from(t).where(eq(t.id, id));
+    return r ?? null;
   }
 
-  private mustTab(id: string): MemoryTab {
-    const t = this.tab(id);
+  private async mustTab(db: OrmDb, id: string): Promise<MemoryTab> {
+    const t = await this.tab(id, db);
     if (!t) throw new MemoryError(404, `no memory tab ${id}`);
     return t;
   }
 
-  private tabByName(scope: MemoryScope, name: string): MemoryTab | null {
-    return (this.db.query("SELECT id, scope, name, position FROM memory_tabs WHERE scope = ? AND name = ?").get(scope, name) as MemoryTab | null) ?? null;
+  private async tabByName(db: OrmDb, scope: MemoryScope, name: string): Promise<MemoryTab | null> {
+    const t = this.t.memory_tabs;
+    const [r] = await db.select(this.tabCols()).from(t).where(and(eq(t.scope, scope), eq(t.name, name)));
+    return r ?? null;
   }
 
-  private insertTab(scope: MemoryScope, name: string, id = newId("tab")): MemoryTab {
-    const count = (this.db.query("SELECT COUNT(*) AS n, COALESCE(MAX(position), -1) AS last FROM memory_tabs WHERE scope = ?").get(scope) as { n: number; last: number });
-    if (count.n >= this.limits.tabsPerScope) throw new MemoryError(413, `${scope} already has ${count.n} tabs, the limit`);
-    if (this.tabByName(scope, name)) throw new MemoryError(409, `${scope} already has a tab named ${JSON.stringify(name)}`);
+  private async insertTab(db: OrmDb, scope: MemoryScope, name: string, id = newId("tab")): Promise<MemoryTab> {
+    const t = this.t.memory_tabs;
+    const [have] = await db.select({ n: count(), last: sql<number>`COALESCE(MAX(${t.position}), -1)`.mapWith(Number) }).from(t).where(eq(t.scope, scope));
+    if (have!.n >= this.limits.tabsPerScope) throw new MemoryError(413, `${scope} already has ${have!.n} tabs, the limit`);
+    if (await this.tabByName(db, scope, name)) throw new MemoryError(409, `${scope} already has a tab named ${JSON.stringify(name)}`);
     const at = this.now();
-    this.db.query("INSERT INTO memory_tabs (id, scope, name, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(id, scope, name, count.last + 1, at, at);
-    return { id, scope, name, position: count.last + 1 };
+    const position = have!.last + 1;
+    await db.insert(t).values({ id, scope, name, position, created_at: at, updated_at: at });
+    return { id, scope, name, position };
   }
 
-  createTab(actor: string, input: { scope: MemoryScope; name: string }): MemoryTab {
+  async createTab(actor: string, input: { scope: MemoryScope; name: string }): Promise<MemoryTab> {
     scopeKind(input.scope);
     const name = checkTabName(input.name, this.limits);
-    return this.tx(() => {
-      const tab = this.insertTab(input.scope, name);
-      this.audit({ action: "memory.tab.create", actor, scope: tab.scope, target: tab.id, detail: { name } });
+    return this.tx(async (db) => {
+      const tab = await this.insertTab(db, input.scope, name);
+      await this.audit({ action: "memory.tab.create", actor, scope: tab.scope, target: tab.id, detail: { name } });
       return tab;
     });
   }
 
-  renameTab(actor: string, id: string, name: string): MemoryTab {
+  async renameTab(actor: string, id: string, name: string): Promise<MemoryTab> {
     const n = checkTabName(name, this.limits);
-    return this.tx(() => {
-      const tab = this.mustTab(id);
+    return this.tx(async (db) => {
+      const tab = await this.mustTab(db, id);
       if (tab.name === n) return tab;
-      if (this.tabByName(tab.scope, n)) throw new MemoryError(409, `${tab.scope} already has a tab named ${JSON.stringify(n)}`);
-      this.db.query("UPDATE memory_tabs SET name = ?, updated_at = ? WHERE id = ?").run(n, this.now(), id);
-      this.audit({ action: "memory.tab.update", actor, scope: tab.scope, target: id, detail: { from: tab.name, to: n } });
+      if (await this.tabByName(db, tab.scope, n)) throw new MemoryError(409, `${tab.scope} already has a tab named ${JSON.stringify(n)}`);
+      const t = this.t.memory_tabs;
+      await db.update(t).set({ name: n, updated_at: this.now() }).where(eq(t.id, id));
+      await this.audit({ action: "memory.tab.update", actor, scope: tab.scope, target: id, detail: { from: tab.name, to: n } });
       return { ...tab, name: n };
     });
   }
 
   /** `ids` lists every tab of the scope, in the new order. */
-  reorderTabs(actor: string, scope: MemoryScope, ids: string[]): MemoryTab[] {
-    return this.tx(() => {
-      const current = this.tabs(scope).map((t) => t.id);
+  async reorderTabs(actor: string, scope: MemoryScope, ids: string[]): Promise<MemoryTab[]> {
+    return this.tx(async (db) => {
+      const current = (await this.tabs(scope, db)).map((t) => t.id);
       if (ids.length !== current.length || new Set(ids).size !== ids.length || !ids.every((id) => current.includes(id))) {
         throw new MemoryError(400, `list every tab of ${scope} exactly once`);
       }
-      const set = this.db.query("UPDATE memory_tabs SET position = ? WHERE id = ?");
-      ids.forEach((id, i) => set.run(i, id));
-      this.audit({ action: "memory.tab.reorder", actor, scope, target: scope, detail: { order: ids } });
-      return this.tabs(scope);
+      const t = this.t.memory_tabs;
+      for (const [i, id] of ids.entries()) await db.update(t).set({ position: i }).where(eq(t.id, id));
+      await this.audit({ action: "memory.tab.reorder", actor, scope, target: scope, detail: { order: ids } });
+      return this.tabs(scope, db);
     });
   }
 
   /** Refuses a tab that still has entries unless `withEntries`, which deletes them too. */
-  deleteTab(actor: string, id: string, opts: { withEntries?: boolean } = {}): void {
-    this.tx(() => {
-      const tab = this.mustTab(id);
-      const n = (this.db.query("SELECT COUNT(*) AS n FROM memory_entries WHERE tab = ?").get(id) as { n: number }).n;
+  async deleteTab(actor: string, id: string, opts: { withEntries?: boolean } = {}): Promise<void> {
+    await this.tx(async (db) => {
+      const tab = await this.mustTab(db, id);
+      const e = this.t.memory_entries;
+      const [{ n }] = (await db.select({ n: count() }).from(e).where(eq(e.tab, id))) as [{ n: number }];
       if (n && !opts.withEntries) throw new MemoryError(409, `tab ${JSON.stringify(tab.name)} has ${n} entries; move or delete them first`);
-      this.db.query("DELETE FROM memory_entries WHERE tab = ?").run(id);
-      this.db.query("DELETE FROM memory_tabs WHERE id = ?").run(id);
-      this.audit({ action: "memory.tab.delete", actor, scope: tab.scope, target: id, detail: { name: tab.name, entries_deleted: n } });
+      await db.delete(e).where(eq(e.tab, id));
+      await db.delete(this.t.memory_tabs).where(eq(this.t.memory_tabs.id, id));
+      await this.audit({ action: "memory.tab.delete", actor, scope: tab.scope, target: id, detail: { name: tab.name, entries_deleted: n } });
     });
   }
 
   // ---------------------------------------------------------------- entries
 
-  entries(filter: { scope?: MemoryScope; tab?: string } = {}): MemoryEntry[] {
-    const where: string[] = [];
-    const args: string[] = [];
-    if (filter.scope !== undefined) {
-      scopeKind(filter.scope);
-      where.push("e.scope = ?");
-      args.push(filter.scope);
-    }
-    if (filter.tab !== undefined) {
-      where.push("e.tab = ?");
-      args.push(filter.tab);
-    }
-    const sql = `${ENTRY_SELECT}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY t.position, e.created_at, e.id`;
-    return (this.db.query(sql).all(...args) as EntryRow[]).map(toEntry);
+  private entrySelect(db: OrmDb) {
+    const e = this.t.memory_entries;
+    const t = this.t.memory_tabs;
+    return db
+      .select({ ...getTableColumns(e), tab_name: t.name })
+      .from(e)
+      .innerJoin(t, eq(t.id, e.tab));
   }
 
-  entry(id: string): MemoryEntry | null {
-    const r = this.db.query(`${ENTRY_SELECT} WHERE e.id = ?`).get(id) as EntryRow | null;
+  async entries(filter: { scope?: MemoryScope; tab?: string } = {}, db = this.o.db): Promise<MemoryEntry[]> {
+    const e = this.t.memory_entries;
+    const where = [];
+    if (filter.scope !== undefined) {
+      scopeKind(filter.scope);
+      where.push(eq(e.scope, filter.scope));
+    }
+    if (filter.tab !== undefined) where.push(eq(e.tab, filter.tab));
+    const rows = await this.entrySelect(db)
+      .where(where.length ? and(...where) : undefined)
+      .orderBy(asc(this.t.memory_tabs.position), asc(e.created_at), asc(e.id));
+    return rows.map(toEntry);
+  }
+
+  async entry(id: string, db = this.o.db): Promise<MemoryEntry | null> {
+    const [r] = await this.entrySelect(db).where(eq(this.t.memory_entries.id, id));
     return r ? toEntry(r) : null;
   }
 
-  private mustEntry(id: string): MemoryEntry {
-    const e = this.entry(id);
+  private async mustEntry(db: OrmDb, id: string): Promise<MemoryEntry> {
+    const e = await this.entry(id, db);
     if (!e) throw new MemoryError(404, `no memory entry ${id}`);
     return e;
   }
 
-  private insertEntry(e: Omit<MemoryEntry, "tab_name">) {
-    this.db
-      .query(
-        `INSERT INTO memory_entries (id, tab, scope, body, bytes, paths, languages, tags, author, source, created_at, updated_at, last_used, use_count, review_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(e.id, e.tab, e.scope, e.body, utf8(e.body), JSON.stringify(e.paths), JSON.stringify(e.languages), JSON.stringify(e.tags), e.author, e.source, e.created, e.updated, e.last_used, e.use_count, e.review_by);
+  private async insertEntry(db: OrmDb, e: Omit<MemoryEntry, "tab_name">) {
+    await db.insert(this.t.memory_entries).values({
+      id: e.id,
+      tab: e.tab,
+      scope: e.scope,
+      body: e.body,
+      bytes: utf8(e.body),
+      paths: JSON.stringify(e.paths),
+      languages: JSON.stringify(e.languages),
+      tags: JSON.stringify(e.tags),
+      author: e.author,
+      source: e.source,
+      created_at: e.created,
+      updated_at: e.updated,
+      last_used: e.last_used,
+      use_count: e.use_count,
+      review_by: e.review_by,
+    });
   }
 
   /** A note written by a person: source `person`, author `actor`. */
-  createEntry(actor: string, input: EntryInput): { entry: MemoryEntry; masked: Masked } {
+  async createEntry(actor: string, input: EntryInput): Promise<{ entry: MemoryEntry; masked: Masked }> {
     const { body, masked } = this.cleanBody(input.body);
     const fields = {
       paths: checkPaths(input.paths, this.limits),
@@ -366,19 +410,19 @@ export class MemoryStore {
       tags: checkTags(input.tags, this.limits),
       review_by: checkTime(input.review_by, "review_by"),
     };
-    return this.tx(() => {
-      const tab = this.mustTab(input.tab);
-      this.checkRoom(tab.scope, utf8(body));
+    return this.tx(async (db) => {
+      const tab = await this.mustTab(db, input.tab);
+      await this.checkRoom(db, tab.scope, utf8(body));
       const at = this.now();
       const id = newId("mem");
-      this.insertEntry({ id, tab: tab.id, scope: tab.scope, body, ...fields, author: actor, source: "person", created: at, updated: at, last_used: null, use_count: 0 });
-      this.audit({ action: "memory.entry.create", actor, scope: tab.scope, target: id, detail: { tab: tab.id, bytes: utf8(body), ...(masked.length && { masked: masked.map((h) => h.kind) }) } });
-      return { entry: this.mustEntry(id), masked };
+      await this.insertEntry(db, { id, tab: tab.id, scope: tab.scope, body, ...fields, author: actor, source: "person", created: at, updated: at, last_used: null, use_count: 0 });
+      await this.audit({ action: "memory.entry.create", actor, scope: tab.scope, target: id, detail: { tab: tab.id, bytes: utf8(body), ...(masked.length && { masked: masked.map((h) => h.kind) }) } });
+      return { entry: await this.mustEntry(db, id), masked };
     });
   }
 
   /** Moves stay inside the entry's scope. */
-  updateEntry(actor: string, id: string, patch: Partial<EntryInput>): { entry: MemoryEntry; masked: Masked } {
+  async updateEntry(actor: string, id: string, patch: Partial<EntryInput>): Promise<{ entry: MemoryEntry; masked: Masked }> {
     const cleaned = patch.body !== undefined ? this.cleanBody(patch.body) : undefined;
     const next = {
       ...(patch.paths !== undefined && { paths: checkPaths(patch.paths, this.limits) }),
@@ -386,33 +430,35 @@ export class MemoryStore {
       ...(patch.tags !== undefined && { tags: checkTags(patch.tags, this.limits) }),
       ...(patch.review_by !== undefined && { review_by: checkTime(patch.review_by, "review_by") }),
     };
-    return this.tx(() => {
-      const old = this.mustEntry(id);
+    return this.tx(async (db) => {
+      const old = await this.mustEntry(db, id);
       let tab = old.tab;
       if (patch.tab !== undefined && patch.tab !== old.tab) {
-        const to = this.mustTab(patch.tab);
+        const to = await this.mustTab(db, patch.tab);
         if (to.scope !== old.scope) throw new MemoryError(400, `entries can't move from ${old.scope} to ${to.scope}; create one there instead`);
         tab = to.id;
       }
       const body = cleaned?.body ?? old.body;
-      if (cleaned) this.checkRoom(old.scope, utf8(body), utf8(old.body));
+      if (cleaned) await this.checkRoom(db, old.scope, utf8(body), utf8(old.body));
       const merged = { ...old, ...next, tab, body };
       const changed = (["tab", "body", "paths", "languages", "tags", "review_by"] as const).filter((k) => JSON.stringify(merged[k]) !== JSON.stringify(old[k]));
       if (!changed.length) return { entry: old, masked: cleaned?.masked ?? [] };
-      this.db
-        .query("UPDATE memory_entries SET tab = ?, body = ?, bytes = ?, paths = ?, languages = ?, tags = ?, review_by = ?, updated_at = ? WHERE id = ?")
-        .run(tab, body, utf8(body), JSON.stringify(merged.paths), JSON.stringify(merged.languages), JSON.stringify(merged.tags), merged.review_by, this.now(), id);
+      const e = this.t.memory_entries;
+      await db
+        .update(e)
+        .set({ tab, body, bytes: utf8(body), paths: JSON.stringify(merged.paths), languages: JSON.stringify(merged.languages), tags: JSON.stringify(merged.tags), review_by: merged.review_by, updated_at: this.now() })
+        .where(eq(e.id, id));
       const masked = cleaned?.masked ?? [];
-      this.audit({ action: "memory.entry.update", actor, scope: old.scope, target: id, detail: { changed, ...(masked.length && { masked: masked.map((h) => h.kind) }) } });
-      return { entry: this.mustEntry(id), masked };
+      await this.audit({ action: "memory.entry.update", actor, scope: old.scope, target: id, detail: { changed, ...(masked.length && { masked: masked.map((h) => h.kind) }) } });
+      return { entry: await this.mustEntry(db, id), masked };
     });
   }
 
-  deleteEntry(actor: string, id: string): void {
-    this.tx(() => {
-      const old = this.mustEntry(id);
-      this.db.query("DELETE FROM memory_entries WHERE id = ?").run(id);
-      this.audit({ action: "memory.entry.delete", actor, scope: old.scope, target: id, detail: { tab: old.tab } });
+  async deleteEntry(actor: string, id: string): Promise<void> {
+    await this.tx(async (db) => {
+      const old = await this.mustEntry(db, id);
+      await db.delete(this.t.memory_entries).where(eq(this.t.memory_entries.id, id));
+      await this.audit({ action: "memory.entry.delete", actor, scope: old.scope, target: id, detail: { tab: old.tab } });
     });
   }
 
@@ -421,51 +467,70 @@ export class MemoryStore {
    * files, or of entries deleted since, are ignored. Usage isn't audited: it
    * changes no content.
    */
-  markUsed(ids: readonly string[], at = this.now()): number {
-    const bump = this.db.query("UPDATE memory_entries SET use_count = use_count + 1, last_used = ? WHERE id = ?");
-    return this.tx(() => [...new Set(ids)].reduce((n, id) => n + bump.run(at, id).changes, 0));
+  async markUsed(ids: readonly string[], at = this.now()): Promise<number> {
+    const list = [...new Set(ids)];
+    if (!list.length) return 0;
+    const e = this.t.memory_entries;
+    const rows = await this.o.db
+      .update(e)
+      .set({ use_count: sql`${e.use_count} + 1`, last_used: at })
+      .where(inArray(e.id, list))
+      .returning({ id: e.id });
+    return rows.length;
   }
 
   /** Per-scope totals for every scope with tabs, or just `scope`. */
-  sizes(scope?: MemoryScope): ScopeSize[] {
+  async sizes(scope?: MemoryScope): Promise<ScopeSize[]> {
     if (scope !== undefined) scopeKind(scope);
+    const { db, t } = this.o;
     const scopes =
       scope !== undefined
         ? [scope]
-        : (this.db.query("SELECT scope FROM memory_tabs UNION SELECT scope FROM memory_proposals WHERE state = 'pending' ORDER BY scope").all() as { scope: string }[]).map((r) => r.scope);
-    return scopes.map((s) => {
-      const e = this.db.query("SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM memory_entries WHERE scope = ?").get(s) as { n: number; bytes: number };
-      const tabs = (this.db.query("SELECT COUNT(*) AS n FROM memory_tabs WHERE scope = ?").get(s) as { n: number }).n;
-      const pending = (this.db.query("SELECT COUNT(*) AS n FROM memory_proposals WHERE scope = ? AND state = 'pending'").get(s) as { n: number }).n;
-      return { scope: s, tabs, entries: e.n, bytes: e.bytes, limit: this.scopeLimit(s), pending };
-    });
+        : [
+            ...new Set([
+              ...(await db.selectDistinct({ scope: t.memory_tabs.scope }).from(t.memory_tabs)).map((r) => r.scope),
+              ...(await db.selectDistinct({ scope: t.memory_proposals.scope }).from(t.memory_proposals).where(eq(t.memory_proposals.state, "pending"))).map((r) => r.scope),
+            ]),
+          ].sort();
+    const out: ScopeSize[] = [];
+    for (const s of scopes) {
+      const [e] = await db.select({ n: count(), bytes: total(t.memory_entries.bytes) }).from(t.memory_entries).where(eq(t.memory_entries.scope, s));
+      const [tabs] = await db.select({ n: count() }).from(t.memory_tabs).where(eq(t.memory_tabs.scope, s));
+      const [pending] = await db
+        .select({ n: count() })
+        .from(t.memory_proposals)
+        .where(and(eq(t.memory_proposals.scope, s), eq(t.memory_proposals.state, "pending")));
+      out.push({ scope: s, tabs: tabs!.n, entries: e!.n, bytes: e!.bytes, limit: this.scopeLimit(s), pending: pending!.n });
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- proposals
 
-  proposals(filter: { scope?: MemoryScope; state?: ProposalState } = {}): MemoryProposal[] {
-    const where: string[] = [];
-    const args: string[] = [];
+  async proposals(filter: { scope?: MemoryScope; state?: ProposalState } = {}): Promise<MemoryProposal[]> {
+    const p = this.t.memory_proposals;
+    const where = [];
     if (filter.scope !== undefined) {
       scopeKind(filter.scope);
-      where.push("scope = ?");
-      args.push(filter.scope);
+      where.push(eq(p.scope, filter.scope));
     }
-    if (filter.state !== undefined) {
-      where.push("state = ?");
-      args.push(filter.state);
-    }
-    const sql = `SELECT * FROM memory_proposals${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id`;
-    return this.db.query(sql).all(...args).map(toProposal);
+    if (filter.state !== undefined) where.push(eq(p.state, filter.state));
+    const rows = await this.o.db
+      .select()
+      .from(p)
+      .where(where.length ? and(...where) : undefined)
+      .orderBy(desc(p.created_at), asc(p.id));
+    return rows.map(toProposal);
   }
 
-  proposal(id: string): MemoryProposal | null {
-    const r = this.db.query("SELECT * FROM memory_proposals WHERE id = ?").get(id);
+  async proposal(id: string, db = this.o.db): Promise<MemoryProposal | null> {
+    const p = this.t.memory_proposals;
+    const [r] = await db.select().from(p).where(eq(p.id, id));
     return r ? toProposal(r) : null;
   }
 
-  private mustProposal(id: string): MemoryProposal {
-    const p = this.proposal(id);
+  private async mustProposal(db: OrmDb, id: string): Promise<MemoryProposal> {
+    const p = await this.proposal(id, db);
     if (!p) throw new MemoryError(404, `no memory proposal ${id}`);
     return p;
   }
@@ -476,7 +541,7 @@ export class MemoryStore {
    * `key` the scope has already seen (pending, approved or dismissed) is not
    * added again: `created` is false and the earlier one is returned.
    */
-  propose(proposer: string, input: ProposalInput): { proposal: MemoryProposal; created: boolean; masked: Masked } {
+  async propose(proposer: string, input: ProposalInput): Promise<{ proposal: MemoryProposal; created: boolean; masked: Masked }> {
     scopeKind(input.scope);
     if (!PROPOSAL_SOURCES.includes(input.source)) throw new MemoryError(400, `a proposal's source is one of ${PROPOSAL_SOURCES.join(", ")}`);
     const tabName = checkTabName(input.tab_name, this.limits);
@@ -485,44 +550,62 @@ export class MemoryStore {
     evidence.text = redactText(evidence.text, this.redact).text;
     const fields = { paths: checkPaths(input.paths, this.limits), languages: checkLanguages(input.languages), tags: checkTags(input.tags, this.limits) };
     const key = input.key ? String(input.key).slice(0, 300) : null;
-    return this.tx(() => {
+    const p = this.t.memory_proposals;
+    return this.tx(async (db) => {
       if (key) {
-        const seen = this.db.query("SELECT * FROM memory_proposals WHERE scope = ? AND proposal_key = ? ORDER BY created_at DESC LIMIT 1").get(input.scope, key);
+        const [seen] = await db
+          .select()
+          .from(p)
+          .where(and(eq(p.scope, input.scope), eq(p.proposal_key, key)))
+          .orderBy(desc(p.created_at))
+          .limit(1);
         if (seen) return { proposal: toProposal(seen), created: false, masked: [] };
       }
-      const pending = (this.db.query("SELECT COUNT(*) AS n FROM memory_proposals WHERE scope = ? AND state = 'pending'").get(input.scope) as { n: number }).n;
+      const [{ n: pending }] = (await db
+        .select({ n: count() })
+        .from(p)
+        .where(and(eq(p.scope, input.scope), eq(p.state, "pending")))) as [{ n: number }];
       if (pending >= this.limits.pendingPerScope) throw new MemoryError(413, `${input.scope} has ${pending} proposals waiting; approve or dismiss some first`);
       const id = newId("prop");
-      this.db
-        .query(
-          `INSERT INTO memory_proposals (id, scope, tab_name, body, paths, languages, tags, source, evidence, proposer, proposal_key, state, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-        )
-        .run(id, input.scope, tabName, body, JSON.stringify(fields.paths), JSON.stringify(fields.languages), JSON.stringify(fields.tags), input.source, JSON.stringify(evidence), proposer, key, this.now());
-      this.audit({ action: "memory.proposal.create", actor: proposer, scope: input.scope, target: id, detail: { source: input.source, ...(masked.length && { masked: masked.map((h) => h.kind) }) } });
-      return { proposal: this.mustProposal(id), created: true, masked };
+      await db.insert(p).values({
+        id,
+        scope: input.scope,
+        tab_name: tabName,
+        body,
+        paths: JSON.stringify(fields.paths),
+        languages: JSON.stringify(fields.languages),
+        tags: JSON.stringify(fields.tags),
+        source: input.source,
+        evidence: JSON.stringify(evidence),
+        proposer,
+        proposal_key: key,
+        state: "pending",
+        created_at: this.now(),
+      });
+      await this.audit({ action: "memory.proposal.create", actor: proposer, scope: input.scope, target: id, detail: { source: input.source, ...(masked.length && { masked: masked.map((h) => h.kind) }) } });
+      return { proposal: await this.mustProposal(db, id), created: true, masked };
     });
   }
 
   /** pending → approved: the proposal, with any edits, becomes an entry authored by `actor`. */
-  approveProposal(actor: string, id: string, edits: ApproveEdits = {}): { entry: MemoryEntry; proposal: MemoryProposal; masked: Masked } {
+  async approveProposal(actor: string, id: string, edits: ApproveEdits = {}): Promise<{ entry: MemoryEntry; proposal: MemoryProposal; masked: Masked }> {
     const cleaned = edits.body !== undefined ? this.cleanBody(edits.body) : undefined;
-    return this.tx(() => {
-      const p = this.mustProposal(id);
+    return this.tx(async (db) => {
+      const p = await this.mustProposal(db, id);
       if (p.state !== "pending") throw new MemoryError(409, `proposal ${id} was already ${p.state}`);
       let tab: MemoryTab;
       if (edits.tab !== undefined) {
-        tab = this.mustTab(edits.tab);
+        tab = await this.mustTab(db, edits.tab);
         if (tab.scope !== p.scope) throw new MemoryError(400, `tab ${tab.id} is in ${tab.scope}, not ${p.scope}`);
       } else {
         const name = checkTabName(edits.tab_name ?? p.tab_name, this.limits);
-        tab = this.tabByName(p.scope, name) ?? this.insertTab(p.scope, name);
+        tab = (await this.tabByName(db, p.scope, name)) ?? (await this.insertTab(db, p.scope, name));
       }
       const body = cleaned?.body ?? p.body;
-      this.checkRoom(p.scope, utf8(body));
+      await this.checkRoom(db, p.scope, utf8(body));
       const at = this.now();
       const entryId = newId("mem");
-      this.insertEntry({
+      await this.insertEntry(db, {
         id: entryId,
         tab: tab.id,
         scope: p.scope,
@@ -538,39 +621,42 @@ export class MemoryStore {
         use_count: 0,
         review_by: checkTime(edits.review_by, "review_by"),
       });
-      this.db.query("UPDATE memory_proposals SET state = 'approved', decided_at = ?, decided_by = ?, entry = ? WHERE id = ?").run(at, actor, entryId, id);
+      const mp = this.t.memory_proposals;
+      await db.update(mp).set({ state: "approved", decided_at: at, decided_by: actor, entry: entryId }).where(eq(mp.id, id));
       const editedFields = Object.keys(edits).filter((k) => k !== "tab" && k !== "tab_name");
-      this.audit({ action: "memory.proposal.approve", actor, scope: p.scope, target: id, detail: { entry: entryId, tab: tab.id, edited: editedFields } });
-      return { entry: this.mustEntry(entryId), proposal: this.mustProposal(id), masked: cleaned?.masked ?? [] };
+      await this.audit({ action: "memory.proposal.approve", actor, scope: p.scope, target: id, detail: { entry: entryId, tab: tab.id, edited: editedFields } });
+      return { entry: await this.mustEntry(db, entryId), proposal: await this.mustProposal(db, id), masked: cleaned?.masked ?? [] };
     });
   }
 
   /** pending → dismissed. Its key stays, so the same proposal doesn't come back. */
-  dismissProposal(actor: string, id: string, reason?: string): MemoryProposal {
-    return this.tx(() => {
-      const p = this.mustProposal(id);
+  async dismissProposal(actor: string, id: string, reason?: string): Promise<MemoryProposal> {
+    return this.tx(async (db) => {
+      const p = await this.mustProposal(db, id);
       if (p.state !== "pending") throw new MemoryError(409, `proposal ${id} was already ${p.state}`);
-      this.db.query("UPDATE memory_proposals SET state = 'dismissed', decided_at = ?, decided_by = ? WHERE id = ?").run(this.now(), actor, id);
-      this.audit({ action: "memory.proposal.dismiss", actor, scope: p.scope, target: id, detail: reason ? { reason: reason.slice(0, 500) } : undefined });
-      return this.mustProposal(id);
+      const mp = this.t.memory_proposals;
+      await db.update(mp).set({ state: "dismissed", decided_at: this.now(), decided_by: actor }).where(eq(mp.id, id));
+      await this.audit({ action: "memory.proposal.dismiss", actor, scope: p.scope, target: id, detail: reason ? { reason: reason.slice(0, 500) } : undefined });
+      return this.mustProposal(db, id);
     });
   }
 
   // ---------------------------------------------------------------- export / import
 
   /** Tabs and entries, for moving a workspace. Proposals stay behind. */
-  exportJson(scopes?: MemoryScope[]): MemoryExport {
+  async exportJson(scopes?: MemoryScope[]): Promise<MemoryExport> {
     const wanted = scopes ? new Set(scopes.map((s) => (scopeKind(s), s))) : null;
-    const tabs = (this.db.query("SELECT id, scope, name, position FROM memory_tabs ORDER BY scope, position").all() as MemoryTab[]).filter((t) => !wanted || wanted.has(t.scope));
-    const entries = this.entries()
+    const t = this.t.memory_tabs;
+    const tabs = (await this.o.db.select(this.tabCols()).from(t).orderBy(asc(t.scope), asc(t.position))).filter((t) => !wanted || wanted.has(t.scope));
+    const entries = (await this.entries())
       .filter((e) => !wanted || wanted.has(e.scope))
       .map(({ tab_name: _, ...e }) => e);
     return { format: MEMORY_EXPORT_FORMAT, version: 1, exported: this.now(), tabs, entries };
   }
 
   /** What importJson would do with each item. Changes nothing. */
-  previewImport(data: unknown, opts: { overwrite?: boolean } = {}): ImportItem[] {
-    return this.planImport(data, !!opts.overwrite).items;
+  async previewImport(data: unknown, opts: { overwrite?: boolean } = {}): Promise<ImportItem[]> {
+    return (await this.planImport(this.o.db, data, !!opts.overwrite)).items;
   }
 
   /**
@@ -578,10 +664,10 @@ export class MemoryStore {
    * from what's stored are skipped (`conflict`) unless `overwrite` is set;
    * invalid items are always skipped.
    */
-  importJson(actor: string, data: unknown, opts: { overwrite?: boolean } = {}): ImportItem[] {
-    return this.tx(() => {
-      const plan = this.planImport(data, !!opts.overwrite);
-      for (const run of plan.ops) run();
+  async importJson(actor: string, data: unknown, opts: { overwrite?: boolean } = {}): Promise<ImportItem[]> {
+    return this.tx(async (db) => {
+      const plan = await this.planImport(db, data, !!opts.overwrite);
+      for (const run of plan.ops) await run(db);
       const byScope = new Map<string, Record<string, number>>();
       for (const it of plan.items) {
         if (!it.scope) continue;
@@ -590,12 +676,12 @@ export class MemoryStore {
         counts[k] = (counts[k] ?? 0) + 1;
         byScope.set(it.scope, counts);
       }
-      for (const [scope, counts] of byScope) this.audit({ action: "memory.import", actor, scope, target: scope, detail: { ...counts, overwrite: !!opts.overwrite } });
+      for (const [scope, counts] of byScope) await this.audit({ action: "memory.import", actor, scope, target: scope, detail: { ...counts, overwrite: !!opts.overwrite } });
       return plan.items;
     });
   }
 
-  private planImport(data: unknown, overwrite: boolean): { items: ImportItem[]; ops: (() => void)[] } {
+  private async planImport(db: OrmDb, data: unknown, overwrite: boolean): Promise<{ items: ImportItem[]; ops: ((db: OrmDb) => Promise<unknown>)[] }> {
     const d = data as Partial<MemoryExport> | null;
     if (!d || typeof d !== "object" || d.format !== MEMORY_EXPORT_FORMAT || d.version !== 1 || !Array.isArray(d.tabs) || !Array.isArray(d.entries)) {
       throw new MemoryError(400, `not a memory export: expected { format: "${MEMORY_EXPORT_FORMAT}", version: 1, tabs: [], entries: [] }`);
@@ -603,12 +689,15 @@ export class MemoryStore {
     if (d.tabs.length + d.entries.length > MAX_IMPORT_ITEMS) throw new MemoryError(413, `an import holds at most ${MAX_IMPORT_ITEMS} tabs and entries`);
 
     const items: ImportItem[] = [];
-    const ops: (() => void)[] = [];
+    const ops: ((db: OrmDb) => Promise<unknown>)[] = [];
     /** Imported tab id → the stored tab its entries go to, and its scope. */
     const tabMap = new Map<string, { id: string; scope: string }>();
     const tabsAdded = new Map<string, number>();
     const bytes = new Map<string, number>();
-    const usedBytes = (scope: string) => bytes.get(scope) ?? bytes.set(scope, this.scopeBytes(scope)).get(scope)!;
+    const usedBytes = async (scope: string) => {
+      if (!bytes.has(scope)) bytes.set(scope, await this.scopeBytes(scope, db));
+      return bytes.get(scope)!;
+    };
     const fail = (kind: ImportItem["kind"], raw: any, scope: string | null, e: unknown): ImportItem => ({
       kind,
       id: typeof raw?.id === "string" ? raw.id.slice(0, 64) : "",
@@ -616,6 +705,8 @@ export class MemoryStore {
       action: "invalid",
       reason: e instanceof MemoryError ? e.message : String(e),
     });
+    const mt = this.t.memory_tabs;
+    const me = this.t.memory_entries;
 
     for (const raw of d.tabs as any[]) {
       let scope: string | null = null;
@@ -626,8 +717,8 @@ export class MemoryStore {
         scope = raw.scope;
         const name = checkTabName(raw.name, this.limits);
         if (tabMap.has(id)) throw new MemoryError(400, "this tab id appears twice in the file");
-        const byId = this.tab(id);
-        const byName = this.tabByName(raw.scope, name);
+        const byId = await this.tab(id, db);
+        const byName = await this.tabByName(db, raw.scope, name);
         if (byId) {
           if (byId.scope !== raw.scope) throw new MemoryError(409, `tab ${id} exists in ${byId.scope}`);
           tabMap.set(id, { id, scope: raw.scope });
@@ -636,18 +727,18 @@ export class MemoryStore {
           else if (!overwrite) items.push({ kind: "tab", id, scope, action: "conflict", reason: `stored as ${JSON.stringify(byId.name)}` });
           else {
             items.push({ kind: "tab", id, scope, action: "overwrite" });
-            ops.push(() => this.db.query("UPDATE memory_tabs SET name = ?, updated_at = ? WHERE id = ?").run(name, this.now(), id));
+            ops.push((db) => db.update(mt).set({ name, updated_at: this.now() }).where(eq(mt.id, id)));
           }
         } else if (byName) {
           tabMap.set(id, { id: byName.id, scope: raw.scope });
           items.push({ kind: "tab", id, scope, action: "merge", into: byName.id });
         } else {
           const added = (tabsAdded.get(raw.scope) ?? 0) + 1;
-          if (this.tabs(raw.scope).length + added > this.limits.tabsPerScope) throw new MemoryError(413, `${raw.scope} would pass ${this.limits.tabsPerScope} tabs`);
+          if ((await this.tabs(raw.scope, db)).length + added > this.limits.tabsPerScope) throw new MemoryError(413, `${raw.scope} would pass ${this.limits.tabsPerScope} tabs`);
           tabsAdded.set(raw.scope, added);
           tabMap.set(id, { id, scope: raw.scope });
           items.push({ kind: "tab", id, scope, action: "create" });
-          ops.push(() => this.insertTab(raw.scope, name, id));
+          ops.push((db) => this.insertTab(db, raw.scope, name, id));
         }
       } catch (e) {
         items.push(fail("tab", raw, scope, e));
@@ -662,7 +753,7 @@ export class MemoryStore {
         if (seen.has(id)) throw new MemoryError(400, "this entry id appears twice in the file");
         seen.add(id);
         const tabId = checkId(raw.tab, "tab");
-        const stored = tabMap.has(tabId) ? null : this.tab(tabId);
+        const stored = tabMap.has(tabId) ? null : await this.tab(tabId, db);
         const target = tabMap.get(tabId) ?? (stored && { id: stored.id, scope: stored.scope });
         if (!target) throw new MemoryError(400, `tab ${tabId} is neither in the file nor stored`);
         scope = target.scope;
@@ -690,27 +781,27 @@ export class MemoryStore {
           review_by: checkTime(raw.review_by, "review_by"),
         };
         const item: ImportItem = { kind: "entry", id, scope, action: "create", ...(masked.length && { masked }) };
-        const old = this.entry(id);
+        const old = await this.entry(id, db);
         if (old) {
           if (old.scope !== entry.scope) throw new MemoryError(409, `entry ${id} exists in ${old.scope}`);
           const same = old.tab === entry.tab && old.body === entry.body && old.source === entry.source && old.review_by === entry.review_by && sameList(old.paths, entry.paths) && sameList(old.languages, entry.languages) && sameList(old.tags, entry.tags);
           if (same) item.action = "unchanged";
           else if (!overwrite) Object.assign(item, { action: "conflict", reason: "differs from the stored entry" });
           else {
-            const next = usedBytes(scope) - utf8(old.body) + utf8(body);
+            const next = (await usedBytes(scope)) - utf8(old.body) + utf8(body);
             if (next > this.scopeLimit(scope)) throw new MemoryError(413, `${scope} would pass its ${kb(this.scopeLimit(scope))} limit`);
             bytes.set(scope, next);
             item.action = "overwrite";
-            ops.push(() => {
-              this.db.query("DELETE FROM memory_entries WHERE id = ?").run(id);
-              this.insertEntry(entry);
+            ops.push(async (db) => {
+              await db.delete(me).where(eq(me.id, id));
+              await this.insertEntry(db, entry);
             });
           }
         } else {
-          const next = usedBytes(scope) + utf8(body);
+          const next = (await usedBytes(scope)) + utf8(body);
           if (next > this.scopeLimit(scope)) throw new MemoryError(413, `${scope} would pass its ${kb(this.scopeLimit(scope))} limit`);
           bytes.set(scope, next);
-          ops.push(() => this.insertEntry(entry));
+          ops.push((db) => this.insertEntry(db, entry));
         }
         items.push(item);
       } catch (e) {
@@ -720,4 +811,3 @@ export class MemoryStore {
     return { items, ops };
   }
 }
-
