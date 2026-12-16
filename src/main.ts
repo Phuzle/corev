@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Capacity, type CapacityKind } from "./capacity";
 import { DEFAULT_PORT, readWorkspace, writeWorkspace } from "./config";
 import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
-import { paths } from "./paths";
+import { openPrivateLog, paths, privateDir } from "./paths";
 import { selfCommand } from "./self";
 import { createApp } from "./server";
 import { dbConfig } from "./store/config";
@@ -108,8 +108,9 @@ function openBrowser(target: string) {
 async function up(o: Opts) {
   const running = await healthy(o);
   if (!running) {
-    mkdirSync(paths.dir, { recursive: true });
-    const log = openSync(paths.log, "a");
+    // The log can hold review errors and host names: only this user may read it.
+    privateDir(paths.dir);
+    const log = openPrivateLog(paths.log);
     const [bin, ...pre] = selfCommand();
     const caps = Object.entries(o.capacity).map(([k, v]) => `--${k}=${v}`);
     const child = spawn(bin, [...pre, "serve", `--port=${o.port}`, `--host=${o.host}`, `--public-port=${o.publicPort}`, ...o.extraHosts.map((h) => `--allow-host=${h}`), ...caps], {
@@ -123,7 +124,18 @@ async function up(o: Opts) {
     if (!(await healthy(o))) die(`the server didn't start; see ${paths.log}`);
   }
   console.log(`corev is running at ${url(o)}`);
+  // Enterprise first run: the server keeps the setup link out of its log, in a file only this user can read.
+  const setup = EDITION === "enterprise" ? readSetupLink() : null;
+  if (setup) console.log(`\nNo instance admin yet. Open this one-time setup link to set up sign-in and become the admin:\n  ${setup}\n(also in ${paths.setupLink}; it works until someone uses it, the server restarts, or 24 hours pass)`);
   if (o.open) openBrowser(url(o));
+}
+
+function readSetupLink(): string | null {
+  try {
+    return readFileSync(paths.setupLink, "utf8").trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 async function down(o: Opts) {
@@ -206,6 +218,7 @@ function openStores() {
 }
 
 function serve(o: Opts) {
+  privateDir(paths.dir);
   const { control, vault } = openStores();
   if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && !inContainer()) {
     die(`binding ${o.host} would let anyone on your network use your keys: set a passphrase first (Settings → Security), or keep --host=127.0.0.1`);

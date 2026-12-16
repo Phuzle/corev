@@ -42,16 +42,22 @@ Keep the key safe and keep it the same:
 
 ## First run and the first admin
 
-While there is no instance admin, corev prints a one-time setup link when it starts:
+While there is no instance admin, corev makes a one-time setup link when it starts. It keeps the link out of its output and log, which others may read (`docker logs`, a log shipper), and writes it to `setup-link` in the data folder, a file only corev's user can read. The log says where it is:
 
 ```text
-corev: no instance admin yet. Open this one-time setup link to set up sign-in and become the admin:
-  http://corev.localhost:4985/setup/<token>
+corev: no instance admin yet. The one-time setup link is in /home/corev/.config/corev/setup-link (only this user can read it). …
 ```
 
-The link uses the public URL once one is set (see [sign-in settings](#sign-in-settings)). A new link is printed at each start and the old one stops working. A link expires after 7 days.
+`corev-enterprise up` also prints the link on the terminal you ran it from. With `serve` or Docker, read the file:
 
-On the setup page you add at least one sign-in method (and the instance email, for email sign-in), then sign in. Whoever signs in through the link becomes the instance admin and the link stops working. Run the first start somewhere only you can read the log: anyone with the link can claim the instance.
+```bash
+cat ~/.config/corev/setup-link                   # or $COREV_HOME/setup-link
+docker exec <container> cat /data/setup-link     # Docker
+```
+
+The link uses the public URL once one is set (see [sign-in settings](#sign-in-settings)). A new link is made at each start and the old one stops working. A link expires after 24 hours: restart corev for a new one. The file is deleted once someone becomes the admin.
+
+On the setup page you add at least one sign-in method (and the instance email, for email sign-in), then sign in. Whoever signs in through the link becomes the instance admin and the link stops working. Anyone with the link can claim the instance: don't copy it anywhere others can read.
 
 Instance admins manage the instance from the **Instance** group in the sidebar: **Organizations**, **Sign-in providers** and **Instance email**, plus the **System** page (capacity and the instance audit log). Instance admins are not members of an organization unless someone adds them.
 

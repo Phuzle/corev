@@ -1,3 +1,4 @@
+import { chmodSync, fchmodSync, fstatSync, mkdirSync, openSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -22,4 +23,29 @@ export const paths = {
   tenant(id: string) { return join(dataDir(), "tenants", safeId(id)); },
   get pid() { return join(dataDir(), "corev.pid"); },
   get log() { return join(dataDir(), "corev.log"); },
+  /** Enterprise first run: the one-time setup link, kept out of the log (src/enterprise/signin/setup.ts). */
+  get setupLink() { return join(dataDir(), "setup-link"); },
 };
+
+const unixModes = process.platform !== "win32";
+
+/** Creates `dir` with mode 0700, or tightens it to 0700 when its group or others have any access. Windows: just creates it. */
+export function privateDir(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (unixModes && statSync(dir).mode & 0o077) {
+    try {
+      chmodSync(dir, 0o700);
+    } catch (e) {
+      // Another user owns it (a mounted volume): say so and go on rather than refuse to start.
+      console.warn(`corev: ${dir} can be read by other users, and corev can't change that (${(e as Error).message}); make it 0700`);
+    }
+  }
+  return dir;
+}
+
+/** Opens `file` for appending with mode 0600, tightening an existing file that's looser. Returns the descriptor. */
+export function openPrivateLog(file: string): number {
+  const fd = openSync(file, "a", 0o600);
+  if (unixModes && fstatSync(fd).mode & 0o077) fchmodSync(fd, 0o600);
+  return fd;
+}

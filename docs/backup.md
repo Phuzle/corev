@@ -25,7 +25,8 @@ The **System** page shows the folder and how much space each part takes.
 | `*.db-wal`, `*.db-shm` | SQLite's write-ahead log next to each database | with the database, when present |
 | `mcp-local.token` | Personal: the token `corev mcp` uses; replaced at every start | no |
 | `corev.pid` | The background server's process id (`corev up`) | no |
-| `corev.log` | The background server's log (`corev up`) | no |
+| `corev.log` | The background server's log (`corev up`), mode `0600` | no |
+| `setup-link` | Enterprise, until the first instance admin exists: the one-time setup link | no |
 
 `tenants/<id>/home/.config/gh/hosts.yml` holds a `gh` token in plain text. Treat the backup as secret.
 

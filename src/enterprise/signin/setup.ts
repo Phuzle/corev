@@ -1,15 +1,20 @@
 import { timingSafeEqual } from "node:crypto";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { randomToken } from "../../crypto";
+import { paths, privateDir } from "../../paths";
 import type { ControlStore } from "../../store/control";
 import { sha256 } from "./session";
 import { anyInstanceAdmin } from "./users";
 
-// First run: while no instance admin exists, corev prints a one-time setup URL at start-up.
+// First run: while no instance admin exists, corev makes a one-time setup URL at start-up.
 // The link lets its holder set up sign-in providers and instance email, then sign in;
 // whoever signs in through it becomes the instance admin and the link stops working.
+// The link goes in a 0600 file in the data folder (paths.setupLink), never in the log: the log
+// may be read by others (docker logs, a log shipper). `corev up` prints it on its own terminal.
 
 const KEY = "instance.setup";
-const TTL_MS = 7 * 24 * 3_600_000;
+/** A restart makes a new link, so a short life costs nothing. */
+const TTL_MS = 24 * 3_600_000;
 
 interface Stored {
   hash: string;
@@ -22,6 +27,7 @@ export const setupNeeded = (control: ControlStore) => !anyInstanceAdmin(control)
 export function issueSetupToken(control: ControlStore): string | null {
   if (!setupNeeded(control)) {
     control.setSetting(KEY, undefined);
+    forgetSetupLink();
     return null;
   }
   const token = randomToken(24);
@@ -44,6 +50,19 @@ export function consumeSetupToken(control: ControlStore, token: unknown, userId:
     if (!checkSetupToken(control, token)) return false;
     control.db.query("UPDATE users SET instance_admin = 1 WHERE id = ?").run(userId);
     control.setSetting(KEY, undefined);
+    forgetSetupLink();
     return true;
   })();
+}
+
+/** Writes the setup link to its 0600 file and returns the line for the log, which names the file but not the link. */
+export function saveSetupLink(link: string): string {
+  privateDir(paths.dir);
+  writeFileSync(paths.setupLink, `${link}\n`, { mode: 0o600 });
+  if (process.platform !== "win32") chmodSync(paths.setupLink, 0o600);
+  return `corev: no instance admin yet. The one-time setup link is in ${paths.setupLink} (only this user can read it). Open it to set up sign-in and become the admin; it works for 24 hours, until the next restart, or until it's used.`;
+}
+
+export function forgetSetupLink() {
+  rmSync(paths.setupLink, { force: true });
 }

@@ -1,0 +1,86 @@
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink } from "../../src/enterprise/signin/setup";
+import { openPrivateLog, paths, privateDir } from "../../src/paths";
+import { ControlStore } from "../../src/store/control";
+import { tempHome } from "../helpers";
+
+// The data folder and log are private to corev's user, and the first-run setup link goes in a
+// 0600 file, never in the log. The setup flow itself is in signin.ent.ts.
+
+const unix = process.platform !== "win32";
+const mode = (p: string) => statSync(p).mode & 0o777;
+
+let home: ReturnType<typeof tempHome>;
+let control: ControlStore;
+beforeAll(() => {
+  home = tempHome("corev-setup-");
+  control = new ControlStore();
+});
+afterAll(() => {
+  setSystemTime();
+  control.close();
+  home.done();
+});
+afterEach(() => setSystemTime());
+
+describe.if(unix)("file modes", () => {
+  test("a new data folder is 0700, and a looser one is tightened", () => {
+    const fresh = join(home.dir, "fresh");
+    privateDir(fresh);
+    expect(mode(fresh)).toBe(0o700);
+    const loose = join(home.dir, "loose");
+    mkdirSync(loose, { mode: 0o755 });
+    chmodSync(loose, 0o755);
+    privateDir(loose);
+    expect(mode(loose)).toBe(0o700);
+  });
+
+  test("the log is 0600, and an existing world-readable log is tightened", () => {
+    const log = join(home.dir, "corev.log");
+    closeSync(openPrivateLog(log));
+    expect(mode(log)).toBe(0o600);
+    chmodSync(log, 0o644);
+    closeSync(openPrivateLog(log));
+    expect(mode(log)).toBe(0o600);
+  });
+});
+
+describe("the setup link", () => {
+  test("is written to a file only corev's user can read; the log line names the file, not the link", () => {
+    const token = issueSetupToken(control)!;
+    const line = saveSetupLink(`http://corev.localhost:4985/setup/${token}`);
+    expect(line).toContain(paths.setupLink);
+    expect(line).not.toContain(token);
+    expect(readFileSync(paths.setupLink, "utf8").trim()).toBe(`http://corev.localhost:4985/setup/${token}`);
+    if (unix) expect(mode(paths.setupLink)).toBe(0o600);
+  });
+
+  test("an existing looser file is tightened when a new link is written", () => {
+    writeFileSync(paths.setupLink, "old\n");
+    if (unix) chmodSync(paths.setupLink, 0o644);
+    saveSetupLink("http://corev.localhost:4985/setup/next");
+    if (unix) expect(mode(paths.setupLink)).toBe(0o600);
+  });
+
+  test("works for 24 hours", () => {
+    const now = Date.now();
+    const token = issueSetupToken(control)!;
+    setSystemTime(new Date(now + 23 * 3_600_000));
+    expect(checkSetupToken(control, token)).toBe(true);
+    setSystemTime(new Date(now + 24 * 3_600_000 + 1000));
+    expect(checkSetupToken(control, token)).toBe(false);
+  });
+
+  test("its file is removed once someone becomes the admin", () => {
+    const token = issueSetupToken(control)!;
+    saveSetupLink(`http://corev.localhost:4985/setup/${token}`);
+    control.db.query("INSERT INTO users (id, email, created_at) VALUES ('u1', 'ines@acme.test', 0)").run();
+    expect(consumeSetupToken(control, token, "u1")).toBe(true);
+    expect(existsSync(paths.setupLink)).toBe(false);
+    // Later starts make no link and leave no file.
+    expect(issueSetupToken(control)).toBeNull();
+    expect(existsSync(paths.setupLink)).toBe(false);
+  });
+});

@@ -33,7 +33,7 @@ corev listens on `127.0.0.1:4985` and answers only requests addressed to `corev.
 | Windows | `%APPDATA%\corev` |
 | Docker | `/data` |
 
-Set `COREV_HOME` to use another folder. It holds `control.db` (instance settings, tenants, and in Enterprise users and sessions), `tenants/<id>/` (each workspace's or organization's own database and home folder), `master.key` (Personal, unless you use a passphrase or `COREV_MASTER_KEY`), `corev.log` and `corev.pid`. Secrets are encrypted; see the [threat model](threat-model.md#secrets-at-rest) and [backup](backup.md).
+Set `COREV_HOME` to use another folder. It holds `control.db` (instance settings, tenants, and in Enterprise users and sessions), `tenants/<id>/` (each workspace's or organization's own database and home folder), `master.key` (Personal, unless you use a passphrase or `COREV_MASTER_KEY`), `corev.log` and `corev.pid`. corev creates the folder with mode `0700` and the log `0600`, and tightens them at start if they're looser (not on Windows). Secrets are encrypted; see the [threat model](threat-model.md#secrets-at-rest) and [backup](backup.md).
 
 Use one data folder per edition. If you run `corev` and `corev-enterprise` on the same computer, give one of them its own `COREV_HOME` and `--port`.
 

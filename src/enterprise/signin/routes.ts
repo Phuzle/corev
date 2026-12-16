@@ -20,7 +20,7 @@ import { orgSignInPolicy } from "./policy";
 import { authorizeUrl, finish, isRedirect, newPending, type Pending } from "./providers";
 import { limits } from "./ratelimit";
 import { deviceName, endSession, listSessions, pruneSessions, revokeOtherSessions, revokeSession, secureCookies, sessionHashOf, sessionMethod, sha256, startSession } from "./session";
-import { checkSetupToken, consumeSetupToken, issueSetupToken, setupNeeded } from "./setup";
+import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink, setupNeeded } from "./setup";
 import { applyAutoJoin, maySignUp, normalEmail, orgBlock, type Profile, upsertUser, userById, validEmail } from "./users";
 
 // /api/auth/*: sign-in with a provider or an email link or code, sign-out, my sessions, the
@@ -350,7 +350,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
   const token = issueSetupToken(control);
   if (token && process.env.NODE_ENV !== "test") {
     const base = signInSettings(control).public_url || `http://corev.localhost:${process.env.COREV_PORT || portArg() || 4985}`;
-    console.log(`\ncorev: no instance admin yet. Open this one-time setup link to set up sign-in and become the admin:\n  ${base}/setup/${token}\n`);
+    console.log(`\n${saveSetupLink(`${base}/setup/${token}`)}\n`);
   }
 }
 
