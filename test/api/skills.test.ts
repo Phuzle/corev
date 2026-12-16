@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { routeSkills } from "../../src/engine/skills";
 import { convertToSkill, librarySkills, SKILLS_MIGRATION, SkillStore, SkillStoreError } from "../../src/skills/store";
+import { tenantOrm } from "../../src/store/orm";
 import { HOST, tempHome, testInstance, W } from "../helpers";
 
 const MONEY = `---
@@ -20,24 +21,24 @@ function host() {
   const db = new Database(":memory:");
   db.exec(SKILLS_MIGRATION);
   const kv = new Map<string, unknown>();
-  return { db, get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v) };
+  return { orm: tenantOrm(db), get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v) };
 }
 
 describe("tenant skill library", () => {
-  test("a tenant skill joins the library, routes like a built-in, and a disabled one is left out", () => {
+  test("a tenant skill joins the library, routes like a built-in, and a disabled one is left out", async () => {
     const h = host();
     const store = new SkillStore(h);
-    store.save("money-rules", MONEY, { by: "me" });
-    let lib = librarySkills(h);
+    await store.save("money-rules", MONEY, { by: "me" });
+    let lib = await librarySkills(h);
     expect(lib.find((s) => s.name === "money-rules")?.source).toBe("tenant");
     // What run.ts does for every reviewer: route the library for the agent and its files.
     const routed = routeSkills(lib, { files: ["src/billing/charge.ts"], agentId: "correctness" }).map((r) => r.skill.name);
     expect(routed).toContain("money-rules");
     expect(routeSkills(lib, { files: ["docs/x.md"], agentId: "correctness" }).map((r) => r.skill.name)).not.toContain("money-rules");
 
-    store.setEnabled("money-rules", false);
-    store.setEnabled("security", false);
-    lib = librarySkills(h);
+    await store.setEnabled("money-rules", false);
+    await store.setEnabled("security", false);
+    lib = await librarySkills(h);
     expect(lib.some((s) => s.name === "money-rules")).toBe(false);
     expect(lib.some((s) => s.name === "security")).toBe(false);
     // Picking a disabled skill by hand doesn't bring it back.
@@ -45,30 +46,30 @@ describe("tenant skill library", () => {
     expect(h.get<string[]>("skills.disabled")).toEqual(["money-rules", "security"]);
   });
 
-  test("a tenant skill with a built-in's name replaces it", () => {
+  test("a tenant skill with a built-in's name replaces it", async () => {
     const h = host();
-    new SkillStore(h).save("security", "---\nname: security\ndescription: Our own security checklist.\ndefault: on\n---\nCheck our auth middleware.\n");
-    const s = librarySkills(h).filter((x) => x.name === "security");
+    await new SkillStore(h).save("security", "---\nname: security\ndescription: Our own security checklist.\ndefault: on\n---\nCheck our auth middleware.\n");
+    const s = (await librarySkills(h)).filter((x) => x.name === "security");
     expect(s.length).toBe(1);
     expect(s[0].source).toBe("tenant");
     expect(s[0].description).toBe("Our own security checklist.");
   });
 
-  test("bad SKILL.md, a name mismatch and a duplicate create are refused", () => {
+  test("bad SKILL.md, a name mismatch and a duplicate create are refused", async () => {
     const store = new SkillStore(host());
-    expect(() => store.save("x", "no frontmatter")).toThrow(SkillStoreError);
-    expect(() => store.save("other", MONEY)).toThrow(/must be "other"/);
+    await expect(store.save("x", "no frontmatter")).rejects.toThrow(SkillStoreError);
+    await expect(store.save("other", MONEY)).rejects.toThrow(/must be "other"/);
     try {
-      store.save("money-rules", "---\nname: money-rules\nkind: weird\n---\nbody\n");
+      await store.save("money-rules", "---\nname: money-rules\nkind: weird\n---\nbody\n");
       throw new Error("should have failed");
     } catch (e) {
       expect((e as SkillStoreError).problems.length).toBe(2); // description and kind
     }
-    store.save("money-rules", MONEY, { create: true });
-    expect(() => store.save("money-rules", MONEY, { create: true })).toThrow(/already exists/);
+    await store.save("money-rules", MONEY, { create: true });
+    await expect(store.save("money-rules", MONEY, { create: true })).rejects.toThrow(/already exists/);
   });
 
-  test("rules files convert to a SKILL.md", () => {
+  test("rules files convert to a SKILL.md", async () => {
     const cursor = convertToSkill("---\ndescription: Billing rules\nglobs: src/billing/**, **/*.sql\nalwaysApply: false\n---\nUse integer cents.\n", { filename: "billing.mdc" });
     expect(cursor.format).toBe("cursor");
     expect(cursor.text).toContain("name: billing");

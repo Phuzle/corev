@@ -11,6 +11,7 @@ import type { PolicyEntry } from "../policy/resolve";
 import { SKILLS_MIGRATION } from "../skills/store";
 import { ALERTS_MIGRATION } from "../alerts/store";
 import { INTEGRATIONS_MIGRATION } from "../integrations/store";
+import { type Orm, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
 
 // tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
@@ -99,6 +100,11 @@ export class TenantStore {
 
   close() {
     this.db.close();
+  }
+
+  /** The database handle for code on the ORM. */
+  get orm(): Orm<TenantTables> {
+    return tenantOrm(this.db);
   }
 
   /** Agents and groups: built-ins plus this tenant's copies. */

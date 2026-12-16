@@ -6,6 +6,7 @@ import { CiHistory } from "../../src/ci/history";
 import { AgentStore } from "../../src/engine/agents";
 import { HistoryStore } from "../../src/engine/history";
 import { MemoryStore } from "../../src/memory";
+import { librarySkills, SkillStore } from "../../src/skills/store";
 import { backup, checkDatabase, copySqliteToPg, migrateAll, pgTenantIds } from "../../src/store/admin";
 import { type DbConfig, dbConfigFromEnv, schemaName } from "../../src/store/config";
 import { ControlStore } from "../../src/store/control";
@@ -186,6 +187,23 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     expect((await into.importJson("bo", data)).map((i) => i.action)).toEqual(["create", "create", "create", "create"]);
     expect(await into.entry(entry.id)).toMatchObject({ body: "Use UTC.", use_count: 1, last_used: 7 });
     expect(events).toEqual(["memory.tab.create", "memory.entry.create", "memory.proposal.create", "memory.proposal.approve"]);
+  });
+
+  test("the skill library behaves as on SQLite", async () => {
+    const schema = schemaName(cfg, "tenant", "skills-0001");
+    await migratePg(cfg, schema, "tenant");
+    const kv = new Map<string, unknown>();
+    const host = { orm: tenantOrm(await client(schema)), get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v) };
+    const skills = new SkillStore(host);
+    const text = "---\nname: money-rules\ndescription: Money is integer cents.\n---\nFlag floats.\n";
+    await skills.save("money-rules", text, { by: "me" });
+    await skills.save("money-rules", text, { origin: "skill" });
+    await expect(skills.save("money-rules", text, { create: true })).rejects.toThrow(/already exists/);
+    expect(await skills.list()).toMatchObject([{ name: "money-rules", origin: "skill", updated_by: null }]);
+    await skills.setEnabled("security", false);
+    expect((await librarySkills(host)).some((s) => s.name === "security")).toBe(false);
+    expect(await skills.delete("money-rules")).toBe(true);
+    expect(await skills.delete("money-rules")).toBe(false);
   });
 
   test("db check: ok, then pending and drift", async () => {

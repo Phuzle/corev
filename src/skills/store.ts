@@ -1,6 +1,7 @@
-import type { Database } from "bun:sqlite";
+import { asc, eq } from "drizzle-orm";
 import { builtinSkills, mergeSkills, parseSkill, type Skill, SKILL_LIMITS, SkillError, splitFrontmatter } from "../engine/skills";
 import type { SkillOrigin } from "../shared/engine";
+import type { Orm, TenantTables } from "../store/orm";
 
 // The tenant's skill library: SKILL.md texts written or imported in the UI.
 // A tenant skill with a built-in's name replaces that built-in for this
@@ -25,11 +26,13 @@ export interface StoredSkill {
   updated_by: string | null;
 }
 
-/** What the store needs from TenantStore: its db and its kv. */
+type Awaitable<T> = T | Promise<T>;
+
+/** What the store needs from TenantStore: its database handle and its kv. */
 export interface SkillHost {
-  db: Database;
-  get<T>(key: string): T | undefined;
-  set(key: string, value: unknown): void;
+  orm: Orm<TenantTables>;
+  get<T>(key: string): Awaitable<T | undefined>;
+  set(key: string, value: unknown): Awaitable<void>;
 }
 
 export class SkillStoreError extends Error {
@@ -56,43 +59,47 @@ export function parseTenantSkill(text: string, name?: string): Skill {
 export class SkillStore {
   constructor(private host: SkillHost) {}
 
-  private get db() {
-    return this.host.db;
+  private get o() {
+    return this.host.orm;
   }
 
-  list(): StoredSkill[] {
-    return this.db.query("SELECT * FROM skills ORDER BY name").all() as StoredSkill[];
+  async list(): Promise<StoredSkill[]> {
+    const { db, t } = this.o;
+    return (await db.select().from(t.skills).orderBy(asc(t.skills.name))) as StoredSkill[];
   }
 
-  get(name: string): StoredSkill | null {
-    return (this.db.query("SELECT * FROM skills WHERE name = ?").get(name) as StoredSkill | null) ?? null;
+  async get(name: string): Promise<StoredSkill | null> {
+    const { db, t } = this.o;
+    const [r] = await db.select().from(t.skills).where(eq(t.skills.name, name));
+    return (r as StoredSkill | undefined) ?? null;
   }
 
   /** Saves a SKILL.md under `name` (its frontmatter name must match). `create` refuses to replace a tenant skill. */
-  save(name: string, text: string, opts: { origin?: SkillOrigin; by?: string; create?: boolean } = {}): Skill {
+  async save(name: string, text: string, opts: { origin?: SkillOrigin; by?: string; create?: boolean } = {}): Promise<Skill> {
     const skill = parseTenantSkill(text, name);
     if (skill.name !== name) throw new SkillStoreError(400, `the frontmatter name "${skill.name}" must be "${name}"`);
-    const prev = this.get(name);
+    const prev = await this.get(name);
     if (opts.create && prev) throw new SkillStoreError(409, `a skill named "${name}" already exists in this workspace`);
-    if (!prev && this.list().length >= SKILL_LIMITS.skillsPerSource) throw new SkillStoreError(400, `a workspace can have up to ${SKILL_LIMITS.skillsPerSource} skills`);
+    if (!prev && (await this.list()).length >= SKILL_LIMITS.skillsPerSource) throw new SkillStoreError(400, `a workspace can have up to ${SKILL_LIMITS.skillsPerSource} skills`);
     const now = Date.now();
-    this.db
-      .query(
-        `INSERT INTO skills (name, text, origin, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(name) DO UPDATE SET text = excluded.text, origin = excluded.origin, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      )
-      .run(name, text, opts.origin ?? prev?.origin ?? "editor", prev?.created_at ?? now, now, opts.by ?? null);
+    const { db, t } = this.o;
+    const row = { name, text, origin: opts.origin ?? prev?.origin ?? "editor", created_at: prev?.created_at ?? now, updated_at: now, updated_by: opts.by ?? null };
+    await db
+      .insert(t.skills)
+      .values(row)
+      .onConflictDoUpdate({ target: t.skills.name, set: { text: row.text, origin: row.origin, updated_at: row.updated_at, updated_by: row.updated_by } });
     return skill;
   }
 
-  delete(name: string): boolean {
-    return this.db.query("DELETE FROM skills WHERE name = ?").run(name).changes > 0;
+  async delete(name: string): Promise<boolean> {
+    const { db, t } = this.o;
+    return (await db.delete(t.skills).where(eq(t.skills.name, name)).returning({ name: t.skills.name })).length > 0;
   }
 
   /** Tenant skills, parsed. A row that no longer parses (the format got stricter) is left out. */
-  skills(): Skill[] {
+  async skills(): Promise<Skill[]> {
     const out: Skill[] = [];
-    for (const r of this.list()) {
+    for (const r of await this.list()) {
       try {
         out.push(parseSkill(r.text, { source: "tenant", origin: `tenant:${r.name}` }));
       } catch {}
@@ -100,23 +107,23 @@ export class SkillStore {
     return out;
   }
 
-  disabled(): string[] {
-    return this.host.get<string[]>(DISABLED_KEY) ?? [];
+  async disabled(): Promise<string[]> {
+    return (await this.host.get<string[]>(DISABLED_KEY)) ?? [];
   }
 
-  setEnabled(name: string, enabled: boolean) {
-    const set = new Set(this.disabled());
+  async setEnabled(name: string, enabled: boolean) {
+    const set = new Set(await this.disabled());
     if (enabled) set.delete(name);
     else set.add(name);
-    this.host.set(DISABLED_KEY, [...set].sort());
+    await this.host.set(DISABLED_KEY, [...set].sort());
   }
 }
 
 /** Built-in skills merged with the tenant's library (a tenant skill replaces a built-in of its name), without disabled ones. */
-export function librarySkills(host: SkillHost): Skill[] {
+export async function librarySkills(host: SkillHost): Promise<Skill[]> {
   const store = new SkillStore(host);
-  const off = new Set(store.disabled());
-  return mergeSkills(builtinSkills(), store.skills()).skills.filter((s) => !off.has(s.name));
+  const off = new Set(await store.disabled());
+  return mergeSkills(builtinSkills(), await store.skills()).skills.filter((s) => !off.has(s.name));
 }
 
 // ---------------------------------------------------------------- import

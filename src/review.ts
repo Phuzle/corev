@@ -196,7 +196,7 @@ async function lockedSetupKeys(repo?: string): Promise<string[]> {
 }
 
 /** Built-in skills plus the tenant's library (a tenant skill replaces a built-in of its name), minus the ones turned off. Repo skills from the base branch join when hosts can read it (M5). */
-function tenantSkills(): Skill[] {
+function tenantSkills(): Promise<Skill[]> {
   return librarySkills(tenant().store);
 }
 
@@ -208,7 +208,7 @@ export async function detectRepo(ws: string, c: Change, force = false): Promise<
   const agentStore = t.store.agents;
   return ensureSetup(t.store, c, {
     mode: (values["repos.auto_setup"] as "apply" | "suggest" | "off") ?? "suggest",
-    catalog: catalog(await agentStore.agentMap(), (await agentStore.groups()).map((g) => g.id), tenantSkills()),
+    catalog: catalog(await agentStore.agentMap(), (await agentStore.groups()).map((g) => g.id), await tenantSkills()),
     locked: await lockedSetupKeys(c.repo),
     force,
   });
@@ -581,7 +581,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       policy: values,
       agents,
       groups: await agentStore.groups(),
-      skills: extras.skills.length ? mergeSkills(tenantSkills(), extras.skills).skills : tenantSkills(),
+      skills: extras.skills.length ? mergeSkills(await tenantSkills(), extras.skills).skills : await tenantSkills(),
       disabledSkills: tuned.disabledSkills,
       pick: picker(w, values),
       signal: abort.signal,
