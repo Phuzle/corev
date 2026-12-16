@@ -185,9 +185,7 @@ export const prs: ApiArea = {
       const { views: seen, me } = await views(g.prs);
       const live = seen.filter((x) => !(off(p.drafts) && x.draft) && !(off(p.bots) && x.bot));
       const o = overviewOf(live);
-      const active = groupStore()
-        .list()
-        .filter((x) => !x.archived);
+      const active = (await groupStore().list()).filter((x) => !x.archived);
       const { summaries } = await groupViews(active);
       return { ...o, groups: summaries, me, gaps: hostGaps(seen), errors: g.errors, fetched_at: g.fetched_at };
     },
@@ -203,39 +201,39 @@ export const prs: ApiArea = {
       return { pr: v[0], gaps: hostGaps([info]) };
     },
 
-    "prs.repos.list": (): PrReposResponse => ({ repos: prRepos() }),
+    "prs.repos.list": async (): Promise<PrReposResponse> => ({ repos: await prRepos() }),
 
     /** Adds a repository to the PR pages beyond the ones corev already reads. */
-    "prs.repos.add": (p) => {
+    "prs.repos.add": async (p) => {
       const key = trackableKey(str(p.host), str(p.repo));
       requireOn("repos.manage", key);
-      groupStore().track(key, actorOf(p));
+      await groupStore().track(key, actorOf(p));
       tenant().store.audit({ actor: actorOf(p), action: "prs.repo.add", target: key });
-      return { repos: prRepos() };
+      return { repos: await prRepos() };
     },
 
-    "prs.repos.remove": (p) => {
+    "prs.repos.remove": async (p) => {
       const key = str(p.key).trim();
       requireOn("repos.manage", key);
-      if (!groupStore().untrack(key)) throw new HttpError(404, `${key} wasn't added to the PR pages`);
+      if (!(await groupStore().untrack(key))) throw new HttpError(404, `${key} wasn't added to the PR pages`);
       tenant().store.audit({ actor: actorOf(p), action: "prs.repo.remove", target: key });
-      return { repos: prRepos() };
+      return { repos: await prRepos() };
     },
 
     // ---- PR groups
 
     /** Groups with progress. `archived`: "1" archived only, "all" both, otherwise in progress only. */
     "prs.groups.list": async (p): Promise<PrGroupsResponse> => {
-      const all = groupStore().list();
+      const all = await groupStore().list();
       const pick = p.archived === "all" ? all : all.filter((g) => g.archived === bool(p.archived));
       return { groups: (await groupViews(pick, { refresh: bool(p.refresh) })).summaries };
     },
 
-    "prs.groups.get": async (p): Promise<PrGroupDetail> => groupDetail(groupStore().find(str(p.id)), bool(p.refresh)),
+    "prs.groups.get": async (p): Promise<PrGroupDetail> => groupDetail(await groupStore().find(str(p.id)), bool(p.refresh)),
 
     "prs.groups.create": async (p): Promise<PrGroupDetail> => {
       const members = membersToAdd(p.prs);
-      const g = groupStore().create({ name: str(p.name), description: p.description === undefined ? "" : str(p.description), members, by: actorOf(p) });
+      const g = await groupStore().create({ name: str(p.name), description: p.description === undefined ? "" : str(p.description), members, by: actorOf(p) });
       tenant().store.audit({ actor: actorOf(p), action: "prs.group.create", target: g.id, detail: { name: g.name, prs: members.length } });
       return groupDetail(g);
     },
@@ -243,13 +241,13 @@ export const prs: ApiArea = {
     /** Renames, describes, archives or brings back a group, and adds or removes PRs (`add`, `remove`). */
     "prs.groups.update": async (p): Promise<PrGroupDetail> => {
       const s = groupStore();
-      const g = s.find(str(p.id));
+      const g = await s.find(str(p.id));
       const add = p.add === undefined ? [] : membersToAdd(p.add);
       // A PR the asker can't see stays: they can only remove what they can read.
       const w = getWorkspace(tenant().id);
       const remove = p.remove === undefined ? [] : membersToRemove(w, g, p.remove).filter((m) => visible(m.repo_key)).map((m) => m.ref);
       if (p.archived !== undefined && typeof p.archived !== "boolean") throw new HttpError(400, "archived is true or false");
-      const next = s.update(g.id, {
+      const next = await s.update(g.id, {
         ...(p.name !== undefined ? { name: str(p.name) } : {}),
         ...(p.description !== undefined ? { description: str(p.description) } : {}),
         ...(typeof p.archived === "boolean" ? { archived: p.archived } : {}),
@@ -261,18 +259,18 @@ export const prs: ApiArea = {
     },
 
     /** Deletes a group for good (archiving is usually better). Refused while it holds PRs the asker can't see. */
-    "prs.groups.delete": (p) => {
+    "prs.groups.delete": async (p) => {
       const s = groupStore();
-      const g = s.find(str(p.id));
+      const g = await s.find(str(p.id));
       const hidden = g.members.filter((m) => !visible(m.repo_key)).length;
       if (hidden) throw new HttpError(403, `this group has ${hidden} PR${hidden === 1 ? "" : "s"} in repositories your teams can't read: archive it instead, or ask someone who can see them`);
-      s.delete(g.id);
+      await s.delete(g.id);
       tenant().store.audit({ actor: actorOf(p), action: "prs.group.delete", target: g.id, detail: { name: g.name, prs: g.members.map((m) => m.ref) } });
       return { deleted: { id: g.id, name: g.name, description: g.description, archived: g.archived, prs: g.members.map((m) => m.ref) } };
     },
 
     /** Archives, brings back or deletes many groups at once; each one that can't be done is named with why. */
-    "prs.groups.bulk": (p): PrGroupsBulkResponse => {
+    "prs.groups.bulk": async (p): Promise<PrGroupsBulkResponse> => {
       const ids: string[] = (Array.isArray(p.ids) ? p.ids.map(String) : p.ids ? String(p.ids).split(",") : []).map((x: string) => x.trim()).filter(Boolean);
       if (!ids.length) throw new HttpError(400, "ids is required: the groups to change");
       if (ids.length > 200) throw new HttpError(400, "at most 200 groups at once");
@@ -281,7 +279,7 @@ export const prs: ApiArea = {
       const s = groupStore();
       const out: PrGroupsBulkResponse = { done: [], failed: [] };
       for (const id of [...new Set(ids)]) {
-        const g = s.get(id);
+        const g = await s.get(id);
         if (!g) {
           out.failed.push({ id, why: "no such group" });
           continue;
@@ -292,8 +290,8 @@ export const prs: ApiArea = {
             out.failed.push({ id, why: `it has ${hidden} PR${hidden === 1 ? "" : "s"} in repositories your teams can't read` });
             continue;
           }
-          s.delete(id);
-        } else s.update(id, { archived: action === "archive" });
+          await s.delete(id);
+        } else await s.update(id, { archived: action === "archive" });
         out.done.push(id);
       }
       tenant().store.audit({ actor: actorOf(p), action: `prs.groups.${action}`, detail: out });
@@ -305,13 +303,13 @@ export const prs: ApiArea = {
       const g = await gather({ refresh: bool(p.refresh) });
       const { views: seen } = await views(g.prs);
       const s = groupStore();
-      const grouped = new Set(s.groupsByRef().keys());
-      return { suggestions: suggestGroups(seen, grouped, s.dismissed()) };
+      const grouped = new Set((await s.groupsByRef()).keys());
+      return { suggestions: suggestGroups(seen, grouped, await s.dismissed()) };
     },
 
-    "prs.groups.suggestions.dismiss": (p) => {
+    "prs.groups.suggestions.dismiss": async (p) => {
       const key = str(p.key);
-      groupStore().dismiss(key, actorOf(p));
+      await groupStore().dismiss(key, actorOf(p));
       tenant().store.audit({ actor: actorOf(p), action: "prs.suggestion.dismiss", target: key });
       return { ok: true };
     },
@@ -322,14 +320,14 @@ export const prs: ApiArea = {
      */
     "prs.groups.review": async (p) => {
       const s = groupStore();
-      const g = s.find(str(p.id));
+      const g = await s.find(str(p.id));
       const d = await groupDetail(g);
       const refs = d.prs.filter((x) => x.state === "open").map((x) => x.ref);
       if (!refs.length) throw new HttpError(400, `${g.name} has no open pull requests to review`);
       const options = { ...(p.options && typeof p.options === "object" ? (p.options as Record<string, unknown>) : {}) };
       if (options.mode === "autopost") throw new HttpError(400, "a group review doesn't post by itself: post it from the review");
       const job = await startReview(tenant().id, refs, options);
-      s.setLastReview(g.id, { id: job.id, at: job.created });
+      await s.setLastReview(g.id, { id: job.id, at: job.created });
       tenant().store.audit({ actor: actorOf(p), action: "review.start", target: job.id, detail: { refs, group: g.id } });
       return { id: job.id, refs };
     },

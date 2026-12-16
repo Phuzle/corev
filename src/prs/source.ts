@@ -74,7 +74,7 @@ function accounts(w: Workspace): { host: PrHost; label: string; provider: Provid
 const hosted = (key: string) => /^(github|gitlab|gitea|bitbucket|azure):./.test(key);
 
 /** The repositories the PR pages read, and why (the asker's visible ones only). */
-export function prRepos(): PrRepo[] {
+export async function prRepos(): Promise<PrRepo[]> {
   const t = tenant();
   const out = new Map<string, PrRepo>();
   const add = (key: string, source: PrRepo["sources"][number]) => {
@@ -84,7 +84,7 @@ export function prRepos(): PrRepo[] {
     if (!r.sources.includes(source)) r.sources.push(source);
     out.set(k, r);
   };
-  for (const key of groupStore().trackedRepos()) add(key, "tracked");
+  for (const key of await groupStore().trackedRepos()) add(key, "tracked");
   for (const r of t.store.db.query("SELECT key FROM kv WHERE key LIKE 'repo_setup:%'").all() as { key: string }[]) add(r.key.slice("repo_setup:".length), "setup");
   for (const r of triggerStore().list()) add(r.key, "triggers");
   return [...out.values()].filter((r) => visible(r.key)).sort((a, b) => a.key.localeCompare(b.key));
@@ -215,7 +215,7 @@ export async function gather(opts: { refresh?: boolean; states?: PrState[] } = {
   // Every repo, not only the asker's: the cache is shared by the tenant's members.
   const t = tenant();
   const keys = new Set<string>();
-  for (const key of new PrGroupStore(t.store).trackedRepos()) keys.add(key);
+  for (const key of await new PrGroupStore(t.store).trackedRepos()) keys.add(key);
   for (const r of t.store.db.query("SELECT key FROM kv WHERE key LIKE 'repo_setup:%'").all() as { key: string }[]) keys.add(r.key.slice("repo_setup:".length));
   for (const r of triggerStore().list()) keys.add(r.key);
   for (const key of keys) {
@@ -383,8 +383,8 @@ export async function views(prs: PrInfo[]): Promise<{ views: PrView[]; me: strin
   const me = await myLogins();
   const seen = prs.filter((p) => visible(p.key));
   const groups = groupStore();
-  const visibleGroups = new Set(groups.list().map((g) => g.id));
-  const byRef = groups.groupsByRef();
+  const visibleGroups = new Set((await groups.list()).map((g) => g.id));
+  const byRef = await groups.groupsByRef();
   const corev = corevStates();
   const out = viewsOf(
     seen,

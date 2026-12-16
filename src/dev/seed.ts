@@ -106,7 +106,7 @@ export async function seed(control: ControlStore, vault: Vault): Promise<string>
         finding(0, "web/src/Checkout.tsx", 8, "minor", "reliability", "A failed payment leaves the button stuck", "If `api.pay` throws, nothing catches it, so the error state is never set and the spinner never stops."),
       ]));
     await seedHistory(store, now);
-    seedPrs(store, now);
+    await seedPrs(store, now);
     store.audit({ actor: "cli", action: "dev.seed" });
   } finally {
     store.close();

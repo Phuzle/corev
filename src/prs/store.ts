@@ -1,5 +1,7 @@
 import { HttpError } from "../exec";
-import type { TenantStore } from "../store/tenant";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Orm, OrmDb, TenantTables } from "../store/orm";
+import type { pr_groups } from "../store/schema/sqlite/tenant";
 
 // PR groups (T-02). Tables in src/store/schema/{sqlite,pg}/tenant.ts:
 //   pr_groups:          one change followed across repositories and hosts (an API PR, the web PR, the docs PR)
@@ -7,7 +9,6 @@ import type { TenantStore } from "../store/tenant";
 //                       so Enterprise can leave out (and count) PRs a member can't read without asking a host
 //   pr_dismissed:       suggested groups someone dismissed ("b:<branch>", "t:<TICKET-1>")
 //   pr_repos:           repositories added to the PR pages by hand, beyond the ones corev already reads
-// Queries here are plain SQL both SQLite and Postgres run; phase 2 moves them to the ORM handle.
 
 export interface PrGroupMember {
   /** corev's ref: "github.com/acme/api#12". */
@@ -49,29 +50,21 @@ const slug = (name: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 40) || "group";
 
-interface Row {
-  id: string;
-  name: string;
-  description: string;
-  archived: number;
-  created_at: number;
-  updated_at: number;
-  created_by: string | null;
-  data: string;
-}
+type Row = typeof pr_groups.$inferSelect;
 
 export class PrGroupStore {
-  constructor(private store: TenantStore) {}
+  constructor(private store: { orm: Orm<TenantTables> }) {}
 
-  private get db() {
-    return this.store.db;
+  private get o() {
+    return this.store.orm;
   }
 
-  private members(id: string): PrGroupMember[] {
-    return this.db.query("SELECT ref, repo_key, added_at FROM pr_group_members WHERE group_id = ? ORDER BY added_at, ref").all(id) as PrGroupMember[];
+  private async members(db: OrmDb, id: string): Promise<PrGroupMember[]> {
+    const m = this.o.t.pr_group_members;
+    return db.select({ ref: m.ref, repo_key: m.repo_key, added_at: m.added_at }).from(m).where(eq(m.group_id, id)).orderBy(asc(m.added_at), asc(m.ref));
   }
 
-  private record(r: Row): PrGroupRecord {
+  private async record(r: Row, db: OrmDb = this.o.db): Promise<PrGroupRecord> {
     let data: { last_review?: { id: string; at: number } } = {};
     try {
       data = JSON.parse(r.data);
@@ -84,117 +77,146 @@ export class PrGroupStore {
       created_at: r.created_at,
       updated_at: r.updated_at,
       created_by: r.created_by,
-      members: this.members(r.id),
+      members: await this.members(db, r.id),
       last_review: data.last_review ?? null,
     };
   }
 
-  list(): PrGroupRecord[] {
-    return (this.db.query("SELECT * FROM pr_groups ORDER BY archived, updated_at DESC, id").all() as Row[]).map((r) => this.record(r));
+  async list(): Promise<PrGroupRecord[]> {
+    const g = this.o.t.pr_groups;
+    const rows = await this.o.db.select().from(g).orderBy(asc(g.archived), desc(g.updated_at), asc(g.id));
+    return Promise.all(rows.map((r) => this.record(r)));
   }
 
-  get(id: string): PrGroupRecord | null {
-    const r = this.db.query("SELECT * FROM pr_groups WHERE id = ?").get(id) as Row | null;
-    return r ? this.record(r) : null;
+  async get(id: string, db: OrmDb = this.o.db): Promise<PrGroupRecord | null> {
+    const g = this.o.t.pr_groups;
+    const [r] = await db.select().from(g).where(eq(g.id, id));
+    return r ? this.record(r, db) : null;
   }
 
   /** A group by id, or by name (case ignored); a 404 that lists the groups otherwise. */
-  find(key: string): PrGroupRecord {
+  async find(key: string): Promise<PrGroupRecord> {
     const k = key.trim();
     if (!k) throw new HttpError(400, "say which group: its id or its name");
-    const byId = this.get(k);
+    const byId = await this.get(k);
     if (byId) return byId;
-    const r = this.db.query("SELECT * FROM pr_groups WHERE lower(name) = lower(?) ORDER BY archived, updated_at DESC LIMIT 1").get(k) as Row | null;
+    const g = this.o.t.pr_groups;
+    const [r] = await this.o.db
+      .select()
+      .from(g)
+      .where(sql`lower(${g.name}) = lower(${k})`)
+      .orderBy(asc(g.archived), desc(g.updated_at))
+      .limit(1);
     if (r) return this.record(r);
     throw new HttpError(404, `no PR group "${key}"`);
   }
 
   /** Every group id a ref is in (ref compared case-insensitively). */
-  groupsByRef(): Map<string, string[]> {
+  async groupsByRef(): Promise<Map<string, string[]>> {
+    const m = this.o.t.pr_group_members;
     const out = new Map<string, string[]>();
-    for (const r of this.db.query("SELECT ref_key, group_id FROM pr_group_members").all() as { ref_key: string; group_id: string }[]) {
+    for (const r of await this.o.db.select({ ref_key: m.ref_key, group_id: m.group_id }).from(m)) {
       out.set(r.ref_key, [...(out.get(r.ref_key) ?? []), r.group_id]);
     }
     return out;
   }
 
-  create(g: { name: string; description?: string; members?: { ref: string; repo_key: string }[]; by?: string | null }): PrGroupRecord {
+  async create(g: { name: string; description?: string; members?: { ref: string; repo_key: string }[]; by?: string | null }): Promise<PrGroupRecord> {
     const name = cleanName(g.name);
     const description = cleanDescription(g.description ?? "");
     let id = slug(name);
-    while (this.get(id)) id = `${slug(name)}-${Math.random().toString(36).slice(2, 6)}`;
+    while (await this.get(id)) id = `${slug(name)}-${Math.random().toString(36).slice(2, 6)}`;
     const now = Date.now();
-    this.db.transaction(() => {
-      this.db.query("INSERT INTO pr_groups (id, name, description, archived, created_at, updated_at, created_by, data) VALUES (?, ?, ?, 0, ?, ?, ?, '{}')").run(id, name, description, now, now, g.by ?? null);
-      this.addMembers(id, g.members ?? [], now);
-    })();
-    return this.get(id)!;
+    return this.o.tx(async (db) => {
+      await db.insert(this.o.t.pr_groups).values({ id, name, description, archived: 0, created_at: now, updated_at: now, created_by: g.by ?? null, data: "{}" });
+      await this.addMembers(db, id, g.members ?? [], now);
+      return (await this.get(id, db))!;
+    });
   }
 
-  update(id: string, patch: GroupPatch): PrGroupRecord {
-    const g = this.get(id);
+  async update(id: string, patch: GroupPatch): Promise<PrGroupRecord> {
+    const g = await this.get(id);
     if (!g) throw new HttpError(404, `no PR group "${id}"`);
     const now = Date.now();
-    this.db.transaction(() => {
-      this.db
-        .query("UPDATE pr_groups SET name = ?, description = ?, archived = ?, updated_at = ? WHERE id = ?")
-        .run(patch.name !== undefined ? cleanName(patch.name) : g.name, patch.description !== undefined ? cleanDescription(patch.description) : g.description, (patch.archived ?? g.archived) ? 1 : 0, now, id);
-      for (const ref of patch.remove ?? []) this.db.query("DELETE FROM pr_group_members WHERE group_id = ? AND ref_key = ?").run(id, ref.toLowerCase());
-      this.addMembers(id, patch.add ?? [], now);
-    })();
-    return this.get(id)!;
+    const t = this.o.t;
+    return this.o.tx(async (db) => {
+      await db
+        .update(t.pr_groups)
+        .set({
+          name: patch.name !== undefined ? cleanName(patch.name) : g.name,
+          description: patch.description !== undefined ? cleanDescription(patch.description) : g.description,
+          archived: (patch.archived ?? g.archived) ? 1 : 0,
+          updated_at: now,
+        })
+        .where(eq(t.pr_groups.id, id));
+      const gone = (patch.remove ?? []).map((r) => r.toLowerCase());
+      if (gone.length) await db.delete(t.pr_group_members).where(and(eq(t.pr_group_members.group_id, id), inArray(t.pr_group_members.ref_key, gone)));
+      await this.addMembers(db, id, patch.add ?? [], now);
+      return (await this.get(id, db))!;
+    });
   }
 
-  private addMembers(id: string, list: { ref: string; repo_key: string }[], now: number) {
-    const have = (this.db.query("SELECT COUNT(*) AS n FROM pr_group_members WHERE group_id = ?").get(id) as { n: number }).n;
-    const fresh = list.filter((m, i) => list.findIndex((x) => x.ref.toLowerCase() === m.ref.toLowerCase()) === i && !this.db.query("SELECT 1 FROM pr_group_members WHERE group_id = ? AND ref_key = ?").get(id, m.ref.toLowerCase()));
-    if (have + fresh.length > MAX_GROUP_PRS) throw new HttpError(400, `a PR group holds at most ${MAX_GROUP_PRS} pull requests`);
-    for (const m of fresh) this.db.query("INSERT INTO pr_group_members (group_id, ref, ref_key, repo_key, added_at) VALUES (?, ?, ?, ?, ?)").run(id, m.ref, m.ref.toLowerCase(), m.repo_key, now);
+  private async addMembers(db: OrmDb, id: string, list: { ref: string; repo_key: string }[], now: number) {
+    const m = this.o.t.pr_group_members;
+    const stored = new Set((await db.select({ ref_key: m.ref_key }).from(m).where(eq(m.group_id, id))).map((r) => r.ref_key));
+    const fresh = list.filter((x, i) => list.findIndex((y) => y.ref.toLowerCase() === x.ref.toLowerCase()) === i && !stored.has(x.ref.toLowerCase()));
+    if (stored.size + fresh.length > MAX_GROUP_PRS) throw new HttpError(400, `a PR group holds at most ${MAX_GROUP_PRS} pull requests`);
+    if (fresh.length) await db.insert(m).values(fresh.map((x) => ({ group_id: id, ref: x.ref, ref_key: x.ref.toLowerCase(), repo_key: x.repo_key, added_at: now })));
   }
 
-  setLastReview(id: string, review: { id: string; at: number }) {
-    const r = this.db.query("SELECT data FROM pr_groups WHERE id = ?").get(id) as { data: string } | null;
+  async setLastReview(id: string, review: { id: string; at: number }) {
+    const g = this.o.t.pr_groups;
+    const [r] = await this.o.db.select({ data: g.data }).from(g).where(eq(g.id, id));
     if (!r) return;
     let data: Record<string, unknown> = {};
     try {
       data = JSON.parse(r.data);
     } catch {}
-    this.db.query("UPDATE pr_groups SET data = ? WHERE id = ?").run(JSON.stringify({ ...data, last_review: review }), id);
+    await this.o.db
+      .update(g)
+      .set({ data: JSON.stringify({ ...data, last_review: review }) })
+      .where(eq(g.id, id));
   }
 
-  delete(id: string): boolean {
-    return this.db.query("DELETE FROM pr_groups WHERE id = ?").run(id).changes > 0;
+  async delete(id: string): Promise<boolean> {
+    const g = this.o.t.pr_groups;
+    return (await this.o.db.delete(g).where(eq(g.id, id)).returning({ id: g.id })).length > 0;
   }
 
   // ---- dismissed suggestions
 
-  dismissed(): Set<string> {
-    return new Set((this.db.query("SELECT key FROM pr_dismissed").all() as { key: string }[]).map((r) => r.key));
+  async dismissed(): Promise<Set<string>> {
+    const d = this.o.t.pr_dismissed;
+    return new Set((await this.o.db.select({ key: d.key }).from(d)).map((r) => r.key));
   }
 
-  dismiss(key: string, by: string | null) {
+  async dismiss(key: string, by: string | null) {
     if (!/^[bt]:.{1,200}$/.test(key)) throw new HttpError(400, `not a suggestion key: ${key}`);
-    this.db.query("INSERT INTO pr_dismissed (key, at, dismissed_by) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING").run(key, Date.now(), by);
+    await this.o.db.insert(this.o.t.pr_dismissed).values({ key, at: Date.now(), dismissed_by: by }).onConflictDoNothing();
   }
 
-  undismiss(key: string): boolean {
-    return this.db.query("DELETE FROM pr_dismissed WHERE key = ?").run(key).changes > 0;
+  async undismiss(key: string): Promise<boolean> {
+    const d = this.o.t.pr_dismissed;
+    return (await this.o.db.delete(d).where(eq(d.key, key)).returning({ key: d.key })).length > 0;
   }
 
   // ---- tracked repositories
 
-  trackedRepos(): string[] {
-    return (this.db.query("SELECT key FROM pr_repos ORDER BY key").all() as { key: string }[]).map((r) => r.key);
+  async trackedRepos(): Promise<string[]> {
+    const r = this.o.t.pr_repos;
+    return (await this.o.db.select({ key: r.key }).from(r).orderBy(asc(r.key))).map((x) => x.key);
   }
 
-  track(key: string, by: string | null) {
-    const n = (this.db.query("SELECT COUNT(*) AS n FROM pr_repos").get() as { n: number }).n;
+  async track(key: string, by: string | null) {
+    const r = this.o.t.pr_repos;
+    const [{ n }] = (await this.o.db.select({ n: count() }).from(r)) as [{ n: number }];
     if (n >= 500) throw new HttpError(400, "at most 500 tracked repositories");
-    this.db.query("INSERT INTO pr_repos (key, added_at, added_by) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING").run(key, Date.now(), by);
+    await this.o.db.insert(r).values({ key, added_at: Date.now(), added_by: by }).onConflictDoNothing();
   }
 
-  untrack(key: string): boolean {
-    return this.db.query("DELETE FROM pr_repos WHERE lower(key) = lower(?)").run(key).changes > 0;
+  async untrack(key: string): Promise<boolean> {
+    const r = this.o.t.pr_repos;
+    return (await this.o.db.delete(r).where(sql`lower(${r.key}) = lower(${key})`).returning({ key: r.key })).length > 0;
   }
 }
 

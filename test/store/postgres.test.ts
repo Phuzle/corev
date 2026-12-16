@@ -6,6 +6,7 @@ import { CiHistory } from "../../src/ci/history";
 import { AgentStore } from "../../src/engine/agents";
 import { HistoryStore } from "../../src/engine/history";
 import { MemoryStore } from "../../src/memory";
+import { PrGroupStore } from "../../src/prs/store";
 import { librarySkills, SkillStore } from "../../src/skills/store";
 import { backup, checkDatabase, copySqliteToPg, migrateAll, pgTenantIds } from "../../src/store/admin";
 import { type DbConfig, dbConfigFromEnv, schemaName } from "../../src/store/config";
@@ -204,6 +205,30 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     expect((await librarySkills(host)).some((s) => s.name === "security")).toBe(false);
     expect(await skills.delete("money-rules")).toBe(true);
     expect(await skills.delete("money-rules")).toBe(false);
+  });
+
+  test("PR groups behave as on SQLite", async () => {
+    const schema = schemaName(cfg, "tenant", "prs-0001");
+    await migratePg(cfg, schema, "tenant");
+    const groups = new PrGroupStore({ orm: tenantOrm(await client(schema)) });
+    const a = { ref: "github.com/acme/api#1", repo_key: "github:acme/api" };
+    const b = { ref: "github.com/acme/web#2", repo_key: "github:acme/web" };
+    const g = await groups.create({ name: "Checkout v2", members: [a, a, b], by: "ana" });
+    expect(g).toMatchObject({ id: "checkout-v2", archived: false, members: [a, b].map((m) => expect.objectContaining(m)) });
+    expect((await groups.find("CHECKOUT v2")).id).toBe(g.id);
+    const next = await groups.update(g.id, { archived: true, remove: ["GITHUB.COM/acme/api#1"] });
+    expect([next.archived, next.members.map((m) => m.ref)]).toEqual([true, [b.ref]]);
+    expect([...(await groups.groupsByRef())]).toEqual([[b.ref, [g.id]]]);
+    await groups.setLastReview(g.id, { id: "r1", at: 5 });
+    expect((await groups.get(g.id))!.last_review).toEqual({ id: "r1", at: 5 });
+    await groups.dismiss("b:feature", null);
+    await groups.dismiss("b:feature", "ana");
+    expect([...(await groups.dismissed())]).toEqual(["b:feature"]);
+    await groups.track("github:acme/docs", "ana");
+    expect(await groups.untrack("GITHUB:acme/docs")).toBe(true);
+    // Deleting a group takes its members with it (ON DELETE CASCADE).
+    expect(await groups.delete(g.id)).toBe(true);
+    expect((await groups.groupsByRef()).size).toBe(0);
   });
 
   test("db check: ok, then pending and drift", async () => {

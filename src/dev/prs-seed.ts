@@ -131,17 +131,17 @@ const GROUPS = [
 ];
 
 /** Writes the PR snapshot (fresh every seed) and the PR groups (once). */
-export function seedPrs(store: TenantStore, now = Date.now()) {
+export async function seedPrs(store: TenantStore, now = Date.now()) {
   const prs = fixturePrs(now);
   const hosts = [...new Set(prs.map((p) => p.host))];
   const fixture: PrFixture = { seeded_at: now, me: hosts.map((h) => `${h}:${ME}`), prs };
   store.set(FIXTURE_KEY, fixture);
   const groups = new PrGroupStore(store);
-  const have = new Set(groups.list().map((g) => g.name));
+  const have = new Set((await groups.list()).map((g) => g.name));
   const keyOf = new Map(prs.map((p) => [p.ref, p.key]));
   for (const g of GROUPS) {
     if (have.has(g.name)) continue;
-    const made = groups.create({ name: g.name, description: g.description, members: g.prs.map((ref) => ({ ref, repo_key: keyOf.get(ref)! })), by: "cli" });
-    if (g.archived) groups.update(made.id, { archived: true });
+    const made = await groups.create({ name: g.name, description: g.description, members: g.prs.map((ref) => ({ ref, repo_key: keyOf.get(ref)! })), by: "cli" });
+    if (g.archived) await groups.update(made.id, { archived: true });
   }
 }
