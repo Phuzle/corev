@@ -37,7 +37,7 @@ export default function PrGroup() {
             <Button variant="outline" onClick={() => toast.success("Copied as a Markdown checklist", { description: "- [x] acme/docs!77 Document notification digests …" })}>
               <ClipboardCopy /> Copy checklist
             </Button>
-            <Button onClick={() => toast("Opens New review: a bundle of the open PRs, reviewed as one change")}>
+            <Button onClick={() => toast("Asks to confirm the open PRs, then starts one bundle review and opens it")}>
               <Play /> Review together
             </Button>
             <GroupMenu g={g} />
@@ -87,11 +87,15 @@ export default function PrGroup() {
           <CardContent className="space-y-2 text-sm">
             <div className="flex items-center justify-between">
               <span>Last bundle review</span>
-              <span className="text-muted-foreground">2h ago · 3 findings</span>
+              {/* The group summary has the review's id and time, not its findings. */}
+              <a href="#" className="text-muted-foreground hover:underline">
+                2h ago
+              </a>
             </div>
             <div className="flex items-center justify-between">
-              <span>New commits since</span>
-              <span className="text-muted-foreground">acme/web#2291 (2)</span>
+              {/* Hosts give an update time per PR, not a commit count. */}
+              <span>Updated since</span>
+              <span className="font-mono text-xs text-muted-foreground">acme/web#2291</span>
             </div>
             <Button size="sm" variant="outline" className="mt-1">
               <Play /> Follow-up review

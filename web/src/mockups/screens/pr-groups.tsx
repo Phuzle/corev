@@ -42,7 +42,7 @@ export function GroupMenu({ g }: { g: PrGroup }) {
             <Archive /> Archive
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem variant="destructive" onSelect={() => toast(`Deleted ${g.name}`, { action: { label: "Undo", onClick: () => {} } })}>
+        <DropdownMenuItem variant="destructive" onSelect={() => toast(`Delete ${g.name}? Asks to confirm, then offers Undo.`)}>
           <Trash2 /> Delete…
         </DropdownMenuItem>
       </DropdownMenuContent>

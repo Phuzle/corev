@@ -82,7 +82,7 @@ interface NavItem {
 
 const pulls: NavItem[] = [
   { id: "prs-overview", label: "Overview", icon: LayoutDashboard },
-  { id: "prs", label: "Pull requests", icon: GitPullRequest, badge: "3" },
+  { id: "prs", label: "Pull requests", icon: GitPullRequest },
   { id: "pr-groups", label: "PR groups", icon: Layers },
 ];
 const engine: NavItem[] = [

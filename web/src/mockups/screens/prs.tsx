@@ -2,6 +2,8 @@ import {
   Bot,
   CircleCheck,
   CircleDashed,
+  ChevronDown,
+  CircleDot,
   ClipboardCopy,
   FolderGit2,
   FolderPlus,
@@ -12,6 +14,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Server,
   Search,
   Tag,
   UserRound,
@@ -25,6 +28,7 @@ import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mo
 import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
@@ -37,7 +41,12 @@ import { ciMeta, type CiState, nextMeta, type NextStep, people, type PR, prGroup
 
 const ATTENTION: NextStep[] = ["fix-conflicts", "fix-ci", "address-changes", "resolve-threads", "ready", "draft"];
 const WAITING: NextStep[] = ["wait-review", "wait-ci"];
-const FILTERS = ["repo", "author", "next", "ci", "review", "label"] as const;
+const FILTERS = ["state", "repo", "author", "next", "ci", "review", "label", "host"] as const;
+const STATES = [
+  { value: "open", label: "Open" },
+  { value: "merged", label: "Merged" },
+  { value: "closed", label: "Closed" },
+] as const;
 
 type GroupBy = "none" | "repo" | "next" | "group";
 
@@ -56,12 +65,13 @@ export default function Prs() {
   const own = Object.keys(nav.params).filter((k) => !["edition", "theme", "frame"].includes(k));
   // "prs-failing" shows the list as a shared link with filters would open it.
   const params: Record<string, string> = useMemo(
-    () => (screen === "prs-failing" && own.length === 0 ? { ...nav.params, ci: "failed", mine: "0", group_by: "next" } : nav.params),
+    () => (screen === "prs-failing" && own.length === 0 ? { ...nav.params, ci: "failed", show: "all", group_by: "next" } : nav.params),
     [screen, own.length, nav.params],
   );
   // Filters live in the address, several values each: ?repo=acme/api,acme/web&ci=failed
   const set = (k: string, v: string) => go(screen, { ...params, [k]: v });
-  const mine = params.mine !== "0";
+  // Mine, Asked of me or Everyone: ?show=mine|asked|all (mine is the default).
+  const show = params.show === "asked" || params.show === "all" ? params.show : "mine";
   const [q, setQ] = useState("");
   const [view, setView] = useViewMode("prs", "table");
   const [groupBy, setGroupBy] = useState<GroupBy>((params.group_by as GroupBy) || "none");
@@ -69,7 +79,8 @@ export default function Prs() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<PR | null>(null);
 
-  const scope = useMemo(() => prs.filter((p) => (params.state ? p.state === params.state : p.state === "open") && (params.asked === "1" ? p.askedOfMe : !mine || p.mine)), [params, mine]);
+  const states = listParam(params, "state");
+  const scope = useMemo(() => prs.filter((p) => (states.length ? states.includes(p.state) : p.state === "open") && (show === "asked" ? p.askedOfMe : show === "all" || p.mine)), [states, show]);
 
   const shown = useMemo(() => {
     const f = Object.fromEntries(FILTERS.map((k) => [k, listParam(params, k)]));
@@ -79,6 +90,7 @@ export default function Prs() {
         !(params.drafts === "0" && p.draft) &&
         !(params.bots === "0" && p.bot) &&
         (!f.repo.length || f.repo.includes(p.repo)) &&
+        (!f.host.length || f.host.includes(p.host)) &&
         (!f.author.length || f.author.includes(p.author)) &&
         (!next.length || next.includes(p.next)) &&
         (!f.ci.length || f.ci.includes(p.ci)) &&
@@ -120,9 +132,12 @@ export default function Prs() {
     const M = reviewMeta[r].icon;
     return { value: r, label: reviewMeta[r].label, icon: <M className={reviewMeta[r].tone} />, count: count((p) => p.review === r) };
   });
+  const stateOpts: FilterOption[] = STATES.map((s) => ({ value: s.value, label: s.label, icon: <CircleDot />, count: prs.filter((p) => p.state === s.value).length }));
+  const hosts = [...new Set(scope.map((p) => p.host))];
+  const hostOpts: FilterOption[] = hosts.map((h) => ({ value: h, label: hostMeta[h].name, icon: <HostIcon host={h} />, count: count((p) => p.host === h) }));
   const labelOpts: FilterOption[] = [...new Set(scope.flatMap((p) => p.labels))].sort().map((l) => ({ value: l, label: l, icon: <Tag />, count: count((p) => p.labels.includes(l)) }));
 
-  const filterCount = FILTERS.filter((k) => params[k]).length + (params.drafts ? 1 : 0) + (params.bots ? 1 : 0);
+  const filterCount = FILTERS.filter((k) => k !== "state" && params[k]).length + (params.drafts ? 1 : 0) + (params.bots ? 1 : 0);
 
   // Cards keep the same sort as the table headers.
   const sections = useMemo(() => {
@@ -177,7 +192,7 @@ export default function Prs() {
             <button
               key={t.label}
               type="button"
-              onClick={() => (t.k ? set(t.k, on ? "" : t.v) : go(screen, { mine: params.mine ?? "" }))}
+              onClick={() => (t.k ? set(t.k, on ? "" : t.v) : go(screen, { show: params.show ?? "" }))}
               className={cn("rounded-lg border bg-card px-4 py-3 text-left transition-colors hover:border-primary/40", on && "border-primary ring-1 ring-primary/30")}
             >
               <div className="text-xs text-muted-foreground">{t.label}</div>
@@ -187,12 +202,13 @@ export default function Prs() {
         })}
       </div>
 
-      <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center">
-        <ToggleGroup type="single" size="sm" variant="outline" value={mine ? "mine" : "all"} onValueChange={(v) => v && set("mine", v === "mine" ? "" : "0")}>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <ToggleGroup type="single" size="sm" variant="outline" value={show} onValueChange={(v) => v && set("show", v === "mine" ? "" : v)}>
           <ToggleGroupItem value="mine">Mine</ToggleGroupItem>
+          <ToggleGroupItem value="asked">Asked of me</ToggleGroupItem>
           <ToggleGroupItem value="all">Everyone</ToggleGroupItem>
         </ToggleGroup>
-        <div className="relative flex-1">
+        <div className="relative min-w-56 flex-1">
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search titles, repos, branches, authors  ( / )" className="h-8 pl-8" />
         </div>
@@ -227,12 +243,14 @@ export default function Prs() {
       </div>
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
+        <MultiSelectFilter label="State" icon={CircleDot} options={stateOpts} value={states} onChange={(v) => set("state", joinParam(v))} />
         <MultiSelectFilter label="Repository" icon={FolderGit2} options={repoOpts} value={listParam(params, "repo")} onChange={(v) => set("repo", joinParam(v))} />
         <MultiSelectFilter label="Author" icon={UserRound} options={authorOpts} value={listParam(params, "author")} onChange={(v) => set("author", joinParam(v))} />
         <MultiSelectFilter label="Next step" icon={GitPullRequest} options={nextOpts} value={listParam(params, "next")} onChange={(v) => set("next", joinParam(v))} />
         <MultiSelectFilter label="CI" icon={CircleCheck} options={ciOpts} value={listParam(params, "ci")} onChange={(v) => set("ci", joinParam(v))} />
         <MultiSelectFilter label="Review" icon={MessagesSquare} options={reviewOpts} value={listParam(params, "review")} onChange={(v) => set("review", joinParam(v))} />
         <MultiSelectFilter label="Label" icon={Tag} options={labelOpts} value={listParam(params, "label")} onChange={(v) => set("label", joinParam(v))} />
+        {hosts.length > 1 && <MultiSelectFilter label="Host" icon={Server} options={hostOpts} value={listParam(params, "host")} onChange={(v) => set("host", joinParam(v))} />}
         <Toggle size="sm" variant="outline" className="h-8" pressed={params.drafts === "0"} onPressedChange={(v) => set("drafts", v ? "0" : "")}>
           <CircleDashed /> Hide drafts
         </Toggle>
@@ -240,7 +258,7 @@ export default function Prs() {
           <Bot /> Hide bots
         </Toggle>
         {filterCount > 0 && (
-          <Button size="sm" variant="ghost" className="h-8" onClick={() => go(screen, { mine: params.mine ?? "" })}>
+          <Button size="sm" variant="ghost" className="h-8" onClick={() => go(screen, { show: params.show ?? "" })}>
             Reset
           </Button>
         )}
@@ -286,20 +304,30 @@ export default function Prs() {
       )}
 
       <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
-        <Select onValueChange={(g) => (toast.success(`Added ${selected.size} PRs to ${prGroups.find((x) => x.id === g)?.name}`), setSelected(new Set()))}>
-          <SelectTrigger size="sm" className="h-7 rounded-full">
-            <FolderPlus /> Add to group
-          </SelectTrigger>
-          <SelectContent>
+        {/* A menu, not a Select: a Select with no value opens off-screen from a bar at the bottom. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="outline" className="h-7 rounded-full">
+              <FolderPlus /> Add to group <ChevronDown />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" className="w-56">
+            <DropdownMenuLabel>Add to PR group</DropdownMenuLabel>
             {prGroups
               .filter((g) => !g.archived)
               .map((g) => (
-                <SelectItem key={g.id} value={g.id}>
-                  {g.name}
-                </SelectItem>
+                <DropdownMenuItem
+                  key={g.id}
+                  onSelect={() => {
+                    toast.success(`Added ${selected.size} PRs to ${g.name}`, { action: { label: "Undo", onClick: () => {} } });
+                    setSelected(new Set());
+                  }}
+                >
+                  <Layers /> {g.name}
+                </DropdownMenuItem>
               ))}
-          </SelectContent>
-        </Select>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("New group from the selected PRs")}>
           <FolderPlus /> New group
         </Button>

@@ -32,7 +32,7 @@ function repoColumns(href: (screen: string, params?: Record<string, string>) => 
       header: "Repository",
       cell: (r) => (
         <span className="inline-flex items-center gap-2">
-          <a href={href("prs", { repo: r.repo, mine: "0" })} className="inline-flex items-center gap-2 font-mono text-sm hover:underline">
+          <a href={href("prs", { repo: r.repo, show: "all" })} className="inline-flex items-center gap-2 font-mono text-sm hover:underline">
             <HostIcon host={r.host} /> {r.repo}
           </a>
           {hostGaps[r.host] && (
@@ -79,16 +79,16 @@ export default function PrsOverview() {
       n: needsYou.length,
       icon: CircleAlert,
       tone: "text-destructive",
-      to: { mine: "1", next: "attention" },
+      to: { next: "attention" },
       help: "Your open PRs whose next step is yours: conflicts, failing CI, requested changes, open threads, ready to merge or still a draft.",
     },
-    { label: "Reviews asked of you", n: asked.length, icon: Eye, tone: "text-primary", to: { asked: "1" }, help: "Open PRs where someone asked you to review." },
+    { label: "Reviews asked of you", n: asked.length, icon: Eye, tone: "text-primary", to: { show: "asked" }, help: "Open PRs where someone asked you to review." },
     {
       label: "Waiting on others",
       n: waiting.length,
       icon: Hourglass,
       tone: "text-sky-600 dark:text-sky-400",
-      to: { mine: "1", next: "waiting" },
+      to: { next: "waiting" },
       help: "Your open PRs waiting for a reviewer or for CI.",
     },
     {
@@ -96,7 +96,7 @@ export default function PrsOverview() {
       n: merged.length,
       icon: GitMerge,
       tone: "text-violet-600 dark:text-violet-400",
-      to: { mine: "1", state: "merged", updated: "7d" },
+      to: { state: "merged", updated: "7d" },
       help: "Your PRs merged in the last 7 days.",
     },
   ];
@@ -151,7 +151,7 @@ export default function PrsOverview() {
             </CardTitle>
             <CardAction>
               <Button size="sm" variant="ghost" asChild>
-                <a href={href("prs", { mine: "1", next: "attention" })}>
+                <a href={href("prs", { next: "attention" })}>
                   All {needsYou.length} <ArrowRight />
                 </a>
               </Button>
@@ -170,7 +170,7 @@ export default function PrsOverview() {
             </CardTitle>
             <CardAction>
               <Button size="sm" variant="ghost" asChild>
-                <a href={href("prs", { asked: "1" })}>
+                <a href={href("prs", { show: "asked" })}>
                   All {asked.length} <ArrowRight />
                 </a>
               </Button>
@@ -192,7 +192,7 @@ export default function PrsOverview() {
           </CardHeader>
           <CardContent className="space-y-2">
             {byStep.map(({ step, n }) => (
-              <a key={step} href={href("prs", { mine: "1", next: step })} className="grid grid-cols-[9.5rem_1fr_2rem] items-center gap-3 rounded px-1 py-0.5 hover:bg-muted">
+              <a key={step} href={href("prs", { next: step })} className="grid grid-cols-[9.5rem_1fr_2rem] items-center gap-3 rounded px-1 py-0.5 hover:bg-muted">
                 <NextBadge step={step} short />
                 <div className="h-2 overflow-hidden rounded-full bg-muted">
                   <div className={cn("h-full rounded-full", nextMeta[step].bar)} style={{ width: `${(n / maxStep) * 100}%` }} />
@@ -259,10 +259,10 @@ export default function PrsOverview() {
       </Card>
 
       <BulkBar count={repoSel.size} onClear={() => setRepoSel(new Set())} noun={repoSel.size === 1 ? "repository" : "repositories"}>
-        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => go("prs", { repo: [...repoSel].join(","), mine: "0" })}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => go("prs", { repo: [...repoSel].join(","), show: "all" })}>
           <GitPullRequest /> Show their PRs
         </Button>
-        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("Queues a corev review of each open PR in them")}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => toast("Asks first, then starts one corev review per open PR in them")}>
           <Play /> Review open PRs
         </Button>
       </BulkBar>
