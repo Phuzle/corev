@@ -8,7 +8,7 @@ import { accountFor, type Fetch, type HostAccount, type HostProvider, type HostR
 import type { Provider } from "../providers/types";
 import type { V2HostKind } from "../shared/hosts";
 import { inWorker, tenant } from "../worker/context";
-import { hostAccounts, isV2Kind, V2_KINDS } from "./accounts";
+import { cachedHostAccounts, isV2Kind, V2_KINDS } from "./accounts";
 
 // The v2 git hosts (Gitea / Forgejo, Bitbucket, Azure DevOps) behind the v1
 // `Provider` shape, so review.ts and the M5 dispatch in providers/index.ts can
@@ -33,7 +33,7 @@ export function setHostTesting(o: { fetch?: Fetch | null; accounts?: HostAccount
 /** The tenant's v2 accounts with their secrets (inside a worker; none elsewhere). */
 export function tenantAccounts(): HostAccount[] {
   if (accountsOverride) return accountsOverride;
-  return inWorker() ? hostAccounts(tenant().store) : [];
+  return inWorker() ? cachedHostAccounts(tenant().store) : [];
 }
 
 /** The fetch every v2 host call uses. */

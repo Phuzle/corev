@@ -14,7 +14,7 @@ const TEST_MS = 75_000;
 
 async function test(id: string, actor: string): Promise<HostCheck> {
   const t = tenant();
-  const acc = hostAccount(t.store, id);
+  const acc = await hostAccount(t.store, id);
   let check: HostCheck;
   try {
     const who = await HOSTS[acc.kind as V2HostKind].whoami(acc, await hostFetch());
@@ -22,7 +22,7 @@ async function test(id: string, actor: string): Promise<HostCheck> {
   } catch (e) {
     check = { at: Date.now(), ok: false, login: null, via: null, error: e instanceof Error ? e.message : String(e) };
   }
-  recordCheck(t.store, id, check);
+  await recordCheck(t.store, id, check);
   await t.store.audit({ actor, action: "host_account.tested", target: id, detail: { ok: check.ok, login: check.login } });
   return check;
 }
@@ -46,7 +46,7 @@ async function saveAndTest(p: Record<string, unknown>, id?: string): Promise<Hos
   const actor = actorOf(p);
   const v = await saveAccount(t.store, { ...input(p), ...(id ? { id } : {}) }, await outboundPolicy(), actor);
   if (v.has_secret && !v.checked) await test(v.id, actor);
-  return getAccountView(t.store, v.id);
+  return await getAccountView(t.store, v.id);
 }
 
 export const hosts: ApiArea = {
@@ -62,7 +62,7 @@ export const hosts: ApiArea = {
   },
 
   handlers: () => ({
-    "hosts.list": (): HostAccountsResponse => ({ accounts: listAccounts(tenant().store), kinds: HOST_KINDS }),
+    "hosts.list": async (): Promise<HostAccountsResponse> => ({ accounts: await listAccounts(tenant().store), kinds: HOST_KINDS }),
     "hosts.add": (p) => saveAndTest(p),
     "hosts.update": (p) => saveAndTest(p, str(p.id)),
     "hosts.remove": async (p) => {

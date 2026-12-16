@@ -2,6 +2,7 @@ import { HttpError } from "../exec";
 import { setBackgroundSender } from "./background";
 import { safeId } from "../paths";
 import { useDbConfig } from "../store/config";
+import { loadHostAccounts } from "../hosts/accounts";
 import { TenantStore } from "../store/tenant";
 import { setTenant } from "./context";
 import { withWho } from "../auth/worker";
@@ -51,7 +52,10 @@ export function runWorker(tenantId: string) {
         const n = await store.failUnfinished("interrupted by a restart");
         if (n) await store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
       })().catch((e) => console.error("[worker] marking interrupted reviews:", (e as Error).message));
-      send({ t: "ready", pid: process.pid });
+      // Git host accounts are parsed synchronously from a cache: fill it before saying ready.
+      void loadHostAccounts(store)
+        .catch((e) => console.error("[worker] reading git host accounts:", (e as Error).message))
+        .finally(() => send({ t: "ready", pid: process.pid }));
       return;
     }
     void ep?.receive(m);
