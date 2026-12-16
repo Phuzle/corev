@@ -5,6 +5,7 @@ import { randomToken } from "../crypto";
 import { HttpError } from "../exec";
 import type { InviteLinkCreated, InvitePreview, InviteSent, InviteStatus, OrgInvite } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
+import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { sendInstanceMail } from "./mail";
 import { emailAllowed, orgSettings } from "./orgs";
 import { instanceBaseUrl } from "./instance/settings";
@@ -59,12 +60,18 @@ function problem(r: InviteRow | null): string | null {
   return null;
 }
 
-const byToken = (control: ControlStore, token: string) => control.db.query("SELECT * FROM invites WHERE hash = ?").get(sha256(token)) as InviteRow | null;
+async function byToken(control: ControlStore, token: string): Promise<InviteRow | null> {
+  const i = control.orm.t.invites;
+  return ((await control.orm.db.select().from(i).where(eq(i.hash, sha256(token))))[0] as InviteRow | undefined) ?? null;
+}
 
 export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
   const { control, vault, audit, need } = d;
 
-  const teamNames = (ws: string) => new Map((control.db.query("SELECT id, name FROM teams WHERE tenant = ?").all(ws) as { id: string; name: string }[]).map((t) => [t.id, t.name]));
+  const { db, t: tb } = control.orm;
+  const inv = tb.invites;
+  const teamNames = async (ws: string) => new Map((await db.select({ id: tb.teams.id, name: tb.teams.name }).from(tb.teams).where(eq(tb.teams.tenant, ws))).map((t) => [t.id, t.name]));
+  const revoke = (where: ReturnType<typeof and>) => db.update(inv).set({ revoked_at: Date.now() }).where(where);
   const view = (r: InviteRow, names: Map<string, string>): OrgInvite => {
     const x = extra(r);
     return {
@@ -84,20 +91,28 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     };
   };
   /** Checks role and teams for a new invite. */
-  const checkGrant = (c: Context, ws: string, role: unknown, teams: unknown): { role: Role; teams: string[] } => {
+  const checkGrant = async (c: Context, ws: string, role: unknown, teams: unknown): Promise<{ role: Role; teams: string[] }> => {
     if (!isRole(role)) throw new HttpError(400, `unknown role "${role}"`);
     mustGrant(tenantActor(c)!, role);
     const ids = Array.isArray(teams) ? [...new Set(teams.map(String))] : [];
-    const names = teamNames(ws);
+    const names = await teamNames(ws);
     for (const t of ids) if (!names.has(t)) throw new HttpError(400, "no such team");
     return { role, teams: ids };
   };
   const insert = async (ws: string, c: Context, v: { email: string | null; role: Role; teams: string[]; label?: string; expires: number; maxUses: number }) => {
     const token = randomToken(24);
     const hash = sha256(token);
-    control.db
-      .query("INSERT INTO invites (hash, tenant, email, role, teams, created_by, created_at, expires_at, max_uses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(hash, ws, v.email, v.role, JSON.stringify({ teams: v.teams, ...(v.label ? { label: v.label } : {}) }), requestActor(c)?.name ?? null, Date.now(), v.expires, v.maxUses);
+    await db.insert(inv).values({
+      hash,
+      tenant: ws,
+      email: v.email,
+      role: v.role,
+      teams: JSON.stringify({ teams: v.teams, ...(v.label ? { label: v.label } : {}) }),
+      created_by: requestActor(c)?.name ?? null,
+      created_at: Date.now(),
+      expires_at: v.expires,
+      max_uses: v.maxUses,
+    });
     return { token, hash, url: `${await instanceBaseUrl(control, c)}/invite/${token}` };
   };
   const mail = async (c: Context, ws: string, to: string, url: string, role: Role): Promise<string | undefined> => {
@@ -114,8 +129,8 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
       return e instanceof Error ? e.message : String(e);
     }
   };
-  const invite = (ws: string, id: string) => {
-    const r = control.db.query("SELECT * FROM invites WHERE hash = ? AND tenant = ?").get(id, ws) as InviteRow | null;
+  const invite = async (ws: string, id: string) => {
+    const [r] = (await db.select().from(inv).where(and(eq(inv.hash, id), eq(inv.tenant, ws)))) as InviteRow[];
     if (!r) throw new HttpError(404, "no such invite");
     return r;
   };
@@ -123,8 +138,8 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
   app.get("/api/w/:ws/invites", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
-    const names = teamNames(ws);
-    const rows = control.db.query("SELECT * FROM invites WHERE tenant = ? ORDER BY created_at DESC LIMIT 500").all(ws) as InviteRow[];
+    const names = await teamNames(ws);
+    const rows = (await db.select().from(inv).where(eq(inv.tenant, ws)).orderBy(desc(inv.created_at), desc(inv.hash)).limit(500)) as InviteRow[];
     return c.json(rows.map((r) => view(r, names)));
   });
 
@@ -133,7 +148,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
     const b = await body<{ emails?: string[] | string; role?: string; teams?: string[] }>(c);
-    const g = checkGrant(c, ws, b.role ?? "reviewer", b.teams);
+    const g = await checkGrant(c, ws, b.role ?? "reviewer", b.teams);
     const list = (Array.isArray(b.emails) ? b.emails : String(b.emails ?? "").split(/[\s,;]+/)).map((e) => String(e).trim().toLowerCase()).filter(Boolean);
     const emails = [...new Set(list)];
     if (!emails.length) throw new HttpError(400, "add at least one email address");
@@ -146,7 +161,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     const out: InviteSent[] = [];
     for (const email of emails) {
       // A fresh invite replaces any pending one for the same address.
-      control.db.query("UPDATE invites SET revoked_at = ? WHERE tenant = ? AND email = ? AND revoked_at IS NULL AND uses = 0").run(Date.now(), ws, email);
+      await revoke(and(eq(inv.tenant, ws), eq(inv.email, email), isNull(inv.revoked_at), eq(inv.uses, 0)));
       const r = await insert(ws, c, { email, ...g, expires: Date.now() + INVITE_DAYS * DAY, maxUses: 1 });
       const error = await mail(c, ws, email, r.url, g.role);
       out.push({ id: r.hash, email, url: r.url, mailed: !error, ...(error ? { error } : {}) });
@@ -159,7 +174,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
     const b = await body<{ label?: string; role?: string; teams?: string[]; max_uses?: number; expires_days?: number | null }>(c);
-    const g = checkGrant(c, ws, b.role ?? "reviewer", b.teams);
+    const g = await checkGrant(c, ws, b.role ?? "reviewer", b.teams);
     const maxUses = b.max_uses === undefined ? 25 : Number(b.max_uses);
     if (!Number.isInteger(maxUses) || maxUses < 0 || maxUses > 100_000) throw new HttpError(400, "max_uses is a whole number (0 = no limit)");
     const days = b.expires_days === null ? null : b.expires_days === undefined ? INVITE_DAYS : Number(b.expires_days);
@@ -175,12 +190,13 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
   app.post("/api/w/:ws/invites/:id/resend", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
-    const old = invite(ws, c.req.param("id"));
+    const old = await invite(ws, c.req.param("id"));
     if (!old.email) throw new HttpError(400, "invite links can't be resent: make a new one");
     if (status(old) === "accepted") throw new HttpError(400, "they already joined");
     const x = extra(old);
-    const g = checkGrant(c, ws, old.role, x.teams.filter((t) => teamNames(ws).has(t)));
-    control.db.query("UPDATE invites SET revoked_at = ? WHERE hash = ? AND revoked_at IS NULL").run(Date.now(), old.hash);
+    const names = await teamNames(ws);
+    const g = await checkGrant(c, ws, old.role, x.teams.filter((t) => names.has(t)));
+    await revoke(and(eq(inv.hash, old.hash), isNull(inv.revoked_at)));
     const r = await insert(ws, c, { email: old.email, ...g, expires: Date.now() + INVITE_DAYS * DAY, maxUses: 1 });
     const error = await mail(c, ws, old.email, r.url, g.role);
     audit(c, "invite.resent", old.email, { mailed: !error }, ws);
@@ -191,8 +207,8 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
   app.delete("/api/w/:ws/invites/:id", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
-    const r = invite(ws, c.req.param("id"));
-    if (!r.revoked_at) control.db.query("UPDATE invites SET revoked_at = ? WHERE hash = ?").run(Date.now(), r.hash);
+    const r = await invite(ws, c.req.param("id"));
+    if (!r.revoked_at) await revoke(and(eq(inv.hash, r.hash)));
     audit(c, "invite.revoked", r.email ?? extra(r).label ?? "invite link", undefined, ws);
     return c.json({ ok: true });
   });
@@ -201,9 +217,9 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
 
   /** What an invite is for, before signing in (under the open /api/auth/ prefix). */
   app.get("/api/auth/invite/:token", async (c) => {
-    const r = byToken(control, c.req.param("token"));
-    if (!r || !await control.tenant(r.tenant)) throw new HttpError(404, "this invite link isn't valid: ask for a new one");
-    const names = teamNames(r.tenant);
+    const r = await byToken(control, c.req.param("token"));
+    if (!r || !(await control.tenant(r.tenant))) throw new HttpError(404, "this invite link isn't valid: ask for a new one");
+    const names = await teamNames(r.tenant);
     const out: InvitePreview = {
       org: { id: r.tenant, name: (await control.tenant(r.tenant))!.name },
       role: r.role,
@@ -219,7 +235,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
   app.post("/api/invite/:token/accept", async (c) => {
     const a = requestActor(c);
     if (a?.kind !== "user") throw new HttpError(403, "sign in as yourself to join an organization");
-    const r = byToken(control, c.req.param("token"));
+    const r = await byToken(control, c.req.param("token"));
     const p = problem(r);
     if (p || !r) {
       if (r) audit(c, "invite.refused", a.email ?? a.name, { reason: p }, r.tenant);
@@ -228,7 +244,8 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     const ws = r.tenant;
     const user = await userById(control, a.id);
     if (!user) throw new HttpError(401, "sign in first");
-    if (control.db.query("SELECT 1 FROM memberships WHERE tenant = ? AND user_id = ?").get(ws, user.id)) {
+    const m = tb.memberships;
+    if ((await db.select({ u: m.user_id }).from(m).where(and(eq(m.tenant, ws), eq(m.user_id, user.id)))).length) {
       return c.json({ org: ws, already: true });
     }
     if (r.email && r.email.toLowerCase() !== user.email.toLowerCase()) {
@@ -240,21 +257,22 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
       throw new HttpError(403, `${user.email} isn't in this organization's allowed email domains`);
     }
     const now = Date.now();
-    let joined = false;
-    control.db.transaction(() => {
+    const joined = await control.orm.tx(async (tx) => {
       // Counting a use and checking the limit in one statement, so two people can't both take the last one.
-      const used = control.db
-        .query("UPDATE invites SET uses = uses + 1 WHERE hash = ? AND revoked_at IS NULL AND expires_at > ? AND (max_uses = 0 OR uses < max_uses)")
-        .run(r.hash, now).changes;
-      if (!used) return;
-      control.db.query("INSERT INTO memberships (tenant, user_id, role, created_at, invited_by) VALUES (?, ?, ?, ?, ?)").run(ws, user.id, r.role, now, r.created_by);
+      const used = await tx
+        .update(inv)
+        .set({ uses: sql`${inv.uses} + 1` })
+        .where(and(eq(inv.hash, r.hash), isNull(inv.revoked_at), gt(inv.expires_at, now), or(eq(inv.max_uses, 0), sql`${inv.uses} < ${inv.max_uses}`)))
+        .returning({ hash: inv.hash });
+      if (!used.length) return false;
+      await tx.insert(m).values({ tenant: ws, user_id: user.id, role: r.role, created_at: now, invited_by: r.created_by });
       for (const t of extra(r).teams) {
-        if (control.db.query("SELECT 1 FROM teams WHERE id = ? AND tenant = ?").get(t, ws)) {
-          control.db.query("INSERT OR IGNORE INTO team_members (team_id, user_id, role) VALUES (?, ?, 'member')").run(t, user.id);
+        if ((await tx.select({ id: tb.teams.id }).from(tb.teams).where(and(eq(tb.teams.id, t), eq(tb.teams.tenant, ws)))).length) {
+          await tx.insert(tb.team_members).values({ team_id: t, user_id: user.id, role: "member" }).onConflictDoNothing();
         }
       }
-      joined = true;
-    })();
+      return true;
+    });
     if (!joined) throw new HttpError(410, "this invite has been used up: ask for a new one");
     audit(c, "member.joined", user.email, { role: r.role, via: r.email ? "email invite" : "invite link" }, ws);
     return c.json({ org: ws, already: false });
