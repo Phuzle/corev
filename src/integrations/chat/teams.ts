@@ -161,7 +161,7 @@ export interface TeamsBotOptions {
   /** The messaging endpoint, for the status line. */
   endpoint: string | null;
   /** Where conversations' service URLs are kept (the tenant's store; tests pass their own). */
-  kv?: { get<T>(k: string): T | undefined; set(k: string, v: unknown): void };
+  kv?: { get<T>(k: string): Promise<T | undefined>; set(k: string, v: unknown): Promise<void> };
 }
 
 export class TeamsBot {
@@ -251,18 +251,18 @@ export class TeamsBot {
     return { status: 200, body: {} };
   }
 
-  private remember(a: any): { user: ChatUser; place: ChatPlace } | null {
+  private async remember(a: any): Promise<{ user: ChatUser; place: ChatPlace } | null> {
     const from = a.from;
     const conv = a.conversation;
     if (!from?.id || !conv?.id || from.role === "bot") return null;
     const tenantId = String(conv.tenantId ?? a.channelData?.tenant?.id ?? "") || undefined;
-    const convs = this.conversations();
+    const convs = await this.conversations();
     const known = convs[conv.id];
     if (!known || known.serviceUrl !== a.serviceUrl || known.bot !== a.recipient?.id) {
       convs[conv.id] = { serviceUrl: a.serviceUrl, ...(tenantId ? { tenant: tenantId } : {}), bot: String(a.recipient?.id ?? `28:${this.o.appId}`) };
       const keys = Object.keys(convs);
       for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete convs[k];
-      this.kv.set(this.convKey, convs);
+      await this.kv.set(this.convKey, convs);
     }
     const id = String(from.aadObjectId || from.id);
     this.people.set(id, { teamsId: String(from.id), conversation: conv.id });
@@ -276,13 +276,13 @@ export class TeamsBot {
   }
 
   private async message(a: any) {
-    const who = this.remember(a);
+    const who = await this.remember(a);
     if (!who) return;
     return this.o.runtime.message(this.o.record, who.user, who.place, teamsText(String(a.text ?? "")));
   }
 
   private async press(a: any, reviewId: string) {
-    const who = this.remember(a);
+    const who = await this.remember(a);
     if (!who) return;
     return this.o.runtime.action(this.o.record, who.user, { ...who.place, thread: String(a.replyToId ?? who.place.thread) }, { kind: "post", review_id: reviewId });
   }
@@ -297,8 +297,8 @@ export class TeamsBot {
     return `chat.teams.conversations:${this.o.record.id}`;
   }
 
-  private conversations(): Record<string, Conversation> {
-    return this.kv.get<Record<string, Conversation>>(this.convKey) ?? {};
+  private async conversations(): Promise<Record<string, Conversation>> {
+    return (await this.kv.get<Record<string, Conversation>>(this.convKey)) ?? {};
   }
 
   private async connector<T = any>(serviceUrl: string, method: string, path: string, body?: unknown): Promise<T> {
@@ -321,14 +321,14 @@ export class TeamsBot {
     }
   }
 
-  private conv(place: ChatPlace): Conversation {
-    const c = this.conversations()[place.conversation];
+  private async conv(place: ChatPlace): Promise<Conversation> {
+    const c = (await this.conversations())[place.conversation];
     if (!c) throw new Error("corev hasn't heard from that Teams conversation");
     return c;
   }
 
   private async send(place: ChatPlace, reply: ChatReply, to: ChatUser): Promise<string | null> {
-    const c = this.conv(place);
+    const c = await this.conv(place);
     const m = renderTeams(reply);
     if (reply.private && !place.direct) {
       const p = this.people.get(to.id);
@@ -352,7 +352,7 @@ export class TeamsBot {
   }
 
   private async edit(place: ChatPlace, id: string, reply: ChatReply) {
-    const c = this.conv(place);
+    const c = await this.conv(place);
     await this.connector(c.serviceUrl, "PUT", `/v3/conversations/${encodeURIComponent(place.conversation)}/activities/${encodeURIComponent(id)}`, { ...renderTeams(reply), id });
   }
 
@@ -361,7 +361,7 @@ export class TeamsBot {
     const hit = this.profiles.get(u.id);
     if (hit && hit.at > Date.now() - 10 * 60_000) return hit.email ? { email: hit.email, verified: true } : null;
     const p = this.people.get(u.id);
-    const c = p && this.conversations()[p.conversation];
+    const c = p && (await this.conversations())[p.conversation];
     if (!p || !c) return null;
     try {
       const m = await this.connector<{ email?: string; userPrincipalName?: string; aadObjectId?: string }>(c.serviceUrl, "GET", `/v3/conversations/${encodeURIComponent(p.conversation)}/members/${encodeURIComponent(p.teamsId)}`);
@@ -405,7 +405,7 @@ export const teamsDriver: IntegrationDriver = {
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }
-    const base = publicBase(ctx.record.config);
+    const base = await publicBase(ctx.record.config);
     const endpoint = base ? hookUrl(base, tenant().id, ctx.record.id) : null;
     if (!endpoint) return { ok: false, detail: "The app id and secret work, but corev has no public URL: Teams can't reach it yet." };
     if (!endpoint.startsWith("https://") && !IS_DEV) return { ok: false, detail: `The app id and secret work, but ${endpoint} isn't HTTPS: Teams only calls HTTPS endpoints.` };
@@ -420,7 +420,7 @@ export const teamsDriver: IntegrationDriver = {
       return { stop() {} };
     }
     return runAs(SYSTEM_ACTOR, async () => {
-      const base = publicBase(ctx.record.config);
+      const base = await publicBase(ctx.record.config);
       const endpoint = base && (base.startsWith("https://") || IS_DEV) ? hookUrl(base, tenant().id, ctx.record.id) : null;
       const tenantId = typeof ctx.record.config.tenant_id === "string" && ctx.record.config.tenant_id ? ctx.record.config.tenant_id.trim() : undefined;
       const b = new TeamsBot({ record: ctx.record, appId, password, tenantId, base: devBase(ctx.record.config), runtime: chatRuntime(), setStatus: ctx.setStatus, endpoint });

@@ -11,10 +11,10 @@ import { actorOf, type ApiArea, str } from "./types";
 // M5 triggers: per-repo trigger settings, polling, webhooks (POST /hooks/:ws/:provider in
 // server.ts lands in "triggers.webhook" here), PR comment commands and the trigger log.
 
-function list(): TriggersResponse {
+async function list(): Promise<TriggersResponse> {
   const s = triggerStore();
   const ws = tenant().id;
-  return { repos: s.list().filter((r) => visible(r.key)).map((r) => s.view(ws, r)), allow: s.allow(), edition: EDITION };
+  return { repos: s.list().filter((r) => visible(r.key)).map((r) => s.view(ws, r)), allow: await s.allow(), edition: EDITION };
 }
 
 export const triggers: ApiArea = {
@@ -75,7 +75,7 @@ export const triggers: ApiArea = {
       },
 
       "triggers.allow": async (p) => {
-        const allow = triggerStore().setAllow(p.allow);
+        const allow = await triggerStore().setAllow(p.allow);
         await tenant().store.audit({ actor: actorOf(p), action: "triggers.allow", detail: { count: allow.length } });
         return { allow };
       },

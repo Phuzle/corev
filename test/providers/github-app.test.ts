@@ -45,7 +45,7 @@ beforeAll(async () => {
   setTenant({ id, store, hostCredentials: false, main, emit() {}, setBusy() {} });
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
   app = { id: 777, slug: "corev-acme", name: "corev acme", owner: "acme", client_id: "Iv1.abc", pem: privateKey, webhook_secret: "s3cret", html_url: "https://github.com/apps/corev-acme" };
-  updateWorkspace(id, (w) => {
+  await updateWorkspace(id, (w) => {
     w.github.app = app;
     w.github.actor = "app";
     w.orgs = [];
@@ -62,9 +62,9 @@ afterAll(() => {
   home.done();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   forgetAppTokens();
-  store.set("github.app.repos", []);
+  await store.set("github.app.repos", []);
   setSystemTime(NOW);
   globalThis.fetch = realFetch;
 });
@@ -125,9 +125,9 @@ describe("installations and the repo picker", () => {
     globalThis.fetch = twoAuths(jwt, inst) as typeof fetch;
     expect((await rejection(setPicked(["acme/widgets", "../etc"]))).status).toBe(400);
     expect(await setPicked(["Acme/Widgets", "acme/widgets"])).toEqual({ picked: ["acme/widgets"] });
-    expect(store.get("github.app.repos")).toEqual(["acme/widgets"]);
+    expect(await store.get("github.app.repos")).toEqual(["acme/widgets"]);
     // The token from the first call is reused: one access_tokens POST in all.
-    const items = await github.list(getWorkspace(id), "open");
+    const items = await github.list(await getWorkspace(id), "open");
     expect(items.map((i) => i.ref)).toEqual(["github.com/acme/widgets#12"]);
     jwt.done();
     inst.done();
@@ -140,7 +140,7 @@ describe("installations and the repo picker", () => {
     const e = await rejection(setPicked(["acme/secret"]));
     expect(e.status).toBe(400);
     expect(e.message).toContain("acme/secret");
-    expect(store.get("github.app.repos")).toEqual([]);
+    expect(await store.get("github.app.repos")).toEqual([]);
     expect((await rejection(setPicked("acme/widgets"))).status).toBe(400);
   });
 
@@ -154,7 +154,7 @@ describe("installations and the repo picker", () => {
 
 describe("installation tokens", () => {
   test("cached until two minutes before expiry, then refreshed", async () => {
-    const w = getWorkspace(id);
+    const w = await getWorkspace(id);
     const second = { ...fx("access-token.json"), token: "ghs_second", expires_at: "2026-12-11T12:00:00Z" };
     const jwt = replay([{ method: "POST", url: `${GH}/app/installations/4501/access_tokens`, json: fx("access-token.json") }], JWT());
     globalThis.fetch = jwt.fetch as typeof fetch;
@@ -171,7 +171,7 @@ describe("installation tokens", () => {
   });
 
   test("the cache is per tenant: another workspace never gets this one's token", async () => {
-    const w = getWorkspace(id);
+    const w = await getWorkspace(id);
     const jwt = replay([{ method: "POST", url: `${GH}/app/installations/4501/access_tokens`, json: fx("access-token.json"), repeat: true }], JWT());
     globalThis.fetch = jwt.fetch as typeof fetch;
     await installationToken(w, 4501);
@@ -191,7 +191,7 @@ describe("installation tokens", () => {
     const reply = { method: "POST", url: `${GH}/repos/acme/widgets/pulls/12/comments/5001/replies`, json: fx("reply.json"), repeat: true };
     const inst = replay([reply], INST);
     globalThis.fetch = twoAuths(jwt, inst) as typeof fetch;
-    const w = getWorkspace(id);
+    const w = await getWorkspace(id);
     await github.reply!(w, "acme/widgets#12", "5001", "one");
     await github.reply!(w, "acme/widgets#12", "5001", "two");
     jwt.done();
@@ -201,7 +201,7 @@ describe("installation tokens", () => {
   test("not installed on the repo: a 403 that says where to install it", async () => {
     const jwt = replay([{ url: `${GH}/repos/acme/private/installation`, status: 404, json: { message: "Not Found" } }], JWT());
     globalThis.fetch = jwt.fetch as typeof fetch;
-    const e = await rejection(github.reply!(getWorkspace(id), "acme/private#1", "1", "x"));
+    const e = await rejection(github.reply!(await getWorkspace(id), "acme/private#1", "1", "x"));
     expect(e.status).toBe(403);
     expect(e.message).toContain("https://github.com/apps/corev-acme/installations/new");
     jwt.done();
@@ -210,13 +210,13 @@ describe("installation tokens", () => {
 
 describe("handlers", () => {
   test("github.remove forgets the app and the picked repos", async () => {
-    store.set("github.app.repos", ["acme/widgets"]);
+    await store.set("github.app.repos", ["acme/widgets"]);
     const h = githubHandlers();
     const out = (await h["github.remove"]({})) as { github: { actor: string; app: unknown } };
     expect(out.github).toMatchObject({ actor: "gh", app: null });
-    expect(store.get("github.app.repos")).toEqual([]);
+    expect(await store.get("github.app.repos")).toEqual([]);
     // Put the app back for any later test in this file.
-    updateWorkspace(id, (w) => {
+    await updateWorkspace(id, (w) => {
       w.github.app = app;
       w.github.actor = "app";
     });

@@ -1,7 +1,7 @@
 import { getWorkspace, type Workspace } from "./config";
 import { ConnectorError, type Effort, type Usage } from "./connectors";
 import { type Anchors, annotateDiff, findAnchor } from "./diff";
-import { costOf, DEFAULT_PRICES, estimate, type Estimate, type Price } from "./engine/history";
+import { costOf, estimate, type Estimate, type Price, priceLookup } from "./engine/history";
 import { outboundFetch, pickModel } from "./engine/models";
 import { languagesOf } from "./engine/languages";
 import { forecast, redactFromPolicy, runEngine, safeDiff } from "./engine/run";
@@ -111,9 +111,13 @@ const saving = new Map<string, Promise<void>>();
 
 function save(job: Job): Promise<void> {
   const t = tenant();
-  const summary = summaryOf(job);
+  // The summary as of this call; a queued change's repo key needs the workspace, read below.
+  const summary = summaryOf(job, null);
+  const changes = job.changes.map((c) => ({ provider: c.provider, repo: c.repo, ref: c.ref }));
   const next = (saving.get(job.id) ?? Promise.resolve()).then(async () => {
     await t.store.saveReview(job);
+    const w = await workspaceFor([{ changes }]);
+    if (w) summary.repos = changes.map((c) => changeKey(c, w));
     t.emit("review", summary);
   });
   const settled = next.catch((e) => console.error(`[review] saving ${job.id}:`, (e as Error).message));
@@ -128,22 +132,26 @@ export async function getJob(ws: string, id: string): Promise<Job> {
   assertTenant(ws);
   const j = running.get(id)?.job ?? (await tenant().store.review<Job>(id));
   // A review of a repo outside the member's teams is "not there" for them.
-  if (!j || !jobVisible(j)) throw new HttpError(404, "no such review");
+  if (!j || !jobVisible(j, await workspaceFor([j]))) throw new HttpError(404, "no such review");
   return j;
 }
 
+/** The workspace, read only when a queued change (no repo yet) needs its ref parsed. */
+async function workspaceFor(jobs: { changes: Pick<JobChange, "repo">[] }[]): Promise<Workspace | null> {
+  return jobs.some((j) => j.changes.some((c) => !c.repo)) ? getWorkspace(tenant().id) : null;
+}
+
 /** The repo key of a job's change: from the fetched change, or from its ref while queued. */
-function changeKey(c: Pick<JobChange, "provider" | "repo" | "ref">): string {
+function changeKey(c: Pick<JobChange, "provider" | "repo" | "ref">, w: Workspace | null): string {
   if (c.repo) return repoKey(c);
   try {
-    return refRepoKey(getWorkspace(tenant().id), c.ref);
-  } catch {
-    return `?:${c.ref}`;
-  }
+    if (w) return refRepoKey(w, c.ref);
+  } catch {}
+  return `?:${c.ref}`;
 }
 
 /** May the current actor see every repo of this job? */
-const jobVisible = (j: Job) => j.changes.every((c) => visible(changeKey(c)));
+const jobVisible = (j: Job, w: Workspace | null) => j.changes.every((c) => visible(changeKey(c, w)));
 
 export function publicJob(job: Job) {
   const { anchors: _a, diffs: _d, ...rest } = job;
@@ -152,9 +160,10 @@ export function publicJob(job: Job) {
 
 export async function listJobs(ws: string) {
   assertTenant(ws);
-  const out = [...running.values()].filter((r) => jobVisible(r.job)).map((r) => summaryOf(r.job));
-  const seen = new Set(running.keys());
-  for (const j of await tenant().store.reviews<Job>(200)) if (!seen.has(j.id) && jobVisible(j)) out.push(summaryOf(j));
+  const live = [...running.values()].map((r) => r.job);
+  const saved = (await tenant().store.reviews<Job>(200)).filter((j) => !running.has(j.id));
+  const w = await workspaceFor([...live, ...saved]);
+  const out = [...live, ...saved].filter((j) => jobVisible(j, w)).map((j) => summaryOf(j, w));
   return out.sort((a, b) => b.created - a.created);
 }
 
@@ -164,15 +173,16 @@ export async function deleteJob(ws: string, id: string) {
   if (!(await tenant().store.deleteReview(id))) throw new HttpError(404, "no such review");
 }
 
-export function cancelJob(ws: string, id: string) {
+export async function cancelJob(ws: string, id: string) {
   assertTenant(ws);
   const r = running.get(id);
   if (!r) throw new HttpError(409, "this review isn't running");
-  for (const c of r.job.changes) requireOn("review.run", changeKey(c));
+  const w = await workspaceFor([r.job]);
+  for (const c of r.job.changes) requireOn("review.run", changeKey(c, w));
   r.abort.abort();
 }
 
-function summaryOf(j: Job) {
+function summaryOf(j: Job, w: Workspace | null) {
   return {
     id: j.id,
     title: j.title,
@@ -184,7 +194,7 @@ function summaryOf(j: Job) {
     refs: j.changes.map((c) => c.ref),
     providers: j.changes.map((c) => c.provider),
     /** Repo keys ("github:acme/web"): live updates reach only members who may see them. */
-    repos: j.changes.map(changeKey),
+    repos: j.changes.map((c) => changeKey(c, w)),
     posted: j.changes.filter((c) => c.posted).length,
     tokens: j.usage ? j.usage.input_tokens + j.usage.output_tokens : 0,
   };
@@ -273,11 +283,6 @@ function fitGroup(options: RunOptions, values: Record<string, unknown>) {
   if (g?.length && !g.includes(options.group ?? String(values["review.group"]))) options.group = g[0];
 }
 
-function priceOf(ref: string): Price | null {
-  const prices = tenant().store.get<Record<string, Price>>("prices") ?? {};
-  return prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
-}
-
 const startOfDay = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 const startOfMonth = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 
@@ -290,6 +295,7 @@ export async function usageNow(ws: string) {
   const month = await t.store.history.usageSince(startOfMonth());
   const tokensToday = today.reduce((n, m) => n + m.input + m.output, 0);
   const reviewsToday = (await t.store.reviews<Job>(1000)).filter((j) => j.created >= startOfDay()).length;
+  const priceOf = await priceLookup(t.store);
   const unpriced = new Set<string>();
   const costMonth = month.reduce((n, m) => {
     const p = priceOf(m.model);
@@ -311,7 +317,7 @@ export async function usageNow(ws: string) {
 }
 
 /** Tokens, cost and reviews of the runs some members started since a time (Enterprise budgets). */
-function membersUsage(jobs: Job[], members: string[], since: number) {
+function membersUsage(jobs: Job[], members: string[], since: number, priceOf: (ref: string) => Price | null) {
   const who = new Set(members);
   const out = { tokens: 0, cost: 0, reviews: 0 };
   for (const j of jobs) {
@@ -330,9 +336,10 @@ function membersUsage(jobs: Job[], members: string[], since: number) {
 export async function budgetUsage() {
   const budgets = budgetsOf();
   const jobs = budgets.length ? await tenant().store.reviews<Job>(1000) : [];
+  const priceOf = await priceLookup(tenant().store);
   return budgets.map((b) => {
-    const day = membersUsage(jobs, b.members, startOfDay());
-    const month = membersUsage(jobs, b.members, startOfMonth());
+    const day = membersUsage(jobs, b.members, startOfDay(), priceOf);
+    const month = membersUsage(jobs, b.members, startOfMonth(), priceOf);
     const lim = (v: unknown) => (typeof v === "number" ? v : null);
     return {
       scope: b.scope,
@@ -374,7 +381,7 @@ async function checkLimits(ws: string): Promise<number | null> {
 }
 
 export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}): Promise<Job> {
-  const w = getWorkspace(ws);
+  const w = await getWorkspace(ws);
   // Draining (System → Maintenance): no new reviews; queued and running ones finish.
   // A main without the handler (older test harnesses) means not draining.
   if (await tenant().main.call<boolean>("system.draining", {}).catch(() => false)) {
@@ -456,7 +463,7 @@ async function ciWaitFirst(w: Workspace, job: Job, refs: string[], abort: AbortC
   let fetched: Change[];
   try {
     job.state = "fetching";
-    tenant().emit("review", summaryOf(job));
+    tenant().emit("review", summaryOf(job, w));
     fetched = await Promise.all(refs.map((r) => fetchChange(w, r)));
   } catch {
     return undefined;
@@ -506,7 +513,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
   try {
     if (abort.signal.aborted) throw new ConnectorError("aborted", "cancelled before it started");
     job.state = "fetching";
-    t.emit("review", summaryOf(job));
+    t.emit("review", summaryOf(job, w));
     const fetched = prefetched ?? (await Promise.all(refs.map((r) => fetchChange(w, r))));
     const ciWaits = job.changes.map((c) => c.ci?.wait);
     fetched.forEach((c, i) => {
@@ -532,7 +539,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     } catch (e) {
       job.notes.push(`Stack detection failed: ${(e as Error).message}`);
     }
-    const tuned = setupForRun(setup?.setup, { ...(job.options ?? {}) }, await policyValues(repo), t.store.get<string[]>("skills.disabled") ?? []);
+    const tuned = setupForRun(setup?.setup, { ...(job.options ?? {}) }, await policyValues(repo), (await t.store.get<string[]>("skills.disabled")) ?? []);
     const values = tuned.values;
     const options: RunOptions = tuned.options;
     fitGroup(options, values);
@@ -586,7 +593,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     }
 
     job.state = "reviewing";
-    t.emit("review", summaryOf(job));
+    t.emit("review", summaryOf(job, w));
     const res = await runEngine({
       ci: ci?.reports.some((r) => r?.status === "ok") ? { block: ci.block, doctor: ci.doctor } : undefined,
       review: job.id,
@@ -611,7 +618,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
           const finished = runs.filter((r) => r.state !== "queued" && r.state !== "running").length;
           job.progress = runs.length ? finished / runs.length : 0;
         }
-        t.emit("review.run", { ...e, repos: job.changes.map(changeKey) });
+        t.emit("review.run", { ...e, repos: job.changes.map((c) => changeKey(c, w)) });
       },
     });
     job.changes.forEach((c, i) => {
@@ -697,12 +704,12 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
   } finally {
     await save(job).catch(() => {}); // logged by save
     running.delete(job.id);
-    reportMetric(job);
+    await reportMetric(job);
   }
 }
 
 /** Tells main how a run ended, for /metrics: state, duration, tokens and cost by model. */
-function reportMetric(job: Job) {
+async function reportMetric(job: Job) {
   try {
     const by = new Map<string, { input: number; output: number; cache_read: number; cache_write: number }>();
     const add = (model: string, u: { input_tokens: number; output_tokens: number; cache_read_tokens?: number; cache_write_tokens?: number }) => {
@@ -720,6 +727,7 @@ function reportMetric(job: Job) {
       const rest = { input_tokens: Math.max(0, job.usage.input_tokens - runs.i), output_tokens: Math.max(0, job.usage.output_tokens - runs.o) };
       if (rest.input_tokens || rest.output_tokens) add(job.model || "unknown", rest);
     }
+    const priceOf = await priceLookup(tenant().store);
     const models = [...by].map(([model, u]) => {
       const p = priceOf(model);
       return { model, ...u, cost_usd: p ? costOf(u, p) : null };
@@ -740,7 +748,7 @@ function mostUsedModel(runs: AgentRun[]): string | undefined {
 /** What a run would cost, from each agent's history (or a static guess), before it starts. */
 export async function estimateReview(ws: string, refs: string[], rawOptions: unknown = {}): Promise<Estimate & { group: string; effort: Effort; files: number; lines: number; agents: number }> {
   assertTenant(ws);
-  const w = getWorkspace(ws);
+  const w = await getWorkspace(ws);
   const options = cleanOptions(rawOptions);
   const uniq = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
   if (!uniq.length) throw new HttpError(400, "nothing to estimate");
@@ -748,7 +756,7 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
   checkGrants(options, String(await policy<string>("review.group")));
   const changes = await Promise.all(uniq.map((r) => fetchChange(w, r)));
   const t = tenant();
-  const tuned = setupForRun(repoState(t.store, repoKey(changes[0]))?.setup, options, await policyValues(changes[0].repo), []);
+  const tuned = setupForRun((await repoState(t.store, repoKey(changes[0])))?.setup, options, await policyValues(changes[0].repo), []);
   const values = tuned.values;
   fitGroup(tuned.options, values);
   const agentStore = t.store.agents;
@@ -770,7 +778,7 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
   const est = estimate(f.runs, await t.store.history.recent(f.runs.map((r) => r.agent)), {
     model,
     version: (a) => agents.get(a)?.version ?? 1,
-    price: priceOf,
+    price: await priceLookup(t.store),
   });
   return { ...est, group: f.group, effort: f.effort, files: f.files, lines: f.lines, agents: f.runs.filter((r) => r.task === "review").length };
 }
@@ -834,7 +842,7 @@ export async function postReview(ws: string, id: string, req: PostRequest, opts:
 }
 
 async function postOnce(ws: string, id: string, req: PostRequest, auto = false) {
-  const w = getWorkspace(ws);
+  const w = await getWorkspace(ws);
   const job = await getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const c = job.changes[req.change];
@@ -875,7 +883,7 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
 
 /** Post the CI doctor's suggestions as their own PR comment, apart from the review. Once per change. */
 export async function postCiSuggestions(ws: string, id: string, change: number) {
-  const w = getWorkspace(ws);
+  const w = await getWorkspace(ws);
   const job = await getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const c = job.changes[change];
@@ -924,7 +932,7 @@ export async function setFindingState(ws: string, id: string, findingId: string,
 }
 
 async function describedChange(ws: string, id: string, change: number, perm: "review.post" | "review.edit_description") {
-  const w = getWorkspace(ws);
+  const w = await getWorkspace(ws);
   const job = await getJob(ws, id);
   const c = job.changes[change];
   if (!c) throw new HttpError(400, "no such change in this review");
@@ -988,18 +996,18 @@ export function toMarkdown(job: Job) {
 
 /** The repo's detected stack and setup; detects it first when asked or when it's new. */
 export async function repoSetup(ws: string, ref: string, detect: boolean) {
-  requireOn("repos.manage", refRepoKey(getWorkspace(ws), ref));
-  const c = await fetchChange(getWorkspace(ws), ref);
-  const state = detect ? await detectRepo(ws, c, true) : (repoState(tenant().store, repoKey(c)) ?? (await detectRepo(ws, c)));
+  requireOn("repos.manage", refRepoKey(await getWorkspace(ws), ref));
+  const c = await fetchChange(await getWorkspace(ws), ref);
+  const state = detect ? await detectRepo(ws, c, true) : (await repoState(tenant().store, repoKey(c)) ?? (await detectRepo(ws, c)));
   if (!state && c.provider !== "local") throw new HttpError(501, `stack detection needs the base branch's file list, which ${c.provider} can't give corev yet`);
   return state;
 }
 
 export async function acceptRepoSetup(ws: string, ref: string, keys: string[], actor: string) {
-  requireOn("repos.manage", refRepoKey(getWorkspace(ws), ref));
-  const c = await fetchChange(getWorkspace(ws), ref);
+  requireOn("repos.manage", refRepoKey(await getWorkspace(ws), ref));
+  const c = await fetchChange(await getWorkspace(ws), ref);
   try {
-    const s = acceptPending(tenant().store, repoKey(c), keys, await lockedSetupKeys(c.repo));
+    const s = await acceptPending(tenant().store, repoKey(c), keys, await lockedSetupKeys(c.repo));
     await tenant().store.audit({ actor, action: "repo.setup.accept", target: s.key, detail: { keys } });
     return s;
   } catch (e) {
@@ -1008,10 +1016,10 @@ export async function acceptRepoSetup(ws: string, ref: string, keys: string[], a
 }
 
 export async function editRepoSetup(ws: string, ref: string, setup: RepoSetup, edited: string[], actor: string) {
-  requireOn("repos.manage", refRepoKey(getWorkspace(ws), ref));
-  const c = await fetchChange(getWorkspace(ws), ref);
+  requireOn("repos.manage", refRepoKey(await getWorkspace(ws), ref));
+  const c = await fetchChange(await getWorkspace(ws), ref);
   try {
-    const s = editSetup(tenant().store, repoKey(c), setup, edited);
+    const s = await editSetup(tenant().store, repoKey(c), setup, edited);
     await tenant().store.audit({ actor, action: "repo.setup.edit", target: s.key, detail: { keys: edited } });
     return s;
   } catch (e) {

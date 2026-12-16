@@ -48,12 +48,12 @@ export function workerDeps(): PollDeps & WebhookDeps {
       if (fresh && options.mode === "autopost") autopost.add(job.id);
       return { id: job.id, fresh };
     },
-    open: (provider, repo, opts) => openChanges(w(), provider, repo, opts),
-    comments: (ref, since) => changeComments(w(), ref, since),
+    open: async (provider, repo, opts) => openChanges(await w(), provider, repo, opts),
+    comments: async (ref, since) => changeComments(await w(), ref, since),
     parse: (provider, headers, body, secret) => parseWebhook(provider, headers, body, secret),
     async self(provider: TriggerHost, ref: string) {
       const p = providerFor(provider as ProviderId, ref);
-      return (await p?.whoami(w()).catch(() => null))?.login ?? null;
+      return (await p?.whoami(await w()).catch(() => null))?.login ?? null;
     },
     allow: () => triggerStore().allow(),
     ciFinished: (ref, sha) => notifyCiFinished(ws, ref, sha),
@@ -79,7 +79,7 @@ async function afterRun(id: string) {
     }
   }
   const latest = (await t.store.review<Job>(id)) ?? job;
-  await replyWhenFixed(t.store, latest, { reply: (ref, commentId, body) => replyTo(getWorkspace(t.id), ref, commentId, body), policy: values });
+  await replyWhenFixed(t.store, latest, { reply: async (ref, commentId, body) => replyTo(await getWorkspace(t.id), ref, commentId, body), policy: values });
 }
 
 let wired = false;

@@ -24,9 +24,9 @@ export function addressOf(from: string): string | null {
   return ADDRESS.test(a) ? a : null;
 }
 
-function settings(): EmailSettings {
+async function settings(): Promise<EmailSettings> {
   const t = tenant();
-  const s = t.store.get<SmtpSettings>(SMTP_KEY);
+  const s = await t.store.get<SmtpSettings>(SMTP_KEY);
   return {
     configured: !!s?.host,
     preset: s?.preset ?? "",
@@ -54,15 +54,15 @@ async function save(b: Record<string, unknown>): Promise<EmailSettings> {
   const preset = str(b.preset);
   if (preset && !EMAIL_PRESETS.some((p) => p.id === preset)) throw new HttpError(400, `unknown preset "${preset}"`);
   const t = tenant();
-  t.store.set(SMTP_KEY, { preset: preset || "custom", host, port, security, user, from, updated_at: Date.now() } satisfies SmtpSettings);
+  await t.store.set(SMTP_KEY, { preset: preset || "custom", host, port, security, user, from, updated_at: Date.now() } satisfies SmtpSettings);
   if (typeof b.pass === "string" && b.pass) t.store.setSecret(SMTP_PASS, b.pass);
   else if (b.pass === null) t.store.setSecret(SMTP_PASS, null);
   await t.store.audit({ actor: "user", action: "email.settings", target: host, detail: { preset: preset || "custom", port, security, pass: typeof b.pass === "string" ? "replaced" : b.pass === null ? "cleared" : "kept" } });
-  return settings();
+  return await settings();
 }
 
-function smtpOrThrow() {
-  const smtp = smtpConfig();
+async function smtpOrThrow() {
+  const smtp = await smtpConfig();
   if (!smtp) throw new HttpError(409, "set up email first: pick a provider and save");
   return smtp;
 }
@@ -138,15 +138,15 @@ export const integrations: ApiArea = {
     // Forgets the sender and erases the stored password. Email alert channels stay, and fail until it's set up again.
     "integrations.email.remove": async () => {
       const t = tenant();
-      t.store.set(SMTP_KEY, null);
+      await t.store.set(SMTP_KEY, null);
       t.store.setSecret(SMTP_PASS, null);
       await t.store.audit({ actor: "user", action: "email.removed" });
-      return settings();
+      return await settings();
     },
 
     "integrations.email.verify": async () => {
       try {
-        const r = await verifySmtp(smtpOrThrow());
+        const r = await verifySmtp(await smtpOrThrow());
         return { ok: true, secure: r.secure, auth: r.auth };
       } catch (e) {
         if (e instanceof HttpError) throw e;
@@ -155,10 +155,10 @@ export const integrations: ApiArea = {
     },
 
     "integrations.email.test": async (p) => {
-      if (typeof p.origin === "string" && /^https?:\/\/[\w.:[\]-]+$/.test(p.origin)) setBaseUrl(p.origin);
+      if (typeof p.origin === "string" && /^https?:\/\/[\w.:[\]-]+$/.test(p.origin)) await setBaseUrl(p.origin);
       const to = str(p.to).trim();
       if (!ADDRESS.test(to)) throw new HttpError(400, "enter an email address to send the test to");
-      const smtp = smtpOrThrow();
+      const smtp = await smtpOrThrow();
       try {
         const r = await DRIVERS.email.test({ to: [to], smtp }, { baseUrl: (p.origin as string) || undefined, tenant: tenant().id });
         const out = { ok: true, status: r.status, response: r.response ?? `${r.status ?? 250}` };
@@ -171,7 +171,7 @@ export const integrations: ApiArea = {
       }
     },
 
-    "integrations.email.sender": (p) => senderCheck(str(p.from) || settings().from, str(p.preset) || settings().preset, p.selector ? str(p.selector) : null),
+    "integrations.email.sender": async (p) => senderCheck(str(p.from) || (await settings()).from, str(p.preset) || (await settings()).preset, p.selector ? str(p.selector) : null),
 
     "integrations.email.log": (p) => {
       const { store } = alerts();

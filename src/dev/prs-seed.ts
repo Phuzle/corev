@@ -135,7 +135,7 @@ export async function seedPrs(store: TenantStore, now = Date.now()) {
   const prs = fixturePrs(now);
   const hosts = [...new Set(prs.map((p) => p.host))];
   const fixture: PrFixture = { seeded_at: now, me: hosts.map((h) => `${h}:${ME}`), prs };
-  store.set(FIXTURE_KEY, fixture);
+  await store.set(FIXTURE_KEY, fixture);
   const groups = new PrGroupStore(store);
   const have = new Set((await groups.list()).map((g) => g.name));
   const keyOf = new Map(prs.map((p) => [p.ref, p.key]));

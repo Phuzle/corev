@@ -5,7 +5,7 @@ import { secretKeys } from "../alerts/store";
 import { checkEdit, validateSubscription } from "../alerts/subscriptions";
 import { CHANNEL_TYPES, type ChannelType, isChannelType } from "../alerts/types";
 import { alerts, logTest, setBaseUrl, wireAlerts, withSmtp } from "../alerts/worker";
-import { costOf, DEFAULT_PRICES, type Price } from "../engine/history";
+import { costOf, priceLookup } from "../engine/history";
 import { HttpError } from "../exec";
 import { redactText } from "../policy/redact";
 import { SETTINGS } from "../policy/registry";
@@ -47,23 +47,19 @@ const origin = (c: Context) => `http://${c.req.header("host")}`;
 const body = async (c: Context) => (await c.req.json<Record<string, unknown>>().catch(() => ({}))) as Record<string, unknown>;
 
 /** Remembers the host the UI uses, for links in alerts. */
-function rememberOrigin(o: unknown) {
-  if (typeof o === "string" && /^https?:\/\/[\w.:[\]-]+$/.test(o)) setBaseUrl(o);
+async function rememberOrigin(o: unknown) {
+  if (typeof o === "string" && /^https?:\/\/[\w.:[\]-]+$/.test(o)) await setBaseUrl(o);
 }
 
 // ---- usage history
-
-function priceOf(model: string): Price | null {
-  const prices = tenant().store.get<Record<string, Price>>("prices") ?? {};
-  return prices[model] ?? DEFAULT_PRICES[model.slice(model.indexOf("/") + 1)] ?? (model.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
-}
 
 const dayKey = (t: number) => {
   const d = new Date(t);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-export function usageHistory(days: number): UsageHistory {
+export async function usageHistory(days: number): Promise<UsageHistory> {
+  const priceOf = await priceLookup(tenant().store);
   const n = Math.min(Math.max(1, Math.round(days) || 30), 365);
   const today = new Date();
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1)).getTime();
@@ -179,7 +175,7 @@ function subscriptionInput(b: AlertSubscriptionWrite) {
 
 async function sendTest(channelId: string) {
   const { bus, store } = alerts();
-  const ch = withSmtp(store.channel(channelId));
+  const ch = await withSmtp(store.channel(channelId));
   if (!ch) throw new HttpError(404, `no alert channel "${channelId}"`);
   if (ch.type === "email" && !(ch.config as { smtp: { host: string } }).smtp.host) throw new HttpError(409, "set up email in Integrations → Email first");
   try {
@@ -264,13 +260,13 @@ export const governance: ApiArea = {
       channel_types: CHANNEL_TYPES.map((type) => ({ type, label: DRIVERS[type].label, secret_fields: secretKeys(type) })),
     }),
 
-    "governance.alerts.channels": (p) => {
-      rememberOrigin(p.origin);
+    "governance.alerts.channels": async (p) => {
+      await rememberOrigin(p.origin);
       return alerts().store.channels();
     },
 
     "governance.alerts.channel.create": async (p) => {
-      rememberOrigin(p.origin);
+      await rememberOrigin(p.origin);
       const b = (p.channel ?? {}) as AlertChannelWrite;
       if (!isChannelType(b.type)) throw new HttpError(400, `type must be one of ${CHANNEL_TYPES.join(", ")}`);
       const { name, config } = channelInput(b, b.type);
@@ -311,7 +307,7 @@ export const governance: ApiArea = {
     },
 
     "governance.alerts.channel.test": async (p) => {
-      rememberOrigin(p.origin);
+      await rememberOrigin(p.origin);
       return sendTest(str(p.id));
     },
 

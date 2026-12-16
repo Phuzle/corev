@@ -38,7 +38,7 @@ export interface ChatDeps {
   /** Reviews `who` may see that are still running. */
   running(who: Actor): { id: string; title: string; state: string }[] | Promise<{ id: string; title: string; state: string }[]>;
   /** May `who` post this review (review.post on every repo)? Decides whether the Post button shows. */
-  mayPost(who: Actor, job: Job): boolean;
+  mayPost(who: Actor, job: Job): boolean | Promise<boolean>;
   /** Why `who` may not post this review when it's done (null: they may). */
   postBlocked(who: Actor, job: Job): Promise<string | null>;
   /** Posts every change of a finished review that isn't posted yet, as `who`. Returns the URLs. */
@@ -48,7 +48,7 @@ export interface ChatDeps {
   /** Enterprise: removes the account links made from chat; how many went. */
   unlink(user: ChatUser): Promise<number>;
   /** A link to a page of corev ("/w/acme/reviews/…" → "https://corev.acme.dev/w/acme/reviews/…"). */
-  url(path: string): string;
+  url(path: string): string | Promise<string>;
   /** The tenant id, for links. */
   ws(): string;
   audit(actor: string, action: string, target?: string, detail?: unknown): void | Promise<void>;
@@ -268,7 +268,7 @@ export class ChatRuntime {
     if (cmd.cmd === "status") {
       const list = (await this.deps.running(who)).slice(0, 10);
       if (!list.length) return void (await ctx.tell("Nothing is running right now."));
-      const lines = list.map((r) => `• ${r.title} (${r.state.replace("_", " ")}): ${this.deps.url(`/w/${this.deps.ws()}/reviews/${encodeURIComponent(r.id)}`)}`);
+      const lines = await Promise.all(list.map(async (r) => `• ${r.title} (${r.state.replace("_", " ")}): ${await this.deps.url(`/w/${this.deps.ws()}/reviews/${encodeURIComponent(r.id)}`)}`));
       return void (await ctx.tell([`Running now (${list.length}):`, ...lines].join("\n")));
     }
 
@@ -285,7 +285,7 @@ export class ChatRuntime {
       await this.deps.audit(who.name, "chat.command_refused", record.id, { cmd: "review", refs: cmd.refs, reason: message(e) });
       return void (await ctx.tell(`I can't start that review: ${message(e)}`));
     }
-    const mayPost = this.deps.mayPost(who, job);
+    const mayPost = await this.deps.mayPost(who, job);
     let post = cmd.post;
     let note: string | undefined;
     if (post) {
@@ -295,7 +295,7 @@ export class ChatRuntime {
         note = `Won't post when done: ${why}`;
       } else note = "Posts to the PR when done.";
     }
-    const url = this.reviewUrl(job.id);
+    const url = await this.reviewUrl(job.id);
     const id = await adapter.send(place, reviewReply(job, url, { mayPost, note }), user);
     await this.deps.audit(who.name, "chat.review_started", job.id, { integration: record.id, refs: cmd.refs, post });
     if (!id) return;
@@ -399,7 +399,7 @@ export class ChatRuntime {
         note = await this.autopost(a.record, a.adapter, t, job);
         latest = (await this.deps.review(reviewId)) ?? job;
       }
-      await a.adapter.edit(t.place, t.message, reviewReply(latest, this.reviewUrl(reviewId), { mayPost: t.may_post !== false, note })).catch((e) => console.error(`[chat] ${t.integration}: edit failed:`, message(e)));
+      await a.adapter.edit(t.place, t.message, reviewReply(latest, await this.reviewUrl(reviewId), { mayPost: t.may_post !== false, note })).catch((e) => console.error(`[chat] ${t.integration}: edit failed:`, message(e)));
       if (final && !t.finished) await this.threads().update(t, { finished: true, ...(note ? { note } : {}) });
     }
     this.lastEdit.set(reviewId, Date.now());
@@ -424,8 +424,8 @@ export class ChatRuntime {
     }
   }
 
-  private reviewUrl(id: string) {
-    return this.deps.url(`/w/${encodeURIComponent(this.deps.ws())}/reviews/${encodeURIComponent(id)}`);
+  private async reviewUrl(id: string): Promise<string> {
+    return await this.deps.url(`/w/${encodeURIComponent(this.deps.ws())}/reviews/${encodeURIComponent(id)}`);
   }
 
   private track(): Promise<Set<string>> {
@@ -487,19 +487,21 @@ const BASE_URL_KEY = "alerts.base_url";
 export function workerChatDeps(): ChatDeps {
   const ws = () => tenant().id;
   /** A change's repo key; a queued change has no repo yet, so its ref says. */
-  const keyOf = (c: Job["changes"][number]) => {
-    if (c.repo) return changeRepoKey(c);
-    try {
-      return refRepoKey(getWorkspace(ws()), c.ref);
-    } catch {
+  const keysOf = async (job: Job) => {
+    const w = job.changes.some((c) => !c.repo) ? await getWorkspace(ws()) : null;
+    return job.changes.map((c) => {
+      if (c.repo) return changeRepoKey(c);
+      try {
+        if (w) return refRepoKey(w, c.ref);
+      } catch {}
       return `?:${c.ref}`;
-    }
+    });
   };
   // Everything runs as a named actor: a socket's callbacks may otherwise inherit whoever's
   // call started the connection (async context flows into them).
   const sys = <T>(fn: () => T) => runAs(SYSTEM_ACTOR, fn);
-  const url = (path: string) => {
-    const base = tenant().store.get<string>(BASE_URL_KEY) ?? `http://corev.localhost:${DEFAULT_PORT}`;
+  const url = async (path: string) => {
+    const base = (await tenant().store.get<string>(BASE_URL_KEY)) ?? `http://corev.localhost:${DEFAULT_PORT}`;
     return `${base.replace(/\/+$/, "")}${path}`;
   };
   return {
@@ -523,10 +525,10 @@ export function workerChatDeps(): ChatDeps {
         }
       }),
     running: (who) => runAs(who, async () => (await listJobs(ws())).filter((j) => ACTIVE.has(j.state)).map((j) => ({ id: j.id, title: j.title, state: j.state }))),
-    mayPost: (who, job) => EDITION !== "enterprise" || job.changes.every((c) => can(who, "review.post", keyOf(c))),
+    mayPost: async (who, job) => EDITION !== "enterprise" || (await keysOf(job)).every((k) => can(who, "review.post", k)),
     postBlocked: (who, job) =>
       runAs(who, async () => {
-        const keys = job.changes.map(keyOf);
+        const keys = await keysOf(job);
         for (const k of keys) if (EDITION === "enterprise" && !can(who, "review.post", k)) return who.perms.includes("review.post") ? `${k} isn't in your teams' repos` : "you need the review.post permission";
         if (!(await policy<boolean>("posting.enabled"))) return "posting is turned off by policy";
         for (const c of job.changes) if (!(await policy<boolean>("posting.autopost_allowed", c.repo || undefined))) return "posting without a person approving it isn't allowed by policy (posting.autopost_allowed): use the Post to PR button when it's done";
@@ -549,7 +551,7 @@ export function workerChatDeps(): ChatDeps {
       }),
     async link(user) {
       const r = await tenant().main.call<{ token: string; expires_at: number }>("chat.link.create", { provider: user.provider, id: user.id, team: user.team, display: user.name ?? user.id }, 10_000);
-      return { url: url(`/w/${encodeURIComponent(ws())}/link/chat/${r.token}`), expires_at: r.expires_at };
+      return { url: await url(`/w/${encodeURIComponent(ws())}/link/chat/${r.token}`), expires_at: r.expires_at };
     },
     async unlink(user) {
       const r = await tenant().main.call<{ removed: number }>("chat.unlink", { provider: user.provider, id: user.id, team: user.team }, 10_000);

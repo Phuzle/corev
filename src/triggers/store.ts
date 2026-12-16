@@ -131,11 +131,11 @@ export class TriggerStore {
 
   // ---- comment-command allowlist (Personal; Enterprise maps logins to members in M6)
 
-  allow(): string[] {
-    return this.store.get<string[]>("triggers.allow") ?? [];
+  async allow(): Promise<string[]> {
+    return (await this.store.get<string[]>("triggers.allow")) ?? [];
   }
 
-  setAllow(list: unknown): string[] {
+  async setAllow(list: unknown): Promise<string[]> {
     if (!Array.isArray(list)) throw new HttpError(400, "allow is a list like [\"github:alice\"]");
     const out = new Set<string>();
     for (const raw of list) {
@@ -146,7 +146,7 @@ export class TriggerStore {
     }
     if (out.size > 500) throw new HttpError(400, "at most 500 logins");
     const v = [...out].sort();
-    this.store.set("triggers.allow", v);
+    await this.store.set("triggers.allow", v);
     return v;
   }
 

@@ -190,13 +190,13 @@ async function key(o: Opts) {
   const k = await readHidden(`${which} API key for workspace "${ws}": `);
   if (!k) die("no key entered");
   const store = new TenantStore(ws, vault.tenantKey(ws));
-  const w = readWorkspace(store);
+  const w = await readWorkspace(store);
   if (which === "anthropic") w.llm.anthropic_key = k;
   else {
     w.llm.openai_key = k;
     w.llm.provider = "openai";
   }
-  writeWorkspace(store, w);
+  await writeWorkspace(store, w);
   await store.audit({ actor: "cli", action: "secret.set", target: `llm.${which}_key` });
   store.close();
   console.log(`saved, encrypted, in workspace "${ws}"`);

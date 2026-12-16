@@ -33,12 +33,12 @@ const MAX_READ = 512 * 1024;
 export const repoKey = (c: Pick<Change, "provider" | "repo" | "ref">) => (c.provider === "local" ? `local:${parseLocalRef(c.ref)?.path ?? c.repo}` : `${c.provider}:${c.repo}`);
 const kvKey = (key: string) => `repo_setup:${key}`;
 
-export function repoState(store: TenantStore, key: string): RepoState | null {
-  return store.get<RepoState>(kvKey(key)) ?? null;
+export async function repoState(store: TenantStore, key: string): Promise<RepoState | null> {
+  return (await store.get<RepoState>(kvKey(key))) ?? null;
 }
 
-function saveState(store: TenantStore, s: RepoState) {
-  store.set(kvKey(s.key), s);
+async function saveState(store: TenantStore, s: RepoState) {
+  await store.set(kvKey(s.key), s);
 }
 
 /** The base tree of a local repo at `rev`, read with git (never the working copy, so uncommitted edits can't steer setup). */
@@ -153,7 +153,7 @@ export async function ensureSetup(
   input: { mode: "apply" | "suggest" | "off"; catalog: Catalog; locked: string[]; force?: boolean; tree?: StackInput },
 ): Promise<RepoState | null> {
   const key = repoKey(c);
-  const prev = repoState(store, key);
+  const prev = await repoState(store, key);
   if (input.mode === "off" && !input.force) return prev;
   if (prev && prev.base_sha === c.base_sha && !input.force) return prev;
   let tree = input.tree;
@@ -179,30 +179,30 @@ export async function ensureSetup(
   } else {
     state.pending = prev.pending;
   }
-  saveState(store, state);
+  await saveState(store, state);
   return state;
 }
 
 /** Apply some pending items (by key), as a person accepting suggestions. */
-export function acceptPending(store: TenantStore, key: string, keys: string[], locked: string[]): RepoState {
-  const s = repoState(store, key);
+export async function acceptPending(store: TenantStore, key: string, keys: string[], locked: string[]): Promise<RepoState> {
+  const s = await repoState(store, key);
   if (!s) throw new Error("this repo has no setup yet");
   const chosen = s.pending.filter((i) => keys.includes(i.key) && i.kind !== "marketplace");
   const res = applyProposal({ items: chosen }, s.setup, [], locked);
   s.setup = res.settings;
   s.pending = s.pending.filter((i) => !res.applied.includes(i.key) && !(keys.includes(i.key) && res.skipped.some((x) => x.key === i.key)));
-  saveState(store, s);
+  await saveState(store, s);
   return s;
 }
 
 /** A person's own edit of the setup: the keys they touch are theirs from now on. */
-export function editSetup(store: TenantStore, key: string, setup: RepoSetup, editedKeys: string[]): RepoState {
-  const s = repoState(store, key);
+export async function editSetup(store: TenantStore, key: string, setup: RepoSetup, editedKeys: string[]): Promise<RepoState> {
+  const s = await repoState(store, key);
   if (!s) throw new Error("this repo has no setup yet");
   s.setup = { ...EMPTY, ...setup };
   s.edited = [...new Set([...s.edited, ...editedKeys])];
   s.pending = s.pending.filter((i) => !editedKeys.includes(i.key));
-  saveState(store, s);
+  await saveState(store, s);
   return s;
 }
 

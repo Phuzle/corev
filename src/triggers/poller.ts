@@ -15,7 +15,7 @@ export interface PollDeps extends StartDeps {
   comments(ref: string, since: string): Promise<ChangeComment[]>;
   /** corev's own login on the host, so its own comments never start a run. */
   self(provider: TriggerHost, ref: string): Promise<string | null>;
-  allow(): string[];
+  allow(): string[] | Promise<string[]>;
 }
 
 /** At most this many reviews start from one poll of one repo; the rest wait for the next poll. */
@@ -74,7 +74,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
   }
 
   if (r.config.comment) await deps.refresh?.().catch(() => {});
-  const allow = deps.allow();
+  const allow = await deps.allow();
   let self: string | null | undefined;
   let started = 0;
   for (const it of items) {

@@ -52,7 +52,7 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     for (const id of ids) {
       const t = new TenantStore(id, keys[id]);
       t.setSecret("token", `${token}_${id}`);
-      t.set("who", id);
+      await t.set("who", id);
       for (let i = 0; i < 3; i++) await t.audit({ actor: id, action: `a${i}` });
       t.close();
     }

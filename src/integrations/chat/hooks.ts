@@ -54,10 +54,10 @@ export function hookUrl(base: string, ws: string, id: string): string {
 }
 
 /** The public address saved on the integration, else the one the UI was last opened on. */
-export function publicBase(config: Record<string, unknown>): string | null {
+export async function publicBase(config: Record<string, unknown>): Promise<string | null> {
   if (typeof config.public_url === "string" && /^https?:\/\/[^\s/]+$/.test(config.public_url)) return config.public_url;
   try {
-    return tenant().store.get<string>("alerts.base_url") ?? null;
+    return (await tenant().store.get<string>("alerts.base_url")) ?? null;
   } catch {
     return null;
   }

@@ -62,7 +62,7 @@ describe("webhooks", () => {
   test("comment commands follow the allowlist", async () => {
     const comment = (author: string) => ({ kind: "pr.comment", ref: "github.com/acme/app#4", comment: { body: "@corev review quick", author } });
     expect((await handleWebhook(t.store, h.deps, h.deliver(comment("eve"), secret))).outcome).toBe("denied: eve isn't allowed to run reviews (add github:eve to the allowlist)");
-    t.store.setAllow(["github:eve"]);
+    await t.store.setAllow(["github:eve"]);
     expect((await handleWebhook(t.store, h.deps, h.deliver(comment("eve"), secret))).status).toBe(202);
     expect(h.s.started).toEqual([{ ref: "github.com/acme/app#4", options: { group: "quick", mode: "review", trigger: "comment" } }]);
     // corev's own comment never starts a run.
@@ -107,10 +107,10 @@ describe("comment commands and permissions", () => {
     expect(canRun({ provider: "github", login: "dan" }, ["github:dana"])).toBe(false);
   });
 
-  test("setAllow checks entries", () => {
-    expect(t.store.setAllow(["GitHub:@Dana", "gitlab:ops-bot", "github:dana"])).toEqual(["github:dana", "gitlab:ops-bot"]);
-    expect(() => t.store.setAllow(["dana"])).toThrow(/isn't host:login/);
-    expect(() => t.store.setAllow(["svn:dana"])).toThrow(/isn't host:login/);
+  test("setAllow checks entries", async () => {
+    expect(await t.store.setAllow(["GitHub:@Dana", "gitlab:ops-bot", "github:dana"])).toEqual(["github:dana", "gitlab:ops-bot"]);
+    await expect(t.store.setAllow(["dana"])).rejects.toThrow(/isn't host:login/);
+    await expect(t.store.setAllow(["svn:dana"])).rejects.toThrow(/isn't host:login/);
   });
 
   test("labels nobody asked for and plain comments aren't decisions", () => {

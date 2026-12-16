@@ -1,4 +1,4 @@
-import { costOf, DEFAULT_PRICES, type Price } from "../engine/history";
+import { costOf, priceLookup } from "../engine/history";
 import { safeDiff } from "../engine/run";
 import { HttpError } from "../exec";
 import { resolveAll } from "../policy/resolve";
@@ -34,8 +34,7 @@ export const reviews: ApiArea = {
     /** What the review's agent runs cost, from the workspace's prices; models without a price are listed. */
     "reviews.cost": async (p) => {
       const job = await getJob(tenant().id, str(p.id));
-      const prices = tenant().store.get<Record<string, Price>>("prices") ?? {};
-      const priceOf = (ref: string): Price | null => prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
+      const priceOf = await priceLookup(tenant().store);
       let usd = 0;
       const unpriced = new Set<string>();
       for (const r of job.runs ?? []) {

@@ -26,8 +26,8 @@ export interface AlertBusOptions {
   channels: ChannelSource;
   /** All subscriptions, or a lookup for one event (e.g. the tenant's, from tenant.db). */
   subscriptions: readonly Subscription[] | ((event: AlertEvent) => Awaitable<readonly Subscription[]>);
-  /** Where corev is reached, for links in alerts. */
-  baseUrl: string;
+  /** Where corev is reached, for links in alerts: a URL, or a lookup read on each send. */
+  baseUrl: string | (() => Awaitable<string>);
   now?: () => number;
   /** Instance name in footers. Default "corev". */
   instance?: string;
@@ -84,8 +84,9 @@ export function createAlertBus(opts: AlertBusOptions): AlertBus {
     concurrency: opts.concurrency,
     onError: opts.onError,
   });
-  // Fail fast on a bad baseUrl rather than on the first alert.
-  new URL(opts.baseUrl);
+  // Fail fast on a bad fixed baseUrl rather than on the first alert.
+  if (typeof opts.baseUrl === "string") new URL(opts.baseUrl);
+  const baseUrl = async () => (typeof opts.baseUrl === "string" ? opts.baseUrl : opts.baseUrl());
 
   return {
     queue,
@@ -107,7 +108,7 @@ export function createAlertBus(opts: AlertBusOptions): AlertBus {
       if (!targets.length) return { event_id: event.id!, channels: ids, deliveries: [], skipped };
 
       const rendered = renderAll(event, new Set<ChannelType>(targets.map((c) => c.type)), {
-        baseUrl: opts.baseUrl,
+        baseUrl: await baseUrl(),
         instance: opts.instance,
         tenantName: opts.tenantName?.(event.tenant),
         pathFor: opts.pathFor,
@@ -134,6 +135,6 @@ export function createAlertBus(opts: AlertBusOptions): AlertBus {
     stop: () => queue.stop(),
     idle: () => queue.idle(),
     history: async (q) => opts.store.listLog(q),
-    test: (channel) => testChannel(channel, { ...opts.sendOptions, baseUrl: opts.baseUrl, instance: opts.instance, tenant: opts.tenant, now }),
+    test: async (channel) => testChannel(channel, { ...opts.sendOptions, baseUrl: await baseUrl(), instance: opts.instance, tenant: opts.tenant, now }),
   };
 }

@@ -35,16 +35,12 @@ function sameKey(key: string) {
   return `local:${process.platform === "win32" ? p.toLowerCase() : p}`;
 }
 
-function listRepos(): ReposResponse {
+async function listRepos(): Promise<ReposResponse> {
   const t = tenant();
-  const w = getWorkspace(t.id);
-  const rows = t.store.db.query("SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key").all(`${PREFIX}%`) as { key: string; value: string }[];
+  const w = await getWorkspace(t.id);
+  const rows = await t.store.entries<RepoState>(PREFIX);
   const states = new Map<string, RepoState>();
-  for (const r of rows) {
-    try {
-      states.set(sameKey(r.key.slice(PREFIX.length)), JSON.parse(r.value) as RepoState);
-    } catch {}
-  }
+  for (const r of rows) states.set(sameKey(r.key.slice(PREFIX.length)), r.value);
   const out: RepoListItem[] = [];
   const seen = new Set<string>();
   const local = (path: string, listed: boolean): RepoListItem => {

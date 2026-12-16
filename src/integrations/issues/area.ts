@@ -67,7 +67,7 @@ export const issuesArea: ApiArea = {
       "issues.file": (p) => fileIssues({ review: str(p.id), integration: str(p.integration), findings: ids(p.findings), mode: mode(p.mode), ...(typeof p.target === "string" && p.target.trim() ? { target: p.target.trim() } : {}), by: byName(), actor: actorOf(p), baseUrl: str(p.origin) }),
 
       /** Whether the workspace's GitHub and GitLab hosts are connected (then GitHub/GitLab Issues need no token). */
-      "issues.hosts": () => ({ github: hostConnected("github"), gitlab: hostConnected("gitlab") }),
+      "issues.hosts": async () => ({ github: await hostConnected("github"), gitlab: await hostConnected("gitlab") }),
 
       "issues.options": async (p) => {
         const { rec, driver } = issueRecord(str(p.id));

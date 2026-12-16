@@ -252,7 +252,7 @@ describe("tools", () => {
     const store = new TenantStore(ws, inst.vault.tenantKey(ws));
     try {
       await store.setPolicy("tenant", "", "mcp.post_review", null);
-      store.set("mcp.settings", { post_review: true, apply_description: false, updated_by: "user" });
+      await store.set("mcp.settings", { post_review: true, apply_description: false, updated_by: "user" });
     } finally {
       store.close();
     }

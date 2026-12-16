@@ -429,9 +429,9 @@ export async function installationRepos(w: Workspace, installation: number, maxP
 export const PICKED_REPOS_KEY = "github.app.repos";
 
 /** Repos picked in the GitHub card's picker; empty means "every repo the app can see". */
-export function pickedRepos(): string[] {
+export async function pickedRepos(): Promise<string[]> {
   if (!inWorker()) return [];
-  return tenant().store.get<string[]>(PICKED_REPOS_KEY) ?? [];
+  return (await tenant().store.get<string[]>(PICKED_REPOS_KEY)) ?? [];
 }
 
 async function baseTree(w: Workspace, owner: string, repo: string, sha: string): Promise<BaseTree | null> {
@@ -494,7 +494,7 @@ export const github: Provider = {
   async list(w, list) {
     if (w.github.actor === "app") {
       if (!w.github.app) return [];
-      const picked = new Set(pickedRepos().map((r) => r.toLowerCase()));
+      const picked = new Set((await pickedRepos()).map((r) => r.toLowerCase()));
       const installs = await appInstallations(w);
       const out: ListItem[] = [];
       for (const inst of installs) {
@@ -818,7 +818,7 @@ export async function finishAppManifest(code: string, state: string): Promise<{ 
     html_url: a.html_url,
   };
   forgetAppTokens();
-  updateWorkspace(p.ws, (w) => {
+  await updateWorkspace(p.ws, (w) => {
     w.github.app = app;
     w.github.actor = "app";
   });

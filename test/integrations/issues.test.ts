@@ -62,7 +62,7 @@ beforeAll(async () => {
   h = { ...integrationsCore.handlers(), ...issuesArea.handlers() } as any;
   fake = await fakeTrackers();
   setIssuesTesting({ linear: `${fake.base}/linear/graphql`, github: `${fake.base}/gh`, gitlab: `${fake.base}/gl`, maxWaitMs: 2000 });
-  updateWorkspace(ws, (w) => {
+  await updateWorkspace(ws, (w) => {
     w.github = { ...w.github, actor: "token", token: TOKENS.github };
     w.gitlab = { ...w.gitlab, actor: "token", token: TOKENS.gitlab };
   });
@@ -323,7 +323,7 @@ describe("GitHub Issues", () => {
   });
 
   test("with GitHub off and no token of its own, it says what to do", async () => {
-    updateWorkspace(ws, (w) => (w.github.actor = "off"));
+    await updateWorkspace(ws, (w) => (w.github.actor = "off"));
     try {
       const t = await call("integrations.items.test", { id: gh });
       expect(t.ok).toBe(false);
@@ -332,7 +332,7 @@ describe("GitHub Issues", () => {
       await call("integrations.items.update", { id: gh, secrets: { token: TOKENS.github } });
       expect((await call("integrations.items.test", { id: gh })).detail).toContain("integration token");
     } finally {
-      updateWorkspace(ws, (w) => (w.github.actor = "token"));
+      await updateWorkspace(ws, (w) => (w.github.actor = "token"));
       await call("integrations.items.update", { id: gh, secrets: { token: null } });
     }
   });
@@ -353,7 +353,7 @@ describe("GitLab Issues", () => {
   });
 
   test("a refused token is reported", async () => {
-    updateWorkspace(ws, (w) => (w.gitlab.token = "glpat-wrongwrongwrong"));
+    await updateWorkspace(ws, (w) => (w.gitlab.token = "glpat-wrongwrongwrong"));
     try {
       const gl = await create("gitlab_issues", { target: "project", project: "acme/orders" });
       const t = await call("integrations.items.test", { id: gl.id });
@@ -361,7 +361,7 @@ describe("GitLab Issues", () => {
       expect(t.detail).toContain("token was refused");
       expect(t.detail).not.toContain("wrongwrong");
     } finally {
-      updateWorkspace(ws, (w) => (w.gitlab.token = TOKENS.gitlab));
+      await updateWorkspace(ws, (w) => (w.gitlab.token = TOKENS.gitlab));
     }
   });
 });

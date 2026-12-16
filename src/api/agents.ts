@@ -1,5 +1,5 @@
 import { BUILTIN_AGENTS, BUILTIN_GROUPS } from "../engine/agents";
-import { costOf, DEFAULT_PRICES, type Price } from "../engine/history";
+import { costOf, priceLookup } from "../engine/history";
 import type { AgentStats, AgentStatsResponse } from "../shared/engine";
 import { tenant } from "../worker/context";
 import type { ApiArea } from "./types";
@@ -9,13 +9,8 @@ import type { ApiArea } from "./types";
 // built-in already resets it to the shipped version; `edited` says which
 // built-ins have a saved copy, so the UI can offer that reset.
 
-/** Same lookup as the usage page: a price set on the connector, else a known list price; mock is free. */
-function priceOf(ref: string): Price | null {
-  const prices = tenant().store.get<Record<string, Price>>("prices") ?? {};
-  return prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
-}
-
-function stats(days: number): AgentStatsResponse {
+async function stats(days: number): Promise<AgentStatsResponse> {
+  const priceOf = await priceLookup(tenant().store);
   const db = tenant().store.db;
   const since = Date.now() - days * 86_400_000;
   const rows = db

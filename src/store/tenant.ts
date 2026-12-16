@@ -11,8 +11,8 @@ import type { PolicyEntry } from "../policy/resolve";
 import { SKILLS_MIGRATION } from "../skills/store";
 import { ALERTS_MIGRATION } from "../alerts/store";
 import { INTEGRATIONS_MIGRATION } from "../integrations/store";
-import { and, asc, desc, eq, notInArray } from "drizzle-orm";
-import { type Orm, type TenantTables, tenantOrm } from "./orm";
+import { and, asc, desc, eq, like, notInArray } from "drizzle-orm";
+import { type Orm, type OrmDb, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
 
 // tenant.db: one per tenant, opened only by that tenant's worker. Secrets are
@@ -128,13 +128,43 @@ export class TenantStore {
 
   // ---- key/value settings (never secrets)
 
-  get<T>(key: string): T | undefined {
-    const r = this.db.query("SELECT value FROM kv WHERE key = ?").get(key) as { value: string } | null;
+  async get<T>(key: string, db: OrmDb = this.orm.db): Promise<T | undefined> {
+    const kv = this.orm.t.kv;
+    const [r] = await db.select({ value: kv.value }).from(kv).where(eq(kv.key, key));
     return r ? (JSON.parse(r.value) as T) : undefined;
   }
 
-  set(key: string, value: unknown) {
-    this.db.query("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, JSON.stringify(value), Date.now());
+  async set(key: string, value: unknown, db: OrmDb = this.orm.db): Promise<void> {
+    const kv = this.orm.t.kv;
+    const row = { key, value: JSON.stringify(value), updated_at: Date.now() };
+    await db.insert(kv).values(row).onConflictDoUpdate({ target: kv.key, set: { value: row.value, updated_at: row.updated_at } });
+  }
+
+  async delete(key: string): Promise<void> {
+    const kv = this.orm.t.kv;
+    await this.orm.db.delete(kv).where(eq(kv.key, key));
+  }
+
+  /** Keys that start with `prefix`, in order. */
+  async keys(prefix: string): Promise<string[]> {
+    const kv = this.orm.t.kv;
+    // "_" and "%" in the prefix match more than they should in LIKE: the filter drops those.
+    const rows = await this.orm.db.select({ key: kv.key }).from(kv).where(like(kv.key, `${prefix}%`)).orderBy(asc(kv.key));
+    return rows.map((r) => r.key).filter((k) => k.startsWith(prefix));
+  }
+
+  /** Entries whose key starts with `prefix`, in key order. A value that isn't JSON is left out. */
+  async entries<T>(prefix: string): Promise<{ key: string; value: T }[]> {
+    const kv = this.orm.t.kv;
+    const rows = await this.orm.db.select({ key: kv.key, value: kv.value }).from(kv).where(like(kv.key, `${prefix}%`)).orderBy(asc(kv.key));
+    const out: { key: string; value: T }[] = [];
+    for (const r of rows) {
+      if (!r.key.startsWith(prefix)) continue;
+      try {
+        out.push({ key: r.key, value: JSON.parse(r.value) as T });
+      } catch {}
+    }
+    return out;
   }
 
   // ---- secrets

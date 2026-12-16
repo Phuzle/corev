@@ -33,7 +33,7 @@ export async function createTenant(control: ControlStore, vault: Vault, name: st
   try {
     const w = newWorkspace(clean, id);
     opts.seed?.(w);
-    writeWorkspace(store, w);
+    await writeWorkspace(store, w);
     await store.audit({ actor: "system", action: "tenant.created", target: id });
   } finally {
     store.close();

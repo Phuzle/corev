@@ -85,20 +85,20 @@ export async function prRepos(): Promise<PrRepo[]> {
     out.set(k, r);
   };
   for (const key of await groupStore().trackedRepos()) add(key, "tracked");
-  for (const r of t.store.db.query("SELECT key FROM kv WHERE key LIKE 'repo_setup:%'").all() as { key: string }[]) add(r.key.slice("repo_setup:".length), "setup");
+  for (const k of await t.store.keys("repo_setup:")) add(k.slice("repo_setup:".length), "setup");
   for (const r of triggerStore().list()) add(r.key, "triggers");
   return [...out.values()].filter((r) => visible(r.key)).sort((a, b) => a.key.localeCompare(b.key));
 }
 
 /** Checks a repo before it is tracked: hosted, in the workspace's org scope, and known to a provider. Returns its key. */
-export function trackableKey(host: string, repo: string): string {
+export async function trackableKey(host: string, repo: string): Promise<string> {
   const r = repo.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
   if (!r || r.length > 300) throw new HttpError(400, "name the repository: owner/repo");
   const key = `${host}:${r}`;
   if (!hosted(key)) throw new HttpError(400, `${host} isn't a git host corev reads PRs from (github, gitlab, gitea, bitbucket, azure)`);
   const { provider } = providerForKey(key);
   if (!provider.pulls) throw new HttpError(501, `${host} can't list pull requests yet`);
-  const w = getWorkspace(tenant().id);
+  const w = await getWorkspace(tenant().id);
   const owner = host === "github" || host === "gitlab" ? r.split("/").slice(0, host === "github" ? 1 : -1).join("/") : resolveHostRepo(host as "gitea", r).ref.owner;
   checkScope(w, owner);
   return key;
@@ -186,9 +186,9 @@ export function forgetPrs() {
   meCache = null;
 }
 
-function fixture(): PrFixture | null {
+async function fixture(): Promise<PrFixture | null> {
   if (!IS_DEV) return null;
-  const f = tenant().store.get<PrFixture>(FIXTURE_KEY);
+  const f = await tenant().store.get<PrFixture>(FIXTURE_KEY);
   if (!f?.prs?.length) return null;
   const shift = Date.now() - f.seeded_at;
   const move = (iso: string | null) => (iso ? new Date(Date.parse(iso) + shift).toISOString() : iso);
@@ -205,18 +205,18 @@ const dedupe = (list: PrInfo[]) => {
 /** Every PR the tenant reads, in `states` (open and merged by default), from the cache when fresh. */
 export async function gather(opts: { refresh?: boolean; states?: PrState[] } = {}): Promise<Gathered> {
   const states = new Set<PrState>(opts.states ?? ["open", "merged"]);
-  const fx = fixture();
+  const fx = await fixture();
   if (fx) return { prs: fx.prs.filter((p) => states.has(p.state)), errors: [], fetched_at: Date.now() };
   if (!opts.refresh && cache && Date.now() - cache.at < TTL_MS && [...states].every((s) => cache!.states.has(s))) {
     return { ...cache.data, prs: cache.data.prs.filter((p) => states.has(p.state)) };
   }
-  const w = getWorkspace(tenant().id);
+  const w = await getWorkspace(tenant().id);
   const jobs: { where: string; run: () => Promise<PrInfo[]> }[] = [];
   // Every repo, not only the asker's: the cache is shared by the tenant's members.
   const t = tenant();
   const keys = new Set<string>();
   for (const key of await new PrGroupStore(t.store).trackedRepos()) keys.add(key);
-  for (const r of t.store.db.query("SELECT key FROM kv WHERE key LIKE 'repo_setup:%'").all() as { key: string }[]) keys.add(r.key.slice("repo_setup:".length));
+  for (const k of await t.store.keys("repo_setup:")) keys.add(k.slice("repo_setup:".length));
   for (const r of triggerStore().list()) keys.add(r.key);
   for (const key of keys) {
     if (!hosted(key)) continue;
@@ -258,7 +258,7 @@ export async function readRefs(refs: string[], opts: { refresh?: boolean } = {})
   const found = new Map<string, PrInfo>();
   const missing = new Map<string, string>();
   const want = [...new Set(refs.map((r) => r.toLowerCase()))];
-  const fx = fixture();
+  const fx = await fixture();
   if (fx) {
     for (const p of fx.prs) if (want.includes(p.ref.toLowerCase())) found.set(p.ref.toLowerCase(), p);
     for (const r of want) if (!found.has(r)) missing.set(r, "not in the dev snapshot");
@@ -274,7 +274,7 @@ export async function readRefs(refs: string[], opts: { refresh?: boolean } = {})
   }
   const left = want.filter((r) => !found.has(r));
   if (!left.length) return { found, missing };
-  const w = getWorkspace(tenant().id);
+  const w = await getWorkspace(tenant().id);
   // One batch per provider (and per account on v2 hosts).
   const batches = new Map<Provider, string[]>();
   for (const r of left) {
@@ -320,7 +320,7 @@ export async function readRefs(refs: string[], opts: { refresh?: boolean } = {})
 
 /** The asker's host logins ("github:octocat"): their sign-in identities in Enterprise, the accounts' own in Personal. */
 export async function myLogins(): Promise<string[]> {
-  const fx = fixture();
+  const fx = await fixture();
   if (fx) return fx.me;
   const who = currentWho();
   if (who && who.kind !== "personal" && who.kind !== "system") {
@@ -328,7 +328,7 @@ export async function myLogins(): Promise<string[]> {
     return hostLoginsOf(who.id);
   }
   if (meCache && Date.now() - meCache.at < ME_TTL_MS) return meCache.me;
-  const w = getWorkspace(tenant().id);
+  const w = await getWorkspace(tenant().id);
   const me = new Set<string>();
   await Promise.all(
     accounts(w).map(async (a) => {

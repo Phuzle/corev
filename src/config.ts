@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { HttpError } from "./exec";
+import type { OrmDb } from "./store/orm";
 import type { TenantStore } from "./store/tenant";
 import { assertTenant, tenant } from "./worker/context";
 
@@ -92,8 +93,8 @@ const SECRETS = {
 } as const satisfies Record<string, readonly [(w: Workspace) => string | undefined, (w: Workspace, v?: string) => unknown]>;
 
 /** Reads a workspace from a tenant store (used by the worker and by the one-time import). */
-export function readWorkspace(store: TenantStore, fallbackName = store.id): Workspace {
-  const saved = store.get<Workspace>("workspace");
+export async function readWorkspace(store: TenantStore, fallbackName = store.id, db?: OrmDb): Promise<Workspace> {
+  const saved = await store.get<Workspace>("workspace", db);
   const d = newWorkspace(saved?.name ?? fallbackName, store.id);
   const w: Workspace = saved
     ? { ...d, ...saved, id: store.id, llm: { ...d.llm, ...saved.llm }, github: { ...d.github, ...saved.github }, gitlab: { ...d.gitlab, ...saved.gitlab } }
@@ -105,7 +106,7 @@ export function readWorkspace(store: TenantStore, fallbackName = store.id): Work
   return w;
 }
 
-export function writeWorkspace(store: TenantStore, w: Workspace) {
+export async function writeWorkspace(store: TenantStore, w: Workspace, db?: OrmDb): Promise<void> {
   const plain: Workspace = structuredClone(w);
   for (const [name, [get, set]] of Object.entries(SECRETS)) {
     store.setSecret(name, get(w) || null);
@@ -115,24 +116,23 @@ export function writeWorkspace(store: TenantStore, w: Workspace) {
     delete (plain.github.app as Partial<GitHubApp>).pem;
     delete (plain.github.app as Partial<GitHubApp>).webhook_secret;
   }
-  store.set("workspace", { ...plain, id: store.id });
+  await store.set("workspace", { ...plain, id: store.id }, db);
 }
 
-export function getWorkspace(id: string): Workspace {
+export function getWorkspace(id: string): Promise<Workspace> {
   assertTenant(id);
   return readWorkspace(tenant().store);
 }
 
-export function updateWorkspace(id: string, fn: (w: Workspace) => void): Workspace {
+export function updateWorkspace(id: string, fn: (w: Workspace) => void): Promise<Workspace> {
   assertTenant(id);
   const store = tenant().store;
-  let w!: Workspace;
-  store.db.transaction(() => {
-    w = readWorkspace(store);
+  return store.orm.tx(async (db) => {
+    const w = await readWorkspace(store, store.id, db);
     fn(w);
-    writeWorkspace(store, w);
-  })();
-  return w;
+    await writeWorkspace(store, w, db);
+    return w;
+  });
 }
 
 /** Throws unless `owner` is allowed in this workspace. */

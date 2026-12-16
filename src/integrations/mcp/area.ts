@@ -27,14 +27,14 @@ const strs = (v: unknown, max = 50) => (Array.isArray(v) ? v.map(String).filter(
 
 async function moveOldSettings() {
   const store = tenant().store;
-  const old = store.get<Partial<Record<McpSwitch, unknown>> & { updated_by?: string }>(OLD_SETTINGS_KEY);
+  const old = await store.get<Partial<Record<McpSwitch, unknown>> & { updated_by?: string }>(OLD_SETTINGS_KEY);
   if (!old) return;
   const org = await store.policyLayer("tenant");
   for (const k of SWITCHES) {
     const key = MCP_SWITCH_POLICY[k];
     if (typeof old[k] === "boolean" && !org[key]) await store.setPolicy("tenant", "", key, { value: old[k] }, old.updated_by);
   }
-  store.db.query("DELETE FROM kv WHERE key = ?").run(OLD_SETTINGS_KEY);
+  await store.delete(OLD_SETTINGS_KEY);
 }
 
 /** The posting switches for the current member: instance, org and their teams' policies. */
@@ -251,13 +251,13 @@ export const mcpArea: ApiArea = {
       return { proposal: { id: r.proposal.id, scope: r.proposal.scope, tab_name: r.proposal.tab_name, state: r.proposal.state }, created: r.created, masked: r.masked.length };
     },
     /** A repo's detected stack and setup as corev last saw it, read-only (no detection run). */
-    "mcp.repo_setup": (p) => {
+    "mcp.repo_setup": async (p) => {
       const ref = str(p.ref).trim();
       if (!ref) throw new HttpError(400, "name a repo, PR or local path");
       // A repo key ("github:acme/web"), owner/repo (GitHub), or anything a review takes (a PR link, a path).
-      const key = /^(github|gitlab|gitea|forgejo|bitbucket|azure|local):/.test(ref) ? ref : /^[\w.-]+\/[\w.-]+$/.test(ref) ? `github:${ref}` : refRepoKey(getWorkspace(tenant().id), ref);
+      const key = /^(github|gitlab|gitea|forgejo|bitbucket|azure|local):/.test(ref) ? ref : /^[\w.-]+\/[\w.-]+$/.test(ref) ? `github:${ref}` : refRepoKey(await getWorkspace(tenant().id), ref);
       requireOn("review.view", key);
-      const s = repoState(tenant().store, key);
+      const s = await repoState(tenant().store, key);
       if (!s) return { repo: key, setup: null, note: "corev hasn't set this repo up yet: review one of its PRs, or open Repos → Setup in corev." };
       return { repo: key, detected_at: s.detected_at, profile: s.profile, setup: s.setup, edited: s.edited, pending: s.pending.length };
     },

@@ -131,7 +131,7 @@ describe("tenant storage", () => {
       if (existsSync(f)) expect(readFileSync(f).includes("ghp_sealedtoken")).toBe(false);
     }
     const store = new TenantStore("lyzr-ab12", vault.tenantKey("lyzr-ab12"));
-    const w = readWorkspace(store);
+    const w = await readWorkspace(store);
     expect(w.github.token).toBe("ghp_sealedtoken");
     expect(w.orgs).toEqual(["LyzrCore"]);
     store.close();

@@ -406,7 +406,7 @@ export const googleChatDriver: IntegrationDriver = {
     } catch (e) {
       return { ok: false, detail: (e as Error).message };
     }
-    const base = publicBase(ctx.record.config);
+    const base = await publicBase(ctx.record.config);
     const endpoint = base ? hookUrl(base, tenant().id, ctx.record.id) : null;
     const audience = audienceOf(ctx.record.config);
     if (audience === "project" && !projectOf(ctx.record.config)) return { ok: false, detail: `The key works (${sa.client_email}), but set the project number so corev can check Google's requests.` };
@@ -422,7 +422,7 @@ export const googleChatDriver: IntegrationDriver = {
       return { stop() {} };
     }
     return runAs(SYSTEM_ACTOR, async () => {
-      const base = publicBase(ctx.record.config);
+      const base = await publicBase(ctx.record.config);
       const endpoint = base && (base.startsWith("https://") || IS_DEV) ? hookUrl(base, tenant().id, ctx.record.id) : null;
       const b = new GoogleChatBot({ record: ctx.record, sa, audience: audienceOf(ctx.record.config), projectNumber: projectOf(ctx.record.config), endpoint, base: devBase(ctx.record.config), runtime: chatRuntime(), setStatus: ctx.setStatus });
       await b.start();

@@ -34,7 +34,7 @@ export async function replyWhenFixed(store: TenantStore, job: Job, deps: FixedDe
   busy.add(job.thread);
   try {
     const history = (await store.thread<Job>(job.thread, 50)).filter((j) => j.id !== job.id && j.created <= job.created);
-    const replied = new Set(store.get<string[]>(ledgerKey(job.thread)) ?? []);
+    const replied = new Set((await store.get<string[]>(ledgerKey(job.thread))) ?? []);
     let n = 0;
     for (const r of fixed) {
       let commentId: string | undefined;
@@ -53,7 +53,7 @@ export async function replyWhenFixed(store: TenantStore, job: Job, deps: FixedDe
         continue;
       }
       replied.add(commentId);
-      store.set(ledgerKey(job.thread), [...replied].slice(-2000));
+      await store.set(ledgerKey(job.thread), [...replied].slice(-2000));
       await store.audit({ actor: "corev", action: "review.replied_fixed", target: job.id, detail: { finding: r.finding.id, comment: commentId } });
       n++;
     }

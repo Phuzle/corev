@@ -50,13 +50,13 @@ export function handlers(): Record<string, Handler> {
   const areas = Object.assign({}, ...AREAS.map((a) => a.handlers())) as Record<string, Handler>;
   return {
     ...areas,
-    "settings.get": () => publicWorkspace(getWorkspace(ws())),
+    "settings.get": async () => publicWorkspace(await getWorkspace(ws())),
     /** Main starts a worker with background duties this way (src/worker/supervisor.ts revive). */
     "worker.ping": () => ({ ok: true, background: backgroundReasons() }),
-    "settings.patch": (p) => publicWorkspace(updateWorkspace(ws(), (w) => applyPatch(w, p.patch ?? {}))),
+    "settings.patch": async (p) => publicWorkspace(await updateWorkspace(ws(), (w) => applyPatch(w, p.patch ?? {}))),
 
     identity: async () => {
-      const w = getWorkspace(ws());
+      const w = await getWorkspace(ws());
       const [github, gitlab] = await Promise.all([providers.github.whoami(w), providers.gitlab.whoami(w)]);
       // Gitea, Bitbucket, Azure DevOps: the first account of each kind that answers.
       const accounts = tenantAccounts();
@@ -73,8 +73,8 @@ export function handlers(): Record<string, Handler> {
       return { github, gitlab, ...Object.fromEntries(v2) };
     },
 
-    lists: () => {
-      const w = getWorkspace(ws());
+    lists: async () => {
+      const w = await getWorkspace(ws());
       const v1 = (["github", "gitlab", "local"] as const).flatMap((p) => providers[p].lists(w).map((l) => ({ provider: p, ...l })));
       // v2 hosts: one set of lists per account; the id carries the account ("<account>:<list>").
       const accounts = tenantAccounts();
@@ -87,23 +87,23 @@ export function handlers(): Record<string, Handler> {
       return [...v1, ...v2];
     },
 
-    list: (p) => {
+    list: async (p) => {
       const list = str(p.list);
       if ((V2_KINDS as readonly string[]).includes(str(p.provider))) {
         const colon = list.indexOf(":");
         const accounts = tenantAccounts();
         const acc = accounts.find((a) => a.kind === p.provider && a.id === list.slice(0, colon));
         if (colon < 0 || !acc) throw new HttpError(404, "no such account");
-        return bindAccount(acc, accounts).list(getWorkspace(ws()), list.slice(colon + 1));
+        return bindAccount(acc, accounts).list(await getWorkspace(ws()), list.slice(colon + 1));
       }
       const prov = providers[p.provider as keyof typeof providers];
       if (!prov) throw new HttpError(404, "unknown provider");
-      return prov.list(getWorkspace(ws()), list);
+      return prov.list(await getWorkspace(ws()), list);
     },
 
     preview: async (p) => {
-      requireOn("review.run", refRepoKey(getWorkspace(ws()), str(p.ref)));
-      const ch = await fetchChange(getWorkspace(ws()), str(p.ref));
+      requireOn("review.run", refRepoKey(await getWorkspace(ws()), str(p.ref)));
+      const ch = await fetchChange(await getWorkspace(ws()), str(p.ref));
       const files = annotateDiff(ch.diff).files;
       return {
         ref: ch.ref, provider: ch.provider, repo: ch.repo, number: ch.number, title: ch.title, url: ch.url, author: ch.author,
@@ -119,7 +119,7 @@ export function handlers(): Record<string, Handler> {
       const root = await repoRoot(path);
       await checkLocalAllowed(root);
       await tenant().store.audit({ actor: str(p.actor) || "user", action: "local_repo.add", target: root });
-      return publicWorkspace(updateWorkspace(ws(), (w) => {
+      return publicWorkspace(await updateWorkspace(ws(), (w) => {
         if (!w.local_repos.includes(root)) w.local_repos.push(root);
       }));
     },
@@ -134,7 +134,7 @@ export function handlers(): Record<string, Handler> {
     "usage.now": () => usageNow(ws()),
     "reviews.estimate": (p) => estimateReview(ws(), Array.isArray(p.refs) ? p.refs.map(String) : [str(p.refs)], p.options ?? {}),
     "reviews.cancel": async (p) => {
-      cancelJob(ws(), str(p.id));
+      await cancelJob(ws(), str(p.id));
       await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.cancel", target: str(p.id) });
       return { ok: true };
     },
@@ -218,7 +218,7 @@ export function handlers(): Record<string, Handler> {
       })),
 
     // ---- model connectors (keys are never returned)
-    "connectors.list": () => ({ connectors: tenant().store.connectors.list(), presets: listPresets({ dev: IS_DEV }), prices: tenant().store.get("prices") ?? {} }),
+    "connectors.list": async () => ({ connectors: tenant().store.connectors.list(), presets: listPresets({ dev: IS_DEV }), prices: (await tenant().store.get("prices")) ?? {} }),
     "connectors.save": async (p) => {
       const c = p.connector;
       if (!c || typeof c !== "object") throw new HttpError(400, "send the connector");
@@ -238,8 +238,8 @@ export function handlers(): Record<string, Handler> {
       tenant().store.connectors.saveCapabilities(str(p.id), str(p.model), r.capabilities);
       return r;
     },
-    "prices.set": (p) => {
-      const prices = { ...(tenant().store.get<Record<string, unknown>>("prices") ?? {}) };
+    "prices.set": async (p) => {
+      const prices = { ...((await tenant().store.get<Record<string, unknown>>("prices")) ?? {}) };
       const ref = str(p.model);
       if (!ref.includes("/")) throw new HttpError(400, "name the model as connector/model");
       if (p.price === null) delete prices[ref];
@@ -247,7 +247,7 @@ export function handlers(): Record<string, Handler> {
         const n = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
         prices[ref] = { input: n(p.price?.input), output: n(p.price?.output), cache_read: n(p.price?.cache_read), cache_write: n(p.price?.cache_write) };
       }
-      tenant().store.set("prices", prices);
+      await tenant().store.set("prices", prices);
       return prices;
     },
     "reviews.get": async (p) => publicJob(await getJob(ws(), str(p.id))),

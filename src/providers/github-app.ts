@@ -13,7 +13,7 @@ import { cancelGhLogin, ghLoginState, ghLogout, startGhLogin } from "./github-cl
 const REPOS_PER_INSTALL = 1000;
 
 export async function listInstallations(): Promise<GitHubAppInstallsResponse> {
-  const w = getWorkspace(tenant().id);
+  const w = await getWorkspace(tenant().id);
   const app = w.github.app;
   if (!app) return { installations: [], picked: [], install_url: null };
   const installs = await appInstallations(w);
@@ -44,7 +44,7 @@ export async function listInstallations(): Promise<GitHubAppInstallsResponse> {
       return base;
     }),
   );
-  return { installations, picked: pickedRepos(), install_url: `${webBase(w.github.host)}/apps/${app.slug}/installations/new` };
+  return { installations, picked: await pickedRepos(), install_url: `${webBase(w.github.host)}/apps/${app.slug}/installations/new` };
 }
 
 /** Saves the picker. Only repos one of the app's installations can see are kept. */
@@ -61,20 +61,20 @@ export async function setPicked(repos: unknown): Promise<{ picked: string[] }> {
     const missing = want.filter((r) => !seen.has(r));
     if (missing.length) throw new HttpError(400, `the app can't see ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}: install it there first`);
   }
-  tenant().store.set(PICKED_REPOS_KEY, want);
+  await tenant().store.set(PICKED_REPOS_KEY, want);
   return { picked: want };
 }
 
 export function githubHandlers(): Record<string, Handler> {
   const ws = () => tenant().id;
   return {
-    "github.manifest": (p) => appManifest(getWorkspace(ws()), String(p.origin ?? ""), String(p.org ?? "").trim()),
+    "github.manifest": async (p) => appManifest(await getWorkspace(ws()), String(p.origin ?? ""), String(p.org ?? "").trim()),
     "github.finish": (p) => finishAppManifest(String(p.code ?? ""), String(p.state ?? "")),
-    "github.remove": () => {
+    "github.remove": async () => {
       forgetAppTokens();
-      tenant().store.set(PICKED_REPOS_KEY, []);
+      await tenant().store.set(PICKED_REPOS_KEY, []);
       return publicWorkspace(
-        updateWorkspace(ws(), (w) => {
+        await updateWorkspace(ws(), (w) => {
           w.github.app = undefined;
           if (w.github.actor === "app") w.github.actor = "gh";
         }),
@@ -88,13 +88,13 @@ export function githubHandlers(): Record<string, Handler> {
     },
     "github.login.state": (): GhLoginState => ghLoginState(),
     "github.login.start": async (p): Promise<GhLoginState> => {
-      const state = await startGhLogin(getWorkspace(ws()));
+      const state = await startGhLogin(await getWorkspace(ws()));
       await tenant().store.audit({ actor: String(p.actor || "user"), action: "github.gh_login.started" });
       return state;
     },
     "github.login.cancel": (): GhLoginState => cancelGhLogin(),
     "github.logout": async (p) => {
-      const out = await ghLogout(getWorkspace(ws()));
+      const out = await ghLogout(await getWorkspace(ws()));
       await tenant().store.audit({ actor: String(p.actor || "user"), action: "github.gh_logout" });
       return out;
     },

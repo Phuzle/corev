@@ -38,13 +38,13 @@ export interface FileRequest {
 const BASE_KEY = "issues.base_url";
 
 /** Where links back to corev point: the last address a person filed from, else the one alerts use. */
-export function baseUrl(given?: string): string {
+export async function baseUrl(given?: string): Promise<string> {
   const store = tenant().store;
   if (given && /^https?:\/\/[^/\s]+$/.test(given)) {
-    if (store.get<string>(BASE_KEY) !== given) store.set(BASE_KEY, given);
+    if ((await store.get<string>(BASE_KEY)) !== given) await store.set(BASE_KEY, given);
     return given;
   }
-  return store.get<string>(BASE_KEY) ?? store.get<string>("alerts.base_url") ?? `http://corev.localhost:${DEFAULT_PORT}`;
+  return (await store.get<string>(BASE_KEY)) ?? (await store.get<string>("alerts.base_url")) ?? `http://corev.localhost:${DEFAULT_PORT}`;
 }
 
 // ---------------------------------------------------------------- links
@@ -147,7 +147,7 @@ async function plan(req: FileRequest, job: Job, todo: Finding[], rec: Integratio
   const byChange = new Map<number, Finding[]>();
   for (const f of todo) byChange.set(f.change, [...(byChange.get(f.change) ?? []), f]);
   const out: Planned[] = [];
-  const base = baseUrl(req.baseUrl);
+  const base = await baseUrl(req.baseUrl);
   for (const [i, fs] of byChange) {
     const change = job.changes[i]!;
     const values = await policyValues(change.repo);

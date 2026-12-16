@@ -40,7 +40,7 @@ const ghHeaders = (token: string) => ({ Authorization: `Bearer ${token}`, Accept
 
 /** The GitHub credentials for filing in `owner/repo` (an App token is per installation, so it needs the repo). */
 export async function githubAuth(ctx: IntegrationContext, owner?: string, repo?: string): Promise<HostAuth> {
-  const w = getWorkspace(tenant().id);
+  const w = await getWorkspace(tenant().id);
   const host = w.github.host;
   const api = githubApi(host);
   const own = ctx.secret("token");
@@ -80,7 +80,7 @@ export async function githubAuth(ctx: IntegrationContext, owner?: string, repo?:
 const glHeaders = (tok: string): Record<string, string> => (/^gl(pat|oat|dt|ft|ptt)-/.test(tok) ? { "PRIVATE-TOKEN": tok } : { Authorization: `Bearer ${tok}` });
 
 export async function gitlabAuth(ctx: IntegrationContext): Promise<HostAuth> {
-  const w = getWorkspace(tenant().id);
+  const w = await getWorkspace(tenant().id);
   const host = w.gitlab.host;
   const api = gitlabApi(host);
   const own = ctx.secret("token");
@@ -99,8 +99,8 @@ export async function gitlabAuth(ctx: IntegrationContext): Promise<HostAuth> {
 }
 
 /** Is the workspace's host connected (so no token of the integration's own is needed)? */
-export function hostConnected(kind: "github" | "gitlab"): { connected: boolean; host: string; actor: string } {
-  const w = getWorkspace(tenant().id);
+export async function hostConnected(kind: "github" | "gitlab"): Promise<{ connected: boolean; host: string; actor: string }> {
+  const w = await getWorkspace(tenant().id);
   const h = kind === "github" ? w.github : w.gitlab;
   return { connected: h.actor !== "off", host: h.host, actor: h.actor };
 }

@@ -52,6 +52,12 @@ export const DEFAULT_PRICES: Record<string, Price> = {
   "claude-fable-5-2": { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
 };
 
+/** A price lookup from the workspace's prices (kv "prices"): a price set on the connector, else a list price; mock is free. */
+export async function priceLookup(store: { get<T>(key: string): Promise<T | undefined> }): Promise<(ref: string) => Price | null> {
+  const prices = (await store.get<Record<string, Price>>("prices")) ?? {};
+  return (ref) => prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
+}
+
 export class HistoryStore {
   private o: Orm<TenantTables>;
   constructor(db: Database | Orm<TenantTables>) {

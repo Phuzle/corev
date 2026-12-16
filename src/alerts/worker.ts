@@ -32,8 +32,8 @@ export const SMTP_KEY = "email.smtp";
 export const SMTP_PASS = "email.smtp.pass";
 
 /** The SMTP config to send with, password opened. Null until email is set up. */
-export function smtpConfig(): SmtpConfig | null {
-  const s = tenant().store.get<SmtpSettings>(SMTP_KEY);
+export async function smtpConfig(): Promise<SmtpConfig | null> {
+  const s = await tenant().store.get<SmtpSettings>(SMTP_KEY);
   if (!s?.host) return null;
   const pass = tenant().store.secret(SMTP_PASS);
   return { host: s.host, port: s.port, security: s.security, from: s.from, ...(s.user ? { user: s.user } : {}), ...(pass ? { pass } : {}), timeoutMs: 20_000 };
@@ -50,13 +50,13 @@ let current: Alerts | null = null;
 
 /** Where links in alerts point. The API records the host the UI was opened on. */
 const BASE_URL_KEY = "alerts.base_url";
-const baseUrl = () => tenant().store.get<string>(BASE_URL_KEY) ?? `http://corev.localhost:${DEFAULT_PORT}`;
+const baseUrl = async () => (await tenant().store.get<string>(BASE_URL_KEY)) ?? `http://corev.localhost:${DEFAULT_PORT}`;
 
 /** Records the UI's origin; the bus is rebuilt so new alerts link there. */
-export function setBaseUrl(url: string) {
+export async function setBaseUrl(url: string) {
   const t = tenant();
-  if (t.store.get<string>(BASE_URL_KEY) === url) return;
-  t.store.set(BASE_URL_KEY, url);
+  if ((await t.store.get<string>(BASE_URL_KEY)) === url) return;
+  await t.store.set(BASE_URL_KEY, url);
   if (current) {
     current.bus.stop();
     current = null;
@@ -71,9 +71,9 @@ async function policyValues(): Promise<Record<string, unknown>> {
 const guarded: typeof fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => outboundFetch(await policyValues())(input, init), { preconnect: fetch.preconnect });
 
 /** Fills an email channel's sender from the workspace's email setup. */
-export function withSmtp(ch: Channel | null): Channel | null {
+export async function withSmtp(ch: Channel | null): Promise<Channel | null> {
   if (!ch || ch.type !== "email") return ch;
-  return { ...ch, config: { ...ch.config, smtp: smtpConfig() ?? ({ host: "", from: "" } as SmtpConfig) } };
+  return { ...ch, config: { ...ch.config, smtp: (await smtpConfig()) ?? ({ host: "", from: "" } as SmtpConfig) } };
 }
 
 /** This worker's alerts. Created on first use; the retry loop and feed start with it. */
@@ -91,7 +91,7 @@ export function alerts(): Alerts {
     store,
     channels: (id) => withSmtp(store.channel(id)),
     subscriptions: () => store.active(),
-    baseUrl: baseUrl(),
+    baseUrl,
     tenant: t.id,
     sendOptions: { fetch: guarded },
     onError: (e) => console.error("[alerts]", (e as Error).message),
@@ -196,7 +196,7 @@ const SENT_KEY = "alerts.budget_sent";
 export async function checkBudgets() {
   const t = tenant();
   const u = await usageNow(t.id);
-  const sent = t.store.get<Record<string, string>>(SENT_KEY) ?? {};
+  const sent = (await t.store.get<Record<string, string>>(SENT_KEY)) ?? {};
   const d = new Date();
   const stamp = { day: d.toISOString().slice(0, 10), month: d.toISOString().slice(0, 7) };
   let changed = false;
@@ -219,7 +219,7 @@ export async function checkBudgets() {
     changed = true;
     raise("limits.rate_limited", { data: { limit: "limits.reviews_per_day", scope: "workspace" } });
   }
-  if (changed) t.store.set(SENT_KEY, sent);
+  if (changed) await t.store.set(SENT_KEY, sent);
 }
 
 async function onAudit(e: { action: string; target?: string | null; detail?: unknown }) {

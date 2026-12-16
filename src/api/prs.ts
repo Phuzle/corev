@@ -127,8 +127,8 @@ async function groupDetail(g: PrGroupRecord, refresh = false): Promise<PrGroupDe
 }
 
 /** Refs to add, each in a repo the asker's teams can read. */
-function membersToAdd(list: unknown) {
-  const w = getWorkspace(tenant().id);
+async function membersToAdd(list: unknown) {
+  const w = await getWorkspace(tenant().id);
   const add = parseRefs(w, list);
   for (const m of add) requireOn("review.view", m.repo_key);
   return add;
@@ -192,7 +192,7 @@ export const prs: ApiArea = {
 
     /** One PR by ref (any state, any repo the asker's teams can read). */
     "prs.get": async (p) => {
-      const { ref, repo_key } = canonicalRef(getWorkspace(tenant().id), str(p.ref));
+      const { ref, repo_key } = canonicalRef(await getWorkspace(tenant().id), str(p.ref));
       if (!visible(repo_key)) throw new HttpError(404, `${ref} isn't in your teams' repos`);
       const { found, missing } = await readRefs([ref], { refresh: bool(p.refresh) });
       const info = found.get(ref.toLowerCase());
@@ -205,7 +205,7 @@ export const prs: ApiArea = {
 
     /** Adds a repository to the PR pages beyond the ones corev already reads. */
     "prs.repos.add": async (p) => {
-      const key = trackableKey(str(p.host), str(p.repo));
+      const key = await trackableKey(str(p.host), str(p.repo));
       requireOn("repos.manage", key);
       await groupStore().track(key, actorOf(p));
       await tenant().store.audit({ actor: actorOf(p), action: "prs.repo.add", target: key });
@@ -232,7 +232,7 @@ export const prs: ApiArea = {
     "prs.groups.get": async (p): Promise<PrGroupDetail> => groupDetail(await groupStore().find(str(p.id)), bool(p.refresh)),
 
     "prs.groups.create": async (p): Promise<PrGroupDetail> => {
-      const members = membersToAdd(p.prs);
+      const members = await membersToAdd(p.prs);
       const g = await groupStore().create({ name: str(p.name), description: p.description === undefined ? "" : str(p.description), members, by: actorOf(p) });
       await tenant().store.audit({ actor: actorOf(p), action: "prs.group.create", target: g.id, detail: { name: g.name, prs: members.length } });
       return groupDetail(g);
@@ -242,9 +242,9 @@ export const prs: ApiArea = {
     "prs.groups.update": async (p): Promise<PrGroupDetail> => {
       const s = groupStore();
       const g = await s.find(str(p.id));
-      const add = p.add === undefined ? [] : membersToAdd(p.add);
+      const add = p.add === undefined ? [] : await membersToAdd(p.add);
       // A PR the asker can't see stays: they can only remove what they can read.
-      const w = getWorkspace(tenant().id);
+      const w = await getWorkspace(tenant().id);
       const remove = p.remove === undefined ? [] : membersToRemove(w, g, p.remove).filter((m) => visible(m.repo_key)).map((m) => m.ref);
       if (p.archived !== undefined && typeof p.archived !== "boolean") throw new HttpError(400, "archived is true or false");
       const next = await s.update(g.id, {

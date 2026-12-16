@@ -161,7 +161,7 @@ describe("polling", () => {
     t.store.save("github:acme/off", cfg());
     t.store.save("github:acme/hooks", cfg({ on_open: true, poll: false, webhook: true }));
     expect(duePolls(t.store, h.s.clock).map((r) => r.key)).toEqual([KEY]);
-    await pollRepo(t.store, h.deps, { provider: "github", repo: "acme/app", key: KEY, config: t.store.get(KEY)! });
+    await pollRepo(t.store, h.deps, { provider: "github", repo: "acme/app", key: KEY, config: (await t.store.get(KEY))! });
     expect(duePolls(t.store, h.s.clock)).toEqual([]);
     expect(duePolls(t.store, h.s.clock + 5 * MIN).map((r) => r.key)).toEqual([KEY]);
   });
@@ -172,7 +172,7 @@ describe("comment commands found by polling", () => {
 
   test("run for people on the allowlist, with the group they ask for", async () => {
     const r = repo({ on_open: false, on_push: false, comment: true, run: { mode: "approve" } });
-    t.store.setAllow(["github:Dana"]);
+    await t.store.setAllow(["github:Dana"]);
     h.s.items = [pr(8)];
     await pollRepo(t.store, h.deps, r);
     const ref = "github.com/acme/app#8";
@@ -215,7 +215,7 @@ describe("comment commands found by polling", () => {
 
   test("with comment commands off, a command is logged as skipped", async () => {
     const r = repo({ on_open: false, on_push: false, label: "x" });
-    t.store.setAllow(["github:dana"]);
+    await t.store.setAllow(["github:dana"]);
     h.s.items = [pr(9)];
     await pollRepo(t.store, h.deps, r);
     h.s.comments["github.com/acme/app#9"] = [comment("c9", "@corev review", "dana", "2026-12-11T10:05:00Z")];

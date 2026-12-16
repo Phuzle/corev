@@ -140,13 +140,13 @@ export function checkAction(key: Buffer, integration: string, ctx: any): string 
 }
 
 /** The key that signs this integration's buttons: random, kept in the tenant's store. */
-function actionKey(integration: string): Buffer {
+async function actionKey(integration: string): Promise<Buffer> {
   const k = `chat.mattermost.key:${integration}`;
   const store = tenant().store;
-  let v = store.get<string>(k);
+  let v = await store.get<string>(k);
   if (!v) {
     v = randomBytes(32).toString("base64url");
-    store.set(k, v);
+    await store.set(k, v);
   }
   return Buffer.from(v, "base64url");
 }
@@ -475,7 +475,7 @@ export const mattermostDriver: IntegrationDriver = {
     try {
       const me = await api.call<{ username: string; is_bot?: boolean }>("GET", "/users/me");
       const teams = await api.call<unknown[]>("GET", "/users/me/teams").catch(() => []);
-      const base = publicBase(ctx.record.config);
+      const base = await publicBase(ctx.record.config);
       const buttons = base ? "" : " Set corev's public URL so the Post to PR button works.";
       return { ok: true, detail: `Connected as @${me.username}${me.is_bot ? "" : " (not a bot account)"}, in ${teams.length} ${teams.length === 1 ? "team" : "teams"}.${teams.length ? "" : " Add the bot to a team."}${buttons}` };
     } catch (e) {
@@ -491,7 +491,7 @@ export const mattermostDriver: IntegrationDriver = {
       return { stop() {} };
     }
     return runAs(SYSTEM_ACTOR, async () => {
-      const base = publicBase(ctx.record.config);
+      const base = await publicBase(ctx.record.config);
       const b = new MattermostBot({
         record: ctx.record,
         url,
@@ -499,7 +499,7 @@ export const mattermostDriver: IntegrationDriver = {
         runtime: chatRuntime(),
         setStatus: ctx.setStatus,
         callback: base ? hookUrl(base, tenant().id, ctx.record.id) : null,
-        key: actionKey(ctx.record.id),
+        key: await actionKey(ctx.record.id),
       });
       await b.start();
       return { stop: () => b.stop() };
