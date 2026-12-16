@@ -3,7 +3,7 @@ import type { Role } from "../auth/rbac";
 import { HttpError } from "../exec";
 import type { OrgTeam, TeamBudget, TeamGrants } from "../shared/orgs";
 import type { ControlStore } from "../store/control";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { body, newId, parseJson } from "./org-util";
 import type { EnterpriseDeps } from "./routes";
 
@@ -50,16 +50,21 @@ export async function teamScope(control: ControlStore, tenant: string, userId: s
 }
 
 /** The teams of an org with their members. */
-export function listTeams(control: ControlStore, tenant: string): OrgTeam[] {
-  const teams = control.db.query("SELECT id, name, created_at, data FROM teams WHERE tenant = ? ORDER BY name COLLATE NOCASE").all(tenant) as { id: string; name: string; created_at: number; data: string }[];
-  const people = control.db
-    .query(
-      `SELECT tm.team_id, tm.role AS team_role, u.id, u.email, u.name, m.role FROM team_members tm
-       JOIN teams t ON t.id = tm.team_id JOIN users u ON u.id = tm.user_id
-       JOIN memberships m ON m.user_id = tm.user_id AND m.tenant = t.tenant
-       WHERE t.tenant = ? ORDER BY u.name COLLATE NOCASE, u.email`,
-    )
-    .all(tenant) as { team_id: string; team_role: string; id: string; email: string; name: string; role: Role }[];
+export async function listTeams(control: ControlStore, tenant: string): Promise<OrgTeam[]> {
+  const { db, t: tb } = control.orm;
+  const teams = await db
+    .select({ id: tb.teams.id, name: tb.teams.name, created_at: tb.teams.created_at, data: tb.teams.data })
+    .from(tb.teams)
+    .where(eq(tb.teams.tenant, tenant))
+    .orderBy(asc(sql`lower(${tb.teams.name})`), asc(tb.teams.id));
+  const people = (await db
+    .select({ team_id: tb.team_members.team_id, team_role: tb.team_members.role, id: tb.users.id, email: tb.users.email, name: tb.users.name, role: tb.memberships.role })
+    .from(tb.team_members)
+    .innerJoin(tb.teams, eq(tb.teams.id, tb.team_members.team_id))
+    .innerJoin(tb.users, eq(tb.users.id, tb.team_members.user_id))
+    .innerJoin(tb.memberships, and(eq(tb.memberships.user_id, tb.team_members.user_id), eq(tb.memberships.tenant, tb.teams.tenant)))
+    .where(eq(tb.teams.tenant, tenant))
+    .orderBy(asc(sql`lower(${tb.users.name})`), asc(tb.users.email))) as { team_id: string; team_role: string; id: string; email: string; name: string; role: Role }[];
   return teams.map((t) => ({
     id: t.id,
     name: t.name,
@@ -105,66 +110,74 @@ export function cleanBudget(cur: TeamBudget, b: unknown): TeamBudget {
 
 export function teamRoutes(app: Hono, d: EnterpriseDeps) {
   const { control, audit, need } = d;
-  const team = (ws: string, id: string) => {
-    const t = control.db.query("SELECT * FROM teams WHERE id = ? AND tenant = ?").get(id, ws) as { id: string; name: string; data: string } | null;
+  const { db, t: tb } = control.orm;
+  const team = async (ws: string, id: string) => {
+    const [t] = await db.select({ id: tb.teams.id, name: tb.teams.name, data: tb.teams.data }).from(tb.teams).where(and(eq(tb.teams.id, id), eq(tb.teams.tenant, ws)));
     if (!t) throw new HttpError(404, "no such team");
     return t;
   };
-  const isMember = (ws: string, uid: string) => !!control.db.query("SELECT 1 FROM memberships WHERE tenant = ? AND user_id = ?").get(ws, uid);
-  const one = (ws: string, id: string) => listTeams(control, ws).find((t) => t.id === id)!;
+  const isMember = async (ws: string, uid: string) =>
+    (await db.select({ u: tb.memberships.user_id }).from(tb.memberships).where(and(eq(tb.memberships.tenant, ws), eq(tb.memberships.user_id, uid)))).length > 0;
+  const one = async (ws: string, id: string) => (await listTeams(control, ws)).find((t) => t.id === id)!;
   const cleanName = (n: unknown) => {
     const s = String(n ?? "").trim().slice(0, 40);
     if (!s) throw new HttpError(400, "name the team");
     return s;
   };
-  const nameFree = (ws: string, name: string, except?: string) => {
-    const r = control.db.query("SELECT id FROM teams WHERE tenant = ? AND name = ? COLLATE NOCASE").get(ws, name) as { id: string } | null;
+  const nameFree = async (ws: string, name: string, except?: string) => {
+    const [r] = await db
+      .select({ id: tb.teams.id })
+      .from(tb.teams)
+      .where(and(eq(tb.teams.tenant, ws), sql`lower(${tb.teams.name}) = lower(${name})`));
     if (r && r.id !== except) throw new HttpError(409, `there's already a team called ${name}`);
   };
 
   // Every member can see the teams (the repo scopes explain what they can review).
-  app.get("/api/w/:ws/teams", (c) => c.json(listTeams(control, c.req.param("ws"))));
+  app.get("/api/w/:ws/teams", async (c) => c.json(await listTeams(control, c.req.param("ws"))));
 
   app.post("/api/w/:ws/teams", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
     const b = await body<Partial<TeamGrants> & { name?: string; lead?: string; members?: string[] }>(c);
     const name = cleanName(b.name);
-    nameFree(ws, name);
+    await nameFree(ws, name);
     const grants = cleanGrants(teamGrants("{}"), b);
     const people = [...new Set([...(b.members ?? []), ...(b.lead ? [b.lead] : [])].map(String))];
-    for (const u of people) if (!isMember(ws, u)) throw new HttpError(400, "everyone in a team must be in the org");
+    for (const u of people) if (!(await isMember(ws, u))) throw new HttpError(400, "everyone in a team must be in the org");
     const id = newId("team");
-    control.db.transaction(() => {
-      control.db.query("INSERT INTO teams (id, tenant, name, created_at, data) VALUES (?, ?, ?, ?, ?)").run(id, ws, name, Date.now(), JSON.stringify(grants));
-      for (const u of people) control.db.query("INSERT INTO team_members (team_id, user_id, role) VALUES (?, ?, ?)").run(id, u, u === b.lead ? "lead" : "member");
-    })();
+    await control.orm.tx(async (tx) => {
+      await tx.insert(tb.teams).values({ id, tenant: ws, name, created_at: Date.now(), data: JSON.stringify(grants) });
+      for (const u of people) await tx.insert(tb.team_members).values({ team_id: id, user_id: u, role: u === b.lead ? "lead" : "member" });
+    });
     audit(c, "team.created", name, { id, ...grants, members: people.length }, ws);
-    return c.json(one(ws, id), 201);
+    return c.json(await one(ws, id), 201);
   });
 
   app.patch("/api/w/:ws/teams/:id", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
-    const t = team(ws, c.req.param("id"));
+    const t = await team(ws, c.req.param("id"));
     const b = await body<Partial<TeamGrants> & { name?: string }>(c);
     const name = b.name === undefined ? t.name : cleanName(b.name);
-    if (name !== t.name) nameFree(ws, name, t.id);
+    if (name !== t.name) await nameFree(ws, name, t.id);
     const before = teamGrants(t.data);
     const next = cleanGrants(before, b);
-    control.db.query("UPDATE teams SET name = ?, data = ? WHERE id = ?").run(name, JSON.stringify(next), t.id);
+    await db.update(tb.teams).set({ name, data: JSON.stringify(next) }).where(eq(tb.teams.id, t.id));
     const changed: Record<string, unknown> = {};
     if (name !== t.name) changed.name = { from: t.name, to: name };
     for (const k of Object.keys(next) as (keyof TeamGrants)[]) if (JSON.stringify(next[k]) !== JSON.stringify(before[k])) changed[k] = next[k];
     audit(c, "team.updated", name, changed, ws);
-    return c.json(one(ws, t.id));
+    return c.json(await one(ws, t.id));
   });
 
   app.delete("/api/w/:ws/teams/:id", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
-    const t = team(ws, c.req.param("id"));
-    control.db.query("DELETE FROM teams WHERE id = ?").run(t.id);
+    const t = await team(ws, c.req.param("id"));
+    await control.orm.tx(async (tx) => {
+      await tx.delete(tb.team_members).where(eq(tb.team_members.team_id, t.id));
+      await tx.delete(tb.teams).where(eq(tb.teams.id, t.id));
+    });
     audit(c, "team.deleted", t.name, { id: t.id }, ws);
     return c.json({ ok: true });
   });
@@ -173,24 +186,29 @@ export function teamRoutes(app: Hono, d: EnterpriseDeps) {
   app.put("/api/w/:ws/teams/:id/members/:user", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
-    const t = team(ws, c.req.param("id"));
+    const t = await team(ws, c.req.param("id"));
     const uid = c.req.param("user");
-    if (!isMember(ws, uid)) throw new HttpError(404, "they aren't in this org");
+    if (!(await isMember(ws, uid))) throw new HttpError(404, "they aren't in this org");
     const { lead } = await body<{ lead?: boolean }>(c);
-    control.db
-      .query("INSERT INTO team_members (team_id, user_id, role) VALUES (?, ?, ?) ON CONFLICT(team_id, user_id) DO UPDATE SET role = excluded.role")
-      .run(t.id, uid, lead ? "lead" : "member");
+    const role = lead ? "lead" : "member";
+    await db
+      .insert(tb.team_members)
+      .values({ team_id: t.id, user_id: uid, role })
+      .onConflictDoUpdate({ target: [tb.team_members.team_id, tb.team_members.user_id], set: { role } });
     audit(c, "team.member_added", t.name, { user: uid, lead: !!lead }, ws);
-    return c.json(one(ws, t.id));
+    return c.json(await one(ws, t.id));
   });
 
   app.delete("/api/w/:ws/teams/:id/members/:user", async (c) => {
     await need(c, "members.manage");
     const ws = c.req.param("ws");
-    const t = team(ws, c.req.param("id"));
-    const r = control.db.query("DELETE FROM team_members WHERE team_id = ? AND user_id = ?").run(t.id, c.req.param("user"));
-    if (!r.changes) throw new HttpError(404, "they aren't in this team");
+    const t = await team(ws, c.req.param("id"));
+    const r = await db
+      .delete(tb.team_members)
+      .where(and(eq(tb.team_members.team_id, t.id), eq(tb.team_members.user_id, c.req.param("user"))))
+      .returning({ u: tb.team_members.user_id });
+    if (!r.length) throw new HttpError(404, "they aren't in this team");
     audit(c, "team.member_removed", t.name, { user: c.req.param("user") }, ws);
-    return c.json(one(ws, t.id));
+    return c.json(await one(ws, t.id));
   });
 }
