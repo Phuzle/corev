@@ -174,7 +174,7 @@ export const mcpArea: ApiArea = {
       const reviewId = str(p.review_id);
       const findingId = str(p.finding_id);
       const explain = p.explain === true;
-      const jobs = reviewId ? [getJob(ws, reviewId)] : listJobs(ws).filter((j) => j.state === "done").slice(0, Math.min(Number(p.reviews) || 10, 50)).map((j) => getJob(ws, j.id));
+      const jobs = reviewId ? [await getJob(ws, reviewId)] : await Promise.all((await listJobs(ws)).filter((j) => j.state === "done").slice(0, Math.min(Number(p.reviews) || 10, 50)).map((j) => getJob(ws, j.id)));
       const min = typeof p.min_severity === "string" && p.min_severity in RANK ? RANK[p.min_severity]! : SEVERITIES.length - 1;
       const cats = strs(p.category);
       const states = strs(p.state);

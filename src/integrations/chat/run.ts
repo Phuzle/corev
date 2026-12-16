@@ -36,7 +36,7 @@ export interface ChatDeps {
   /** A review as corev sees it (not filtered by any member), or undefined. */
   review(id: string): Job | undefined | Promise<Job | undefined>;
   /** Reviews `who` may see that are still running. */
-  running(who: Actor): { id: string; title: string; state: string }[];
+  running(who: Actor): { id: string; title: string; state: string }[] | Promise<{ id: string; title: string; state: string }[]>;
   /** May `who` post this review (review.post on every repo)? Decides whether the Post button shows. */
   mayPost(who: Actor, job: Job): boolean;
   /** Why `who` may not post this review when it's done (null: they may). */
@@ -266,7 +266,7 @@ export class ChatRuntime {
     const who = found.who;
 
     if (cmd.cmd === "status") {
-      const list = this.deps.running(who).slice(0, 10);
+      const list = (await this.deps.running(who)).slice(0, 10);
       if (!list.length) return void (await ctx.tell("Nothing is running right now."));
       const lines = list.map((r) => `• ${r.title} (${r.state.replace("_", " ")}): ${this.deps.url(`/w/${this.deps.ws()}/reviews/${encodeURIComponent(r.id)}`)}`);
       return void (await ctx.tell([`Running now (${list.length}):`, ...lines].join("\n")));
@@ -514,15 +514,15 @@ export function workerChatDeps(): ChatDeps {
     },
     start: (who, refs, options) => runAs(who, () => startReview(ws(), refs, options)),
     review: (id) =>
-      sys(() => {
+      sys(async () => {
         try {
           // The running copy first: agent progress isn't saved on every step.
-          return getJob(ws(), id);
+          return await getJob(ws(), id);
         } catch {
           return undefined;
         }
       }),
-    running: (who) => runAs(who, () => listJobs(ws()).filter((j) => ACTIVE.has(j.state)).map((j) => ({ id: j.id, title: j.title, state: j.state }))),
+    running: (who) => runAs(who, async () => (await listJobs(ws())).filter((j) => ACTIVE.has(j.state)).map((j) => ({ id: j.id, title: j.title, state: j.state }))),
     mayPost: (who, job) => EDITION !== "enterprise" || job.changes.every((c) => can(who, "review.post", keyOf(c))),
     postBlocked: (who, job) =>
       runAs(who, async () => {
@@ -535,7 +535,7 @@ export function workerChatDeps(): ChatDeps {
     post: (who, id) =>
       runAs(who, async () => {
         // getJob as the member: a review of a repo outside their teams is "not there".
-        const job = getJob(ws(), id);
+        const job = await getJob(ws(), id);
         if (job.state !== "done") throw new Error("this review isn't finished");
         if (!postable(job)) throw new Error("nothing left to post: every change is posted already or can't be posted");
         const urls: string[] = [];

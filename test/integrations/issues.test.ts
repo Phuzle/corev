@@ -67,8 +67,8 @@ beforeAll(async () => {
     w.gitlab = { ...w.gitlab, actor: "token", token: TOKENS.gitlab };
   });
   // A GitLab copy of the demo review, for GitLab Issues in the reviewed project.
-  const r = store.review<Job>(REVIEW)!;
-  store.saveReview({ ...r, id: "gl-review", changes: r.changes.map((c) => ({ ...c, provider: "gitlab", ref: "gitlab.com/acme/orders!42", url: "https://gitlab.com/acme/orders/-/merge_requests/42" })) } as Job);
+  const r = (await store.review<Job>(REVIEW))!;
+  await store.saveReview({ ...r, id: "gl-review", changes: r.changes.map((c) => ({ ...c, provider: "gitlab", ref: "gitlab.com/acme/orders!42", url: "https://gitlab.com/acme/orders/-/merge_requests/42" })) } as Job);
 });
 
 afterAll(() => {
@@ -213,7 +213,7 @@ describe("Jira", () => {
       const t = await call("integrations.items.test", { id: cloud });
       expect(t.ok).toBe(false);
       expect(t.detail).toContain("token was refused");
-      const other = store.review<Job>("20261203-153000-demo2")!.findings[0]!;
+      const other = (await store.review<Job>("20261203-153000-demo2"))!.findings[0]!;
       const out = await call("issues.file", { id: "20261203-153000-demo2", integration: cloud, findings: [other.id], origin: ORIGIN });
       expect(out.filed).toEqual([]);
       expect(out.failed[0].error).toContain("token was refused");
@@ -274,7 +274,7 @@ describe("Linear", () => {
 
   test("Linear's rate limit comes back as an error to retry later", async () => {
     fake.queue.linear.push({ status: 400, body: { errors: [{ message: "Rate limit exceeded", extensions: { code: "RATELIMITED" } }] } });
-    const r = await call("issues.file", { id: "20261203-153000-demo2", integration: lin, findings: [store.review<Job>("20261203-153000-demo2")!.findings[0]!.id], origin: ORIGIN });
+    const r = await call("issues.file", { id: "20261203-153000-demo2", integration: lin, findings: [(await store.review<Job>("20261203-153000-demo2"))!.findings[0]!.id], origin: ORIGIN });
     expect(r.failed[0].error).toBe("Linear is rate limiting corev; try again in a minute");
   });
 
@@ -370,7 +370,7 @@ describe("what never goes into an issue", () => {
   test("masked secrets, live secrets and code from never-send paths", async () => {
     const aws = ["AKIA", "Q3EGRH5Z", "XJ7KW2PL"].join("");
     const ghTok = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
-    const r = store.review<Job>(REVIEW)!;
+    const r = (await store.review<Job>(REVIEW))!;
     const base = r.findings[0]!;
     const leaky = {
       ...base,
@@ -381,7 +381,7 @@ describe("what never goes into an issue", () => {
       snippet: [{ tag: "+", text: 'const key = "«redacted:aws-access-key:1»";', new: 3, old: null, hit: true }],
     } as any;
     const env = { path: ".env.production", old_path: ".env.production" };
-    store.saveReview({ ...r, id: "leaky-review", findings: [leaky, { ...leaky, id: "env-file", ...env, title: "Secrets in .env", body: "Plain text.", suggestion: "API_KEY=changeme" }] } as Job);
+    await store.saveReview({ ...r, id: "leaky-review", findings: [leaky, { ...leaky, id: "env-file", ...env, title: "Secrets in .env", body: "Plain text.", suggestion: "API_KEY=changeme" }] } as Job);
     const lin = (await call("integrations.items.list")).find((x: any) => x.kind === "linear" && x.name === "Linear ENG").id;
     const jiraId = (await call("integrations.items.list")).find((x: any) => x.kind === "jira" && x.name === "Jira SEC").id;
     for (const id of [lin, jiraId]) {
@@ -413,7 +413,7 @@ describe("rules", () => {
     const tried = await call("issues.rules.try", { id: r.id, review: REVIEW });
     expect(tried).toEqual([{ rule: "sec", name: "Critical security", findings: [{ id: SQLI, title: "SQL injection through the order id", severity: "critical", category: "security", filed: false }] }]);
 
-    const before = tenant().store.review<Job>(REVIEW)!.notes.length;
+    const before = (await tenant().store.review<Job>(REVIEW))!.notes.length;
     tenant().emit("review", { id: REVIEW, state: "done" });
     tenant().emit("review", { id: REVIEW, state: "done" }); // saved again (posted, edited): no second run
     for (let i = 0; i < 50 && !fake.to("jiradc", "POST").length; i++) await Bun.sleep(20);
@@ -424,7 +424,7 @@ describe("rules", () => {
     const filed = audits("issue.filed").at(-1)!;
     expect(filed.actor).toBe("corev");
     expect(JSON.parse(filed.detail)).toMatchObject({ integration: r.id, rule: "Critical security", findings: [SQLI] });
-    const notes = tenant().store.review<Job>(REVIEW)!.notes.slice(before);
+    const notes = (await tenant().store.review<Job>(REVIEW))!.notes.slice(before);
     expect(notes).toEqual([expect.stringMatching(/^Issue SEC-\d+ filed in Jira rules for “SQL injection through the order id” \(rule “Critical security”\)\.$/)]);
     expect(fake.to("jiradc", "POST")[0]!.body.fields.description).toContain('rule "Critical security"');
 
@@ -435,9 +435,9 @@ describe("rules", () => {
   });
 
   test("rejected findings: refused by hand, skipped by rules", async () => {
-    const r = store.review<Job>("20261203-153000-demo2")!;
+    const r = (await store.review<Job>("20261203-153000-demo2"))!;
     const f = r.findings[1]!;
-    store.saveReview({ ...r, findings: r.findings.map((x) => (x.id === f.id ? { ...x, state: "rejected" as const } : x)) } as Job);
+    await store.saveReview({ ...r, findings: r.findings.map((x) => (x.id === f.id ? { ...x, state: "rejected" as const } : x)) } as Job);
     const lin = (await call("integrations.items.list")).find((x: any) => x.name === "Linear ENG").id;
     await expect(call("issues.file", { id: r.id, integration: lin, findings: [f.id], origin: ORIGIN })).rejects.toThrow("rejected as a false positive");
   });
@@ -463,8 +463,8 @@ describe("for the review page", () => {
 });
 
 describe("renderers", () => {
-  test("ADF and wiki markup carry the same content", () => {
-    const r = store.review<Job>(REVIEW)!;
+  test("ADF and wiki markup carry the same content", async () => {
+    const r = (await store.review<Job>(REVIEW))!;
     const d = draftOne(r.findings[0]!, { ws, reviewId: REVIEW, baseUrl: ORIGIN, change: r.changes[0]!, by: "Ada", redact: { secrets: true }, neverSend: [], includeSnippet: true });
     const adf = JSON.stringify(toAdf(d.doc));
     const wiki = toWiki(d.doc);

@@ -250,10 +250,10 @@ export function handlers(): Record<string, Handler> {
       tenant().store.set("prices", prices);
       return prices;
     },
-    "reviews.get": (p) => publicJob(getJob(ws(), str(p.id))),
-    "reviews.markdown": (p) => toMarkdown(getJob(ws(), str(p.id))),
-    "reviews.delete": (p) => {
-      deleteJob(ws(), str(p.id));
+    "reviews.get": async (p) => publicJob(await getJob(ws(), str(p.id))),
+    "reviews.markdown": async (p) => toMarkdown(await getJob(ws(), str(p.id))),
+    "reviews.delete": async (p) => {
+      await deleteJob(ws(), str(p.id));
       return { ok: true };
     },
     "reviews.post": async (p) => {
@@ -298,21 +298,18 @@ export function handlers(): Record<string, Handler> {
  * Agent runs of reviews the member can't see (repos outside their teams) are left out,
  * names included. History keeps only a short repo name, so this goes by the review.
  */
-function visibleRuns<T extends { review_id: string }>(rows: T[]): T[] {
+async function visibleRuns<T extends { review_id: string }>(rows: T[]): Promise<T[]> {
   const who = currentWho();
   if (!who?.repos) return rows;
   const seen = new Map<string, boolean>();
-  return rows.filter((r) => {
-    let ok = seen.get(r.review_id);
-    if (ok === undefined) {
-      try {
-        getJob(tenant().id, r.review_id);
-        ok = true;
-      } catch {
-        ok = false;
-      }
-      seen.set(r.review_id, ok);
-    }
-    return ok;
-  });
+  for (const id of new Set(rows.map((r) => r.review_id))) {
+    seen.set(
+      id,
+      await getJob(tenant().id, id).then(
+        () => true,
+        () => false,
+      ),
+    );
+  }
+  return rows.filter((r) => seen.get(r.review_id));
 }

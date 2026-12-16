@@ -11,6 +11,7 @@ import type { PolicyEntry } from "../policy/resolve";
 import { SKILLS_MIGRATION } from "../skills/store";
 import { ALERTS_MIGRATION } from "../alerts/store";
 import { INTEGRATIONS_MIGRATION } from "../integrations/store";
+import { desc, eq, notInArray } from "drizzle-orm";
 import { type Orm, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
 
@@ -160,34 +161,41 @@ export class TenantStore {
 
   // ---- reviews (the whole job as JSON for now; split into tables with the M3 engine)
 
-  saveReview(job: { id: string; created: number; state: string; title: string; thread?: string | null }) {
-    this.db
-      .query("INSERT INTO reviews (id, created_at, state, title, data, thread) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state, title = excluded.title, data = excluded.data, thread = excluded.thread")
-      .run(job.id, job.created, job.state, job.title, JSON.stringify(job), job.thread ?? null);
+  async saveReview(job: { id: string; created: number; state: string; title: string; thread?: string | null }) {
+    const { db, t } = this.orm;
+    const row = { id: job.id, created_at: job.created, state: job.state, title: job.title, data: JSON.stringify(job), thread: job.thread ?? null };
+    await db.insert(t.reviews).values(row).onConflictDoUpdate({ target: t.reviews.id, set: { state: row.state, title: row.title, data: row.data, thread: row.thread } });
   }
 
   /** Earlier reviews of the same PR, newest first. */
-  thread<T>(thread: string, limit = 20): T[] {
-    return (this.db.query("SELECT data FROM reviews WHERE thread = ? ORDER BY created_at DESC LIMIT ?").all(thread, limit) as { data: string }[]).map((r) => JSON.parse(r.data));
+  async thread<T>(thread: string, limit = 20): Promise<T[]> {
+    const { db, t } = this.orm;
+    const rows = await db.select({ data: t.reviews.data }).from(t.reviews).where(eq(t.reviews.thread, thread)).orderBy(desc(t.reviews.created_at)).limit(limit);
+    return rows.map((r) => JSON.parse(r.data));
   }
 
-  review<T>(id: string): T | undefined {
-    const r = this.db.query("SELECT data FROM reviews WHERE id = ?").get(id) as { data: string } | null;
+  async review<T>(id: string): Promise<T | undefined> {
+    const { db, t } = this.orm;
+    const [r] = await db.select({ data: t.reviews.data }).from(t.reviews).where(eq(t.reviews.id, id));
     return r ? (JSON.parse(r.data) as T) : undefined;
   }
 
-  reviews<T>(limit = 200): T[] {
-    return (this.db.query("SELECT data FROM reviews ORDER BY created_at DESC LIMIT ?").all(limit) as { data: string }[]).map((r) => JSON.parse(r.data));
+  async reviews<T>(limit = 200): Promise<T[]> {
+    const { db, t } = this.orm;
+    const rows = await db.select({ data: t.reviews.data }).from(t.reviews).orderBy(desc(t.reviews.created_at)).limit(limit);
+    return rows.map((r) => JSON.parse(r.data));
   }
 
-  deleteReview(id: string): boolean {
-    return this.db.query("DELETE FROM reviews WHERE id = ?").run(id).changes > 0;
+  async deleteReview(id: string): Promise<boolean> {
+    const { db, t } = this.orm;
+    return (await db.delete(t.reviews).where(eq(t.reviews.id, id)).returning({ id: t.reviews.id })).length > 0;
   }
 
   /** Reviews a crash or restart cut off; returns how many it marked. */
-  failUnfinished(reason: string): number {
-    const rows = this.db.query("SELECT data FROM reviews WHERE state NOT IN ('done', 'error')").all() as { data: string }[];
-    for (const r of rows) this.saveReview({ ...JSON.parse(r.data), state: "error", error: reason });
+  async failUnfinished(reason: string): Promise<number> {
+    const { db, t } = this.orm;
+    const rows = await db.select({ data: t.reviews.data }).from(t.reviews).where(notInArray(t.reviews.state, ["done", "error"]));
+    for (const r of rows) await this.saveReview({ ...JSON.parse(r.data), state: "error", error: reason });
     return rows.length;
   }
 

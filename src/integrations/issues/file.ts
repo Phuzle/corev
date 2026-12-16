@@ -122,8 +122,8 @@ async function policyValues(repo: string): Promise<Record<string, unknown>> {
 }
 
 /** The finished review, the findings asked for, and the person's right to file for each repo. */
-function loadFindings(review: string, ids: string[], rule: boolean): { job: Job; picked: Finding[] } {
-  const job = getJob(tenant().id, review);
+async function loadFindings(review: string, ids: string[], rule: boolean): Promise<{ job: Job; picked: Finding[] }> {
+  const job = await getJob(tenant().id, review);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const wanted = [...new Set(ids.map(String))];
   if (!wanted.length) throw new HttpError(400, "pick at least one finding");
@@ -174,7 +174,7 @@ async function plan(req: FileRequest, job: Job, todo: Finding[], rec: Integratio
 /** What filing would send, without sending it. */
 export async function previewIssues(req: FileRequest) {
   const { rec, driver } = trackerOf(req.integration);
-  const { job, picked } = loadFindings(req.review, req.findings, !!req.rule);
+  const { job, picked } = await loadFindings(req.review, req.findings, !!req.rule);
   const existing = linksFor(job.id, rec.id).filter((l) => picked.some((f) => f.id === l.finding_id));
   const todo = picked.filter((f) => !existing.some((l) => l.finding_id === f.id));
   const planned = todo.length ? await plan(req, job, todo, rec, driver) : [];
@@ -189,7 +189,7 @@ export async function previewIssues(req: FileRequest) {
 export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
   return serial(`${req.review}|${req.integration}`, async () => {
     const { rec, driver } = trackerOf(req.integration);
-    const { job, picked } = loadFindings(req.review, req.findings, !!req.rule);
+    const { job, picked } = await loadFindings(req.review, req.findings, !!req.rule);
     const linked = linksFor(job.id, rec.id);
     const existing = linked.filter((l) => picked.some((f) => f.id === l.finding_id));
     const todo = picked.filter((f) => !existing.some((l) => l.finding_id === f.id));
@@ -217,11 +217,11 @@ export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
 }
 
 /** Adds lines to a finished review's notes (rules say what they filed there). */
-export function noteOnReview(id: string, lines: string[]) {
+export async function noteOnReview(id: string, lines: string[]) {
   if (!lines.length) return;
   const store = tenant().store;
-  const job = store.review<Job>(id);
+  const job = await store.review<Job>(id);
   if (!job) return;
   job.notes = [...job.notes, ...lines];
-  store.saveReview(job);
+  await store.saveReview(job);
 }

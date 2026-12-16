@@ -39,14 +39,14 @@ describe("reply when fixed", () => {
     },
     policy: async () => ({ "review.reply_when_fixed": on }),
   };
-  beforeEach(() => {
+  beforeEach(async () => {
     t = tempStore();
     replies = [];
     on = true;
     fail = false;
     const first = job("r1", 1000, { findings: [finding("f1", "Null check missing"), finding("f2", "Leaks a handle")] });
     first.changes[0].posted = { url: null, at: 1, inline: 2, failed: 0, by: "corev-bot", ids: { f1: "c-101", f2: "c-102" } };
-    t.db.saveReview(first);
+    await t.db.saveReview(first);
   });
   afterEach(() => t.done());
 
@@ -109,9 +109,9 @@ describe("posting keeps each finding's comment id", () => {
     }, id);
     const savedGates = { ...gates };
     setTenant({ id, store, hostCredentials: false, main, emit() {}, setBusy() {} });
-    const review = store.review<Job>("20261201-100000-demo1")!;
+    const review = (await store.review<Job>("20261201-100000-demo1"))!;
     review.changes[0].can_post = true;
-    store.saveReview(review);
+    await store.saveReview(review);
     const gh = providers.github;
     const real = { whoami: gh.whoami, post: gh.post };
     gh.whoami = async () => ({ login: "corev-bot", via: "test" });
@@ -132,7 +132,7 @@ describe("posting keeps each finding's comment id", () => {
       const posted = await postReview(id, review.id, req);
       expect(keys.length).toBeGreaterThan(0);
       expect(posted.ids).toEqual(Object.fromEntries(keys.map((k, i) => [k!, `c-${i + 1}`])));
-      expect(store.review<Job>(review.id)!.changes[0].posted?.ids).toEqual(posted.ids);
+      expect((await store.review<Job>(review.id))!.changes[0].posted?.ids).toEqual(posted.ids);
     } finally {
       Object.assign(gh, real);
       Object.assign(gates, savedGates);

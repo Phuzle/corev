@@ -55,8 +55,8 @@ describe("MCP in an organization", () => {
     expect(team.status).toBe(201);
     teamId = team.body.id;
     const store = new TenantStore(ws, e.inst.vault.tenantKey(ws));
-    store.saveReview(job(ORDERS, "acme/orders", 42, "Orders change"));
-    store.saveReview(job(WEB, "acme/web", 17, "Web change"));
+    await store.saveReview(job(ORDERS, "acme/orders", 42, "Orders change"));
+    await store.saveReview(job(WEB, "acme/web", 17, "Web change"));
     store.close();
   });
   afterAll(() => e.close());

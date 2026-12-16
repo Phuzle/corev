@@ -63,7 +63,7 @@ export function workerDeps(): PollDeps & WebhookDeps {
 /** After a run finishes: auto-post it if a trigger asked, then reply under comments it found fixed. */
 async function afterRun(id: string) {
   const t = tenant();
-  const job = t.store.review<Job>(id);
+  const job = await t.store.review<Job>(id);
   if (!job || job.state !== "done") return;
   if (autopost.delete(id)) {
     const c = job.changes[0];
@@ -78,7 +78,7 @@ async function afterRun(id: string) {
       triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c?.ref ?? null, outcome: "skipped", review_id: id, detail: `not auto-posted: ${(e as Error).message}` });
     }
   }
-  const latest = t.store.review<Job>(id) ?? job;
+  const latest = (await t.store.review<Job>(id)) ?? job;
   await replyWhenFixed(t.store, latest, { reply: (ref, commentId, body) => replyTo(getWorkspace(t.id), ref, commentId, body), policy: values });
 }
 

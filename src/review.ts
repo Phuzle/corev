@@ -105,14 +105,28 @@ const running = new Map<string, { job: Job; abort: AbortController }>();
 let active = 0;
 const queue: (() => void)[] = [];
 
-function save(job: Job) {
-  tenant().store.saveReview(job);
-  tenant().emit("review", summaryOf(job));
+// Writes of one review run one at a time, in call order, so an older state never lands
+// after a newer one. The event goes out once its state is stored (alerts read it back).
+const saving = new Map<string, Promise<void>>();
+
+function save(job: Job): Promise<void> {
+  const t = tenant();
+  const summary = summaryOf(job);
+  const next = (saving.get(job.id) ?? Promise.resolve()).then(async () => {
+    await t.store.saveReview(job);
+    t.emit("review", summary);
+  });
+  const settled = next.catch((e) => console.error(`[review] saving ${job.id}:`, (e as Error).message));
+  saving.set(job.id, settled);
+  void settled.then(() => {
+    if (saving.get(job.id) === settled) saving.delete(job.id);
+  });
+  return next;
 }
 
-export function getJob(ws: string, id: string): Job {
+export async function getJob(ws: string, id: string): Promise<Job> {
   assertTenant(ws);
-  const j = running.get(id)?.job ?? tenant().store.review<Job>(id);
+  const j = running.get(id)?.job ?? (await tenant().store.review<Job>(id));
   // A review of a repo outside the member's teams is "not there" for them.
   if (!j || !jobVisible(j)) throw new HttpError(404, "no such review");
   return j;
@@ -136,18 +150,18 @@ export function publicJob(job: Job) {
   return rest;
 }
 
-export function listJobs(ws: string) {
+export async function listJobs(ws: string) {
   assertTenant(ws);
   const out = [...running.values()].filter((r) => jobVisible(r.job)).map((r) => summaryOf(r.job));
   const seen = new Set(running.keys());
-  for (const j of tenant().store.reviews<Job>(200)) if (!seen.has(j.id) && jobVisible(j)) out.push(summaryOf(j));
+  for (const j of await tenant().store.reviews<Job>(200)) if (!seen.has(j.id) && jobVisible(j)) out.push(summaryOf(j));
   return out.sort((a, b) => b.created - a.created);
 }
 
-export function deleteJob(ws: string, id: string) {
-  getJob(ws, id); // 404 for a review the member can't see
+export async function deleteJob(ws: string, id: string) {
+  await getJob(ws, id); // 404 for a review the member can't see
   if (running.has(id)) throw new HttpError(409, "this review is still running");
-  if (!tenant().store.deleteReview(id)) throw new HttpError(404, "no such review");
+  if (!(await tenant().store.deleteReview(id))) throw new HttpError(404, "no such review");
 }
 
 export function cancelJob(ws: string, id: string) {
@@ -275,7 +289,7 @@ export async function usageNow(ws: string) {
   const today = await t.store.history.usageSince(startOfDay());
   const month = await t.store.history.usageSince(startOfMonth());
   const tokensToday = today.reduce((n, m) => n + m.input + m.output, 0);
-  const reviewsToday = t.store.reviews<Job>(1000).filter((j) => j.created >= startOfDay()).length;
+  const reviewsToday = (await t.store.reviews<Job>(1000)).filter((j) => j.created >= startOfDay()).length;
   const unpriced = new Set<string>();
   const costMonth = month.reduce((n, m) => {
     const p = priceOf(m.model);
@@ -288,7 +302,7 @@ export async function usageNow(ws: string) {
     reviews_today: { used: reviewsToday, limit: limit("limits.reviews_per_day") },
     cost_month_usd: { used: Math.round(costMonth * 100) / 100, limit: limit("limits.monthly_cost_usd"), unpriced: [...unpriced] },
     /** Enterprise: the signed-in member's own and their teams' budgets. */
-    budgets: budgetUsage(),
+    budgets: await budgetUsage(),
     by_model: month.map((m) => {
       const p = priceOf(m.model);
       return { ...m, cost_usd: p ? Math.round(costOf(m, p) * 10000) / 10000 : null };
@@ -297,10 +311,10 @@ export async function usageNow(ws: string) {
 }
 
 /** Tokens, cost and reviews of the runs some members started since a time (Enterprise budgets). */
-function membersUsage(members: string[], since: number) {
+function membersUsage(jobs: Job[], members: string[], since: number) {
   const who = new Set(members);
   const out = { tokens: 0, cost: 0, reviews: 0 };
-  for (const j of tenant().store.reviews<Job>(1000)) {
+  for (const j of jobs) {
     if (j.created < since || !j.by || !who.has(j.by.id)) continue;
     out.reviews++;
     out.tokens += j.usage ? j.usage.input_tokens + j.usage.output_tokens : 0;
@@ -313,10 +327,12 @@ function membersUsage(members: string[], since: number) {
 }
 
 /** The current member's team and member budgets, with what they've used. Empty in Personal. */
-export function budgetUsage() {
-  return budgetsOf().map((b) => {
-    const day = membersUsage(b.members, startOfDay());
-    const month = membersUsage(b.members, startOfMonth());
+export async function budgetUsage() {
+  const budgets = budgetsOf();
+  const jobs = budgets.length ? await tenant().store.reviews<Job>(1000) : [];
+  return budgets.map((b) => {
+    const day = membersUsage(jobs, b.members, startOfDay());
+    const month = membersUsage(jobs, b.members, startOfMonth());
     const lim = (v: unknown) => (typeof v === "number" ? v : null);
     return {
       scope: b.scope,
@@ -334,7 +350,7 @@ async function checkLimits(ws: string): Promise<number | null> {
   const u = await usageNow(ws);
   let left: number | null = null;
   // Enterprise: the member's own budget and each of their teams' budgets, beside the org's.
-  for (const b of budgetUsage()) {
+  for (const b of await budgetUsage()) {
     const whose = b.scope === "member" ? "you" : `the ${b.name} team`;
     const over = (x: { used: number; limit: number | null }) => x.limit !== null && x.used >= x.limit;
     if (over(b.reviews_today)) throw new HttpError(429, `${whose} reached the limit of ${b.reviews_today.limit} reviews today`);
@@ -412,7 +428,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   const abort = new AbortController();
   running.set(job.id, { job, abort });
   tenant().setBusy(running.size);
-  save(job);
+  await save(job);
   // A queued run starts from another run's finish: it keeps running as whoever started it.
   const who = currentWho();
   const go = (pre?: Change[]) => {
@@ -456,7 +472,7 @@ async function ciWaitFirst(w: Workspace, job: Job, refs: string[], abort: AbortC
   });
   job.title = fetched.length === 1 ? fetched[0].title : fetched.map((c) => c.title).join(" + ");
   job.state = "waiting_ci";
-  save(job);
+  await save(job);
   const latest = new Map<string, Change>();
   const host = { ...hostFor(w), head: async (ref: string) => {
     const c = await fetchChange(w, ref);
@@ -473,7 +489,7 @@ async function ciWaitFirst(w: Workspace, job: Job, refs: string[], abort: AbortC
       const c = job.changes[i];
       c.ci = { ...(c.ci ?? { checks: [], suggestions: [], summary: "" }), sha: wait.sha, status: "ok", wait };
       if (wait.sha !== c.head_sha) c.head_sha = wait.sha;
-      save(job);
+      save(job).catch(() => {}); // logged by save
     },
   });
   const timedOut = r.waits.filter((x) => x?.outcome === "timeout").length;
@@ -481,7 +497,7 @@ async function ciWaitFirst(w: Workspace, job: Job, refs: string[], abort: AbortC
   const moved = r.waits.reduce((n, x) => n + (x?.restarts ?? 0), 0);
   if (moved) job.notes.push(`New commits arrived while waiting for CI; the wait restarted on the latest head.`);
   job.state = "queued";
-  save(job);
+  await save(job);
   return fetched.map((c, i) => (r.heads[i] !== c.head_sha ? (latest.get(c.ref) ?? c) : c));
 }
 
@@ -523,7 +539,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     job.diffs = fetched.map((c) => safeDiff(c.diff, values));
 
     // Follow-up (§5a): build on the last finished run of this PR.
-    const prevJob = job.thread && !options.fresh ? t.store.thread<Job>(job.thread).find((j) => j.id !== job.id && j.state === "done" && j.diffs?.[0] !== undefined) : undefined;
+    const prevJob = job.thread && !options.fresh ? (await t.store.thread<Job>(job.thread)).find((j) => j.id !== job.id && j.state === "done" && j.diffs?.[0] !== undefined) : undefined;
     const prev: PreviousRun | undefined = prevJob && {
       id: prevJob.id,
       head_sha: prevJob.changes[0].head_sha,
@@ -679,7 +695,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       if (!(e instanceof HttpError) && !(e instanceof ConnectorError)) console.error(e);
     }
   } finally {
-    save(job);
+    await save(job).catch(() => {}); // logged by save
     running.delete(job.id);
     reportMetric(job);
   }
@@ -819,7 +835,7 @@ export async function postReview(ws: string, id: string, req: PostRequest, opts:
 
 async function postOnce(ws: string, id: string, req: PostRequest, auto = false) {
   const w = getWorkspace(ws);
-  const job = getJob(ws, id);
+  const job = await getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const c = job.changes[req.change];
   if (!c) throw new HttpError(400, "no such change in this review");
@@ -845,11 +861,11 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   if (!inline.length && !loose.length && !req.summary.trim()) throw new HttpError(400, "nothing to post");
   const res = await provider.post!(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body, comments: inline });
   // Re-read: the review may have been edited while the host was answering.
-  const latest = getJob(ws, id);
+  const latest = await getJob(ws, id);
   const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login, ...(res.ids && Object.keys(res.ids).length ? { ids: res.ids } : {}), ...(auto ? { auto: true } : {}) };
   tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length, ...(auto ? { auto: true } : {}) } });
   latest.changes[req.change].posted = posted;
-  save(latest);
+  await save(latest);
   // CI suggestions (§4a) go with the review by default, as their own comment. A failure
   // here leaves them on the CI tab to post by hand; the review is already posted.
   const ci = latest.changes[req.change].ci;
@@ -860,15 +876,15 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
 /** Post the CI doctor's suggestions as their own PR comment, apart from the review. Once per change. */
 export async function postCiSuggestions(ws: string, id: string, change: number) {
   const w = getWorkspace(ws);
-  const job = getJob(ws, id);
+  const job = await getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const c = job.changes[change];
   if (c) requireOn("review.post", repoKey(c));
   const posted = await postCi(w, `${ws}/${id}/${change}`, c, c && providerFor(c.provider, c.ref), await policyValues(c?.repo));
   // Re-read: the review may have changed while the host was answering.
-  const latest = getJob(ws, id);
+  const latest = await getJob(ws, id);
   latest.changes[change].ci!.posted = posted;
-  save(latest);
+  await save(latest);
   tenant().store.audit({ actor: posted.by, action: "review.ci_posted", target: id, detail: { change, suggestions: latest.changes[change].ci!.suggestions.length } });
   return posted;
 }
@@ -880,7 +896,7 @@ const repoScope = (c: Pick<JobChange, "provider" | "repo">) => (c.provider === "
  * for the PR's later runs, and repeated reasons become memory proposals.
  */
 export async function setFindingState(ws: string, id: string, findingId: string, state: "open" | "accepted" | "rejected", reason: string, actor: string) {
-  const job = getJob(ws, id);
+  const job = await getJob(ws, id);
   if (running.has(id)) throw new HttpError(409, "this review is still running");
   const f = job.findings.find((x) => x.id === findingId);
   if (!f) throw new HttpError(404, "no such finding");
@@ -888,14 +904,14 @@ export async function setFindingState(ws: string, id: string, findingId: string,
   if (!["open", "accepted", "rejected"].includes(state)) throw new HttpError(400, "state is open, accepted or rejected");
   f.state = state;
   f.reason = state === "rejected" ? reason.trim().slice(0, 1000) || undefined : undefined;
-  save(job);
+  await save(job);
   const t = tenant();
   t.store.audit({ actor, action: `finding.${state}`, target: `${id}/${findingId}`, detail: { reason: f.reason } });
   if (state === "rejected" && f.reason) {
     const c = job.changes[f.change];
     const values = await policyValues(c.repo);
     if (values["memory.enabled"] !== false) {
-      const recent = t.store.reviews<Job>(200).filter((j) => j.changes.some((x) => x.repo === c.repo && x.provider === c.provider));
+      const recent = (await t.store.reviews<Job>(200)).filter((j) => j.changes.some((x) => x.repo === c.repo && x.provider === c.provider));
       const rejections = recent.flatMap((j) => j.findings.filter((x) => x.state === "rejected" && x.reason).map((x) => ({ id: `${j.id}/${x.id}`, path: x.path, category: x.category, title: x.title, reason: x.reason! })));
       const memory = t.store.memory(redactFromPolicy(values));
       for (const draft of proposeFromRejections(rejections)) {
@@ -909,7 +925,7 @@ export async function setFindingState(ws: string, id: string, findingId: string,
 
 async function describedChange(ws: string, id: string, change: number, perm: "review.post" | "review.edit_description") {
   const w = getWorkspace(ws);
-  const job = getJob(ws, id);
+  const job = await getJob(ws, id);
   const c = job.changes[change];
   if (!c) throw new HttpError(400, "no such change in this review");
   requireOn(perm, repoKey(c));
@@ -931,7 +947,7 @@ export async function postDescription(ws: string, id: string, change: number, ed
   if (`${s.title}\n${s.description}`.includes("«redacted:")) throw new HttpError(400, "the suggestion contains a masked secret; edit it out first");
   const res = await provider.post(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body: suggestionComment(s, who.login, c.description!.model), comments: [] });
   c.description!.posted = { url: res.url, at: Date.now(), by: who.login };
-  save(job);
+  await save(job);
   tenant().store.audit({ actor: who.login, action: "review.description_posted", target: job.id, detail: { change } });
   return c.description!.posted;
 }
@@ -947,7 +963,7 @@ export async function applyDescription(ws: string, id: string, change: number, e
   if (!provider.updateDescription) throw new HttpError(400, `${c.provider} doesn't support editing descriptions yet`);
   await provider.updateDescription(w, c.ref, { title: title.trim() || undefined, body });
   c.description!.applied = { at: Date.now(), by: who.login };
-  save(job);
+  await save(job);
   tenant().store.audit({ actor: who.login, action: "review.description_applied", target: job.id, detail: { change, title_changed: !!title.trim() } });
   return c.description!.applied;
 }

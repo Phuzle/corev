@@ -57,8 +57,8 @@ export const issuesArea: ApiArea = {
           .filter((r) => r.enabled && issueDriver(r.kind))
           .map((r) => ({ id: r.id, kind: r.kind as IssueTracker["kind"], name: r.name, target: issueDriver(r.kind)!.describe(r), status: r.status.state })),
 
-      "issues.links": (p) => {
-        const job = getJob(tenant().id, str(p.id));
+      "issues.links": async (p) => {
+        const job = await getJob(tenant().id, str(p.id));
         return linksFor(job.id);
       },
 
@@ -78,9 +78,9 @@ export const issuesArea: ApiArea = {
       "issues.recent": (p) => recentLinks(issueRecord(str(p.id)).rec.id),
 
       /** Which findings of a review this tracker's rules would file (nothing is filed). */
-      "issues.rules.try": (p) => {
+      "issues.rules.try": async (p) => {
         const { rec } = issueRecord(str(p.id));
-        const job = getJob(tenant().id, str(p.review));
+        const job = await getJob(tenant().id, str(p.review));
         const linked = new Set(linksFor(job.id, rec.id).map((l) => l.finding_id));
         return matchRules(job, rec.id).map(({ rule, findings }) => ({
           rule: rule.id,

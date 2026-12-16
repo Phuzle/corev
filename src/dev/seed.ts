@@ -91,14 +91,14 @@ export async function seed(control: ControlStore, vault: Vault): Promise<string>
   const store = new TenantStore(id, vault.tenantKey(id));
   try {
     const now = Date.now();
-    store.saveReview(job("20261201-100000-demo1", now - 3 * 86_400_000, "Orders: raw SQL lookup and discounts", [{ ref: "github.com/acme/orders#42", repo: "acme/orders", number: 42, title: "Orders: raw SQL lookup and discounts", diff: DIFF_API }],
+    await store.saveReview(job("20261201-100000-demo1", now - 3 * 86_400_000, "Orders: raw SQL lookup and discounts", [{ ref: "github.com/acme/orders#42", repo: "acme/orders", number: 42, title: "Orders: raw SQL lookup and discounts", diff: DIFF_API }],
       "The change swaps the ORM lookup for a hand-built SQL string and adds a 10% discount that is charged but never stored.",
       [
         finding(0, "src/routes/orders.ts", 13, "critical", "security", "SQL injection through the order id", "The id from the URL goes straight into the query string, so `/orders/1' OR '1'='1` returns every order. Use a parameter.", '  const order = await db.query("SELECT * FROM orders WHERE id = $1", [c.req.param("id")]);'),
         finding(0, "src/routes/orders.ts", 23, "major", "bug", "The receipt and the stored total disagree", "The receipt charges `total - discount`, but the order is saved with `total`, so refunds and reports use the wrong amount."),
         finding(0, "README.md", 6, "minor", "docs", "The README says over $100; the code discounts every order", "Either check `total > 100` or fix the README."),
       ]));
-    store.saveReview(job("20261203-153000-demo2", now - 86_400_000, "Checkout button rewrite", [{ ref: "github.com/acme/web#17", repo: "acme/web", number: 17, title: "Checkout button rewrite", diff: DIFF_UI }],
+    await store.saveReview(job("20261203-153000-demo2", now - 86_400_000, "Checkout button rewrite", [{ ref: "github.com/acme/web#17", repo: "acme/web", number: 17, title: "Checkout button rewrite", diff: DIFF_UI }],
       "The checkout replaces one status value with three booleans and a clickable div.",
       [
         finding(0, "web/src/Checkout.tsx", 2, "major", "bug", "Three booleans allow impossible states", "`loading`, `done` and `error` can all be true at once, and `loading` never goes back to false. Keep one status value."),

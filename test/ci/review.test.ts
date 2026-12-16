@@ -95,7 +95,7 @@ test("a review with failing CI waits, classifies and posts CI suggestions on the
     // It waits, live, for "test" only.
     let waiting: Job | undefined;
     for (let i = 0; i < 100 && !waiting; i++) {
-      const j = getJob(ws, job.id);
+      const j = (await getJob(ws, job.id));
       if (j.state === "waiting_ci" && j.changes[0].ci?.wait?.pending.length) waiting = structuredClone(j);
       else await Bun.sleep(20);
     }
@@ -107,7 +107,7 @@ test("a review with failing CI waits, classifies and posts CI suggestions on the
     notifyCiFinished(ws, REF, HEAD);
     let done: Job | undefined;
     for (let i = 0; i < 300 && !done; i++) {
-      const j = getJob(ws, job.id);
+      const j = (await getJob(ws, job.id));
       if (["done", "error", "cancelled"].includes(j.state)) done = j;
       else await Bun.sleep(20);
     }
@@ -129,7 +129,7 @@ test("a review with failing CI waits, classifies and posts CI suggestions on the
 
     // The log's token never reached storage or the model's answer.
     expect(JSON.stringify(done)).not.toContain(TOKEN);
-    expect(JSON.stringify(store.review(job.id))).not.toContain(TOKEN);
+    expect(JSON.stringify(await store.review(job.id))).not.toContain(TOKEN);
 
     // History now knows this commit's results.
     const rows = store.db.query("SELECT check_name, state FROM ci_history WHERE sha = ? ORDER BY check_name").all(HEAD);
@@ -143,7 +143,7 @@ test("a review with failing CI waits, classifies and posts CI suggestions on the
     expect(posts[1].body).toStartWith("🤖 **AI agent CI suggestions**");
     expect(posts[1].body).toContain("**[test](https://ci.example/1)** (broken by this change) · `src/cart.ts:3`");
     expect(posts[1].comments).toBe(0);
-    expect(getJob(ws, job.id).changes[0].ci?.posted?.url).toBe("https://github.com/acme/web/pull/7#issuecomment-2");
+    expect((await getJob(ws, job.id)).changes[0].ci?.posted?.url).toBe("https://github.com/acme/web/pull/7#issuecomment-2");
     // Never twice.
     await expect(postCiSuggestions(ws, job.id, 0)).rejects.toThrow(/already posted/);
     expect(posts).toHaveLength(2);

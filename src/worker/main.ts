@@ -46,8 +46,12 @@ export function runWorker(tenantId: string) {
       });
       ep.setHandlers(withWho(handlers()));
       setBackgroundSender((reasons) => send({ t: "bg", reasons }));
-      const n = store.failUnfinished("interrupted by a restart");
-      if (n) store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
+      store.failUnfinished("interrupted by a restart").then(
+        (n) => {
+          if (n) store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
+        },
+        (e) => console.error("[worker] marking interrupted reviews:", (e as Error).message),
+      );
       send({ t: "ready", pid: process.pid });
       return;
     }

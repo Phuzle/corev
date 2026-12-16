@@ -141,13 +141,18 @@ function repoOf(j: JobLike) {
   return c && c.provider !== "local" ? c.repo : undefined;
 }
 
+/** Tracks each review's state (in event order); a run this worker watched finish is announced. */
 function onReview(s: { id: string; state: string }, seen: Map<string, string>) {
   const prev = seen.get(s.id);
   if (FINAL.has(s.state)) seen.delete(s.id);
   else seen.set(s.id, s.state);
   // Only a run this worker watched finish: later saves (posting, edits) of a done review say nothing new.
   if (!prev || FINAL.has(prev) || !FINAL.has(s.state)) return;
-  const job = tenant().store.review<JobLike>(s.id);
+  announce(s).catch((e) => console.error("[alerts] feed:", (e as Error).message));
+}
+
+async function announce(s: { id: string; state: string }) {
+  const job = await tenant().store.review<JobLike>(s.id);
   if (!job) return;
   const repo = repoOf(job);
   const base = { review_id: job.id, title: job.title, ...(job.changes[0]?.url ? { url: job.changes[0].url } : {}) };
@@ -217,11 +222,11 @@ export async function checkBudgets() {
   if (changed) t.store.set(SENT_KEY, sent);
 }
 
-function onAudit(e: { action: string; target?: string | null; detail?: unknown }) {
+async function onAudit(e: { action: string; target?: string | null; detail?: unknown }) {
   if (!e.target) return;
   const d = (e.detail ?? {}) as Record<string, unknown>;
   if (e.action !== "guardrail.post_blocked" && e.action !== "review.posted") return;
-  const job = tenant().store.review<JobLike>(e.target);
+  const job = await tenant().store.review<JobLike>(e.target);
   const base = { review_id: e.target, ...(job ? { title: job.title, ...(job.changes[0]?.url ? { url: job.changes[0].url } : {}) } : {}) };
   const repo = job ? repoOf(job) : undefined;
   if (e.action === "guardrail.post_blocked") raise("review.post_blocked", { repo, data: { ...base, reason: `blocked by ${String(d.by ?? "policy")}`, policy: typeof d.by === "string" ? d.by : undefined } });
@@ -256,11 +261,7 @@ export function wireAlerts() {
   const audit = store.audit.bind(store);
   store.audit = (e) => {
     audit(e);
-    try {
-      onAudit(e);
-    } catch (err) {
-      console.error("[alerts] feed:", (err as Error).message);
-    }
+    onAudit(e).catch((err) => console.error("[alerts] feed:", (err as Error).message));
   };
   alerts();
 }

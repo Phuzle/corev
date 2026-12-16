@@ -33,9 +33,9 @@ test("two clicks on Post make one post", async () => {
   const savedGates = { ...gates };
   setTenant({ id, store, hostCredentials: false, main, emit() {}, setBusy() {} });
 
-  const review = store.review<Job>("20261201-100000-demo1")!;
+  const review = (await store.review<Job>("20261201-100000-demo1"))!;
   review.changes[0].can_post = true;
-  store.saveReview(review);
+  await store.saveReview(review);
 
   const gh = providers.github;
   const real = { whoami: gh.whoami, post: gh.post };
@@ -54,7 +54,7 @@ test("two clicks on Post make one post", async () => {
     expect(b.status === "rejected" && (b.reason as Error).message).toMatch(/already posting/);
     // A later click sees the saved post.
     await expect(postReview(id, review.id, req)).rejects.toThrow(/already posted/);
-    expect(store.review<Job>(review.id)!.changes[0].posted?.by).toBe("me");
+    expect((await store.review<Job>(review.id))!.changes[0].posted?.by).toBe("me");
   } finally {
     Object.assign(gh, real);
     Object.assign(gates, savedGates);

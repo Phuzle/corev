@@ -21,7 +21,7 @@ export type Checks = [
   Assert<Fits<JobChange, Shared.ReviewChange>>,
   Assert<Fits<ServerHistoryRow, Shared.HistoryRow>>,
   Assert<Fits<Omit<ServerEstimate, never>, Omit<Shared.Estimate, "group" | "effort" | "files" | "lines" | "agents">>>,
-  Assert<Fits<ReturnType<typeof listJobs>[number], Shared.ReviewSummary>>,
+  Assert<Fits<Awaited<ReturnType<typeof listJobs>>[number], Shared.ReviewSummary>>,
   Assert<Fits<Awaited<ReturnType<typeof estimateReview>>, Shared.Estimate>>,
   Assert<Fits<Awaited<ReturnType<typeof usageNow>>, Shared.UsageNow>>,
   Assert<Fits<ServerMemoryTab, Shared.MemoryTab>>,

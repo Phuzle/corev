@@ -33,7 +33,7 @@ export async function replyWhenFixed(store: TenantStore, job: Job, deps: FixedDe
   if (busy.has(job.thread)) return 0;
   busy.add(job.thread);
   try {
-    const history = store.thread<Job>(job.thread, 50).filter((j) => j.id !== job.id && j.created <= job.created);
+    const history = (await store.thread<Job>(job.thread, 50)).filter((j) => j.id !== job.id && j.created <= job.created);
     const replied = new Set(store.get<string[]>(ledgerKey(job.thread)) ?? []);
     let n = 0;
     for (const r of fixed) {

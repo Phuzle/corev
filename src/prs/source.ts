@@ -366,9 +366,9 @@ const gapsOf = (): Record<PrHost, string[]> => ({
 const COREV_STATE: Record<string, PrCorevState["state"]> = { queued: "queued", fetching: "queued", waiting_ci: "queued", reviewing: "running", done: "reviewed", error: "error" };
 
 /** corev's latest review of each ref (lower-cased), from the reviews the asker can see. */
-function corevStates(): Map<string, PrCorevState> {
+async function corevStates(): Promise<Map<string, PrCorevState>> {
   const out = new Map<string, PrCorevState>();
-  for (const j of listJobs(tenant().id)) {
+  for (const j of await listJobs(tenant().id)) {
     // listJobs is newest first: the first review that names a ref is its latest.
     for (const ref of j.refs) {
       const k = ref.toLowerCase();
@@ -385,7 +385,7 @@ export async function views(prs: PrInfo[]): Promise<{ views: PrView[]; me: strin
   const groups = groupStore();
   const visibleGroups = new Set((await groups.list()).map((g) => g.id));
   const byRef = await groups.groupsByRef();
-  const corev = corevStates();
+  const corev = await corevStates();
   const out = viewsOf(
     seen,
     new Set(me),

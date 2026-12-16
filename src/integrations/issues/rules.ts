@@ -47,7 +47,7 @@ export function matchRules(job: Job, only?: string): { rec: IntegrationRecord; r
 
 /** Files what the rules match on a finished review, as corev. */
 export async function runRules(id: string): Promise<void> {
-  const job = tenant().store.review<Job>(id);
+  const job = await tenant().store.review<Job>(id);
   if (!job || job.state !== "done") return;
   const notes: string[] = [];
   for (const { rec, rule, findings } of matchRules(job)) {
@@ -61,7 +61,7 @@ export async function runRules(id: string): Promise<void> {
       tenant().store.audit({ actor: "corev", action: "issue.failed", target: id, detail: { integration: rec.id, kind: rec.kind, rule: label, error: (e as Error).message } });
     }
   }
-  noteOnReview(id, notes);
+  await noteOnReview(id, notes);
 }
 
 let wired = false;

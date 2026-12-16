@@ -36,7 +36,7 @@ export const ciCliArea: ApiArea = {
     "ci.cli.gate": async (p): Promise<CiGate> => {
       const asked = failLevel(str(p.fail_on) || "critical");
       if (asked === undefined) throw new HttpError(400, "fail_on takes critical, major (high), minor (medium), nit (low) or none");
-      const job = getJob(tenant().id, str(p.id));
+      const job = await getJob(tenant().id, str(p.id));
       // Until the registry has the key (see the M7 CI hand-over), failing jobs is allowed.
       const known = !!SETTINGS[FAIL_POLICY_KEY];
       const repos = [...new Set(job.changes.filter((c) => c.repo).map((c) => repoKey(c)))];

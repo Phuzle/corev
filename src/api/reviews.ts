@@ -20,7 +20,7 @@ export const reviews: ApiArea = {
      * way out, so a never-send path or redaction added since then still holds.
      */
     "reviews.diff": async (p) => {
-      const job = getJob(tenant().id, str(p.id));
+      const job = await getJob(tenant().id, str(p.id));
       const n = Number(p.change);
       const c = Number.isInteger(n) && n >= 0 ? job.changes[n] : undefined;
       if (!c) throw new HttpError(400, "no such change in this review");
@@ -32,8 +32,8 @@ export const reviews: ApiArea = {
     },
 
     /** What the review's agent runs cost, from the workspace's prices; models without a price are listed. */
-    "reviews.cost": (p) => {
-      const job = getJob(tenant().id, str(p.id));
+    "reviews.cost": async (p) => {
+      const job = await getJob(tenant().id, str(p.id));
       const prices = tenant().store.get<Record<string, Price>>("prices") ?? {};
       const priceOf = (ref: string): Price | null => prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
       let usd = 0;
