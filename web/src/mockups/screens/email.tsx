@@ -1,6 +1,10 @@
 // Integrations → Email (plan §7): provider presets over SMTP, sender check,
 // test email, delivery log and the branded template. Used for sign-in links too.
 import { cn } from "cn";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, useSelection } from "@/components/data/use-collection";
+import { BulkBar } from "@/components/data/view-toggle";
 import {
   AtSign,
   Bell,
@@ -47,7 +51,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
@@ -55,13 +58,12 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, 
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ember, Lockup } from "../brand/logos";
 import { currentUser, serverUrl } from "../data";
 import {
+  type Delivery,
   type DeliveryStatus,
   deliveries,
   dmarcRecord,
@@ -686,85 +688,107 @@ function DeliverySettings() {
   );
 }
 
+// A time-ordered log, as on the page: a table only, with filters and bulk Retry for failed mail.
 function DeliveryLog() {
   const { edition } = useNav();
   const rows = deliveries[edition];
-  const [filter, setFilter] = useState<"all" | DeliveryStatus>("all");
-  const shown = filter === "all" ? rows : rows.filter((r) => r.status === filter);
-  const count = (s: DeliveryStatus) => rows.filter((r) => r.status === s).length;
-  const options: { v: "all" | DeliveryStatus; label: string; n: number; icon: typeof Bell }[] = [
-    { v: "all", label: "All", n: rows.length, icon: Inbox },
-    ...(["accepted", "deferred", "failed"] as const).map((s) => ({ v: s, label: statusMeta[s].label, n: count(s), icon: statusMeta[s].icon })),
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [kinds, setKinds] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortState | null>(null);
+  const shown = rows.filter((r) => (!statuses.length || statuses.includes(r.status)) && (!kinds.length || kinds.includes(r.kind)));
+  const { selected, setSelected, clear } = useSelection(shown.map((r) => r.id));
+  const picked = shown.filter((r) => selected.has(r.id));
+  const retryable = picked.filter((r) => r.status === "failed");
+  const statusCount = countBy(rows, (r) => r.status);
+  const statusOpts: FilterOption[] = (["accepted", "deferred", "failed"] as const).map((k) => {
+    const M = statusMeta[k].icon;
+    return { value: k, label: statusMeta[k].label, icon: <M className={statusMeta[k].className} />, count: statusCount.get(k) ?? 0 };
+  });
+  const kindCount = countBy(rows, (r) => r.kind);
+  const kindOpts: FilterOption[] = (Object.keys(kindMeta) as MailKind[]).map((k) => {
+    const M = kindMeta[k].icon;
+    return { value: k, label: kindMeta[k].label, icon: <M />, count: kindCount.get(k) ?? 0 };
+  });
+  const columns: Column<Delivery>[] = [
+    { id: "time", header: "Time", sortValue: (r) => r.time, className: "align-top text-xs text-muted-foreground tabular-nums", cell: (r) => r.time },
+    {
+      id: "to",
+      header: "Email",
+      sortValue: (r) => r.to,
+      className: "w-full max-w-0 align-top",
+      cell: (r) => (
+        <>
+          <div className="truncate font-medium">{r.to}</div>
+          <div className="truncate text-xs text-muted-foreground">{r.subject}</div>
+        </>
+      ),
+    },
+    {
+      id: "kind",
+      header: "Kind",
+      hideBelow: "@2xl",
+      sortValue: (r) => kindMeta[r.kind].label,
+      className: "align-top",
+      cell: (r) => {
+        const K = kindMeta[r.kind].icon;
+        return (
+          <span className="flex items-center gap-1.5 text-xs">
+            <K className="size-3.5 shrink-0 text-muted-foreground" /> {kindMeta[r.kind].label}
+          </span>
+        );
+      },
+    },
+    {
+      id: "status",
+      header: "Status",
+      sortValue: (r) => ["failed", "deferred", "accepted"].indexOf(r.status),
+      className: "align-top",
+      cell: (r) => {
+        const st = statusMeta[r.status];
+        return (
+          <>
+            <span className={cn("flex items-center gap-1.5 text-xs font-medium", st.className)}>
+              <st.icon className="size-3.5 shrink-0" /> {st.label}
+            </span>
+            {r.retry && <div className="mt-0.5 text-xs text-muted-foreground">{r.retry}</div>}
+          </>
+        );
+      },
+    },
+    { id: "reply", header: "Server reply", hideBelow: "@4xl", className: "max-w-72 truncate align-top font-mono text-xs text-muted-foreground", cell: (r) => r.reply },
   ];
 
   return (
     <Section className="lg:col-span-2" title="Delivery log" icon={<ScrollText />} description="Every email from the last 7 days, with the server's reply.">
-      <ToggleGroup type="single" variant="outline" size="sm" value={filter} onValueChange={(v) => v && setFilter(v as typeof filter)} aria-label="Filter by status" className="mb-3">
-        {options.map((o) => (
-          <ToggleGroupItem key={o.v} value={o.v} aria-label={`${o.label}, ${o.n}`}>
-            <o.icon />
-            <span className="hidden sm:inline">{o.label}</span>
-            <span className="tabular-nums text-muted-foreground">{o.n}</span>
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-
-      {shown.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Inbox />
-            </EmptyMedia>
-            <EmptyTitle>No {filter} emails</EmptyTitle>
-            <EmptyDescription>Nothing in the last 7 days.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <div className="overflow-hidden rounded-lg border">
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-16 pl-3 sm:w-20">Time</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead className="hidden w-32 md:table-cell">Kind</TableHead>
-                <TableHead className="w-24 pr-3 sm:w-28">Status</TableHead>
-                <TableHead className="hidden w-[34%] pr-3 lg:table-cell">Server reply</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown.map((r) => {
-                const k = kindMeta[r.kind];
-                const s = statusMeta[r.status];
-                return (
-                  <TableRow key={r.id}>
-                    <TableCell className="pl-3 align-top text-xs text-muted-foreground tabular-nums">{r.time}</TableCell>
-                    <TableCell className="min-w-0 align-top whitespace-normal">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <k.icon className="size-3.5 shrink-0 text-muted-foreground md:hidden" role="img" aria-label={k.label} />
-                        <span className="truncate font-medium">{r.to}</span>
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground">{r.subject}</div>
-                      <div className="mt-1 font-mono text-xs break-all text-muted-foreground lg:hidden">{r.reply}</div>
-                    </TableCell>
-                    <TableCell className="hidden align-top md:table-cell">
-                      <span className="flex items-center gap-1.5 text-xs">
-                        <k.icon className="size-3.5 shrink-0 text-muted-foreground" /> {k.label}
-                      </span>
-                    </TableCell>
-                    <TableCell className="pr-3 align-top whitespace-normal">
-                      <span className={cn("flex items-center gap-1.5 text-xs font-medium", s.className)}>
-                        <s.icon className="size-3.5 shrink-0" /> {s.label}
-                      </span>
-                      {r.retry && <div className="mt-0.5 text-xs text-muted-foreground">{r.retry}</div>}
-                    </TableCell>
-                    <TableCell className="hidden pr-3 align-top font-mono text-xs break-all whitespace-normal text-muted-foreground lg:table-cell">{r.reply}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={statuses} onChange={setStatuses} />
+        <MultiSelectFilter label="Kind" icon={Inbox} options={kindOpts} value={kinds} onChange={setKinds} />
+        {(statuses.length > 0 || kinds.length > 0) && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={() => (setStatuses([]), setKinds([]))}>
+            Reset
+          </Button>
+        )}
+        <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+          {shown.length} of {rows.length}
+        </span>
+      </div>
+      <div className="overflow-hidden rounded-lg border">
+        <DataTable label="Email delivery log" rows={shown} columns={columns} rowId={(r) => r.id} rowLabel={(r) => `${r.to}, ${r.time}`} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} empty="No email matches." />
+      </div>
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-full"
+          disabled={!retryable.length}
+          onClick={() => {
+            toast.success(`Delivered ${retryable.length} ${retryable.length === 1 ? "email" : "emails"}`);
+            clear();
+          }}
+        >
+          <RefreshCw /> Retry{retryable.length < picked.length ? ` (${retryable.length})` : ""}
+        </Button>
+      </BulkBar>
     </Section>
   );
 }

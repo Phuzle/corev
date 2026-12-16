@@ -5,9 +5,31 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 
 // The pieces every section of the Integrations page uses: a card with a brand tile and a
-// status, and a titled grid section.
+// status, and a titled grid section. Each section file builds catalogue items (CatalogueItem)
+// that the page shows as cards or as table rows.
 
 export type CardStatus = "on" | "off" | "warn" | "later";
+
+export type Category = "email" | "chat" | "issues" | "ci";
+
+/** One integration in the catalogue, the same in the cards and the table. */
+export interface CatalogueItem {
+  id: string;
+  title: string;
+  category: Category;
+  brand?: BrandId;
+  icon?: LucideIcon;
+  detail: ReactNode;
+  /** The detail as text, for search and sorting. */
+  detailText: string;
+  status: CardStatus;
+  /** The card body: what it does, or why it's failing. */
+  blurb: ReactNode;
+  /** Buttons: set up, manage, alert settings. */
+  actions: ReactNode;
+  /** What clicking the row or card opens. */
+  open: () => void;
+}
 
 export function Tile({ brand, icon }: { brand?: BrandId; icon?: LucideIcon }) {
   return (
@@ -43,7 +65,7 @@ export function Status({ kind }: { kind: CardStatus }) {
   );
 }
 
-export function IntegrationCard({ title, detail, brand, icon, status, children, footer }: { title: string; detail: ReactNode; brand?: BrandId; icon?: LucideIcon; status: CardStatus; children: ReactNode; footer?: ReactNode }) {
+export function IntegrationCard({ title, detail, brand, icon, status, children, footer }: { title: ReactNode; detail: ReactNode; brand?: BrandId; icon?: LucideIcon; status: CardStatus; children: ReactNode; footer?: ReactNode }) {
   return (
     <Card size="sm">
       <CardHeader>

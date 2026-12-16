@@ -1,13 +1,14 @@
 import type { AlertChannelItem, AlertChannelType } from "@shared/governance";
 import type { IntegrationRecord } from "@shared/integrations";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { BellRing, MessageSquare, Settings2 } from "lucide-react";
 import { guessBrand } from "@/components/brand-icon";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/lib/can";
 import { useWsQuery } from "@/lib/client";
-import { type CardStatus, IntegrationCard, Section } from "./integration-parts";
+import type { CardStatus, CatalogueItem } from "./integration-parts";
 
-// Integrations → Chat: the chat bots (commands and replies), one card per app. Alerts to
+// Integrations → Chat: the chat bots (commands and replies), one item per app. Alerts to
 // chat go through alert channels (incoming webhooks), offered here too.
 // Owned by M7's chat parts: Slack (slack-page.tsx) and the rest (chat-app-page.tsx).
 
@@ -19,61 +20,44 @@ const CHAT: { type: AlertChannelType; name: string; m7: string }[] = [
   { type: "mattermost", name: "Mattermost", m7: "@corev in channels and DMs through a bot account, with live updates and Post to PR." },
 ];
 
-/** The Slack bot's card: its connection, a link to its page, and its alert channels. */
-function SlackCard({ ws, alerts }: { ws: string; alerts: AlertChannelItem[] }) {
-  const items = useWsQuery<IntegrationRecord[]>(ws, "/integrations/items?kind=slack", { key: ["integrations", "items", "slack"] });
-  const rec = items.data?.[0];
-  const status: CardStatus = !rec || !rec.enabled ? "off" : rec.status.state === "error" ? "warn" : "on";
-  const bot = !rec ? "Bot not set up" : !rec.enabled ? "Bot turned off" : rec.status.state === "connected" ? "Bot connected" : rec.status.state === "error" ? "Bot not connected" : "Bot connecting";
-  return (
-    <IntegrationCard
-      title="Slack"
-      brand={guessBrand("slack")}
-      icon={MessageSquare}
-      detail={[bot, alerts.length ? `alerts: ${alerts.length} ${alerts.length === 1 ? "channel" : "channels"}` : ""].filter(Boolean).join(" · ")}
-      status={status}
-      footer={
+/** Slack, Teams, Discord, Google Chat and Mattermost: each bot's real status, a link to its page, and its alert channels. */
+export function useChatItems(ws: string, alertChannels: AlertChannelItem[], onAlertChannel: (type: AlertChannelType) => void): CatalogueItem[] {
+  const can = useCan(ws);
+  const navigate = useNavigate();
+  // One list for every kind (integrations.items.list needs integrations.manage; others see "not set up", as before).
+  const items = useWsQuery<IntegrationRecord[]>(ws, "/integrations/items", { key: ["integrations", "items"], enabled: can("integrations.manage") });
+  return CHAT.map((c) => {
+    const alerts = alertChannels.filter((x) => x.type === c.type);
+    const rec = items.data?.find((r) => r.kind === c.type);
+    const slack = c.type === "slack";
+    const status: CardStatus = !rec || !rec.enabled ? "off" : rec.status.state === "error" ? "warn" : "on";
+    const ready = c.type === "teams" || c.type === "googlechat" ? "Bot ready" : "Bot connected";
+    const bot = !rec ? "Bot not set up" : !rec.enabled ? "Bot turned off" : rec.status.state === "connected" ? ready : rec.status.state === "error" ? "Bot not connected" : "Bot connecting";
+    const detailText = [bot, alerts.length ? `alerts: ${alerts.length} ${alerts.length === 1 ? "channel" : "channels"}` : ""].filter(Boolean).join(" · ");
+    const open = () => void (slack ? navigate({ to: "/w/$ws/integrations/slack", params: { ws } }) : navigate({ to: "/w/$ws/integrations/chat/$kind", params: { ws, kind: c.type } }));
+    return {
+      id: c.type,
+      title: c.name,
+      category: "chat",
+      brand: guessBrand(c.type === "teams" ? "microsoft teams" : c.type),
+      icon: MessageSquare,
+      detail: detailText,
+      detailText,
+      status,
+      blurb: rec?.status.state === "error" && rec.enabled ? rec.status.detail : `${c.m7} Alerts go through an incoming webhook (Alerts).`,
+      open,
+      actions: (
         <>
           <Button variant="outline" size="sm" asChild>
-            <Link to="/w/$ws/integrations/slack" params={{ ws }}>
-              <Settings2 data-icon="inline-start" /> {rec ? "Manage bot" : "Set up bot"}
-            </Link>
-          </Button>
-          {alerts.length > 0 && (
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/w/$ws/alerts" params={{ ws }}>
-                <BellRing data-icon="inline-start" /> Alert settings
+            {slack ? (
+              <Link to="/w/$ws/integrations/slack" params={{ ws }}>
+                <Settings2 data-icon="inline-start" /> {rec ? "Manage bot" : "Set up bot"}
               </Link>
-            </Button>
-          )}
-        </>
-      }
-    >
-      {rec?.status.state === "error" && rec.enabled ? rec.status.detail : "@corev review in threads, live progress and a Post to PR button. Alerts go through an incoming webhook (Alerts)."}
-    </IntegrationCard>
-  );
-}
-
-/** Teams, Discord, Google Chat or Mattermost: the bot's real status, a link to its page (chat-app-page.tsx), and its alert channels. */
-function BotCard({ ws, type, name, blurb, alerts, onAlertChannel }: { ws: string; type: AlertChannelType; name: string; blurb: string; alerts: AlertChannelItem[]; onAlertChannel: (type: AlertChannelType) => void }) {
-  const items = useWsQuery<IntegrationRecord[]>(ws, `/integrations/items?kind=${type}`, { key: ["integrations", "items", type] });
-  const rec = items.data?.[0];
-  const status: CardStatus = !rec || !rec.enabled ? "off" : rec.status.state === "error" ? "warn" : "on";
-  const ready = type === "teams" || type === "googlechat" ? "Bot ready" : "Bot connected";
-  const bot = !rec ? "Bot not set up" : !rec.enabled ? "Bot turned off" : rec.status.state === "connected" ? ready : rec.status.state === "error" ? "Bot not connected" : "Bot connecting";
-  return (
-    <IntegrationCard
-      title={name}
-      brand={guessBrand(type === "teams" ? "microsoft teams" : type)}
-      icon={MessageSquare}
-      detail={[bot, alerts.length ? `alerts: ${alerts.length} ${alerts.length === 1 ? "channel" : "channels"}` : ""].filter(Boolean).join(" · ")}
-      status={status}
-      footer={
-        <>
-          <Button variant="outline" size="sm" asChild>
-            <Link to="/w/$ws/integrations/chat/$kind" params={{ ws, kind: type }}>
-              <Settings2 data-icon="inline-start" /> {rec ? "Manage bot" : "Set up bot"}
-            </Link>
+            ) : (
+              <Link to="/w/$ws/integrations/chat/$kind" params={{ ws, kind: c.type }}>
+                <Settings2 data-icon="inline-start" /> {rec ? "Manage bot" : "Set up bot"}
+              </Link>
+            )}
           </Button>
           {alerts.length > 0 ? (
             <Button variant="ghost" size="sm" asChild>
@@ -82,26 +66,14 @@ function BotCard({ ws, type, name, blurb, alerts, onAlertChannel }: { ws: string
               </Link>
             </Button>
           ) : (
-            <Button variant="ghost" size="sm" onClick={() => onAlertChannel(type)}>
-              <BellRing data-icon="inline-start" /> Send alerts here
-            </Button>
+            !slack && (
+              <Button variant="ghost" size="sm" onClick={() => onAlertChannel(c.type)}>
+                <BellRing data-icon="inline-start" /> Send alerts here
+              </Button>
+            )
           )}
         </>
-      }
-    >
-      {rec?.status.state === "error" && rec.enabled ? rec.status.detail : `${blurb} Alerts go through an incoming webhook (Alerts).`}
-    </IntegrationCard>
-  );
-}
-
-export function ChatSection({ ws, alertChannels, onAlertChannel }: { ws: string; alertChannels: AlertChannelItem[]; onAlertChannel: (type: AlertChannelType) => void }) {
-  return (
-    <Section title="Chat" icon={<MessageSquare />}>
-      {CHAT.map((c) => {
-        const list = alertChannels.filter((x) => x.type === c.type);
-        if (c.type === "slack") return <SlackCard key="slack" ws={ws} alerts={list} />;
-        return <BotCard key={c.type} ws={ws} type={c.type} name={c.name} blurb={c.m7} alerts={list} onAlertChannel={onAlertChannel} />;
-      })}
-    </Section>
-  );
+      ),
+    };
+  });
 }

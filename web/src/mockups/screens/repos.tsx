@@ -1,10 +1,17 @@
-import { BookOpen, Check, ChevronRight, Copy, Database, Eye, FileCode2, FilterX, FolderGit2, GitCommitHorizontal, KeyRound, Layers, MessageSquare, MousePointerClick, Plus, RefreshCw, Search, SearchX, Send, Settings2, ShieldCheck, SlidersHorizontal, Tag, UserCheck, UsersRound, Webhook, Workflow, X, Zap, type LucideIcon } from "lucide-react";
+import { BookOpen, Check, CircleCheck, CircleDot, Copy, Database, Eye, FileCode2, FilterX, FolderGit2, FolderPlus, GitCommitHorizontal, KeyRound, Layers, MessageSquare, MousePointerClick, Plus, RefreshCw, ScanSearch, Search, SearchX, Send, Settings2, ShieldCheck, SlidersHorizontal, Tag, Trash2, UserCheck, UsersRound, Webhook, Workflow, X, Zap, type LucideIcon } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { cn } from "cn";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows, useSelection } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -17,7 +24,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { addableRepos, agentGroups, commentAllowlist, type Edition, type Effort, efforts, gitConnectors, type HostId, hostMeta, modeFromRepo, neverSendPaths, policies, type Repo, type RepoMode, repos, runLocks, skills, triggerHelp, type TriggerId, triggerLabels, triggerOrder } from "../data";
 import { Code, HostIcon, HostTile, Locked, LockBadge, PageHeader } from "../kit";
@@ -31,27 +37,6 @@ const modeIcon: Record<RepoMode, LucideIcon> = { review: Eye, approve: UserCheck
 function ModeIcon({ mode, className }: { mode: RepoMode; className?: string }) {
   const Icon = modeIcon[mode];
   return <Icon className={className} />;
-}
-
-function ModeBadge({ mode }: { mode: Repo["mode"] }) {
-  const Icon = modeIcon[modeFromRepo[mode]];
-  if (mode === "Auto-post")
-    return (
-      <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">
-        <Icon /> {mode}
-      </Badge>
-    );
-  if (mode === "Post after approval")
-    return (
-      <Badge variant="secondary">
-        <Icon /> {mode}
-      </Badge>
-    );
-  return (
-    <Badge variant="outline">
-      <Icon /> {mode}
-    </Badge>
-  );
 }
 
 /** How a review can start. Slack is a product, so it gets its mark. */
@@ -585,173 +570,239 @@ function AddRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
 
 // ───────────────────────── page ─────────────────────────
 
+// The list matches the Repositories page: cards or table, multi-select filters in the address
+// (?host=…&setup=…&group=…), and bulk Detect again / Remove for the selection.
+
+type SetupStatus = "ready" | "suggestions" | "none";
+const setupOf: Record<string, SetupStatus> = { r1: "ready", r2: "suggestions", r3: "ready", r4: "suggestions", r5: "ready", r6: "none", r7: "ready", r8: "ready" };
+const setupMeta: Record<SetupStatus, { label: string; icon: LucideIcon; tone: string }> = {
+  ready: { label: "Set up", icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400" },
+  suggestions: { label: "Suggestions waiting", icon: CircleDot, tone: "text-amber-600 dark:text-amber-400" },
+  none: { label: "Not detected", icon: ScanSearch, tone: "text-muted-foreground" },
+};
+
+function SetupBadge({ r }: { r: Repo }) {
+  const st = setupOf[r.id] ?? "none";
+  const M = setupMeta[st].icon;
+  return (
+    <Badge variant="outline" className="gap-1">
+      <M className={setupMeta[st].tone} /> {setupMeta[st].label}
+    </Badge>
+  );
+}
+
+function Stack({ r, max = 3 }: { r: Repo; max?: number }) {
+  if (!r.languages.length) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="flex max-w-72 flex-wrap gap-1">
+      {r.languages.slice(0, max).map((l) => (
+        <Badge key={l} variant="secondary" className="gap-1">
+          <LangIcon name={l} className="size-3" /> {l}
+        </Badge>
+      ))}
+      {r.languages.length > max && <Badge variant="secondary">+{r.languages.length - max}</Badge>}
+    </div>
+  );
+}
+
+function TriggerIcons({ r }: { r: Repo }) {
+  const on = r.triggers.filter((t) => t !== "manual");
+  if (!on.length) return <span className="text-muted-foreground">Manual</span>;
+  return (
+    <span className="flex items-center gap-1.5 text-muted-foreground">
+      {on.map((t) => (
+        <Tip key={t} label={triggerLabels[t]}>
+          <span tabIndex={0} aria-label={triggerLabels[t]} className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <TriggerIcon t={t} className="size-4" />
+          </span>
+        </Tip>
+      ))}
+    </span>
+  );
+}
+
 export default function Screen() {
-  const { edition, params } = useNav();
+  const { edition, params, go, screen } = useNav();
   const [query, setQuery] = useState("");
-  const [host, setHost] = useState<"all" | HostId>("all");
+  const set = (k: string, v: string[]) => go(screen, { ...params, [k]: joinParam(v) });
+  const hosts = listParam(params, "host");
+  const statuses = listParam(params, "setup");
+  const groups = listParam(params, "group");
   // ?repo=acme/web opens that repo's sheet (the setup screen's "Repo settings" links here).
-  const [selected, setSelected] = useState<Repo | null>(() => repos.find((r) => r.name === params.repo) ?? null);
+  const [current, setCurrent] = useState<Repo | null>(() => repos.find((r) => r.name === params.repo) ?? null);
   const [sheetOpen, setSheetOpen] = useState(() => repos.some((r) => r.name === params.repo));
   const [adding, setAdding] = useState(false);
+  const [view, setView] = useViewMode("repos", "table");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const enterprise = edition === "enterprise";
 
-  const all = repos.filter((r) => enterprise ? r.host !== "local" : true);
-  const hostsPresent = [...new Set(all.map((r) => r.host))];
-  const shown = all.filter((r) => (host === "all" || r.host === host) && r.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const all = repos.filter((r) => (enterprise ? r.host !== "local" : true));
+  const q = query.trim().toLowerCase();
+  const shown = all.filter((r) => (!hosts.length || hosts.includes(r.host)) && (!statuses.length || statuses.includes(setupOf[r.id] ?? "none")) && (!groups.length || groups.includes(r.defaultGroup)) && r.name.toLowerCase().includes(q));
+  const { selected, setSelected, toggle, clear } = useSelection(shown.map((r) => r.id));
+  const picked = shown.filter((r) => selected.has(r.id));
+  const removable = picked.filter((r) => r.host === "local");
+  const filtered = !!(q || hosts.length || statuses.length || groups.length);
+  const resetFilters = () => {
+    setQuery("");
+    go(screen, Object.fromEntries(Object.entries(params).filter(([k]) => !["host", "setup", "group"].includes(k))));
+  };
+  const open = (r: Repo) => {
+    setCurrent(r);
+    setSheetOpen(true);
+  };
+
+  const hostOpts: FilterOption[] = [...countBy(all, (r) => r.host)].map(([h, n]) => ({ value: h, label: hostMeta[h as HostId].name, icon: <HostIcon host={h as HostId} />, count: n }));
+  const statusCount = countBy(all, (r) => setupOf[r.id] ?? "none");
+  const statusOpts: FilterOption[] = (Object.keys(setupMeta) as SetupStatus[]).map((k) => {
+    const M = setupMeta[k].icon;
+    return { value: k, label: setupMeta[k].label, icon: <M className={setupMeta[k].tone} />, count: statusCount.get(k) ?? 0 };
+  });
+  const groupOpts: FilterOption[] = [...countBy(all, (r) => r.defaultGroup)].map(([g, n]) => ({ value: g, label: g, icon: <Workflow />, count: n }));
+
+  const columns: Column<Repo>[] = [
+    {
+      id: "name",
+      header: "Repository",
+      sortValue: (r) => r.name,
+      className: "w-full max-w-0",
+      cell: (r) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <HostTile host={r.host} size="sm" />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{r.name}</div>
+            {enterprise && r.team && <div className="truncate text-xs text-muted-foreground">{r.team}</div>}
+          </div>
+        </div>
+      ),
+    },
+    { id: "stack", header: "Stack", hideBelow: "@5xl", sortValue: (r) => r.languages.length, className: "whitespace-normal", cell: (r) => <Stack r={r} /> },
+    { id: "group", header: "Group", hideBelow: "@3xl", sortValue: (r) => r.defaultGroup, className: "text-muted-foreground", cell: (r) => r.defaultGroup },
+    { id: "triggers", header: "Triggers", hideBelow: "@3xl", cell: (r) => <TriggerIcons r={r} /> },
+    { id: "detected", header: "Last review", hideBelow: "@xl", className: "text-muted-foreground", cell: (r) => r.lastReview },
+    { id: "setup", header: "Setup", align: "right", sortValue: (r) => ["suggestions", "none", "ready"].indexOf(setupOf[r.id] ?? "none"), cell: (r) => <SetupBadge r={r} /> },
+  ];
 
   return (
     <>
       <PageHeader
         title="Repositories"
-        description={`Defaults, triggers and exclusions per repository, within the ${enterprise ? "org and team" : "workspace"} policies.`}
+        description="Each repo's detected stack and the review setup corev keeps for it, within the workspace policies."
         actions={
-          <Button onClick={() => setAdding(true)}>
-            <Plus data-icon="inline-start" /> Add repository
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => setAdding(true)}>
+              <Plus data-icon="inline-start" /> Add hosted repo
+            </Button>
+            <Button onClick={() => setAdding(true)}>
+              <FolderPlus data-icon="inline-start" /> Add local repo
+            </Button>
+          </>
         }
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <InputGroup className="w-full sm:w-72">
+        <InputGroup className="h-8 w-full sm:w-64">
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
           <InputGroupInput placeholder="Search repositories" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search repositories" />
         </InputGroup>
-        <Select value={host} onValueChange={(v) => setHost(v as "all" | HostId)}>
-          <SelectTrigger className="w-full sm:w-44" aria-label="Filter by host">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">
-              <Layers /> All hosts
-            </SelectItem>
-            {hostsPresent.map((h) => (
-              <SelectItem key={h} value={h}>
-                <HostIcon host={h} /> {hostMeta[h].name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <span className="text-xs text-muted-foreground sm:ml-auto">
-          {shown.length} of {all.length}
-        </span>
+        <MultiSelectFilter label="Host" icon={Layers} options={hostOpts} value={hosts} onChange={(v) => set("host", v)} />
+        <MultiSelectFilter label="Setup" icon={CircleCheck} options={statusOpts} value={statuses} onChange={(v) => set("setup", v)} />
+        <MultiSelectFilter label="Group" icon={Workflow} options={groupOpts} value={groups} onChange={(v) => set("group", v)} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {shown.length} of {all.length}
+          </span>
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
       </div>
 
-      <Card className="py-0">
-        {shown.length === 0 ? (
+      {shown.length === 0 ? (
+        <Card>
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <SearchX />
               </EmptyMedia>
               <EmptyTitle>No repositories match</EmptyTitle>
-              <EmptyDescription>Try another name or host.</EmptyDescription>
+              <EmptyDescription>Try another name, host, setup or group.</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setQuery("");
-                  setHost("all");
-                }}
-              >
+              <Button variant="outline" size="sm" onClick={resetFilters}>
                 <FilterX data-icon="inline-start" /> Clear filters
               </Button>
             </EmptyContent>
           </Empty>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4">Repository</TableHead>
-                {enterprise && <TableHead className="hidden xl:table-cell">Team</TableHead>}
-                <TableHead className="hidden md:table-cell">Default group</TableHead>
-                <TableHead className="hidden md:table-cell">Mode</TableHead>
-                <TableHead className="hidden lg:table-cell">Triggers</TableHead>
-                <TableHead className="hidden xl:table-cell">Delivery</TableHead>
-                <TableHead className="hidden sm:table-cell">Last review</TableHead>
-                <TableHead className="text-right">Overrides</TableHead>
-                <TableHead className="w-8 pr-4" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown.map((r) => (
-                <TableRow
-                  key={r.id}
-                  tabIndex={0}
-                  className="cursor-pointer"
-                  onClick={() => {
-                    setSelected(r);
-                    setSheetOpen(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      setSelected(r);
-                      setSheetOpen(true);
-                    }
-                  }}
-                >
-                  <TableCell className="max-w-[14rem] pl-4 sm:max-w-none">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <HostTile host={r.host} size="sm" />
-                      <div className="min-w-0">
-                        <div className="truncate font-medium">{r.name}</div>
-                        <div className="truncate text-xs text-muted-foreground md:hidden">
-                          {r.defaultGroup} · {r.mode}
-                        </div>
-                      </div>
-                    </div>
-                  </TableCell>
-                  {enterprise && <TableCell className="hidden text-muted-foreground xl:table-cell">{r.team ?? "—"}</TableCell>}
-                  <TableCell className="hidden md:table-cell">{r.defaultGroup}</TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    <ModeBadge mode={r.mode} />
-                  </TableCell>
-                  <TableCell className="hidden whitespace-normal lg:table-cell">
-                    <div className="flex max-w-64 flex-wrap gap-1">
-                      {r.triggers.map((t) => (
-                        <Badge key={t} variant={t === "manual" ? "outline" : "secondary"} className={t === "manual" ? "text-muted-foreground" : undefined}>
-                          <TriggerIcon t={t} className="size-3" /> {triggerLabels[t]}
-                        </Badge>
-                      ))}
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground xl:table-cell">
-                    <span className="inline-flex items-center gap-1.5">
-                      {r.delivery === "webhook" ? <Webhook className="size-4" /> : r.delivery === "manual only" ? <MousePointerClick className="size-4" /> : <RefreshCw className="size-4" />}
-                      {r.delivery}
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground sm:table-cell">{r.lastReview}</TableCell>
-                  <TableCell className="text-right">
-                    {r.overrides > 0 ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge variant="secondary">{r.overrides}</Badge>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          {r.overrides} {r.overrides === 1 ? "setting differs" : "settings differ"} from the {enterprise ? "team" : "workspace"} policy
-                        </TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="pr-4">
-                    <ChevronRight className="size-4 text-muted-foreground" />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+        </Card>
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Repositories" rows={shown} columns={columns} rowId={(r) => r.id} rowLabel={(r) => r.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} onRowClick={open} />
+        </Card>
+      ) : (
+        <CardGrid>
+          {sortRows(shown, columns, sort).map((r) => (
+            <Card key={r.id} size="sm" className={cn("relative transition-colors hover:border-primary/40", selected.has(r.id) && "border-primary ring-1 ring-primary/30")}>
+              <CardHeader>
+                <CardTitle className="flex min-w-0 items-center gap-2.5">
+                  <CardCheck checked={selected.has(r.id)} onChange={(v) => toggle(r.id, v)} label={r.name} className="relative" />
+                  <HostTile host={r.host} size="sm" />
+                  <button type="button" onClick={() => open(r)} className="min-w-0 truncate text-left after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                    {r.name}
+                  </button>
+                </CardTitle>
+                {enterprise && r.team && <CardDescription className="truncate text-xs">{r.team}</CardDescription>}
+                <CardAction className="relative">
+                  <SetupBadge r={r} />
+                </CardAction>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="relative">
+                  <Stack r={r} max={4} />
+                </div>
+                <div className="relative flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <Workflow className="size-3.5" /> {r.defaultGroup}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Zap className="size-3.5" /> <TriggerIcons r={r} />
+                  </span>
+                  <span className="ml-auto">Last review {r.lastReview}</span>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </CardGrid>
+      )}
+
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => (toast.success(`Detected ${picked.length} ${picked.length === 1 ? "repository" : "repositories"}`), clear())}>
+          <ScanSearch /> Detect again
+        </Button>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={!removable.length} onClick={() => setConfirmRemove(true)}>
+          <Trash2 /> Remove{removable.length < picked.length ? ` (${removable.length})` : ""}
+        </Button>
+      </BulkBar>
+      <ConfirmBulk
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title={`Remove ${removable.length} local ${removable.length === 1 ? "repository" : "repositories"}?`}
+        confirm="Remove"
+        onConfirm={() => (toast.success(`Removed ${removable.length} local ${removable.length === 1 ? "repository" : "repositories"}`), clear(), setConfirmRemove(false))}
+      >
+        corev stops listing {removable.length === 1 ? "this folder" : "these folders"}. Nothing on disk changes, and past reviews stay. Hosted repos in the selection aren't affected.
+      </ConfirmBulk>
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
-          {selected && <RepoSheet key={selected.id} repo={selected} onClose={() => setSheetOpen(false)} />}
+          {current && <RepoSheet key={current.id} repo={current} onClose={() => setSheetOpen(false)} />}
         </SheetContent>
       </Sheet>
 

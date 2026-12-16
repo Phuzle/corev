@@ -1,10 +1,51 @@
 import type { ConnectorInput, ConnectorModel, ConnectorPreset, ConnectorProbe, ConnectorsResponse, ConnectorTest, ModelPrice, SavedConnector } from "@shared/connections";
-import { Link } from "@tanstack/react-router";
-import { Ban, Check, ChevronLeft, Cloud, Cpu, ExternalLink, FlaskConical, Gauge, Globe, HardDrive, KeyRound, List, MoreHorizontal, Pencil, Plug, Plus, Replace, Save, ScanSearch, Server, ShieldCheck, SlidersHorizontal, Star, Trash2, X, Zap } from "lucide-react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { cn } from "cn";
+import {
+  Ban,
+  Braces,
+  Check,
+  ChevronLeft,
+  CircleCheck,
+  Cloud,
+  Cpu,
+  ExternalLink,
+  FilterX,
+  FlaskConical,
+  Gauge,
+  Globe,
+  HardDrive,
+  KeyRound,
+  Layers,
+  List,
+  MoreHorizontal,
+  Pencil,
+  Plug,
+  Plus,
+  Replace,
+  Save,
+  ScanSearch,
+  Search,
+  SearchX,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Star,
+  Trash2,
+  Wrench,
+  X,
+  Zap,
+} from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, sortRows, useBulk, useClearUrl, useSelection, useUrlList } from "@/components/data/use-collection";
+import { useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
 import { Code, LockBadge, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -17,15 +58,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useCan } from "@/lib/can";
+import { Need } from "@/lib/can-gate";
 import { api, fmtTokens, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { usePolicy, useSetPolicy, useWs } from "./hooks";
 import { CardsSkeleton, LoadError, Section, StatusIcon, Tip, Yes } from "./parts";
-import { Need } from "@/lib/can-gate";
 
 // ───────────────────────── helpers ─────────────────────────
 
@@ -327,48 +370,26 @@ function TestResultView({ test, models, url }: { test: ConnectorTest; models?: C
           )}
         </AlertDescription>
       </Alert>
-      {models && models.length > 0 && <ModelsTable models={models.slice(0, 12)} />}
+      {models && models.length > 0 && (
+        <div className="overflow-hidden rounded-lg border">
+          <DataTable label="Models found" rows={models.slice(0, 12)} columns={foundColumns} rowId={(m) => m.id} defaultSort={null} />
+        </div>
+      )}
       {models && models.length > 12 && <p className="text-xs text-muted-foreground">…and {models.length - 12} more. All of them are listed on the connector.</p>}
     </div>
   );
 }
 
-function ModelsTable({ models }: { models: ConnectorModel[] }) {
-  return (
-    <div className="overflow-hidden rounded-lg border">
-      <Table>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead>Model</TableHead>
-            <TableHead>Context</TableHead>
-            <TableHead>Tools</TableHead>
-            <TableHead className="hidden sm:table-cell">JSON schema</TableHead>
-            <TableHead className="hidden sm:table-cell">Local</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {models.map((m) => (
-            <TableRow key={m.id}>
-              <TableCell className="max-w-[11rem] font-mono text-xs sm:max-w-none">
-                <ModelId id={m.id} />
-              </TableCell>
-              <TableCell className="text-muted-foreground">{fmtCtx(m.context_window)}</TableCell>
-              <TableCell>
-                <Yes value={m.capabilities.tools} />
-              </TableCell>
-              <TableCell className="hidden sm:table-cell">
-                <Yes value={m.capabilities.json_schema} />
-              </TableCell>
-              <TableCell className="hidden sm:table-cell">
-                <Yes value={m.capabilities.local} />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
+const capSort = (v: boolean | undefined) => (v ? 0 : 1);
+
+/** The models a test found, before prices and probes: the add dialog's preview. */
+const foundColumns: Column<ConnectorModel>[] = [
+  { id: "model", header: "Model", sortValue: (m) => m.id, className: "max-w-0 w-full font-mono text-xs", cell: (m) => <ModelId id={m.id} /> },
+  { id: "context", header: "Context", sortValue: (m) => m.context_window ?? null, className: "text-muted-foreground", cell: (m) => fmtCtx(m.context_window) },
+  { id: "tools", header: "Tools", sortValue: (m) => capSort(m.capabilities.tools), cell: (m) => <Yes value={m.capabilities.tools} /> },
+  { id: "json", header: "JSON schema", hideBelow: "@xl", sortValue: (m) => capSort(m.capabilities.json_schema), cell: (m) => <Yes value={m.capabilities.json_schema} /> },
+  { id: "local", header: "Local", hideBelow: "@xl", sortValue: (m) => capSort(m.capabilities.local), cell: (m) => <Yes value={m.capabilities.local} /> },
+];
 
 function AddConnectorDialog({ ws, open, onOpenChange, presets, taken, personal }: { ws: string; open: boolean; onOpenChange: (o: boolean) => void; presets: ConnectorPreset[]; taken: string[]; personal: boolean }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -545,7 +566,160 @@ function EditConnectorDialog({ ws, c, preset, open, onOpenChange, personal }: { 
   );
 }
 
-// ───────────────────────── connector card ─────────────────────────
+// ───────────────────────── one connector: row data, card, detail sheet ─────────────────────────
+
+type TestState = ConnectorTest & { at: number };
+type ConnStatus = "ok" | "error" | "untested";
+
+const statusMeta: Record<ConnStatus, { label: string; icon: typeof CircleCheck; tone: string }> = {
+  ok: { label: "Connected", icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400" },
+  error: { label: "Error", icon: X, tone: "text-destructive" },
+  untested: { label: "Not tested yet", icon: Zap, tone: "text-muted-foreground" },
+};
+
+/** One connector as the page lists it. */
+interface ConnRow {
+  c: SavedConnector;
+  preset: ConnectorPreset | undefined;
+  local: boolean;
+  isDefault: boolean;
+  allowed: boolean;
+  test: TestState | undefined;
+  status: ConnStatus;
+}
+
+const providerOf = (r: ConnRow) => r.preset?.id ?? r.c.type;
+const keyText = (r: ConnRow) => (r.c.extra?.machine_login ? "This computer's login" : r.preset?.key === "none" ? "No key" : r.c.has_key ? "Key saved ••••" : r.preset?.key === "optional" ? "No key" : "No key yet");
+const baseUrl = (r: ConnRow) => r.c.base_url || r.preset?.base_url || (r.preset?.group === "claude-cloud" ? "From the region" : "");
+
+function StatusLine({ r }: { r: ConnRow }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-xs" aria-live="polite">
+      <StatusIcon status={r.status} />
+      <span className="truncate font-medium">{r.status === "ok" ? `Connected · ${r.test!.latency_ms} ms` : statusMeta[r.status].label}</span>
+    </span>
+  );
+}
+
+function ConnBadges({ r }: { r: ConnRow }) {
+  return (
+    <>
+      <KindBadge local={r.local} />
+      {r.isDefault && (
+        <Badge>
+          <Star /> Default
+        </Badge>
+      )}
+      {!r.allowed && (
+        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+          <Ban /> Not allowed by policy
+        </Badge>
+      )}
+    </>
+  );
+}
+
+/** The per-connector actions, the same in the card, the table row and the sheet. */
+interface ConnActions {
+  onTest: (r: ConnRow) => void;
+  testing: (r: ConnRow) => boolean;
+  onSetDefault: (r: ConnRow) => void;
+  onEdit: (r: ConnRow) => void;
+  onRemove: (r: ConnRow) => void;
+  defaultLocked: boolean;
+}
+
+function ConnMenu({ r, a }: { r: ConnRow; a: ConnActions }) {
+  return (
+    <DropdownMenu>
+      <Tip label="More actions">
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${r.c.name}`} onClick={(e) => e.stopPropagation()}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+      </Tip>
+      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+        <DropdownMenuItem disabled={r.isDefault || a.defaultLocked || !connectorModel(r.c, r.preset)} onSelect={() => a.onSetDefault(r)}>
+          <Star /> Set as default
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!r.preset} onSelect={() => a.onEdit(r)}>
+          <Pencil /> Edit
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onSelect={() => a.onRemove(r)}>
+          <Trash2 /> Remove
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function TestButton({ r, a, size = "sm" }: { r: ConnRow; a: ConnActions; size?: "sm" | "xs" }) {
+  const busy = a.testing(r);
+  return (
+    <Button
+      variant="outline"
+      size={size}
+      disabled={busy}
+      onClick={(e) => {
+        e.stopPropagation();
+        a.onTest(r);
+      }}
+      aria-label={`Test ${r.c.name}`}
+    >
+      {busy ? <Spinner data-icon="inline-start" /> : <Zap data-icon="inline-start" />} Test
+    </Button>
+  );
+}
+
+function ConnectorCard({ r, a, selected, onSelect, onOpen }: { r: ConnRow; a: ConnActions; selected: boolean; onSelect: (v: boolean) => void; onOpen: () => void }) {
+  const url = baseUrl(r);
+  return (
+    <Card size="sm" className={cn("relative transition-colors hover:border-primary/40", selected && "border-primary ring-1 ring-primary/30")}>
+      <CardHeader>
+        <div className="flex min-w-0 items-start gap-3">
+          <CardCheck checked={selected} onChange={onSelect} label={r.c.name} className="relative mt-2.5" />
+          <PresetTile preset={r.preset} />
+          <div className="min-w-0 space-y-1">
+            <CardTitle className="truncate">
+              <button type="button" onClick={onOpen} className="min-w-0 truncate text-left after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                {r.c.name}
+              </button>
+            </CardTitle>
+            <CardDescription className="truncate">
+              {r.preset?.label ?? r.c.type} · <Code>{r.c.id}</Code>
+            </CardDescription>
+          </div>
+        </div>
+        <CardAction className="relative">
+          <ConnMenu r={r} a={a} />
+        </CardAction>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-1.5">
+          <ConnBadges r={r} />
+        </div>
+        <dl className="grid gap-1 text-xs">
+          <div className="flex min-w-0 gap-2">
+            <dt className="w-16 shrink-0 text-muted-foreground">Base URL</dt>
+            <dd className="min-w-0 truncate font-mono" title={url}>
+              {url || "—"}
+            </dd>
+          </div>
+          <div className="flex min-w-0 gap-2">
+            <dt className="w-16 shrink-0 text-muted-foreground">Auth</dt>
+            <dd className="min-w-0 truncate">{keyText(r)}</dd>
+          </div>
+        </dl>
+      </CardContent>
+      <CardFooter className="relative flex-wrap justify-between gap-2">
+        <StatusLine r={r} />
+        <TestButton r={r} a={a} size="xs" />
+      </CardFooter>
+    </Card>
+  );
+}
 
 function PriceInputs({ ws, refId, price, disabled }: { ws: string; refId: string; price?: ModelPrice; disabled?: boolean }) {
   const [inp, setIn] = useState(price ? String(price.input) : "");
@@ -572,124 +746,134 @@ function PriceInputs({ ws, refId, price, disabled }: { ws: string; refId: string
   );
 }
 
-function ConnectorCard({ ws, c, preset, prices, isDefault, allowed, defaultLocked, personal, onSetDefault }: { ws: string; c: SavedConnector; preset: ConnectorPreset | undefined; prices: Record<string, ModelPrice>; isDefault: boolean; allowed: boolean; defaultLocked: boolean; personal: boolean; onSetDefault: (ref: string) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [removing, setRemoving] = useState(false);
+type ModelRow = ConnectorModel & { probed: boolean };
+type ModelCap = "tools" | "json" | "probed";
+const capMeta: Record<ModelCap, { label: string; icon: typeof Wrench; has: (m: ModelRow) => boolean }> = {
+  tools: { label: "Tools", icon: Wrench, has: (m) => !!m.capabilities.tools },
+  json: { label: "JSON schema", icon: Braces, has: (m) => !!m.capabilities.json_schema },
+  probed: { label: "Probed", icon: ScanSearch, has: (m) => m.probed },
+};
+
+/** The detail of one connector, in the sheet: where it points, how it signs in, its status and its models. */
+function ConnectorDetail({ ws, r, prices, a }: { ws: string; r: ConnRow; prices: Record<string, ModelPrice>; a: ConnActions }) {
+  const can = useCan(ws);
+  const bulk = useBulk(ws);
+  const { c, preset, local, test } = r;
   const [listed, setListed] = useState(false);
-  const [test, setTest] = useState<(ConnectorTest & { at: number }) | null>(null);
   const [probes, setProbes] = useState<Record<string, ConnectorProbe>>({});
-  const local = isLocal(c, preset);
+  const [query, setQuery] = useState("");
+  const [caps, setCaps] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortState | null>({ id: "model", dir: "asc" });
   const enc = encodeURIComponent(c.id);
 
   const models = useWsQuery<ConnectorModel[]>(ws, `/connectors/${enc}/models`, { key: ["connectors", c.id, "models"], enabled: listed, staleTime: 5 * 60_000, retry: false });
-  const runTest = useWsMutation(ws, () => api<ConnectorTest>(wsPath(ws, `/connectors/${enc}/test`), { body: {} }), {
-    onSuccess: (r) => {
-      setTest({ ...r, at: Date.now() });
-      if (r.ok) toast.success(`${c.name} is reachable`, { description: `${r.latency_ms} ms${r.models !== undefined ? ` · ${r.models} models` : ""}` });
-      else toast.error(`${c.name}: ${r.error?.message ?? "connection failed"}`, { description: r.hint });
-    },
-  });
   const probe = useWsMutation(ws, (model: string) => api<ConnectorProbe>(wsPath(ws, `/connectors/${enc}/probe`), { body: { model } }), {
-    onSuccess: (r) => {
-      setProbes((p) => ({ ...p, [r.model]: r }));
-      toast.success(`Probed ${r.model}`, { description: `${r.checked === "live" ? `Checked live in ${r.latency_ms} ms` : "Known from the provider"}${r.notes.length ? ` · ${r.notes.join(" ")}` : ""}` });
+    onSuccess: (p) => {
+      setProbes((x) => ({ ...x, [p.model]: p }));
+      toast.success(`Probed ${p.model}`, { description: `${p.checked === "live" ? `Checked live in ${p.latency_ms} ms` : "Known from the provider"}${p.notes.length ? ` · ${p.notes.join(" ")}` : ""}` });
     },
   });
-  const remove = useWsMutation(ws, () => api(wsPath(ws, `/connectors/${enc}`), { method: "DELETE" }), { invalidate: [["connectors"]], success: `Removed ${c.name}` });
 
   // Rows: listed models, else the ones corev knows about (its default and priced models).
-  const rows = useMemo(() => {
+  const rows = useMemo<ModelRow[]>(() => {
     const base: ConnectorModel[] = models.data ?? [];
     const known = new Set(base.map((m) => m.id));
     const extra = [connectorModel(c, preset), ...Object.keys(prices).filter((k) => k.startsWith(`${c.id}/`)).map((k) => k.slice(c.id.length + 1)), ...Object.keys(probes)].filter((m) => m && !known.has(m));
-    const caps = { ...(preset?.capabilities ?? { tools: false, json_schema: false }), local };
-    const all = [...base, ...[...new Set(extra)].map((id) => ({ id, capabilities: caps }) as ConnectorModel)];
+    const cp = { ...(preset?.capabilities ?? { tools: false, json_schema: false }), local };
+    const all = [...base, ...[...new Set(extra)].map((id) => ({ id, capabilities: cp }) as ConnectorModel)];
     return all.map((m) => {
       const p = probes[m.id];
       return p ? { ...m, capabilities: { ...p.capabilities, local }, context_window: p.context_window ?? m.context_window, probed: true } : { ...m, probed: false };
     });
   }, [models.data, c, preset, prices, probes, local]);
 
-  const keyText = c.extra?.machine_login ? "This computer's login" : preset?.key === "none" ? "No key" : c.has_key ? "Key saved ••••" : preset?.key === "optional" ? "No key" : "No key yet";
-  const status: "ok" | "error" | "untested" = test ? (test.ok ? "ok" : "error") : "untested";
+  const q = query.trim().toLowerCase();
+  const shown = rows.filter((m) => m.id.toLowerCase().includes(q) && caps.every((k) => capMeta[k as ModelCap].has(m)));
+  const { selected, setSelected, clear } = useSelection(shown.map((m) => m.id));
+  const picked = shown.filter((m) => selected.has(m.id));
+  const capOpts: FilterOption[] = (Object.keys(capMeta) as ModelCap[]).map((k) => {
+    const M = capMeta[k].icon;
+    return { value: k, label: capMeta[k].label, icon: <M />, count: rows.filter(capMeta[k].has).length };
+  });
 
+  const probeAll = () =>
+    void bulk
+      .run(picked, (m) => api<ConnectorProbe>(wsPath(ws, `/connectors/${enc}/probe`), { body: { model: m.id } }).then((p) => setProbes((x) => ({ ...x, [p.model]: p }))), {
+        done: (n) => `Probed ${countOf(n, "model")}`,
+        name: (m) => m.id,
+      })
+      .then(clear);
+
+  const columns: Column<ModelRow>[] = [
+    { id: "model", header: "Model", sortValue: (m) => m.id, className: "w-full max-w-0 font-mono text-xs", cell: (m) => <ModelId id={m.id} /> },
+    { id: "context", header: "Context", hideBelow: "@2xl", sortValue: (m) => m.context_window ?? null, className: "text-muted-foreground", cell: (m) => fmtCtx(m.context_window) },
+    { id: "tools", header: "Tools", sortValue: (m) => capSort(m.capabilities.tools), cell: (m) => <Yes value={m.capabilities.tools} /> },
+    { id: "json", header: "JSON schema", hideBelow: "@2xl", sortValue: (m) => capSort(m.capabilities.json_schema), cell: (m) => <Yes value={m.capabilities.json_schema} /> },
+    {
+      id: "price",
+      header: "$ in / out per 1M",
+      align: "right",
+      sortValue: (m) => prices[`${c.id}/${m.id}`]?.input ?? null,
+      cell: (m) => (local ? <span className="text-xs text-muted-foreground">free · local</span> : <PriceInputs key={JSON.stringify(prices[`${c.id}/${m.id}`] ?? null)} ws={ws} refId={`${c.id}/${m.id}`} price={prices[`${c.id}/${m.id}`]} />),
+    },
+    {
+      id: "probe",
+      header: <span className="sr-only">Probe</span>,
+      className: "w-0",
+      cell: (m) => (
+        <Tip label={m.probed ? "Probed. Probe again" : "Probe tools and JSON schema support"}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Probe ${m.id}`} disabled={probe.isPending} onClick={() => probe.mutate(m.id)}>
+            {probe.isPending && probe.variables === m.id ? <Spinner /> : <ScanSearch className={m.probed ? "text-emerald-600 dark:text-emerald-400" : undefined} />}
+          </Button>
+        </Tip>
+      ),
+    },
+  ];
+
+  const url = baseUrl(r);
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex min-w-0 items-start gap-3">
+    <>
+      <SheetHeader className="border-b">
+        <div className="flex min-w-0 items-start gap-3 pr-8">
           <PresetTile preset={preset} />
           <div className="min-w-0 space-y-1">
-            <CardTitle className="flex flex-wrap items-center gap-2">
-              <span className="truncate">{c.name}</span>
-              <KindBadge local={local} />
-              {isDefault && (
-                <Badge>
-                  <Star /> Default
-                </Badge>
-              )}
-              {!allowed && (
-                <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
-                  <Ban /> Not allowed by policy
-                </Badge>
-              )}
-            </CardTitle>
-            <CardDescription>
+            <SheetTitle className="truncate">{c.name}</SheetTitle>
+            <SheetDescription>
               {preset?.label ?? c.type} · <Code>{c.id}</Code>
-            </CardDescription>
-          </div>
-        </div>
-        <CardAction>
-          <DropdownMenu>
-            <Tip label="More actions">
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${c.name}`}>
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-            </Tip>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={isDefault || defaultLocked || !connectorModel(c, preset)} onSelect={() => onSetDefault(`${c.id}/${connectorModel(c, preset)}`)}>
-                <Star /> Set as default
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!preset} onSelect={() => setEditing(true)}>
-                <Pencil /> Edit
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
-                <Trash2 /> Remove
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid gap-x-6 gap-y-1 md:grid-cols-3">
-          <div className="min-w-0 py-1.5">
-            <div className="text-xs text-muted-foreground">Base URL</div>
-            <div className="truncate font-mono text-xs" title={c.base_url || preset?.base_url}>
-              {c.base_url || preset?.base_url || (preset?.group === "claude-cloud" ? "From the region" : "—")}
+            </SheetDescription>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <ConnBadges r={r} />
             </div>
           </div>
-          <div className="min-w-0 py-1.5">
-            <div className="text-xs text-muted-foreground">Auth</div>
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-xs">{keyText}</span>
+        </div>
+      </SheetHeader>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-3">
+          <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">Base URL</dt>
+            <dd className="truncate font-mono text-xs" title={url}>
+              {url || "—"}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">Auth</dt>
+            <dd className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-xs">{keyText(r)}</span>
               {preset && preset.key !== "none" && !c.extra?.machine_login && (
-                <Button variant="outline" size="xs" onClick={() => setEditing(true)}>
+                <Button variant="outline" size="xs" onClick={() => a.onEdit(r)}>
                   <KeyRound data-icon="inline-start" /> {c.has_key ? "Replace" : "Add key"}
                 </Button>
               )}
-            </div>
+            </dd>
           </div>
-          <div className="min-w-0 py-1.5">
-            <div className="text-xs text-muted-foreground">Status</div>
-            <div className="flex min-w-0 items-center gap-2 text-xs" aria-live="polite">
-              <StatusIcon status={status} />
-              <span className="font-medium">{status === "ok" ? `Connected · ${test!.latency_ms} ms` : status === "error" ? "Error" : "Not tested yet"}</span>
-              {test && <span className="truncate text-muted-foreground">tested just now</span>}
-            </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-muted-foreground">Status</dt>
+            <dd className="flex min-w-0 items-center gap-2">
+              <StatusLine r={r} />
+              {test && <span className="truncate text-xs text-muted-foreground">tested just now</span>}
+            </dd>
           </div>
-        </div>
+        </dl>
         {test && !test.ok && (
           <Alert variant="destructive">
             <X />
@@ -704,85 +888,64 @@ function ConnectorCard({ ws, c, preset, prices, isDefault, allowed, defaultLocke
             <AlertDescription>{models.error.message}</AlertDescription>
           </Alert>
         )}
-        {rows.length > 0 ? (
-          <div className="overflow-hidden rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>Model</TableHead>
-                  <TableHead className="hidden md:table-cell">Context</TableHead>
-                  <TableHead>Tools</TableHead>
-                  <TableHead className="hidden md:table-cell">JSON schema</TableHead>
-                  <TableHead className="hidden md:table-cell">Local</TableHead>
-                  <TableHead className="text-right">
-                    <span className="hidden sm:inline">Price in / out per 1M</span>
-                    <span className="sm:hidden">$/1M</span>
-                  </TableHead>
-                  <TableHead className="w-0">
-                    <span className="sr-only">Probe</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((m) => (
-                  <TableRow key={m.id}>
-                    <TableCell className="max-w-[9rem] font-mono text-xs sm:max-w-none">
-                      <ModelId id={m.id} />
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground md:table-cell">{fmtCtx(m.context_window)}</TableCell>
-                    <TableCell>
-                      <Yes value={m.capabilities.tools} />
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <Yes value={m.capabilities.json_schema} />
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <Yes value={local} />
-                    </TableCell>
-                    <TableCell className="text-right">{local ? <span className="text-xs text-muted-foreground">free · local</span> : <PriceInputs key={JSON.stringify(prices[`${c.id}/${m.id}`] ?? null)} ws={ws} refId={`${c.id}/${m.id}`} price={prices[`${c.id}/${m.id}`]} />}</TableCell>
-                    <TableCell>
-                      <Tip label={m.probed ? "Probed. Probe again" : "Probe tools and JSON schema support"}>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Probe ${m.id}`} disabled={probe.isPending} onClick={() => probe.mutate(m.id)}>
-                          {probe.isPending && probe.variables === m.id ? <Spinner /> : <ScanSearch className={m.probed ? "text-emerald-600 dark:text-emerald-400" : undefined} />}
-                        </Button>
-                      </Tip>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">List the models to set prices and probe capabilities.</p>
-        )}
-      </CardContent>
-      <CardFooter className="flex-wrap gap-2">
-        <Button variant="outline" size="sm" disabled={runTest.isPending} onClick={() => runTest.mutate()}>
-          {runTest.isPending ? <Spinner data-icon="inline-start" /> : <Zap data-icon="inline-start" />} Test
-        </Button>
-        <Button variant="ghost" size="sm" disabled={models.isFetching} onClick={() => (listed ? void models.refetch() : setListed(true))}>
-          {models.isFetching ? <Spinner data-icon="inline-start" /> : <List data-icon="inline-start" />} {listed && models.data ? `${models.data.length} models · refresh` : "List models"}
-        </Button>
-      </CardFooter>
 
-      {preset && editing && <EditConnectorDialog ws={ws} c={c} preset={preset} open={editing} onOpenChange={setEditing} personal={personal} />}
-      <AlertDialog open={removing} onOpenChange={setRemoving}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {c.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Its saved key is deleted too. {isDefault ? "It is the workspace default: reviews fall back to the first connector left until you pick another default." : "Agents that name it will fail until you point them at another model."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => remove.mutate()}>
-              <Trash2 data-icon="inline-start" /> Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </Card>
+        <section className="space-y-2" aria-labelledby="conn-models">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 id="conn-models" className="mr-auto text-sm font-medium">
+              Models
+            </h3>
+            <Button variant="ghost" size="sm" disabled={models.isFetching} onClick={() => (listed ? void models.refetch() : setListed(true))}>
+              {models.isFetching ? <Spinner data-icon="inline-start" /> : <List data-icon="inline-start" />} {listed && models.data ? `${models.data.length} models · refresh` : "List models"}
+            </Button>
+          </div>
+          {rows.length > 0 ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <InputGroup className="h-8 w-full sm:w-56">
+                  <InputGroupAddon>
+                    <Search />
+                  </InputGroupAddon>
+                  <InputGroupInput placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" />
+                </InputGroup>
+                <MultiSelectFilter label="Supports" icon={SlidersHorizontal} options={capOpts} value={caps} onChange={setCaps} />
+                {(q || caps.length > 0) && (
+                  <Button size="sm" variant="ghost" className="h-8" onClick={() => (setQuery(""), setCaps([]))}>
+                    Reset
+                  </Button>
+                )}
+                <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+                  {shown.length} of {rows.length}
+                </span>
+              </div>
+              <div className="overflow-hidden rounded-lg border">
+                <DataTable
+                  label={`${c.name} models`}
+                  rows={shown}
+                  columns={columns}
+                  rowId={(m) => m.id}
+                  selected={can("connectors.manage") ? selected : undefined}
+                  onSelectedChange={setSelected}
+                  sort={sort}
+                  onSortChange={setSort}
+                  empty="No model matches."
+                />
+              </div>
+              <BulkBar count={picked.length} onClear={clear}>
+                <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={bulk.pending} onClick={probeAll}>
+                  {bulk.pending ? <Spinner /> : <ScanSearch />} Probe
+                </Button>
+              </BulkBar>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">List the models to set prices and probe capabilities.</p>
+          )}
+        </section>
+      </div>
+      <SheetFooter className="flex-row flex-wrap justify-between border-t">
+        <ConnMenu r={r} a={a} />
+        <TestButton r={r} a={a} />
+      </SheetFooter>
+    </>
   );
 }
 
@@ -933,14 +1096,34 @@ function DefaultModelCard({ ws, data, efforts }: { ws: string; data: ConnectorsR
 
 // ───────────────────────── page ─────────────────────────
 
+const kindMeta = {
+  hosted: { label: "Hosted", icon: Cloud },
+  local: { label: "Local", icon: HardDrive },
+} as const;
+
 export default function ConnectorsPage() {
   const ws = useWs();
   const meta = useMeta();
+  const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as { connector?: string };
+  const can = useCan(ws);
   const personal = meta?.edition !== "enterprise";
   const q = useWsQuery<ConnectorsResponse>(ws, "/connectors", { key: ["connectors"] });
   const policy = usePolicy(ws);
   const setPolicy = useSetPolicy(ws);
+  const bulk = useBulk(ws);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ConnRow | null>(null);
+  const [removing, setRemoving] = useState<ConnRow | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [tests, setTests] = useState<Record<string, TestState>>({});
+  const [query, setQuery] = useState("");
+  const [providers, setProviders] = useUrlList("provider");
+  const [kinds, setKinds] = useUrlList("kind");
+  const [statuses, setStatuses] = useUrlList("status");
+  const clearUrl = useClearUrl();
+  const [view, setView] = useViewMode("connectors", "cards");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
 
   const allowedList = (policy.data?.["models.allowed_connectors"]?.value as string[] | undefined) ?? [];
   const allowedEntry = policy.data?.["models.allowed_connectors"];
@@ -950,6 +1133,153 @@ export default function ConnectorsPage() {
   const presets = q.data?.presets ?? [];
   const presetById = (id: string) => presets.find((p) => p.id === id);
 
+  const all: ConnRow[] = (q.data?.connectors ?? []).map((c) => {
+    const preset = presetById(c.type);
+    const local = isLocal(c, preset);
+    const test = tests[c.id];
+    return {
+      c,
+      preset,
+      local,
+      isDefault: def.startsWith(`${c.id}/`),
+      allowed: (!allowedList.length || allowedList.includes(c.id)) && (!localOnly || local),
+      test,
+      status: test ? (test.ok ? "ok" : "error") : "untested",
+    };
+  });
+  const text = query.trim().toLowerCase();
+  const shown = all.filter(
+    (r) =>
+      (!providers.length || providers.includes(providerOf(r))) &&
+      (!kinds.length || kinds.includes(r.local ? "local" : "hosted")) &&
+      (!statuses.length || statuses.includes(r.status)) &&
+      [r.c.name, r.c.id, r.preset?.label ?? r.c.type, baseUrl(r)].some((s) => s.toLowerCase().includes(text)),
+  );
+  const { selected, setSelected, toggle, clear } = useSelection(shown.map((r) => r.c.id));
+  const picked = shown.filter((r) => selected.has(r.c.id));
+  const filtered = !!(text || providers.length || kinds.length || statuses.length);
+  const resetFilters = () => {
+    setQuery("");
+    clearUrl(["provider", "kind", "status"]);
+  };
+
+  const providerOpts: FilterOption[] = [...countBy(all, providerOf)].map(([id, n]) => ({ value: id, label: presetById(id)?.label ?? id, icon: <PresetIcon preset={presetById(id)} tone="mono" />, count: n }));
+  const kindCount = countBy(all, (r) => (r.local ? "local" : "hosted"));
+  const kindOpts: FilterOption[] = (["hosted", "local"] as const).map((k) => {
+    const M = kindMeta[k].icon;
+    return { value: k, label: kindMeta[k].label, icon: <M />, count: kindCount.get(k) ?? 0 };
+  });
+  const statusCount = countBy(all, (r) => r.status);
+  const statusOpts: FilterOption[] = (Object.keys(statusMeta) as ConnStatus[]).map((s) => {
+    const M = statusMeta[s].icon;
+    return { value: s, label: statusMeta[s].label, icon: <M className={statusMeta[s].tone} />, count: statusCount.get(s) ?? 0 };
+  });
+
+  // ?connector=<id> opens its sheet, so a link can point at one connector.
+  const current = all.find((r) => r.c.id === search.connector) ?? null;
+  const open = (r: ConnRow | null) => void navigate({ to: ".", search: (s: Record<string, unknown>) => ({ ...s, connector: r?.c.id }), replace: !r } as never);
+
+  const testPath = (r: ConnRow) => wsPath(ws, `/connectors/${encodeURIComponent(r.c.id)}/test`);
+  const keep = (r: ConnRow, t: ConnectorTest) => setTests((x) => ({ ...x, [r.c.id]: { ...t, at: Date.now() } }));
+  const testOne = useWsMutation(ws, (r: ConnRow) => api<ConnectorTest>(testPath(r), { body: {} }), {
+    onSuccess: (t, r) => {
+      keep(r, t);
+      if (t.ok) toast.success(`${r.c.name} is reachable`, { description: `${t.latency_ms} ms${t.models !== undefined ? ` · ${t.models} models` : ""}` });
+      else toast.error(`${r.c.name}: ${t.error?.message ?? "connection failed"}`, { description: t.hint });
+    },
+  });
+  const removeOne = useWsMutation(ws, (r: ConnRow) => api(wsPath(ws, `/connectors/${encodeURIComponent(r.c.id)}`), { method: "DELETE" }), {
+    invalidate: [["connectors"]],
+    success: (_, r) => `Removed ${r.c.name}`,
+    onSuccess: (_, r) => r.c.id === search.connector && open(null),
+  });
+
+  const actions: ConnActions = {
+    onTest: (r) => testOne.mutate(r),
+    testing: (r) => (testOne.isPending && testOne.variables?.c.id === r.c.id) || (bulk.pending && selected.has(r.c.id)),
+    onSetDefault: (r) => {
+      const ref = `${r.c.id}/${connectorModel(r.c, r.preset)}`;
+      setPolicy.mutate({ key: "models.default", value: ref }, { onSuccess: () => toast.success(`${r.c.name} is now the default`, { description: `${ref} · from the next run` }) });
+    },
+    onEdit: setEditing,
+    onRemove: setRemoving,
+    defaultLocked: defLocked,
+  };
+
+  // Bulk: one test or one delete per connector (connectors.test / connectors.delete).
+  const testAll = () =>
+    void bulk.run(
+      picked,
+      async (r) => {
+        const t = await api<ConnectorTest>(testPath(r), { body: {} });
+        keep(r, t);
+        if (!t.ok) throw new Error(t.error?.message ?? "connection failed");
+      },
+      { done: (n) => `${countOf(n, "connector")} reachable`, name: (r) => r.c.name },
+    );
+  const removeAll = () =>
+    void bulk
+      .run(picked, (r) => api(wsPath(ws, `/connectors/${encodeURIComponent(r.c.id)}`), { method: "DELETE" }), { done: (n) => `Removed ${countOf(n, "connector")}`, invalidate: [["connectors"]], name: (r) => r.c.name })
+      .then(() => (clear(), setConfirmRemove(false)));
+  const removingDefault = picked.some((r) => r.isDefault);
+
+  const columns: Column<ConnRow>[] = [
+    {
+      id: "name",
+      header: "Connector",
+      sortValue: (r) => r.c.name,
+      className: "w-full max-w-0",
+      cell: (r) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <PresetTile preset={r.preset} size="default" />
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-medium">{r.c.name}</span>
+              {r.isDefault && (
+                <Tip label="Workspace default">
+                  <Star aria-label="Workspace default" className="size-3.5 shrink-0 fill-current text-primary" />
+                </Tip>
+              )}
+              {!r.allowed && (
+                <Tip label="Not allowed by policy">
+                  <Ban aria-label="Not allowed by policy" className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                </Tip>
+              )}
+            </div>
+            <div className="truncate font-mono text-xs text-muted-foreground">{r.c.id}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "provider",
+      header: "Provider",
+      hideBelow: "@3xl",
+      sortValue: (r) => r.preset?.label ?? r.c.type,
+      cell: (r) => (
+        <span className="flex items-center gap-2 text-muted-foreground">
+          <PresetIcon preset={r.preset} tone="mono" /> {r.preset?.label ?? r.c.type}
+        </span>
+      ),
+    },
+    { id: "kind", header: "Kind", hideBelow: "@2xl", sortValue: (r) => (r.local ? 1 : 0), cell: (r) => <KindBadge local={r.local} /> },
+    { id: "url", header: "Base URL", hideBelow: "@5xl", sortValue: (r) => baseUrl(r) || null, className: "max-w-56 truncate font-mono text-xs text-muted-foreground", cell: (r) => baseUrl(r) || "—" },
+    { id: "auth", header: "Auth", hideBelow: "@4xl", sortValue: keyText, className: "text-xs text-muted-foreground", cell: keyText },
+    { id: "status", header: "Status", hideBelow: "@xl", sortValue: (r) => ["error", "untested", "ok"].indexOf(r.status), cell: (r) => <StatusLine r={r} /> },
+    {
+      id: "actions",
+      header: <span className="sr-only">Actions</span>,
+      align: "right",
+      cell: (r) => (
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <TestButton r={r} a={actions} size="xs" />
+          <ConnMenu r={r} a={actions} />
+        </div>
+      ),
+    },
+  ];
+
+  const count = q.data?.connectors.length ?? 0;
   return (
     <>
       <PageHeader
@@ -993,7 +1323,7 @@ export default function ConnectorsPage() {
         <div className="space-y-4">
           <DefaultModelCard key={def} ws={ws} data={q.data} efforts={meta?.efforts ?? ["low", "medium", "high", "xhigh", "max"]} />
 
-          {q.data.connectors.length === 0 ? (
+          {count === 0 ? (
             <Empty className="border border-dashed">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -1009,20 +1339,60 @@ export default function ConnectorsPage() {
               </EmptyContent>
             </Empty>
           ) : (
-            q.data.connectors.map((c) => (
-              <ConnectorCard
-                key={c.id}
-                ws={ws}
-                c={c}
-                preset={presetById(c.type)}
-                prices={q.data.prices}
-                isDefault={def.startsWith(`${c.id}/`)}
-                allowed={(!allowedList.length || allowedList.includes(c.id)) && (!localOnly || isLocal(c, presetById(c.type)))}
-                defaultLocked={defLocked}
-                personal={personal}
-                onSetDefault={(ref) => setPolicy.mutate({ key: "models.default", value: ref }, { onSuccess: () => toast.success(`${c.name} is now the default`, { description: `${ref} · from the next run` }) })}
-              />
-            ))
+            <section className="space-y-3" aria-label="Connectors">
+              <div className="flex flex-wrap items-center gap-2">
+                <InputGroup className="h-8 w-full sm:w-64">
+                  <InputGroupAddon>
+                    <Search />
+                  </InputGroupAddon>
+                  <InputGroupInput placeholder="Search connectors" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search connectors" />
+                </InputGroup>
+                <MultiSelectFilter label="Provider" icon={Layers} options={providerOpts} value={providers} onChange={setProviders} />
+                <MultiSelectFilter label="Kind" icon={Cloud} options={kindOpts} value={kinds} onChange={setKinds} />
+                <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={statuses} onChange={setStatuses} />
+                {filtered && (
+                  <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+                    Reset
+                  </Button>
+                )}
+                <div className="flex items-center gap-2 sm:ml-auto">
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {shown.length} of {all.length}
+                  </span>
+                  {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+                  <ViewToggle value={view} onChange={setView} />
+                </div>
+              </div>
+
+              {shown.length === 0 ? (
+                <Card>
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <SearchX />
+                      </EmptyMedia>
+                      <EmptyTitle>No connectors match</EmptyTitle>
+                      <EmptyDescription>Try another name, provider, kind or status.</EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent>
+                      <Button variant="outline" size="sm" onClick={resetFilters}>
+                        <FilterX data-icon="inline-start" /> Clear filters
+                      </Button>
+                    </EmptyContent>
+                  </Empty>
+                </Card>
+              ) : view === "table" ? (
+                <Card className="gap-0 py-0">
+                  <DataTable label="Connectors" rows={shown} columns={columns} rowId={(r) => r.c.id} rowLabel={(r) => r.c.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} onRowClick={open} />
+                </Card>
+              ) : (
+                <CardGrid>
+                  {sortRows(shown, columns, sort).map((r) => (
+                    <ConnectorCard key={r.c.id} r={r} a={actions} selected={selected.has(r.c.id)} onSelect={(v) => toggle(r.c.id, v)} onOpen={() => open(r)} />
+                  ))}
+                </CardGrid>
+              )}
+            </section>
           )}
 
           {presets.some((p) => p.dev_only) && (
@@ -1032,6 +1402,46 @@ export default function ConnectorsPage() {
           )}
         </div>
       )}
+
+      <BulkBar count={picked.length} onClear={clear}>
+        {can("connectors.manage") && (
+          <>
+            <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={bulk.pending} onClick={testAll}>
+              {bulk.pending ? <Spinner /> : <Zap />} Test
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={bulk.pending} onClick={() => setConfirmRemove(true)}>
+              <Trash2 /> Remove
+            </Button>
+          </>
+        )}
+      </BulkBar>
+      <ConfirmBulk open={confirmRemove} onOpenChange={setConfirmRemove} title={`Remove ${countOf(picked.length, "connector")}?`} confirm="Remove" onConfirm={removeAll}>
+        Their saved keys are deleted too. {removingDefault ? "One of them is the workspace default: reviews fall back to the first connector left until you pick another default." : "Agents that name them fail until you point them at another model."}
+      </ConfirmBulk>
+
+      <Sheet open={!!current} onOpenChange={(o) => !o && open(null)}>
+        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+          {current && q.data && <ConnectorDetail key={current.c.id} ws={ws} r={current} prices={q.data.prices} a={actions} />}
+        </SheetContent>
+      </Sheet>
+
+      {editing?.preset && <EditConnectorDialog key={editing.c.id} ws={ws} c={editing.c} preset={editing.preset} open onOpenChange={(o) => !o && setEditing(null)} personal={personal} />}
+      <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {removing?.c.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Its saved key is deleted too. {removing?.isDefault ? "It is the workspace default: reviews fall back to the first connector left until you pick another default." : "Agents that name it will fail until you point them at another model."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => removing && removeOne.mutate(removing)}>
+              <Trash2 data-icon="inline-start" /> Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {q.data && <AddConnectorDialog ws={ws} open={adding} onOpenChange={setAdding} presets={presets} taken={q.data.connectors.map((c) => c.id)} personal={personal} />}
     </>

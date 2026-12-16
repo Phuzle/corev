@@ -1,25 +1,32 @@
-import { Blocks, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, CircleDot, CircleX, Copy, ExternalLink, FileCode2, Hash, KeyRound, type LucideIcon, Mail, MessageSquare, OctagonAlert, Plug, Plus, RefreshCw, ScrollText, Settings2, SquareTerminal, Trash2, TriangleAlert, Webhook, Workflow, X, Zap } from "lucide-react";
+import { Blocks, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, CircleDot, CircleX, Copy, ExternalLink, FileCode2, FilterX, Hash, KeyRound, Layers, type LucideIcon, Mail, MessageSquare, OctagonAlert, Plug, Plus, RefreshCw, ScrollText, Search, SearchX, Send, Settings2, SquareTerminal, Trash2, TriangleAlert, Webhook, Workflow, X, Zap } from "lucide-react";
 import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { ConfirmBulk, SortSelect } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, sortRows, useSelection } from "@/components/data/use-collection";
+import { joinParam, listParam, useViewMode } from "@/components/data/use-view-mode";
+import { BulkBar, ViewToggle } from "@/components/data/view-toggle";
 import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { agentGroups, categories, ciSnippets, deliveries, type Integration, integrations, jiraRules, slackAllowlist, slackChannels, slackManifest, testResults, webhookEndpoints } from "../data";
+import { categories, ciSnippets, deliveries, type Integration, integrations, jiraRules, slackAllowlist, slackChannels, slackManifest, testResults, webhookEndpoints } from "../data";
 import { Code, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 
@@ -217,6 +224,99 @@ function Step({ n, title, done, children }: { n: number; title: string; done?: b
 
 // ───────────────────────── per-type config ─────────────────────────
 
+type SlackChannel = (typeof slackChannels)[number];
+
+/** Channel defaults, as on the Slack page: a table (a short settings list), bulk Remove after a confirm. */
+function ChannelsTable({ channels, onRemove }: { channels: SlackChannel[]; onRemove: (names: string[]) => void }) {
+  const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
+  const [groups, setGroups] = useState<string[]>([]);
+  const [confirm, setConfirm] = useState(false);
+  const shown = channels.filter((c) => !groups.length || groups.includes(c.group));
+  const { selected, setSelected, clear } = useSelection(shown.map((c) => c.channel));
+  const picked = shown.filter((c) => selected.has(c.channel));
+  const groupOpts: FilterOption[] = [...countBy(channels, (c) => c.group)].map(([g, n]) => ({ value: g, label: g === "—" ? "Default" : g, icon: <Workflow />, count: n }));
+  const columns: Column<SlackChannel>[] = [
+    {
+      id: "name",
+      header: "Channel",
+      sortValue: (c) => c.channel,
+      className: "font-medium",
+      cell: (c) => (
+        <span className="inline-flex items-center gap-1.5">
+          <Hash className="size-4 text-muted-foreground" />
+          {c.channel.replace(/^#/, "")}
+        </span>
+      ),
+    },
+    { id: "repos", header: "Repos", sortValue: (c) => c.repos, className: "w-full max-w-0 truncate font-mono text-xs", cell: (c) => c.repos },
+    {
+      id: "group",
+      header: "Group",
+      hideBelow: "@xl",
+      sortValue: (c) => c.group,
+      cell: (c) =>
+        c.group === "—" ? (
+          <span className="text-muted-foreground">Default</span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            <Workflow className="size-4 text-muted-foreground" /> {c.group}
+          </span>
+        ),
+    },
+    {
+      id: "remove",
+      header: <span className="sr-only">Remove</span>,
+      className: "w-8",
+      cell: (c) => (
+        <Tip label="Remove channel">
+          <Button variant="ghost" size="icon-xs" aria-label={`Remove ${c.channel}`} onClick={() => onRemove([c.channel])}>
+            <X />
+          </Button>
+        </Tip>
+      ),
+    },
+  ];
+  return (
+    <>
+      {channels.length > 3 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <MultiSelectFilter label="Group" icon={Workflow} options={groupOpts} value={groups} onChange={setGroups} />
+          {groups.length > 0 && (
+            <Button size="sm" variant="ghost" className="h-8" onClick={() => setGroups([])}>
+              Reset
+            </Button>
+          )}
+          <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+            {shown.length} of {channels.length}
+          </span>
+        </div>
+      )}
+      <div className="overflow-hidden rounded-lg border">
+        <DataTable label="Channel defaults" rows={shown} columns={columns} rowId={(c) => c.channel} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} empty="No channel matches." />
+      </div>
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" onClick={() => setConfirm(true)}>
+          <Trash2 /> Remove
+        </Button>
+      </BulkBar>
+      <ConfirmBulk
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={`Remove ${picked.length} channel ${picked.length === 1 ? "default" : "defaults"}?`}
+        confirm="Remove"
+        onConfirm={() => {
+          onRemove(picked.map((c) => c.channel));
+          toast.success(`Removed ${picked.length} channel ${picked.length === 1 ? "default" : "defaults"}`);
+          clear();
+          setConfirm(false);
+        }}
+      >
+        Those channels go back to no default repos or group. Links and owner/repo#123 still work there.
+      </ConfirmBulk>
+    </>
+  );
+}
+
 function SlackConfig() {
   const { edition } = useNav();
   const tenant = edition === "enterprise" ? "organization" : "workspace";
@@ -285,56 +385,7 @@ function SlackConfig() {
           </Button>
         }
       >
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead>Channel</TableHead>
-                <TableHead>Repos</TableHead>
-                <TableHead className="hidden sm:table-cell">Group</TableHead>
-                <TableHead className="w-8" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {channels.map((c) => (
-                <TableRow key={c.channel}>
-                  <TableCell className="font-medium">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Hash className="size-4 text-muted-foreground" />
-                      {c.channel.replace(/^#/, "")}
-                    </span>
-                  </TableCell>
-                  <TableCell className="max-w-[9rem] truncate font-mono text-xs sm:max-w-[14rem]">{c.repos}</TableCell>
-                  <TableCell className="hidden sm:table-cell">
-                    {c.group === "—" ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <Select defaultValue={c.group}>
-                        <SelectTrigger size="sm" className="w-36">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {agentGroups.map((g) => (
-                            <SelectItem key={g.id} value={g.name}>
-                              <Workflow /> {g.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Tip label="Remove channel">
-                      <Button variant="ghost" size="icon-xs" aria-label={`Remove ${c.channel}`} onClick={() => setChannels(channels.filter((x) => x.channel !== c.channel))}>
-                        <X />
-                      </Button>
-                    </Tip>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <ChannelsTable channels={channels} onRemove={(names) => setChannels(channels.filter((x) => !names.includes(x.channel)))} />
       </Section>
 
       <Separator />
@@ -502,6 +553,64 @@ function JiraConfig() {
   );
 }
 
+type Endpoint = (typeof webhookEndpoints)[number];
+
+/** The endpoints, as in the page's webhooks sheet: a table with bulk Test. */
+function EndpointsTable({ endpoints, onToggle }: { endpoints: Endpoint[]; onToggle: (url: string, on: boolean) => void }) {
+  const [sort, setSort] = useState<SortState | null>({ id: "url", dir: "asc" });
+  const { selected, setSelected, clear } = useSelection(endpoints.map((e) => e.url));
+  const picked = endpoints.filter((e) => selected.has(e.url));
+  const columns: Column<Endpoint>[] = [
+    {
+      id: "url",
+      header: "Endpoint",
+      sortValue: (e) => e.url,
+      className: "w-full max-w-0",
+      cell: (e) => (
+        <div className="min-w-0">
+          <p className="truncate font-mono text-xs">{e.url}</p>
+          <p className="truncate text-xs text-muted-foreground">{e.events}</p>
+        </div>
+      ),
+    },
+    {
+      id: "status",
+      header: "Last",
+      hideBelow: "@xl",
+      sortValue: (e) => (e.status === "ok" ? 1 : 0),
+      cell: (e) => (
+        <span className="flex items-center gap-1.5 text-xs">
+          {e.status === "ok" ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" /> : <CircleX className="size-4 shrink-0 text-destructive" />}
+          <span className="text-muted-foreground">{e.last}</span>
+        </span>
+      ),
+    },
+    { id: "on", header: <span className="sr-only">On</span>, className: "w-0", cell: (e) => <Switch checked={e.on} aria-label={`Enable ${e.url}`} onCheckedChange={(v) => onToggle(e.url, v)} /> },
+  ];
+  return (
+    <>
+      <div className="overflow-hidden rounded-lg border">
+        <DataTable label="Webhook endpoints" rows={endpoints} columns={columns} rowId={(e) => e.url} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+      </div>
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-full"
+          onClick={() => {
+            const bad = picked.filter((e) => e.status !== "ok");
+            if (picked.length > bad.length) toast.success(`Test sent to ${picked.length - bad.length} ${picked.length - bad.length === 1 ? "endpoint" : "endpoints"}`);
+            if (bad.length) toast.error(`${bad.length} failed`, { description: bad[0]!.last });
+            clear();
+          }}
+        >
+          <Send /> Test
+        </Button>
+      </BulkBar>
+    </>
+  );
+}
+
 function WebhooksConfig() {
   const { go } = useNav();
   const [endpoints, setEndpoints] = useState(webhookEndpoints);
@@ -511,25 +620,7 @@ function WebhooksConfig() {
   return (
     <div className="space-y-6">
       <Section title="Endpoints" description="Each gets the events its alert subscriptions route to it.">
-        <div className="divide-y rounded-lg border">
-          {endpoints.map((e) => (
-            <div key={e.url} className="flex items-start gap-3 p-3">
-              {e.status === "ok" ? (
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <CircleX className="mt-0.5 size-4 shrink-0 text-destructive" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="break-all font-mono text-xs">{e.url}</p>
-                <p className="text-xs text-muted-foreground">{e.events}</p>
-                <p className="text-xs text-muted-foreground">
-                  <span className={e.status === "ok" ? "font-medium text-emerald-700 dark:text-emerald-400" : "font-medium text-destructive"}>{e.status === "ok" ? "Working" : "Failing"}</span> · Last: {e.last}
-                </p>
-              </div>
-              <Switch checked={e.on} aria-label={`Enable ${e.url}`} onCheckedChange={(v) => setEndpoints(endpoints.map((x) => (x.url === e.url ? { ...x, on: v } : x)))} />
-            </div>
-          ))}
-        </div>
+        <EndpointsTable endpoints={endpoints} onToggle={(u, v) => setEndpoints(endpoints.map((x) => (x.url === u ? { ...x, on: v } : x)))} />
         <div className="flex gap-2">
           <Input className="font-mono text-xs" placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="New endpoint URL" />
           <Button
@@ -752,7 +843,7 @@ function ConfigBody({ i }: { i: Integration }) {
 // ───────────────────────── page ─────────────────────────
 
 export default function Screen() {
-  const { edition, go } = useNav();
+  const { edition, go, screen, params } = useNav();
   const [statuses, setStatuses] = useState<Record<string, Status>>(() => Object.fromEntries(integrations.map((i) => [i.id, i.status])));
   const [current, setCurrent] = useState<Integration | null>(null);
   const [open, setOpen] = useState(false);
@@ -770,6 +861,84 @@ export default function Screen() {
 
   const currentStatus = current ? statuses[current.id] : "not set up";
 
+  // As on the page: cards grouped by category or a table, filters in the address. No checkboxes:
+  // the items are different kinds of integration, with nothing one action could do to all.
+  const setParam = (k: string, v: string[]) => go(screen, { ...params, [k]: joinParam(v) });
+  const cats = listParam(params, "category");
+  const stats = listParam(params, "status");
+  const [query, setQuery] = useState("");
+  const [view, setView] = useViewMode("integrations", "cards");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const text = query.trim().toLowerCase();
+  const shown = integrations.filter((i) => (!cats.length || cats.includes(i.category)) && (!stats.length || stats.includes(statuses[i.id]!)) && [i.name, i.detail].some((x) => x.toLowerCase().includes(text)));
+  const filtered = !!(text || cats.length || stats.length);
+  const resetFilters = () => {
+    setQuery("");
+    go(screen, Object.fromEntries(Object.entries(params).filter(([k]) => !["category", "status"].includes(k))));
+  };
+  const catCount = countBy(integrations, (i) => i.category);
+  const catOpts: FilterOption[] = categories.map((c) => ({ value: c, label: c, icon: categoryIcon[c], count: catCount.get(c) ?? 0 }));
+  const statCount = countBy(integrations, (i) => statuses[i.id]);
+  const statusOpts: FilterOption[] = [
+    { value: "connected", label: "Connected", icon: <CheckCircle2 className="text-emerald-600 dark:text-emerald-400" />, count: statCount.get("connected") ?? 0 },
+    { value: "error", label: "Error", icon: <CircleX className="text-destructive" />, count: statCount.get("error") ?? 0 },
+    { value: "not set up", label: "Not set up", icon: <CircleDashed className="text-muted-foreground" />, count: statCount.get("not set up") ?? 0 },
+  ];
+  const actionsFor = (i: Integration) => {
+    const status = statuses[i.id];
+    return status === "error" ? (
+      <>
+        <BusyButton size="sm" icon={<RefreshCw data-icon="inline-start" />} ms={1200} onDone={() => reconnect(i)}>
+          Reconnect
+        </BusyButton>
+        <Button variant="ghost" size="sm" onClick={() => openConfig(i)}>
+          <Settings2 data-icon="inline-start" /> Configure
+        </Button>
+      </>
+    ) : status === "connected" ? (
+      <>
+        <Button variant="outline" size="sm" onClick={() => openConfig(i)}>
+          <Settings2 data-icon="inline-start" /> Configure
+        </Button>
+        <BusyButton variant="ghost" size="sm" icon={<Zap data-icon="inline-start" />} onDone={() => runTest(i.id, i.name)}>
+          Test
+        </BusyButton>
+      </>
+    ) : (
+      <Button variant="outline" size="sm" onClick={() => openConfig(i)}>
+        <Plus data-icon="inline-start" /> Set up
+      </Button>
+    );
+  };
+  const columns: Column<Integration>[] = [
+    {
+      id: "name",
+      header: "Integration",
+      sortValue: (i) => i.name,
+      cell: (i) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="[&>span]:size-8">
+            <IntegrationTile id={i.id} />
+          </span>
+          <span className="truncate font-medium">{i.name}</span>
+        </div>
+      ),
+    },
+    { id: "category", header: "Category", hideBelow: "@4xl", sortValue: (i) => i.category, className: "text-muted-foreground", cell: (i) => i.category },
+    { id: "detail", header: "Detail", hideBelow: "@2xl", sortValue: (i) => i.detail, className: "w-full max-w-0 truncate text-xs text-muted-foreground", cell: (i) => i.detail },
+    { id: "status", header: "Status", hideBelow: "@xl", sortValue: (i) => ["error", "connected", "not set up"].indexOf(statuses[i.id]!), cell: (i) => <StatusBadge status={statuses[i.id]!} /> },
+    {
+      id: "actions",
+      header: <span className="sr-only">Actions</span>,
+      align: "right",
+      cell: (i) => (
+        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          {actionsFor(i)}
+        </div>
+      ),
+    },
+  ];
+
   return (
     <>
       <PageHeader
@@ -777,66 +946,89 @@ export default function Screen() {
         description={`Chat, issue trackers, email, webhooks, CI and MCP. Tokens are stored encrypted for this ${edition === "enterprise" ? "organization" : "workspace"}, and each connection runs in its worker.`}
       />
 
-      <div className="space-y-8">
-        {categories.map((cat) => {
-          const items = integrations.filter((i) => i.category === cat);
-          return (
-            <section key={cat} className="space-y-3">
-              <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                {categoryIcon[cat]}
-                {cat}
-              </h2>
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {items.map((i) => {
-                  const status = statuses[i.id];
-                  return (
-                    <Card key={i.id} size="sm">
-                      <CardHeader>
-                        <div className="flex min-w-0 items-start gap-3">
-                          <IntegrationTile id={i.id} />
-                          <div className="min-w-0 space-y-0.5">
-                            <CardTitle className="truncate">{i.name}</CardTitle>
-                            <CardDescription className={status === "error" ? "truncate text-xs text-destructive" : "truncate text-xs"}>{i.detail}</CardDescription>
-                          </div>
-                        </div>
-                        <CardAction>
-                          <StatusBadge status={status} />
-                        </CardAction>
-                      </CardHeader>
-                      <CardContent className="flex-1 text-muted-foreground">{i.description}</CardContent>
-                      <CardFooter className="flex-wrap gap-2">
-                        {status === "error" ? (
-                          <>
-                            <BusyButton size="sm" icon={<RefreshCw data-icon="inline-start" />} ms={1200} onDone={() => reconnect(i)}>
-                              Reconnect
-                            </BusyButton>
-                            <Button variant="ghost" size="sm" onClick={() => openConfig(i)}>
-                              <Settings2 data-icon="inline-start" /> Configure
-                            </Button>
-                          </>
-                        ) : status === "connected" ? (
-                          <>
-                            <Button variant="outline" size="sm" onClick={() => openConfig(i)}>
-                              <Settings2 data-icon="inline-start" /> Configure
-                            </Button>
-                            <BusyButton variant="ghost" size="sm" icon={<Zap data-icon="inline-start" />} onDone={() => runTest(i.id, i.name)}>
-                              Test
-                            </BusyButton>
-                          </>
-                        ) : (
-                          <Button variant="outline" size="sm" onClick={() => openConfig(i)}>
-                            <Plus data-icon="inline-start" /> Set up
-                          </Button>
-                        )}
-                      </CardFooter>
-                    </Card>
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <InputGroup className="h-8 w-full sm:w-64">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput placeholder="Search integrations" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search integrations" />
+        </InputGroup>
+        <MultiSelectFilter label="Category" icon={Layers} options={catOpts} value={cats} onChange={(v) => setParam("category", v)} />
+        <MultiSelectFilter label="Status" icon={CheckCircle2} options={statusOpts} value={stats} onChange={(v) => setParam("status", v)} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={resetFilters}>
+            Reset
+          </Button>
+        )}
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {shown.length} of {integrations.length}
+          </span>
+          {view === "cards" && <SortSelect columns={columns} sort={sort} onSortChange={setSort} />}
+          <ViewToggle value={view} onChange={setView} />
+        </div>
       </div>
+
+      {shown.length === 0 ? (
+        <Card>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <SearchX />
+              </EmptyMedia>
+              <EmptyTitle>No integrations match</EmptyTitle>
+              <EmptyDescription>Try another name, category or status.</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button variant="outline" size="sm" onClick={resetFilters}>
+                <FilterX data-icon="inline-start" /> Clear filters
+              </Button>
+            </EmptyContent>
+          </Empty>
+        </Card>
+      ) : view === "table" ? (
+        <Card className="gap-0 py-0">
+          <DataTable label="Integrations" rows={shown} columns={columns} rowId={(i) => i.id} rowLabel={(i) => i.name} sort={sort} onSortChange={setSort} groupBy={(i) => i.category} onRowClick={openConfig} />
+        </Card>
+      ) : (
+        <div className="space-y-8">
+          {categories.map((cat) => {
+            const items = sortRows(shown, columns, sort).filter((i) => i.category === cat);
+            if (!items.length) return null;
+            return (
+              <section key={cat} className="space-y-3">
+                <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                  {categoryIcon[cat]}
+                  {cat}
+                </h2>
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {items.map((i) => {
+                    const status = statuses[i.id];
+                    return (
+                      <Card key={i.id} size="sm">
+                        <CardHeader>
+                          <div className="flex min-w-0 items-start gap-3">
+                            <IntegrationTile id={i.id} />
+                            <div className="min-w-0 space-y-0.5">
+                              <CardTitle className="truncate">{i.name}</CardTitle>
+                              <CardDescription className={status === "error" ? "truncate text-xs text-destructive" : "truncate text-xs"}>{i.detail}</CardDescription>
+                            </div>
+                          </div>
+                          <CardAction>
+                            <StatusBadge status={status} />
+                          </CardAction>
+                        </CardHeader>
+                        <CardContent className="flex-1 text-muted-foreground">{i.description}</CardContent>
+                        <CardFooter className="flex-wrap gap-2">{actionsFor(i)}</CardFooter>
+                      </Card>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">

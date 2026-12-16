@@ -5,11 +5,13 @@
 import { cn } from "cn";
 import {
   Activity,
+  AppWindow,
   Ban,
   BookOpen,
   BookOpenText,
   Bot,
   Brain,
+  Building2,
   Calculator,
   CalendarClock,
   ChartColumn,
@@ -48,10 +50,16 @@ import {
   SlidersHorizontal,
   SquareTerminal,
   TriangleAlert,
+  UserRound,
   Wrench,
 } from "lucide-react";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { ConfirmBulk } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, useSelection } from "@/components/data/use-collection";
+import { BulkBar } from "@/components/data/view-toggle";
 import { BrandIcon } from "@/components/brand-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -77,7 +85,6 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/comp
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Edition, orgs, workspaces } from "../data";
@@ -371,6 +378,71 @@ function ClientSetup({ edition }: { edition: Edition }) {
   );
 }
 
+type Grant = (typeof oauthGrants)[Edition][number];
+
+/** Signed-in clients: a table with bulk Sign out (confirmed), as the connected apps on the page. */
+function GrantsTable({ grants, onSignOut, onSignOutAll }: { grants: Grant[]; onSignOut: (g: Grant) => void; onSignOutAll: (gs: Grant[]) => void }) {
+  const key = (g: Grant) => `${g.client}-${g.device}`;
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const { selected, setSelected, clear } = useSelection(grants.map(key));
+  const picked = grants.filter((g) => selected.has(key(g)));
+  const columns: Column<Grant>[] = [
+    {
+      id: "client",
+      header: "Client",
+      sortValue: (g) => g.client,
+      className: "w-full max-w-0",
+      cell: (g) => (
+        <div className="flex min-w-0 items-center gap-2">
+          <BrandIcon brand={clientBrand[g.client]} className="size-5" />
+          <div className="min-w-0">
+            <div className="truncate font-medium">{g.client}</div>
+            <div className="truncate text-xs text-muted-foreground">{g.device}</div>
+          </div>
+        </div>
+      ),
+    },
+    { id: "used", header: "Last used", hideBelow: "@xl", sortValue: (g) => g.lastUsed, className: "text-muted-foreground", cell: (g) => g.lastUsed },
+    {
+      id: "out",
+      header: <span className="sr-only">Sign out</span>,
+      className: "w-0",
+      cell: (g) => (
+        <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" aria-label={`Sign out ${g.client} on ${g.device}`} onClick={() => onSignOut(g)}>
+          <Ban /> Sign out
+        </Button>
+      ),
+    },
+  ];
+  return (
+    <>
+      <div className="overflow-hidden rounded-lg border">
+        <DataTable label="Signed-in clients" rows={grants} columns={columns} rowId={key} rowLabel={(g) => `${g.client} on ${g.device}`} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+      </div>
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" onClick={() => setConfirm(true)}>
+          <Ban /> Sign out
+        </Button>
+      </BulkBar>
+      <ConfirmBulk
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={`Sign out ${picked.length} ${picked.length === 1 ? "client" : "clients"}?`}
+        confirm="Sign out"
+        onConfirm={() => {
+          onSignOutAll(picked);
+          toast.success(`Signed out ${picked.length} ${picked.length === 1 ? "client" : "clients"}`);
+          clear();
+          setConfirm(false);
+        }}
+      >
+        Their next call gets 401. Each client has to sign in again in the browser.
+      </ConfirmBulk>
+    </>
+  );
+}
+
 function OAuthCard({ edition }: { edition: Edition }) {
   const enterprise = edition === "enterprise";
   const [grants, setGrants] = useState(oauthGrants[edition]);
@@ -404,22 +476,7 @@ function OAuthCard({ edition }: { edition: Edition }) {
           {grants.length === 0 ? (
             <p className="text-sm text-muted-foreground">No clients signed in.</p>
           ) : (
-            <ul className="divide-y rounded-lg border">
-              {grants.map((g) => (
-                <li key={`${g.client}-${g.device}`} className="flex min-w-0 items-center gap-3 px-3 py-2">
-                  <BrandIcon brand={clientBrand[g.client]} className="size-5" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{g.client}</div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {g.device} · used {g.lastUsed}
-                    </div>
-                  </div>
-                  <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" aria-label={`Sign out ${g.client} on ${g.device}`} onClick={() => setRevoking(g)}>
-                    <Ban /> Sign out
-                  </Button>
-                </li>
-              ))}
-            </ul>
+            <GrantsTable grants={grants} onSignOut={setRevoking} onSignOutAll={(gs) => setGrants((all) => all.filter((g) => !gs.includes(g)))} />
           )}
         </div>
       </CardContent>
@@ -466,6 +523,43 @@ function TokensCard({ edition, tokens, onRevoke }: { edition: Edition; tokens: M
   const { href } = useNav();
   const enterprise = edition === "enterprise";
   const [revoking, setRevoking] = useState<McpToken | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [sort, setSort] = useState<SortState | null>(null);
+  const { selected, setSelected, clear } = useSelection(tokens.map((t) => t.prefix));
+  const picked = tokens.filter((t) => selected.has(t.prefix));
+  const tokenColumns: Column<McpToken>[] = [
+    {
+      id: "name",
+      header: "Token",
+      sortValue: (t) => t.name,
+      className: "w-full max-w-0",
+      cell: (t) => (
+        <>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <KeyRound className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate font-medium">{t.name}</span>
+          </div>
+          <div className="truncate font-mono text-xs text-muted-foreground">{t.prefix}…</div>
+        </>
+      ),
+    },
+    { id: "scopes", header: "Scopes", hideBelow: "@4xl", sortValue: (t) => t.scopes.length, className: "max-w-72", cell: (t) => <ScopeBadges scopes={t.scopes} /> },
+    { id: "tenant", header: enterprise ? "Org" : "Workspace", hideBelow: "@3xl", sortValue: (t) => t.tenant, className: "text-muted-foreground", cell: (t) => t.tenant },
+    { id: "used", header: "Last used", hideBelow: "@xl", sortValue: (t) => t.lastUsed, className: "text-muted-foreground", cell: (t) => t.lastUsed },
+    { id: "expires", header: "Expires", hideBelow: "@3xl", sortValue: (t) => t.expires, className: "text-muted-foreground", cell: (t) => t.expires },
+    {
+      id: "revoke",
+      header: <span className="sr-only">Actions</span>,
+      align: "right",
+      cell: (t) => (
+        <Tip label="Revoke">
+          <Button variant="ghost" size="icon-sm" className="text-destructive hover:text-destructive" aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)}>
+            <Ban />
+          </Button>
+        </Tip>
+      ),
+    },
+  ];
 
   return (
     <Card className="min-w-0 gap-0 pb-0">
@@ -475,65 +569,40 @@ function TokensCard({ edition, tokens, onRevoke }: { edition: Edition; tokens: M
           {enterprise ? "Your tokens for clients that can't sign in with OAuth. Each acts as you in one org, with only its scopes." : "For clients that can't sign in with OAuth. Each acts in one workspace, with only its scopes."}
         </CardDescription>
       </CardHeader>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="pl-4">Token</TableHead>
-            <TableHead className="hidden lg:table-cell">Scopes</TableHead>
-            <TableHead className="hidden md:table-cell">{enterprise ? "Org" : "Workspace"}</TableHead>
-            <TableHead>Last used</TableHead>
-            <TableHead className="hidden md:table-cell">Expires</TableHead>
-            <TableHead className="pr-4 text-right">
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tokens.map((t) => (
-            <TableRow key={t.prefix}>
-              <TableCell className="max-w-40 pl-4 sm:max-w-64">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <KeyRound className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate font-medium">{t.name}</span>
-                </div>
-                <div className="truncate text-xs text-muted-foreground">
-                  <span className="font-mono">{t.prefix}…</span>
-                  <span className="lg:hidden"> · {t.scopes.length === 1 ? "1 scope" : `${t.scopes.length} scopes`}</span>
-                  <span className="md:hidden"> · {t.tenant}</span>
-                </div>
-              </TableCell>
-              <TableCell className="hidden max-w-72 lg:table-cell">
-                <ScopeBadges scopes={t.scopes} />
-              </TableCell>
-              <TableCell className="hidden text-muted-foreground md:table-cell">{t.tenant}</TableCell>
-              <TableCell className="text-muted-foreground">{t.lastUsed}</TableCell>
-              <TableCell className="hidden text-muted-foreground md:table-cell">{t.expires}</TableCell>
-              <TableCell className="pr-4 text-right">
-                <Tip label="Revoke">
-                  <Button variant="ghost" size="icon-sm" className="text-destructive hover:text-destructive" aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)}>
-                    <Ban />
-                  </Button>
-                </Tip>
-              </TableCell>
-            </TableRow>
-          ))}
-          {tokens.length === 0 && (
-            <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={6}>
-                <Empty className="py-8">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <KeyRound />
-                    </EmptyMedia>
-                    <EmptyTitle>No tokens</EmptyTitle>
-                    <EmptyDescription>Create one for a client that can't sign in with OAuth.</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
+      {tokens.length === 0 ? (
+        <Empty className="border-t py-8">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <KeyRound />
+            </EmptyMedia>
+            <EmptyTitle>No tokens</EmptyTitle>
+            <EmptyDescription>Create one for a client that can't sign in with OAuth.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <div className="border-t">
+          <DataTable label="Tokens" rows={tokens} columns={tokenColumns} rowId={(t) => t.prefix} rowLabel={(t) => t.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+        </div>
+      )}
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" onClick={() => setConfirmAll(true)}>
+          <Ban /> Revoke
+        </Button>
+      </BulkBar>
+      <ConfirmBulk
+        open={confirmAll}
+        onOpenChange={setConfirmAll}
+        title={`Revoke ${picked.length} ${picked.length === 1 ? "token" : "tokens"}?`}
+        confirm="Revoke"
+        onConfirm={() => {
+          picked.forEach(onRevoke);
+          toast.success(`Revoked ${picked.length} ${picked.length === 1 ? "token" : "tokens"}`, { description: enterprise ? "Recorded in the audit log." : undefined });
+          clear();
+          setConfirmAll(false);
+        }}
+      >
+        Clients using them get 401 from their next call. This can't be undone.
+      </ConfirmBulk>
       {enterprise && (
         <p className="border-t px-4 py-3 text-xs text-muted-foreground">
           Tokens that act for the org, for CI and the CLI, live in{" "}
@@ -954,99 +1023,91 @@ function ResultCell({ call }: { call: McpCall }) {
   );
 }
 
+/** A read-only log, as on the page: filters and sorting, no checkboxes (nothing to do to a past call). */
 function CallLog({ edition }: { edition: Edition }) {
   const enterprise = edition === "enterprise";
-  const [filter, setFilter] = useState<"all" | CallResult>("all");
-  const calls = mcpCalls[edition].filter((c) => filter === "all" || c.result === filter);
+  const all = mcpCalls[edition];
+  const [tools, setTools] = useState<string[]>([]);
+  const [who, setWho] = useState<string[]>([]);
+  const [clients, setClients] = useState<string[]>([]);
+  const [results, setResults] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortState | null>(null);
+  const whoOf = (c: McpCall) => c.user?.name ?? c.workspace ?? "";
+  const calls = all.filter((c) => (!tools.length || tools.includes(c.tool)) && (!who.length || who.includes(whoOf(c))) && (!clients.length || clients.includes(c.client)) && (!results.length || results.includes(c.result)));
+  const filtered = tools.length + who.length + clients.length + results.length > 0;
+  const toolOpts: FilterOption[] = [...countBy(all, (c) => c.tool)].map(([t, n]) => {
+    const I = toolIcon[t] ?? Wrench;
+    return { value: t, label: t, icon: <I />, count: n };
+  });
+  const whoOpts: FilterOption[] = [...countBy(all, whoOf)].map(([w, n]) => {
+    const u = all.find((c) => c.user?.name === w)?.user;
+    return u ? { value: w, label: w, avatar: { initials: u.initials }, count: n } : { value: w, label: w, icon: <Building2 />, count: n };
+  });
+  const clientOpts: FilterOption[] = [...countBy(all, (c) => c.client)].map(([c, n]) => ({ value: c, label: c, icon: <BrandIcon brand={clientBrand[c as McpClient]} tone="mono" />, count: n }));
+  const resultCount = countBy(all, (c) => c.result);
+  const resultOpts: FilterOption[] = (Object.keys(resultMeta) as CallResult[]).map((r) => {
+    const M = resultMeta[r].icon;
+    return { value: r, label: resultMeta[r].label, icon: <M className={resultMeta[r].className} />, count: resultCount.get(r) ?? 0 };
+  });
+  const columns: Column<McpCall>[] = [
+    { id: "time", header: "Time", sortValue: (c) => c.time, className: "font-mono text-xs text-muted-foreground", cell: (c) => c.time },
+    {
+      id: "tool",
+      header: "Tool",
+      sortValue: (c) => c.tool,
+      className: "w-full max-w-0",
+      cell: (c) => {
+        const ToolIcon = toolIcon[c.tool] ?? Wrench;
+        return (
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs">
+            <ToolIcon className="size-4 shrink-0 text-muted-foreground" /> <span className="truncate">{c.tool}</span>
+          </span>
+        );
+      },
+    },
+    {
+      id: "who",
+      header: enterprise ? "User" : "Workspace",
+      hideBelow: "@3xl",
+      sortValue: whoOf,
+      cell: (c) =>
+        c.user ? (
+          <span className="inline-flex items-center gap-2">
+            <PersonAvatar initials={c.user.initials} className="size-6" />
+            <span className="truncate">{c.user.name}</span>
+          </span>
+        ) : (
+          <span className="text-muted-foreground">{c.workspace}</span>
+        ),
+    },
+    { id: "client", header: "Client", hideBelow: "@3xl", sortValue: (c) => c.client, cell: (c) => <ClientName client={c.client} /> },
+    { id: "result", header: "Result", hideBelow: "@xl", sortValue: (c) => ["error", "denied", "ok"].indexOf(c.result), className: "max-w-64 whitespace-normal", cell: (c) => <ResultCell call={c} /> },
+    { id: "ms", header: "Duration", align: "right", hideBelow: "@2xl", sortValue: (c) => c.ms, className: "text-muted-foreground tabular-nums", cell: (c) => `${c.ms} ms` },
+  ];
 
   return (
     <Card className="min-w-0 gap-0 pb-0">
       <CardHeader className="pb-4">
         <CardHeading icon={<History />}>Call log</CardHeading>
         <CardDescription>{enterprise ? "Last 24 hours. Every call is also in the audit log." : "Last 24 hours, kept for 30 days."}</CardDescription>
-        <CardAction>
-          <Select value={filter} onValueChange={(v) => setFilter(v as typeof filter)}>
-            <SelectTrigger size="sm" aria-label="Filter by result" className="w-36">
-              <ListFilter className="text-muted-foreground" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper" align="end">
-              <SelectItem value="all">All results</SelectItem>
-              <SelectItem value="ok">OK</SelectItem>
-              <SelectItem value="denied">Denied</SelectItem>
-              <SelectItem value="error">Error</SelectItem>
-            </SelectContent>
-          </Select>
-        </CardAction>
       </CardHeader>
-      {calls.length === 0 ? (
-        <Empty className="border-t py-10">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <History />
-            </EmptyMedia>
-            <EmptyTitle>No calls match</EmptyTitle>
-            <EmptyDescription>Nothing with that result in the last 24 hours.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="pl-4">Time</TableHead>
-              <TableHead>Tool</TableHead>
-              {enterprise ? <TableHead className="hidden md:table-cell">User</TableHead> : <TableHead className="hidden lg:table-cell">Workspace</TableHead>}
-              <TableHead className="hidden md:table-cell">Client</TableHead>
-              <TableHead className="hidden sm:table-cell">Result</TableHead>
-              <TableHead className="hidden pr-4 text-right sm:table-cell">Duration</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {calls.map((c) => {
-              const ToolIcon = toolIcon[c.tool] ?? Wrench;
-              const m = resultMeta[c.result];
-              return (
-                <TableRow key={`${c.time}-${c.tool}`} className="align-top">
-                  <TableCell className="pl-4 font-mono text-xs text-muted-foreground">{c.time}</TableCell>
-                  <TableCell className="max-w-52 whitespace-normal">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-xs">
-                      <ToolIcon className="size-4 shrink-0 text-muted-foreground" /> {c.tool}
-                    </span>
-                    <div className="mt-1 flex flex-col gap-1 text-xs text-muted-foreground md:hidden">
-                      <span className="truncate">
-                        {c.client} · {c.user?.name ?? c.workspace}
-                      </span>
-                      <span className={cn("inline-flex items-center gap-1.5 sm:hidden", m.className)}>
-                        <m.icon className="size-3.5 shrink-0" /> {m.label} · {c.ms} ms
-                      </span>
-                      {c.detail && <span className="sm:hidden">{c.detail}</span>}
-                    </div>
-                  </TableCell>
-                  {enterprise ? (
-                    <TableCell className="hidden md:table-cell">
-                      {c.user && (
-                        <span className="inline-flex items-center gap-2">
-                          <PersonAvatar initials={c.user.initials} className="size-6" />
-                          <span className="truncate">{c.user.name}</span>
-                        </span>
-                      )}
-                    </TableCell>
-                  ) : (
-                    <TableCell className="hidden text-muted-foreground lg:table-cell">{c.workspace}</TableCell>
-                  )}
-                  <TableCell className="hidden md:table-cell">
-                    <ClientName client={c.client} />
-                  </TableCell>
-                  <TableCell className="hidden max-w-64 sm:table-cell">
-                    <ResultCell call={c} />
-                  </TableCell>
-                  <TableCell className="hidden pr-4 text-right text-muted-foreground tabular-nums sm:table-cell">{c.ms} ms</TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
+        <MultiSelectFilter label="Tool" icon={Wrench} options={toolOpts} value={tools} onChange={setTools} />
+        <MultiSelectFilter label={enterprise ? "User" : "Workspace"} icon={enterprise ? UserRound : Building2} options={whoOpts} value={who} onChange={setWho} />
+        <MultiSelectFilter label="Client" icon={AppWindow} options={clientOpts} value={clients} onChange={setClients} />
+        <MultiSelectFilter label="Result" icon={ListFilter} options={resultOpts} value={results} onChange={setResults} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={() => (setTools([]), setWho([]), setClients([]), setResults([]))}>
+            Reset
+          </Button>
+        )}
+        <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+          {calls.length} of {all.length}
+        </span>
+      </div>
+      <div className="border-t">
+        <DataTable label="MCP call log" rows={calls} columns={columns} rowId={(c) => `${c.time}-${c.tool}`} sort={sort} onSortChange={setSort} empty="No calls match." />
+      </div>
     </Card>
   );
 }

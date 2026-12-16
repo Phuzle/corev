@@ -1,10 +1,15 @@
-import { type McpCallLog, type McpGrantRow, type McpInfo, type McpSettings, type McpStatus, type McpSwitch, MCP_SWITCH_POLICY, type McpTokenCreated, type McpTokenRow } from "@shared/mcp";
+import { type McpCall, type McpCallLog, type McpGrantRow, type McpInfo, type McpSettings, type McpStatus, type McpSwitch, MCP_SWITCH_POLICY, type McpTokenCreated, type McpTokenRow } from "@shared/mcp";
 import { Link, useParams } from "@tanstack/react-router";
-import { Activity, AppWindow, CircleCheck, CircleX, Copy, Globe, Info, KeyRound, Lock, Plug, Plus, RefreshCw, ScrollText, ShieldAlert, SquareTerminal, Trash2, TriangleAlert, Unplug, Wrench } from "lucide-react";
+import { Activity, AppWindow, CircleCheck, CircleX, Copy, Globe, Info, KeyRound, Lock, Plug, Plus, RefreshCw, ScrollText, ShieldAlert, SquareTerminal, Trash2, TriangleAlert, Unplug, Users, Wrench } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
 import { BrandIcon } from "@/components/brand-icon";
+import { ConfirmBulk } from "@/components/data/collection";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, useBulk, useSelection } from "@/components/data/use-collection";
+import { BulkBar } from "@/components/data/view-toggle";
 import { PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -17,7 +22,6 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -202,7 +206,6 @@ function TokensCard({ ws, onCreated }: { ws: string; onCreated: (t: McpTokenCrea
       onCreated(t);
     },
   });
-  const revoke = useWsMutation(ws, (id: string) => api(wsPath(ws, `/mcp/tokens/${id}`), { method: "DELETE" }), { invalidate: [["mcp", "tokens"]], success: "Token revoked" });
   const reset = (o: boolean) => {
     setOpen(o);
     if (!o) {
@@ -264,55 +267,217 @@ function TokensCard({ ws, onCreated }: { ws: string; onCreated: (t: McpTokenCrea
           </EmptyHeader>
         </Empty>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Token</TableHead>
-              <TableHead>Last used</TableHead>
-              <TableHead className="w-0" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.data.map((t) => (
-              <TableRow key={t.id}>
-                <TableCell className="font-medium">{t.name}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{t.prefix}_…</TableCell>
-                <TableCell className="text-muted-foreground">{t.last_used ? ago(t.last_used) : "Never"}</TableCell>
-                <TableCell>
-                  <AlertDialog>
-                    <AlertDialogTrigger asChild>
-                      <Button variant="ghost" size="icon-xs" aria-label={`Revoke ${t.name}`}>
-                        <Trash2 />
-                      </Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>Revoke “{t.name}”?</AlertDialogTitle>
-                        <AlertDialogDescription>Clients using it stop working at once.</AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction variant="destructive" onClick={() => revoke.mutate(t.id)}>
-                          <Trash2 data-icon="inline-start" /> Revoke
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <TokensTable ws={ws} rows={list.data} />
       )}
     </Section>
+  );
+}
+
+// The three lists on this page are tables only: each sits in its own settings card next to
+// the setup it belongs to, and a token or a log line has too little to show as a card.
+
+function TokensTable({ ws, rows }: { ws: string; rows: McpTokenRow[] }) {
+  const bulk = useBulk(ws);
+  const [sort, setSort] = useState<SortState | null>({ id: "used", dir: "asc" });
+  const [confirm, setConfirm] = useState(false);
+  const { selected, setSelected, clear } = useSelection(rows.map((t) => t.id));
+  const picked = rows.filter((t) => selected.has(t.id));
+  const revoke = useWsMutation(ws, (id: string) => api(wsPath(ws, `/mcp/tokens/${id}`), { method: "DELETE" }), { invalidate: [["mcp", "tokens"]], success: "Token revoked" });
+  const revokeAll = () =>
+    void bulk
+      .run(picked, (t) => api(wsPath(ws, `/mcp/tokens/${t.id}`), { method: "DELETE" }), { done: (n) => `Revoked ${countOf(n, "token")}`, invalidate: [["mcp", "tokens"]], name: (t) => t.name })
+      .then(() => (clear(), setConfirm(false)));
+  const columns: Column<McpTokenRow>[] = [
+    { id: "name", header: "Name", sortValue: (t) => t.name, className: "font-medium", cell: (t) => t.name },
+    { id: "token", header: "Token", hideBelow: "@xl", className: "font-mono text-xs text-muted-foreground", cell: (t) => `${t.prefix}_…` },
+    { id: "used", header: "Last used", sortValue: (t) => (t.last_used ? -t.last_used : null), className: "text-muted-foreground", cell: (t) => (t.last_used ? ago(t.last_used) : "Never") },
+    {
+      id: "revoke",
+      header: <span className="sr-only">Revoke</span>,
+      className: "w-0",
+      cell: (t) => (
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label={`Revoke ${t.name}`}>
+              <Trash2 />
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Revoke “{t.name}”?</AlertDialogTitle>
+              <AlertDialogDescription>Clients using it stop working at once.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => revoke.mutate(t.id)}>
+                <Trash2 data-icon="inline-start" /> Revoke
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable label="MCP tokens" rows={rows} columns={columns} rowId={(t) => t.id} rowLabel={(t) => t.name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={bulk.pending} onClick={() => setConfirm(true)}>
+          <Trash2 /> Revoke
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={confirm} onOpenChange={setConfirm} title={`Revoke ${countOf(picked.length, "token")}?`} confirm="Revoke" onConfirm={revokeAll}>
+        Clients using them stop working at once.
+      </ConfirmBulk>
+    </>
+  );
+}
+
+function AppsTable({ ws, rows }: { ws: string; rows: McpGrantRow[] }) {
+  const bulk = useBulk(ws);
+  const [sort, setSort] = useState<SortState | null>({ id: "used", dir: "asc" });
+  const [confirm, setConfirm] = useState(false);
+  const { selected, setSelected, clear } = useSelection(rows.map((g) => g.id));
+  const picked = rows.filter((g) => selected.has(g.id));
+  const revoke = useWsMutation(ws, (id: string) => api(wsPath(ws, `/mcp/grants/${id}`), { method: "DELETE" }), { invalidate: [["mcp", "grants"]], success: "Disconnected" });
+  const disconnectAll = () =>
+    void bulk
+      .run(picked, (g) => api(wsPath(ws, `/mcp/grants/${g.id}`), { method: "DELETE" }), { done: (n) => `Disconnected ${countOf(n, "app")}`, invalidate: [["mcp", "grants"]], name: (g) => g.client_name })
+      .then(() => (clear(), setConfirm(false)));
+  const used = (g: McpGrantRow) => g.last_used ?? g.created_at;
+  const columns: Column<McpGrantRow>[] = [
+    { id: "app", header: "App", sortValue: (g) => g.client_name, className: "font-medium", cell: (g) => g.client_name },
+    {
+      id: "scopes",
+      header: "May",
+      hideBelow: "@xl",
+      className: "whitespace-normal",
+      cell: (g) => (
+        <div className="flex flex-wrap gap-1">
+          {g.scopes.map((sc) => (
+            <Badge key={sc} variant="outline" className="font-mono text-[11px]">
+              {sc}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
+    { id: "used", header: "Last used", sortValue: (g) => -used(g), className: "text-muted-foreground", cell: (g) => ago(used(g)) },
+    {
+      id: "disconnect",
+      header: <span className="sr-only">Disconnect</span>,
+      className: "w-0",
+      cell: (g) => (
+        <Button variant="ghost" size="xs" onClick={() => revoke.mutate(g.id)}>
+          <Unplug data-icon="inline-start" /> Disconnect
+        </Button>
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable label="Connected apps" rows={rows} columns={columns} rowId={(g) => g.id} rowLabel={(g) => g.client_name} selected={selected} onSelectedChange={setSelected} sort={sort} onSortChange={setSort} />
+      <BulkBar count={picked.length} onClear={clear}>
+        <Button size="sm" variant="outline" className="h-7 rounded-full text-destructive" disabled={bulk.pending} onClick={() => setConfirm(true)}>
+          <Unplug /> Disconnect
+        </Button>
+      </BulkBar>
+      <ConfirmBulk open={confirm} onOpenChange={setConfirm} title={`Disconnect ${countOf(picked.length, "app")}?`} confirm="Disconnect" onConfirm={disconnectAll}>
+        They lose access at once and have to sign in to corev again.
+      </ConfirmBulk>
+    </>
+  );
+}
+
+const callName = (c: McpCall) => c.tool.replace(/^tools\/call:/, "");
+const initials = (s: string) =>
+  s
+    .split(/[\s@._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+
+/** A read-only log: filters and sorting, no selection (nothing to do to a past call). */
+function LogTable({ calls }: { calls: McpCall[] }) {
+  const [who, setWho] = useState<string[]>([]);
+  const [clients, setClients] = useState<string[]>([]);
+  const [tools, setTools] = useState<string[]>([]);
+  const [results, setResults] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortState | null>({ id: "at", dir: "desc" });
+  const clientOf = (c: McpCall) => c.client ?? "—";
+  const shown = calls.filter(
+    (c) => (!who.length || who.includes(c.actor)) && (!clients.length || clients.includes(clientOf(c))) && (!tools.length || tools.includes(callName(c))) && (!results.length || results.includes(c.ok ? "ok" : "failed")),
+  );
+  const whoOpts: FilterOption[] = [...countBy(calls, (c) => c.actor)].map(([a, n]) => ({ value: a, label: a, avatar: { initials: initials(a) }, count: n }));
+  const clientOpts: FilterOption[] = [...countBy(calls, clientOf)].map(([c, n]) => ({ value: c, label: c, icon: <AppWindow />, count: n }));
+  const toolOpts: FilterOption[] = [...countBy(calls, callName)].map(([t, n]) => ({ value: t, label: t, icon: <Wrench />, count: n }));
+  const resultCount = countBy(calls, (c) => (c.ok ? "ok" : "failed"));
+  const resultOpts: FilterOption[] = [
+    { value: "ok", label: "OK", icon: <CircleCheck className="text-emerald-600 dark:text-emerald-400" />, count: resultCount.get("ok") ?? 0 },
+    { value: "failed", label: "Failed", icon: <CircleX className="text-destructive" />, count: resultCount.get("failed") ?? 0 },
+  ];
+  const filtered = who.length + clients.length + tools.length + results.length > 0;
+  const columns: Column<McpCall>[] = [
+    { id: "at", header: "When", sortValue: (c) => c.at, className: "whitespace-nowrap text-muted-foreground", cell: (c) => ago(c.at) },
+    { id: "who", header: "Who", hideBelow: "@2xl", sortValue: (c) => c.actor, className: "max-w-48 truncate", cell: (c) => <span title={c.actor}>{c.actor}</span> },
+    {
+      id: "client",
+      header: "Client",
+      hideBelow: "@3xl",
+      sortValue: (c) => c.client,
+      className: "max-w-40 truncate text-muted-foreground",
+      cell: (c) => (
+        <span title={c.client ?? ""}>
+          {c.client ?? "—"} {c.detail?.via && <span className="text-xs">· {c.detail.via}</span>}
+        </span>
+      ),
+    },
+    {
+      id: "call",
+      header: "Call",
+      sortValue: callName,
+      className: "w-full max-w-0",
+      cell: (c) => (
+        <>
+          <span className="flex items-center gap-1.5">
+            {c.ok ? <CircleCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="OK" /> : <CircleX className="size-3.5 shrink-0 text-destructive" aria-label="Failed" />}
+            <code className="truncate text-xs">{callName(c)}</code>
+          </span>
+          {!c.ok && c.detail?.error && (
+            <p className="mt-0.5 truncate text-xs text-muted-foreground" title={c.detail.error}>
+              {c.detail.error}
+            </p>
+          )}
+        </>
+      ),
+    },
+    { id: "ms", header: "Time", align: "right", hideBelow: "@xl", sortValue: (c) => c.ms, className: "whitespace-nowrap text-muted-foreground", cell: (c) => fmtMs(c.ms) },
+  ];
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <MultiSelectFilter label="Who" icon={Users} options={whoOpts} value={who} onChange={setWho} />
+        <MultiSelectFilter label="Client" icon={AppWindow} options={clientOpts} value={clients} onChange={setClients} />
+        <MultiSelectFilter label="Call" icon={Wrench} options={toolOpts} value={tools} onChange={setTools} />
+        <MultiSelectFilter label="Result" icon={CircleCheck} options={resultOpts} value={results} onChange={setResults} />
+        {filtered && (
+          <Button size="sm" variant="ghost" className="h-8" onClick={() => (setWho([]), setClients([]), setTools([]), setResults([]))}>
+            Reset
+          </Button>
+        )}
+        <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+          {shown.length} of {calls.length}
+        </span>
+      </div>
+      <DataTable label="MCP call log" rows={shown} columns={columns} rowId={(c) => String(c.id)} sort={sort} onSortChange={setSort} empty="No call matches." />
+    </div>
   );
 }
 
 /** Enterprise: apps this member allowed through OAuth, and where org API tokens live. */
 function AppsCard({ ws }: { ws: string }) {
   const list = useWsQuery<McpGrantRow[]>(ws, "/mcp/grants", { key: ["mcp", "grants"] });
-  const revoke = useWsMutation(ws, (id: string) => api(wsPath(ws, `/mcp/grants/${id}`), { method: "DELETE" }), { invalidate: [["mcp", "grants"]], success: "Disconnected" });
   return (
     <Section
       title="Your connected apps"
@@ -331,38 +496,7 @@ function AppsCard({ ws }: { ws: string }) {
       ) : !list.data?.length ? (
         <p className="text-sm text-muted-foreground">No apps yet. Add corev to a client over HTTP and sign in when it asks.</p>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>App</TableHead>
-              <TableHead>May</TableHead>
-              <TableHead>Last used</TableHead>
-              <TableHead className="w-0" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.data.map((g) => (
-              <TableRow key={g.id}>
-                <TableCell className="font-medium">{g.client_name}</TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1">
-                    {g.scopes.map((s) => (
-                      <Badge key={s} variant="outline" className="font-mono text-[11px]">
-                        {s}
-                      </Badge>
-                    ))}
-                  </div>
-                </TableCell>
-                <TableCell className="text-muted-foreground">{g.last_used ? ago(g.last_used) : ago(g.created_at)}</TableCell>
-                <TableCell>
-                  <Button variant="ghost" size="xs" onClick={() => revoke.mutate(g.id)}>
-                    <Unplug data-icon="inline-start" /> Disconnect
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <AppsTable ws={ws} rows={list.data} />
       )}
     </Section>
   );
@@ -488,38 +622,7 @@ function LogCard({ ws }: { ws: string }) {
           <p className="mb-2 text-xs text-muted-foreground">
             {log.data.today} today{log.data.failed_today ? `, ${log.data.failed_today} failed` : ""}
           </p>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>When</TableHead>
-                <TableHead>Who</TableHead>
-                <TableHead>Client</TableHead>
-                <TableHead>Call</TableHead>
-                <TableHead className="text-right">Time</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {log.data.calls.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{ago(c.at)}</TableCell>
-                  <TableCell className="max-w-48 truncate" title={c.actor}>
-                    {c.actor}
-                  </TableCell>
-                  <TableCell className="max-w-40 truncate text-muted-foreground" title={c.client ?? ""}>
-                    {c.client ?? "—"} {c.detail?.via && <span className="text-xs">· {c.detail.via}</span>}
-                  </TableCell>
-                  <TableCell>
-                    <span className="flex items-center gap-1.5">
-                      {c.ok ? <CircleCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="OK" /> : <CircleX className="size-3.5 shrink-0 text-destructive" aria-label="Failed" />}
-                      <code className="text-xs">{c.tool.replace(/^tools\/call:/, "")}</code>
-                    </span>
-                    {!c.ok && c.detail?.error && <p className="mt-0.5 max-w-md truncate text-xs text-muted-foreground" title={c.detail.error}>{c.detail.error}</p>}
-                  </TableCell>
-                  <TableCell className="text-right whitespace-nowrap text-muted-foreground">{fmtMs(c.ms)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <LogTable calls={log.data.calls} />
         </>
       )}
     </Section>

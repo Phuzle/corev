@@ -1,9 +1,13 @@
 import { type AlertDelivery, EMAIL_PRESETS, type EmailPreset, type EmailSettings, type EmailWrite, type SenderCheck, type SmtpSecurity } from "@shared/governance";
 import { Link, useParams } from "@tanstack/react-router";
-import { AtSign, Check, CircleCheck, CircleX, Copy, ExternalLink, Globe, Info, KeyRound, Lock, LockOpen, Plug, RefreshCw, ScrollText, Send, Server, ShieldCheck, Trash2, TriangleAlert, Zap } from "lucide-react";
+import { AtSign, Check, CircleCheck, CircleX, Copy, ExternalLink, Globe, Info, KeyRound, Lock, LockOpen, Mail, Plug, RefreshCw, ScrollText, Send, Server, ShieldCheck, Trash2, TriangleAlert, Zap } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
+import { type Column, DataTable, type SortState } from "@/components/data/data-table";
+import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { countBy, countOf, useBulk, useSelection } from "@/components/data/use-collection";
+import { BulkBar } from "@/components/data/view-toggle";
 import { Code, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -17,10 +21,10 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ago, api, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { cn } from "@/lib/utils";
+import { useCan } from "@/lib/can";
 import { Need } from "@/lib/can-gate";
 
 // Integrations → Email: the workspace's SMTP sender, used for alert emails.
@@ -529,8 +533,74 @@ function TestCard({ ws, settings }: { ws: string; settings: EmailSettings }) {
   );
 }
 
+type LogStatus = AlertDelivery["status"];
+const logStatus: Record<LogStatus, { label: string; icon: typeof CircleCheck; tone: string }> = {
+  sent: { label: "Accepted", icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400" },
+  retrying: { label: "Retrying", icon: RefreshCw, tone: "text-amber-600 dark:text-amber-400" },
+  failed: { label: "Failed", icon: CircleX, tone: "text-destructive" },
+};
+const whatOf = (d: AlertDelivery) => (d.event_type === "test" ? "Test email" : d.event_type);
+
+function LogBadge({ status }: { status: LogStatus }) {
+  if (status === "sent")
+    return (
+      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+        <CircleCheck /> Accepted
+      </Badge>
+    );
+  if (status === "retrying")
+    return (
+      <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
+        <RefreshCw /> Retrying
+      </Badge>
+    );
+  return (
+    <Badge variant="destructive">
+      <CircleX /> Failed
+    </Badge>
+  );
+}
+
+// A time-ordered log: a table only (cards would repeat the same three fields with less room for the reply).
 function DeliveryLog({ ws }: { ws: string }) {
   const log = useWsQuery<AlertDelivery[]>(ws, "/email/log", { key: ["email", "log"] });
+  const can = useCan(ws);
+  const bulk = useBulk(ws);
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [whats, setWhats] = useState<string[]>([]);
+  const [sort, setSort] = useState<SortState | null>({ id: "at", dir: "desc" });
+  const rows = log.data ?? [];
+  const shown = rows.filter((d) => (!statuses.length || statuses.includes(d.status)) && (!whats.length || whats.includes(whatOf(d))));
+  const { selected, setSelected, clear } = useSelection(shown.map((d) => d.id));
+  const picked = shown.filter((d) => selected.has(d.id));
+  // Test sends aren't queued, so only alert emails that failed can be sent again.
+  const retryable = picked.filter((d) => d.status === "failed" && d.event_type !== "test");
+  const statusCount = countBy(rows, (d) => d.status);
+  const statusOpts: FilterOption[] = (Object.keys(logStatus) as LogStatus[]).map((k) => {
+    const M = logStatus[k].icon;
+    return { value: k, label: logStatus[k].label, icon: <M className={logStatus[k].tone} />, count: statusCount.get(k) ?? 0 };
+  });
+  const whatOpts: FilterOption[] = [...countBy(rows, whatOf)].map(([w, n]) => ({ value: w, label: w, icon: w === "Test email" ? <Send /> : <Mail />, count: n }));
+  const retryAll = () =>
+    void bulk
+      .run(
+        retryable,
+        async (d) => {
+          const r = await api<{ status: string; last_error?: string | null }>(wsPath(ws, `/alerts/log/${encodeURIComponent(d.delivery_id)}/retry`), { body: {} });
+          if (r.status !== "sent") throw new Error(r.last_error ?? "still failing");
+        },
+        { done: (n) => `Delivered ${countOf(n, "email")}`, invalidate: [["email", "log"]], name: whatOf },
+      )
+      .then(clear);
+
+  const columns: Column<AlertDelivery>[] = [
+    { id: "at", header: "When", sortValue: (d) => new Date(d.at).getTime(), className: "text-xs whitespace-nowrap text-muted-foreground", cell: (d) => ago(d.at) },
+    { id: "what", header: "What", sortValue: whatOf, className: "text-sm", cell: whatOf },
+    { id: "status", header: "Status", sortValue: (d) => ["failed", "retrying", "sent"].indexOf(d.status), cell: (d) => <LogBadge status={d.status} /> },
+    { id: "attempts", header: "Tries", hideBelow: "@2xl", align: "right", sortValue: (d) => d.attempts, className: "text-muted-foreground tabular-nums", cell: (d) => d.attempts },
+    { id: "reply", header: "Server reply", hideBelow: "@3xl", className: "w-full max-w-0 truncate font-mono text-xs text-muted-foreground", cell: (d) => (d.status === "sent" ? d.response : d.last_error) },
+  ];
+
   return (
     <Section
       className="lg:col-span-2"
@@ -560,41 +630,38 @@ function DeliveryLog({ ws }: { ws: string }) {
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="-mx-4 overflow-x-auto sm:mx-0">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4 sm:pl-2">When</TableHead>
-                <TableHead>What</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="hidden md:table-cell">Server reply</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {log.data.map((d) => (
-                <TableRow key={d.id}>
-                  <TableCell className="pl-4 text-xs whitespace-nowrap text-muted-foreground sm:pl-2">{ago(d.at)}</TableCell>
-                  <TableCell className="text-sm">{d.event_type === "test" ? "Test email" : d.event_type}</TableCell>
-                  <TableCell>
-                    {d.status === "sent" ? (
-                      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
-                        <CircleCheck /> Accepted
-                      </Badge>
-                    ) : d.status === "retrying" ? (
-                      <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">
-                        <RefreshCw /> Retrying
-                      </Badge>
-                    ) : (
-                      <Badge variant="destructive">
-                        <CircleX /> Failed
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="hidden max-w-md truncate font-mono text-xs text-muted-foreground md:table-cell">{d.status === "sent" ? d.response : d.last_error}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <MultiSelectFilter label="Status" icon={CircleCheck} options={statusOpts} value={statuses} onChange={setStatuses} />
+            <MultiSelectFilter label="What" icon={Mail} options={whatOpts} value={whats} onChange={setWhats} />
+            {(statuses.length > 0 || whats.length > 0) && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={() => (setStatuses([]), setWhats([]))}>
+                Reset
+              </Button>
+            )}
+            <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">
+              {shown.length} of {rows.length}
+            </span>
+          </div>
+          <div className="overflow-hidden rounded-lg border">
+            <DataTable
+              label="Email delivery log"
+              rows={shown}
+              columns={columns}
+              rowId={(d) => d.id}
+              rowLabel={(d) => `${whatOf(d)}, ${ago(d.at)}`}
+              selected={can("integrations.manage") ? selected : undefined}
+              onSelectedChange={setSelected}
+              sort={sort}
+              onSortChange={setSort}
+              empty="No email matches."
+            />
+          </div>
+          <BulkBar count={picked.length} onClear={clear}>
+            <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!retryable.length || bulk.pending} onClick={retryAll}>
+              {bulk.pending ? <Spinner /> : <RefreshCw />} Retry{retryable.length < picked.length ? ` (${retryable.length})` : ""}
+            </Button>
+          </BulkBar>
         </div>
       )}
     </Section>
