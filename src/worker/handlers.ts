@@ -284,8 +284,8 @@ export function handlers(): Record<string, Handler> {
       if (!SETTINGS[key]) throw new HttpError(400, `unknown setting ${key}`);
       // Layers above the one being written: instance (from main), then tenant for a repo write.
       const higher: Layer[] = (await policyLayers()).filter((l) => l.name === "instance" || (layer !== "tenant" && l.name === "tenant"));
-      if (p.value === null) tenant().store.setPolicy(layer, scope, key, null);
-      else tenant().store.setPolicy(layer, scope, key, { value: checkWrite(higher, layer, key, p.value), locked: !!p.locked }, str(p.actor) || undefined);
+      if (p.value === null) await tenant().store.setPolicy(layer, scope, key, null);
+      else await tenant().store.setPolicy(layer, scope, key, { value: checkWrite(higher, layer, key, p.value), locked: !!p.locked }, str(p.actor) || undefined);
       tenant().store.audit({ actor: str(p.actor) || "user", action: "policy.set", target: `${layer}${scope ? `:${scope}` : ""}:${key}`, detail: { value: p.value, locked: !!p.locked } });
       return { ok: true };
     },

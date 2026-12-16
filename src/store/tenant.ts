@@ -11,7 +11,7 @@ import type { PolicyEntry } from "../policy/resolve";
 import { SKILLS_MIGRATION } from "../skills/store";
 import { ALERTS_MIGRATION } from "../alerts/store";
 import { INTEGRATIONS_MIGRATION } from "../integrations/store";
-import { desc, eq, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, notInArray } from "drizzle-orm";
 import { type Orm, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
 
@@ -201,24 +201,34 @@ export class TenantStore {
 
   // ---- policies (tenant layer: scope ""; repo layer: scope = repo key)
 
-  policyLayer(layer: "tenant" | "team" | "repo", scope = ""): Record<string, PolicyEntry> {
+  async policyLayer(layer: "tenant" | "team" | "repo", scope = ""): Promise<Record<string, PolicyEntry>> {
+    const { db, t } = this.orm;
+    const p = t.policies;
     const out: Record<string, PolicyEntry> = {};
-    for (const r of this.db.query("SELECT key, value, locked, updated_by FROM policies WHERE layer = ? AND scope = ?").all(layer, scope) as any[]) {
+    for (const r of await db.select().from(p).where(and(eq(p.layer, layer), eq(p.scope, scope)))) {
       out[r.key] = { value: JSON.parse(r.value), locked: !!r.locked, by: r.updated_by ?? undefined };
     }
     return out;
   }
 
-  policyScopes(layer: "repo"): string[] {
-    return (this.db.query("SELECT DISTINCT scope FROM policies WHERE layer = ? ORDER BY scope").all(layer) as { scope: string }[]).map((r) => r.scope);
+  async policyScopes(layer: "repo"): Promise<string[]> {
+    const { db, t } = this.orm;
+    const p = t.policies;
+    return (await db.selectDistinct({ scope: p.scope }).from(p).where(eq(p.layer, layer)).orderBy(asc(p.scope))).map((r) => r.scope);
   }
 
-  setPolicy(layer: "tenant" | "team" | "repo", scope: string, key: string, entry: PolicyEntry | null, by?: string) {
-    if (!entry) this.db.query("DELETE FROM policies WHERE layer = ? AND scope = ? AND key = ?").run(layer, scope, key);
-    else
-      this.db
-        .query("INSERT INTO policies (layer, scope, key, value, locked, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(layer, scope, key) DO UPDATE SET value = excluded.value, locked = excluded.locked, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
-        .run(layer, scope, key, JSON.stringify(entry.value), entry.locked ? 1 : 0, Date.now(), by ?? null);
+  async setPolicy(layer: "tenant" | "team" | "repo", scope: string, key: string, entry: PolicyEntry | null, by?: string) {
+    const { db, t } = this.orm;
+    const p = t.policies;
+    if (!entry) {
+      await db.delete(p).where(and(eq(p.layer, layer), eq(p.scope, scope), eq(p.key, key)));
+      return;
+    }
+    const row = { layer, scope, key, value: JSON.stringify(entry.value), locked: entry.locked ? 1 : 0, updated_at: Date.now(), updated_by: by ?? null };
+    await db
+      .insert(p)
+      .values(row)
+      .onConflictDoUpdate({ target: [p.layer, p.scope, p.key], set: { value: row.value, locked: row.locked, updated_at: row.updated_at, updated_by: row.updated_by } });
   }
 
   // ---- audit

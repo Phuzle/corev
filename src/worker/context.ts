@@ -50,9 +50,9 @@ export function assertTenant(id: string) {
 export async function policyLayers(repo?: string, run: Layer["entries"] = {}): Promise<Layer[]> {
   const c = tenant();
   const upper = await c.main.call<Layer[]>("policy.upper", {});
-  const layers: Layer[] = [...upper, { name: "tenant", entries: c.store.policyLayer("tenant") }];
-  for (const team of teamLayers()) layers.push({ name: "team", scope: team, entries: c.store.policyLayer("team", team) });
-  if (repo) layers.push({ name: "repo", scope: repo, entries: c.store.policyLayer("repo", repo) });
+  const layers: Layer[] = [...upper, { name: "tenant", entries: await c.store.policyLayer("tenant") }];
+  for (const team of teamLayers()) layers.push({ name: "team", scope: team, entries: await c.store.policyLayer("team", team) });
+  if (repo) layers.push({ name: "repo", scope: repo, entries: await c.store.policyLayer("repo", repo) });
   layers.push({ name: "run", entries: run });
   return layers;
 }

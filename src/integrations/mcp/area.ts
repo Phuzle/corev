@@ -25,21 +25,21 @@ const KEEP_CALLS = 5000;
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const strs = (v: unknown, max = 50) => (Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, max) : typeof v === "string" && v ? [v] : []);
 
-function moveOldSettings() {
+async function moveOldSettings() {
   const store = tenant().store;
   const old = store.get<Partial<Record<McpSwitch, unknown>> & { updated_by?: string }>(OLD_SETTINGS_KEY);
   if (!old) return;
-  const org = store.policyLayer("tenant");
+  const org = await store.policyLayer("tenant");
   for (const k of SWITCHES) {
     const key = MCP_SWITCH_POLICY[k];
-    if (typeof old[k] === "boolean" && !org[key]) store.setPolicy("tenant", "", key, { value: old[k] }, old.updated_by);
+    if (typeof old[k] === "boolean" && !org[key]) await store.setPolicy("tenant", "", key, { value: old[k] }, old.updated_by);
   }
   store.db.query("DELETE FROM kv WHERE key = ?").run(OLD_SETTINGS_KEY);
 }
 
 /** The posting switches for the current member: instance, org and their teams' policies. */
 export async function mcpSettings(): Promise<McpSettings> {
-  moveOldSettings();
+  await moveOldSettings();
   const layers = await policyLayers();
   const out: McpSettings = { post_review: false, apply_description: false, source: {}, locked: {} };
   for (const k of SWITCHES) {
@@ -122,15 +122,15 @@ export const mcpArea: ApiArea = {
     "mcp.settings.get": () => mcpSettings(),
     /** Writes the org's policy layer, as the Policies page would; an instance lock refuses it (403). The org's own lock stays. */
     "mcp.settings.set": async (p) => {
-      moveOldSettings();
+      await moveOldSettings();
       const store = tenant().store;
       const instance = (await policyLayers()).filter((l) => l.name === "instance");
-      const org = store.policyLayer("tenant");
+      const org = await store.policyLayer("tenant");
       const changed: Partial<Record<McpSwitch, boolean>> = {};
       for (const k of SWITCHES) {
         if (typeof p[k] !== "boolean") continue;
         const key = MCP_SWITCH_POLICY[k];
-        store.setPolicy("tenant", "", key, { value: checkWrite(instance, "tenant", key, p[k]), locked: !!org[key]?.locked }, actorOf(p));
+        await store.setPolicy("tenant", "", key, { value: checkWrite(instance, "tenant", key, p[k]), locked: !!org[key]?.locked }, actorOf(p));
         changed[k] = p[k];
       }
       store.audit({ actor: actorOf(p), action: "mcp.settings", detail: changed });

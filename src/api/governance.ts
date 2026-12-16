@@ -233,7 +233,7 @@ export const governance: ApiArea = {
       const t = tenant();
       const seen = (t.store.db.query("SELECT DISTINCT repo FROM agent_runs WHERE repo != '' ORDER BY repo").all() as { repo: string }[]).map((r) => r.repo);
       const instance = (await policyLayers()).find((l) => l.name === "instance")?.entries ?? {};
-      return { with_entries: t.store.policyScopes("repo"), seen, instance };
+      return { with_entries: await t.store.policyScopes("repo"), seen, instance };
     },
 
     "governance.usage.history": (p) => usageHistory(Number(p.days) || 30),
