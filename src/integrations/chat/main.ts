@@ -4,6 +4,7 @@ import { clientIp } from "../../auth/client-ip";
 import type { Actor } from "../../auth/rbac";
 import { HttpError } from "../../exec";
 import type { ControlStore } from "../../store/control";
+import { and, asc, eq, gte, isNull, like, lt, or, type SQL } from "drizzle-orm";
 import type { IntegrationDeps, IntegrationRoutes } from "../main-routes";
 
 // Main-process side of the chat bots: linking a chat account to a member (the bot sends a
@@ -47,14 +48,46 @@ interface UserRow {
   name: string;
 }
 
-/** The identity rows of a chat account: provider "slack" or an instance-suffixed "slack:…". */
-function identityUser(control: ControlStore, provider: ChatProvider, subject: string): UserRow | null {
-  return control.db
-    .query(
-      `SELECT u.id, u.email, u.name FROM identities i JOIN users u ON u.id = i.user_id AND u.disabled = 0
-       WHERE (i.provider = ? OR i.provider LIKE ?) AND i.subject = ? ORDER BY i.created_at LIMIT 1`,
-    )
-    .get(provider, `${provider}:%`, subject) as UserRow | null;
+/** How an identity was made: "chat-link" for one linked from chat (identities.data.via). */
+function viaOf(data: string | null | undefined): string | null {
+  try {
+    const v = (JSON.parse(data || "{}") as { via?: unknown }).via;
+    return typeof v === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A chat app's identity rows: provider "slack" or an instance-suffixed "slack:…". */
+function ofProvider(control: ControlStore, provider: string): SQL {
+  const i = control.orm.t.identities;
+  return or(eq(i.provider, provider), like(i.provider, `${provider}:%`))!;
+}
+
+/** The identity rows of a chat account. */
+async function identityUser(control: ControlStore, provider: ChatProvider, subject: string): Promise<UserRow | null> {
+  const { db, t } = control.orm;
+  const i = t.identities;
+  const [u] = await db
+    .select({ id: t.users.id, email: t.users.email, name: t.users.name })
+    .from(i)
+    .innerJoin(t.users, and(eq(t.users.id, i.user_id), eq(t.users.disabled, 0)))
+    .where(and(ofProvider(control, provider), eq(i.subject, subject)))
+    .orderBy(asc(i.created_at), asc(i.provider))
+    .limit(1);
+  return u ?? null;
+}
+
+/** Deletes a chat-link identity (never one used to sign in); true when one was removed. */
+async function removeChatLink(control: ControlStore, provider: string, subject: string, userId?: string): Promise<boolean> {
+  const i = control.orm.t.identities;
+  const key = and(eq(i.provider, provider), eq(i.subject, subject), ...(userId === undefined ? [] : [eq(i.user_id, userId)]));
+  return control.orm.tx(async (db) => {
+    const [r] = await db.select({ data: i.data }).from(i).where(key);
+    if (!r || viaOf(r.data) !== "chat-link") return false;
+    await db.delete(i).where(key);
+    return true;
+  });
 }
 
 /** The member (with their role, perms, teams and grants in `tenant`) behind a chat user, or null. */
@@ -62,42 +95,45 @@ export async function chatMember(control: ControlStore, tenant: string, p: any):
   if (!auth) return { who: null };
   const { provider, subject } = chatUserOf(p);
   let via: "identity" | "email" = "identity";
-  let u = identityUser(control, provider, subject);
+  let u = await identityUser(control, provider, subject);
   if (!u && p?.match_email === true && p?.email_verified === true) {
     const email = str(p?.email, 320);
     if (email.includes("@")) {
-      u = control.db.query("SELECT id, email, name FROM users WHERE email = ? COLLATE NOCASE AND disabled = 0").get(email) as UserRow | null;
+      const users = control.orm.t.users;
+      // users.email compares without case (NOCASE on SQLite, the nocase collation on PostgreSQL).
+      [u = null] = await control.orm.db.select({ id: users.id, email: users.email, name: users.name }).from(users).where(and(eq(users.email, email), eq(users.disabled, 0)));
       via = "email";
     }
   }
   if (!u) return { who: null };
   const who = await auth.inTenant({ kind: "user", id: u.id, name: u.name || u.email, email: u.email, perms: [] }, tenant);
   if (!who) return { who: null };
-  if (via === "identity") control.db.query("UPDATE identities SET last_used = ? WHERE (provider = ? OR provider LIKE ?) AND subject = ?").run(Date.now(), provider, `${provider}:%`, subject);
+  if (via === "identity") {
+    const i = control.orm.t.identities;
+    await control.orm.db.update(i).set({ last_used: Date.now() }).where(and(ofProvider(control, provider), eq(i.subject, subject)));
+  }
   return { who, via };
 }
 
 /** A one-time link token for a chat account: only its hash is stored; older unused ones for that account stop working. */
-export function createChatLink(control: ControlStore, tenant: string, p: any): { token: string; expires_at: number } {
+export async function createChatLink(control: ControlStore, tenant: string, p: any): Promise<{ token: string; expires_at: number }> {
   if (!auth) throw new HttpError(400, "linking chat accounts is for organizations");
   const { provider, subject } = chatUserOf(p);
   const token = randomBytes(24).toString("base64url");
   const now = Date.now();
   const expires = now + CHAT_LINK_TTL_MS;
-  control.db.transaction(() => {
-    control.db.query("DELETE FROM chat_links WHERE expires_at < ? OR (tenant = ? AND provider = ? AND subject = ? AND used_at IS NULL)").run(now - 86_400_000, tenant, provider, subject);
-    control.db
-      .query("INSERT INTO chat_links (hash, tenant, provider, subject, display, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(sha256(token), tenant, provider, subject, str(p?.display, 120) || null, now, expires);
-  })();
+  const l = control.orm.t.chat_links;
+  await control.orm.tx(async (db) => {
+    await db.delete(l).where(or(lt(l.expires_at, now - 86_400_000), and(eq(l.tenant, tenant), eq(l.provider, provider), eq(l.subject, subject), isNull(l.used_at))));
+    await db.insert(l).values({ hash: sha256(token), tenant, provider, subject, display: str(p?.display, 120) || null, created_at: now, expires_at: expires });
+  });
   return { token, expires_at: expires };
 }
 
 /** Removes the links made from chat for this account (never a sign-in identity). */
-export function unlinkChat(control: ControlStore, _tenant: string, p: any): { removed: number } {
+export async function unlinkChat(control: ControlStore, _tenant: string, p: any): Promise<{ removed: number }> {
   const { provider, subject } = chatUserOf(p);
-  const r = control.db.query("DELETE FROM identities WHERE provider = ? AND subject = ? AND json_extract(data, '$.via') = 'chat-link'").run(provider, subject);
-  return { removed: r.changes };
+  return { removed: (await removeChatLink(control, provider, subject)) ? 1 : 0 };
 }
 
 /**
@@ -139,22 +175,31 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
     return a;
   };
   const ws = (c: Context) => c.req.param("ws") ?? "";
-  const linkOf = (c: Context) => {
+  const { t: tb } = control.orm;
+  const linkOf = async (c: Context) => {
     const token = c.req.param("token") ?? "";
     if (!/^[\w-]{20,64}$/.test(token)) throw new HttpError(404, "this link isn't valid");
-    const r = control.db.query("SELECT * FROM chat_links WHERE hash = ? AND tenant = ?").get(sha256(token), ws(c)) as LinkRow | null;
+    const [r] = (await control.orm.db.select().from(tb.chat_links).where(and(eq(tb.chat_links.hash, sha256(token)), eq(tb.chat_links.tenant, ws(c))))) as LinkRow[];
     if (!r) throw new HttpError(404, "this link isn't valid: ask the bot for a new one with @corev link");
     return r;
   };
   const stateOf = (r: LinkRow) => (r.used_at ? "used" : r.expires_at < Date.now() ? "expired" : "ready");
-  const owner = (provider: string, subject: string) =>
-    control.db.query("SELECT user_id, json_extract(data, '$.via') AS via FROM identities WHERE (provider = ? OR provider LIKE ?) AND subject = ? LIMIT 1").get(provider, `${provider}:%`, subject) as { user_id: string; via: string | null } | null;
+  const owner = async (provider: string, subject: string) => {
+    const i = tb.identities;
+    const [r] = await control.orm.db
+      .select({ user_id: i.user_id, data: i.data })
+      .from(i)
+      .where(and(ofProvider(control, provider), eq(i.subject, subject)))
+      .orderBy(asc(i.provider))
+      .limit(1);
+    return r ? { user_id: r.user_id, via: viaOf(r.data) } : null;
+  };
 
   /** What a link connects, for the page to show before the member confirms. */
   app.get("/api/w/:ws/chat/links/:token", async (c) => {
     const a = await me(c);
-    const r = linkOf(c);
-    const o = owner(r.provider, r.subject);
+    const r = await linkOf(c);
+    const o = await owner(r.provider, r.subject);
     return c.json({
       provider: r.provider,
       app: APP[r.provider] ?? r.provider,
@@ -171,23 +216,35 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   /** The member confirms: the chat account becomes one of their identities. One use only. */
   app.post("/api/w/:ws/chat/links/:token", async (c) => {
     const a = await me(c);
-    const r = linkOf(c);
+    const r = await linkOf(c);
     const st = stateOf(r);
     if (st === "used") throw new HttpError(409, "this link was already used: ask the bot for a new one");
     if (st === "expired") throw new HttpError(410, "this link has expired: ask the bot for a new one with @corev link");
-    const o = owner(r.provider, r.subject);
+    const o = await owner(r.provider, r.subject);
     if (o && o.user_id !== a.id) throw new HttpError(409, `this ${APP[r.provider] ?? r.provider} account is already linked to another corev account`);
     const now = Date.now();
-    const ok = control.db.transaction(() => {
+    const l = tb.chat_links;
+    const ok = await control.orm.tx(async (db) => {
       // Claim the link first, so two clicks can't both use it.
-      const claimed = control.db.query("UPDATE chat_links SET used_at = ?, user_id = ? WHERE hash = ? AND used_at IS NULL AND expires_at >= ?").run(now, a.id, r.hash, now);
-      if (!claimed.changes) return false;
+      const claimed = await db
+        .update(l)
+        .set({ used_at: now, user_id: a.id })
+        .where(and(eq(l.hash, r.hash), isNull(l.used_at), gte(l.expires_at, now)))
+        .returning({ hash: l.hash });
+      if (!claimed.length) return false;
       if (!o)
-        control.db
-          .query("INSERT INTO identities (provider, subject, user_id, email, login, created_at, last_used, data) VALUES (?, ?, ?, NULL, NULL, ?, NULL, ?)")
-          .run(r.provider, r.subject, a.id, now, JSON.stringify({ via: "chat-link", display: r.display, tenant: r.tenant }));
+        await db.insert(tb.identities).values({
+          provider: r.provider,
+          subject: r.subject,
+          user_id: a.id,
+          email: null,
+          login: null,
+          created_at: now,
+          last_used: null,
+          data: JSON.stringify({ via: "chat-link", display: r.display, tenant: r.tenant }),
+        });
       return true;
-    })();
+    });
     if (!ok) throw new HttpError(409, "this link was already used: ask the bot for a new one");
     deps.audit(c, "chat.linked", `${r.provider}:${r.subject}`, { display: r.display }, r.tenant);
     return c.json({ ok: true, provider: r.provider, account: r.display ?? r.subject });
@@ -196,9 +253,12 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   /** The signed-in member's chat accounts (linked from chat, or from signing in with the app). */
   app.get("/api/w/:ws/chat/identities", async (c) => {
     const a = await me(c);
-    const rows = control.db
-      .query(`SELECT provider, subject, created_at, last_used, data FROM identities WHERE user_id = ? AND (${CHAT_PROVIDERS.map(() => "provider = ? OR provider LIKE ?").join(" OR ")}) ORDER BY created_at`)
-      .all(a.id, ...CHAT_PROVIDERS.flatMap((p) => [p, `${p}:%`])) as { provider: string; subject: string; created_at: number; last_used: number | null; data: string }[];
+    const i = tb.identities;
+    const rows = await control.orm.db
+      .select({ provider: i.provider, subject: i.subject, created_at: i.created_at, last_used: i.last_used, data: i.data })
+      .from(i)
+      .where(and(eq(i.user_id, a.id), or(...CHAT_PROVIDERS.map((p) => ofProvider(control, p)))))
+      .orderBy(asc(i.created_at), asc(i.provider), asc(i.subject));
     return c.json(
       rows.map((r) => {
         const d = JSON.parse(r.data || "{}") as { via?: string; display?: string };
@@ -265,10 +325,7 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   app.delete("/api/w/:ws/chat/identities", async (c) => {
     const a = await me(c);
     const b = await c.req.json<{ provider?: string; subject?: string }>().catch(() => ({}) as { provider?: string; subject?: string });
-    const r = control.db
-      .query("DELETE FROM identities WHERE user_id = ? AND provider = ? AND subject = ? AND json_extract(data, '$.via') = 'chat-link'")
-      .run(a.id, str(b.provider), str(b.subject, 260));
-    if (!r.changes) throw new HttpError(404, "no such chat link (an account you sign in with stays)");
+    if (!(await removeChatLink(control, str(b.provider), str(b.subject, 260), a.id))) throw new HttpError(404, "no such chat link (an account you sign in with stays)");
     deps.audit(c, "chat.unlinked", `${str(b.provider)}:${str(b.subject, 260)}`, undefined, ws(c));
     return c.json({ ok: true });
   });
