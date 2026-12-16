@@ -2,7 +2,7 @@
 
 corev keeps its data in SQLite unless `COREV_DATABASE_URL` is set. With it, corev uses PostgreSQL 14 or newer through Bun's built-in client, so there is nothing extra to install.
 
-> Status: `corev db migrate`, `corev db check` and `corev backup` work with PostgreSQL now. The server itself still runs on SQLite and refuses to start with `COREV_DATABASE_URL` set; that changes when the rest of the stores move over.
+Starting corev with `COREV_DATABASE_URL` set applies pending migrations to the instance schema, and each workspace's when its worker starts. Settings → System → Database shows the server version and, per schema, its migration count, last migration, size and health; compacting runs `VACUUM (ANALYZE)` on each table. Deleting a workspace drops its schema.
 
 ## Layout
 
@@ -63,4 +63,10 @@ The PostgreSQL tests run when `COREV_TEST_DATABASE_URL` is set:
 ```bash
 docker run -d --name corev-pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=corev postgres:17
 COREV_TEST_DATABASE_URL=postgres://postgres:corev@127.0.0.1:55432/postgres bun test test/store
+```
+
+The whole suite runs on PostgreSQL too: with `COREV_DATABASE_URL` set, each test home gets its own schemas and the run drops them at the end. Tests that read or seed rows directly use `test/db.ts`, which works on either backend.
+
+```bash
+COREV_DATABASE_URL=postgres://postgres:corev@127.0.0.1:55432/postgres bun test
 ```

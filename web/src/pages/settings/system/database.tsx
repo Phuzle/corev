@@ -272,7 +272,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
               </EmptyMedia>
               <EmptyTitle>Not set up</EmptyTitle>
               <EmptyDescription>
-                corev uses SQLite here. PostgreSQL support, with <Code>corev db migrate</Code> to move the data, is on its way; its connection, pool and health will show here.
+                corev uses SQLite here. To move, stop corev, run <Code>corev db migrate --from=sqlite</Code> with <Code>COREV_DATABASE_URL</Code> set, and start it with the same variable.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
