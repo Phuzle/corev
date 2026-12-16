@@ -243,7 +243,7 @@ export class ChatRuntime {
         if (cmd.cmd === "unlink") {
           const n = await this.deps.unlink(user);
           this.members.delete(`${record.id}|${record.updated_at}|${user.id}`);
-          this.deps.audit(`${user.provider}:${chatSubject(user)}`, "chat.unlinked", record.id, { removed: n });
+          await this.deps.audit(`${user.provider}:${chatSubject(user)}`, "chat.unlinked", record.id, { removed: n });
           return void (await ctx.tell(n ? `Done: this ${app} account is no longer linked to corev.` : `This ${app} account has no link made from chat. If you signed in to corev with ${app}, that sign-in still identifies you.`));
         }
         const l = await this.deps.link(user);
@@ -260,7 +260,7 @@ export class ChatRuntime {
 
     const found = await this.who(record, adapter, user);
     if ("refuse" in found) {
-      this.deps.audit(`${user.provider}:${chatSubject(user)}`, "chat.command_refused", record.id, { cmd: cmd.cmd, reason: "unknown user" });
+      await this.deps.audit(`${user.provider}:${chatSubject(user)}`, "chat.command_refused", record.id, { cmd: cmd.cmd, reason: "unknown user" });
       return void (await ctx.tell(found.refuse));
     }
     const who = found.who;
@@ -282,7 +282,7 @@ export class ChatRuntime {
     try {
       job = await this.deps.start(who, cmd.refs, { ...((cmd.group ?? ctx.group) ? { group: cmd.group ?? ctx.group } : {}) });
     } catch (e) {
-      this.deps.audit(who.name, "chat.command_refused", record.id, { cmd: "review", refs: cmd.refs, reason: message(e) });
+      await this.deps.audit(who.name, "chat.command_refused", record.id, { cmd: "review", refs: cmd.refs, reason: message(e) });
       return void (await ctx.tell(`I can't start that review: ${message(e)}`));
     }
     const mayPost = this.deps.mayPost(who, job);
@@ -297,7 +297,7 @@ export class ChatRuntime {
     }
     const url = this.reviewUrl(job.id);
     const id = await adapter.send(place, reviewReply(job, url, { mayPost, note }), user);
-    this.deps.audit(who.name, "chat.review_started", job.id, { integration: record.id, refs: cmd.refs, post });
+    await this.deps.audit(who.name, "chat.review_started", job.id, { integration: record.id, refs: cmd.refs, post });
     if (!id) return;
     await this.threads().add({ integration: record.id, place, message: id, review_id: job.id, user, ...(post ? { post: true } : {}), ...(note ? { note } : {}), ...(mayPost ? {} : { may_post: false }) });
     (await this.track()).add(job.id);
@@ -319,7 +319,7 @@ export class ChatRuntime {
       try {
         urls = await this.deps.post(found.who, ev.review_id);
       } catch (e) {
-        this.deps.audit(found.who.name, "chat.post_refused", ev.review_id, { integration: record.id, reason: message(e) });
+        await this.deps.audit(found.who.name, "chat.post_refused", ev.review_id, { integration: record.id, reason: message(e) });
         return void (await tell(`I can't post that review: ${message(e)}`));
       }
       await this.render(ev.review_id, { force: true });
