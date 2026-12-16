@@ -175,35 +175,35 @@ export function handlers(): Record<string, Handler> {
     "memory.import": async (p) => (await memoryStore()).importJson(actor(p), p.data, { overwrite: p.overwrite === true }),
 
     // ---- agents and groups
-    "agents.list": () => {
+    "agents.list": async () => {
       const s = tenant().store.agents;
-      return { agents: s.agents(), groups: s.groups() };
+      return { agents: await s.agents(), groups: await s.groups() };
     },
-    "agents.save": (p) => {
+    "agents.save": async (p) => {
       const a = p.agent as AgentDef;
       if (!a || typeof a !== "object") throw new HttpError(400, "send the agent");
-      tenant().store.agents.saveAgent(a);
+      await tenant().store.agents.saveAgent(a);
       tenant().store.audit({ actor: str(p.actor) || "user", action: "agent.save", target: a.id });
       return { ok: true };
     },
-    "agents.delete": (p) => {
-      tenant().store.agents.deleteAgent(str(p.id));
+    "agents.delete": async (p) => {
+      await tenant().store.agents.deleteAgent(str(p.id));
       tenant().store.audit({ actor: str(p.actor) || "user", action: "agent.delete", target: str(p.id) });
       return { ok: true };
     },
-    "groups.save": (p) => {
+    "groups.save": async (p) => {
       const g = p.group as GroupDef;
       if (!g || typeof g !== "object") throw new HttpError(400, "send the group");
       try {
-        tenant().store.agents.saveGroup(g);
+        await tenant().store.agents.saveGroup(g);
       } catch (e) {
         throw new HttpError(400, (e as Error).message);
       }
       tenant().store.audit({ actor: str(p.actor) || "user", action: "group.save", target: g.id });
       return { ok: true };
     },
-    "groups.delete": (p) => {
-      tenant().store.agents.deleteGroup(str(p.id));
+    "groups.delete": async (p) => {
+      await tenant().store.agents.deleteGroup(str(p.id));
       tenant().store.audit({ actor: str(p.actor) || "user", action: "group.delete", target: str(p.id) });
       return { ok: true };
     },

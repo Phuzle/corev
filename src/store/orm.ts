@@ -93,6 +93,14 @@ export function controlOrm(src: Database | SQL | Orm<ControlTables>): Orm<Contro
 
 const isSqlite = (x: unknown): x is Database => x instanceof Database;
 
+type KeyedTable = TenantTables["agents"];
+
+/** Inserts or replaces a row of an { id, data, updated_at } table (agents, connectors, host accounts…). */
+export async function upsertKeyed(o: Orm<unknown>, table: KeyedTable, id: string, data: unknown, db: OrmDb = o.db): Promise<void> {
+  const row = { id, data: JSON.stringify(data), updated_at: Date.now() };
+  await db.insert(table).values(row).onConflictDoUpdate({ target: table.id, set: { data: row.data, updated_at: row.updated_at } });
+}
+
 /** Tables of a schema module, for code that walks all of them (backup, copy, check). */
 export const SCHEMAS = {
   sqlite: { control: sqliteControl, tenant: sqliteTenant },

@@ -208,7 +208,7 @@ export async function detectRepo(ws: string, c: Change, force = false): Promise<
   const agentStore = t.store.agents;
   return ensureSetup(t.store, c, {
     mode: (values["repos.auto_setup"] as "apply" | "suggest" | "off") ?? "suggest",
-    catalog: catalog(agentStore.agentMap(), agentStore.groups().map((g) => g.id), tenantSkills()),
+    catalog: catalog(await agentStore.agentMap(), (await agentStore.groups()).map((g) => g.id), tenantSkills()),
     locked: await lockedSetupKeys(c.repo),
     force,
   });
@@ -508,7 +508,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
 
     const repo = fetched[0].repo;
     const agentStore = t.store.agents;
-    const agents = agentStore.agentMap();
+    const agents = await agentStore.agentMap();
     // Repo setup (§5c): detected from the base branch the first time, then applied as this run's defaults.
     let setup: RepoState | null = null;
     try {
@@ -580,7 +580,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       options,
       policy: values,
       agents,
-      groups: agentStore.groups(),
+      groups: await agentStore.groups(),
       skills: extras.skills.length ? mergeSkills(tenantSkills(), extras.skills).skills : tenantSkills(),
       disabledSkills: tuned.disabledSkills,
       pick: picker(w, values),
@@ -736,8 +736,8 @@ export async function estimateReview(ws: string, refs: string[], rawOptions: unk
   const values = tuned.values;
   fitGroup(tuned.options, values);
   const agentStore = t.store.agents;
-  const agents = agentStore.agentMap();
-  const f = forecast({ changes, options: tuned.options, policy: values, agents, groups: agentStore.groups() });
+  const agents = await agentStore.agentMap();
+  const f = forecast({ changes, options: tuned.options, policy: values, agents, groups: await agentStore.groups() });
   const pick = picker(w, values);
   const modelOf = new Map<string, string>();
   const model = (agent: string) => {

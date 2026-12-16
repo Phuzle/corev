@@ -1,4 +1,6 @@
 import type { Database } from "bun:sqlite";
+import { asc, eq } from "drizzle-orm";
+import { type Orm, type TenantTables, tenantOrm, upsertKeyed } from "../store/orm";
 import type { LanguageId } from "./languages";
 import { type AgentDef, type Category, type GroupDef, type GroupNode, TASKS, TOOL_NAMES } from "./types";
 
@@ -265,10 +267,15 @@ export function validateGroup(g: GroupDef, agents: Map<string, AgentDef>): strin
 // ---- tenant copies (tables from tenant migration 2)
 
 export class AgentStore {
-  constructor(private db: Database) {}
+  private o: Orm<TenantTables>;
+  constructor(db: Database | Orm<TenantTables>) {
+    this.o = tenantOrm(db);
+  }
 
-  agents(): AgentDef[] {
-    const saved = new Map((this.db.query("SELECT data FROM agents").all() as { data: string }[]).map((r) => {
+  async agents(): Promise<AgentDef[]> {
+    const { db, t } = this.o;
+    const rows = await db.select({ data: t.agents.data }).from(t.agents).orderBy(asc(t.agents.id));
+    const saved = new Map(rows.map((r) => {
       const a = JSON.parse(r.data) as AgentDef;
       return [a.id, a];
     }));
@@ -280,22 +287,24 @@ export class AgentStore {
     return [...out, ...[...saved.values()].map((a) => ({ ...a, builtin: false }))];
   }
 
-  agentMap(): Map<string, AgentDef> {
-    return new Map(this.agents().map((a) => [a.id, a]));
+  async agentMap(): Promise<Map<string, AgentDef>> {
+    return new Map((await this.agents()).map((a) => [a.id, a]));
   }
 
-  saveAgent(a: AgentDef) {
+  async saveAgent(a: AgentDef) {
     if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(a.id)) throw new Error("agent id: lowercase letters, digits and dashes, up to 48");
-    this.db.query("INSERT INTO agents (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at").run(a.id, JSON.stringify(a), Date.now());
+    await upsertKeyed(this.o, this.o.t.agents, a.id, a);
   }
 
   /** Deletes a custom agent, or resets a built-in to its shipped version. */
-  deleteAgent(id: string) {
-    this.db.query("DELETE FROM agents WHERE id = ?").run(id);
+  async deleteAgent(id: string) {
+    await this.o.db.delete(this.o.t.agents).where(eq(this.o.t.agents.id, id));
   }
 
-  groups(): GroupDef[] {
-    const saved = new Map((this.db.query("SELECT data FROM agent_groups").all() as { data: string }[]).map((r) => {
+  async groups(): Promise<GroupDef[]> {
+    const { db, t } = this.o;
+    const rows = await db.select({ data: t.agent_groups.data }).from(t.agent_groups).orderBy(asc(t.agent_groups.id));
+    const saved = new Map(rows.map((r) => {
       const g = JSON.parse(r.data) as GroupDef;
       return [g.id, g];
     }));
@@ -307,14 +316,14 @@ export class AgentStore {
     return [...out, ...[...saved.values()].map((g) => ({ ...g, builtin: false }))];
   }
 
-  saveGroup(g: GroupDef) {
+  async saveGroup(g: GroupDef) {
     if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(g.id)) throw new Error("group id: lowercase letters, digits and dashes, up to 48");
-    const problems = validateGroup(g, this.agentMap());
+    const problems = validateGroup(g, await this.agentMap());
     if (problems.length) throw new Error(problems.join(" "));
-    this.db.query("INSERT INTO agent_groups (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at").run(g.id, JSON.stringify(g), Date.now());
+    await upsertKeyed(this.o, this.o.t.agent_groups, g.id, g);
   }
 
-  deleteGroup(id: string) {
-    this.db.query("DELETE FROM agent_groups WHERE id = ?").run(id);
+  async deleteGroup(id: string) {
+    await this.o.db.delete(this.o.t.agent_groups).where(eq(this.o.t.agent_groups.id, id));
   }
 }
