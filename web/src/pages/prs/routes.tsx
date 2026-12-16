@@ -2,6 +2,12 @@ import { createRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { wsRoute } from "@/app/root";
 import { validatePrsSearch } from "./lib";
 
+export const prsOverviewRoute = createRoute({
+  getParentRoute: () => wsRoute,
+  path: "prs/overview",
+  staticData: { crumb: "Overview", nav: "prs-overview" },
+  component: lazyRouteComponent(() => import("./overview-page")),
+});
 export const prsRoute = createRoute({
   getParentRoute: () => wsRoute,
   path: "prs",
@@ -22,4 +28,4 @@ export const prGroupRoute = createRoute({
   component: lazyRouteComponent(() => import("./group-page")),
 });
 
-export const routes = [prsRoute, prGroupsRoute, prGroupRoute];
+export const routes = [prsOverviewRoute, prsRoute, prGroupsRoute, prGroupRoute];
