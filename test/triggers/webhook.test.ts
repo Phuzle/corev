@@ -109,8 +109,8 @@ describe("comment commands and permissions", () => {
 
   test("setAllow checks entries", async () => {
     expect(await t.store.setAllow(["GitHub:@Dana", "gitlab:ops-bot", "github:dana"])).toEqual(["github:dana", "gitlab:ops-bot"]);
-    (await expect(t.store.setAllow(["dana"]))).rejects.toThrow(/isn't host:login/);
-    (await expect(t.store.setAllow(["svn:dana"]))).rejects.toThrow(/isn't host:login/);
+    await expect(t.store.setAllow(["dana"])).rejects.toThrow(/isn't host:login/);
+    await expect(t.store.setAllow(["svn:dana"])).rejects.toThrow(/isn't host:login/);
   });
 
   test("labels nobody asked for and plain comments aren't decisions", () => {
