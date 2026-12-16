@@ -50,9 +50,9 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     // A SQLite install with two workspaces, data and a secret, to copy in.
     ({ dir: home, done } = tempHome("corev-pg-"));
     const control = new ControlStore();
-    const vault = new Vault(control);
+    const vault = await Vault.open(control);
     ids = [await createTenant(control, vault, "Acme"), await createTenant(control, vault, "Globex")];
-    keys = Object.fromEntries(ids.map((id) => [id, vault.tenantKey(id)]));
+    keys = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await vault.tenantKey(id)] as const)));
     for (const id of ids) {
       const t = new TenantStore(id, keys[id]);
       await t.setSecret("token", `${token}_${id}`);

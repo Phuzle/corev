@@ -32,9 +32,9 @@ export interface TestUser {
 export type Res = { status: number; body: any; text: string; headers: Headers };
 
 /** A full Enterprise corev on a temp home, with people who are signed in (sessions made directly). */
-export function enterprise() {
+export async function enterprise() {
   const home = tempHome();
-  const inst = testInstance({ workers: 2 });
+  const inst = await testInstance({ workers: 2 });
   let n = 0;
 
   /** A signed-in user (instance admin when `admin`). */

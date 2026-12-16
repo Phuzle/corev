@@ -34,9 +34,9 @@ const realFetch = globalThis.fetch;
 beforeAll(async () => {
   home = tempHome();
   control = new ControlStore();
-  const vault = new Vault(control);
+  const vault = await Vault.open(control);
   id = await seed(control, vault);
-  store = new TenantStore(id, vault.tenantKey(id));
+  store = new TenantStore(id, await vault.tenantKey(id));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;
     const ok = m.method === "policy.upper" ? [] : m.method.startsWith("slot.") ? null : undefined;

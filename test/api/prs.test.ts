@@ -9,7 +9,7 @@ import { HOST, tempHome, testInstance, W } from "../helpers";
 
 describe("PR pages through the API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
 
   const get = async <T>(path: string) => {
@@ -23,7 +23,7 @@ describe("PR pages through the API", () => {
 
   beforeAll(async () => {
     home = tempHome("corev-prs-");
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     ws = await seed(inst.control, inst.vault);
   });
   afterAll(async () => {

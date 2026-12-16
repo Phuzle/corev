@@ -7,12 +7,12 @@ import { rpc, tool } from "./mcp-helpers";
 // against the Demo workspace's PR snapshot through real workers.
 
 let home: ReturnType<typeof tempHome>;
-let inst: ReturnType<typeof testInstance>;
+let inst: Awaited<ReturnType<typeof testInstance>>;
 let token = "";
 
 beforeAll(async () => {
   home = tempHome("corev-mcp-prs-");
-  inst = testInstance({ workers: 1 });
+  inst = await testInstance({ workers: 1 });
   const ws = await seed(inst.control, inst.vault);
   const r = await inst.app.request(`/api/w/${ws}/mcp/tokens`, { method: "POST", headers: W, body: JSON.stringify({ name: "Claude Code" }) });
   token = ((await r.json()) as any).token;

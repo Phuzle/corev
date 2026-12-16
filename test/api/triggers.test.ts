@@ -9,7 +9,7 @@ import { HOST, tempHome, testInstance, W } from "../helpers";
 
 describe("triggers through the API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let secret = "";
 
@@ -25,7 +25,7 @@ describe("triggers through the API", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Hooks" }) })).json()) as any).id;
   });
   afterAll(async () => {

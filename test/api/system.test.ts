@@ -98,7 +98,7 @@ test("where corev runs", () => {
 
 describe("System API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
   const post = (path: string, body: unknown = {}) => inst.app.request(path, { method: "POST", headers: W, body: JSON.stringify(body) });
@@ -115,7 +115,7 @@ describe("System API", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 2 });
+    inst = await testInstance({ workers: 2 });
     repo = join(home.dir, "repos", "shop");
     mkdirSync(join(repo, "src"), { recursive: true });
     writeFileSync(join(repo, "src", "pay.ts"), "export function pay(cents: number) {\n  return cents;\n}\n");

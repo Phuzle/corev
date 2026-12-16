@@ -53,7 +53,7 @@ if (isEnterprise)
         id: T,
         store,
         hostCredentials: false,
-        main: { call: async (m: string) => (m === "members.hosts" ? hostMembers(control, T) : m === "policy.upper" ? [] : { ok: true }) } as any,
+        main: { call: async (m: string) => (m === "members.hosts" ? await hostMembers(control, T) : m === "policy.upper" ? [] : { ok: true }) } as any,
         emit: () => {},
         setBusy: () => {},
       });
@@ -64,8 +64,8 @@ if (isEnterprise)
       home.done();
     });
 
-    test("main: a member's teams come in name order with the union of their grants, and budgets", () => {
-      const a = enterpriseAuth(control).inTenant({ kind: "user", id: "u_ann", name: "ann", perms: [] }, T)!;
+    test("main: a member's teams come in name order with the union of their grants, and budgets", async () => {
+      const a = (await enterpriseAuth(control).inTenant({ kind: "user", id: "u_ann", name: "ann", perms: [] }, T))!;
       expect(a.role).toBe("reviewer");
       expect(a.teams).toEqual(["t_api", "t_web"]);
       expect(a.repos?.sort()).toEqual(["github:acme/api", "github:acme/web*"]);
@@ -76,7 +76,7 @@ if (isEnterprise)
         { scope: "member", id: "u_ann", name: "you", daily_tokens: 5000, monthly_cost_usd: null, reviews_per_day: null, members: ["u_ann"] },
       ]);
       // Owners aren't limited by grants or repos, but their team's budget counts them.
-      const o = enterpriseAuth(control).inTenant({ kind: "user", id: "u_own", name: "own", perms: [] }, T)!;
+      const o = (await enterpriseAuth(control).inTenant({ kind: "user", id: "u_own", name: "own", perms: [] }, T))!;
       expect(o.repos).toBeUndefined();
       expect(o.grants).toBeUndefined();
       expect(o.budgets?.map((b) => b.id)).toEqual(["t_web"]);

@@ -10,7 +10,7 @@ import { fakeIdp } from "./signin-fakes";
 // loopback. Run by signin.test.ts in a child process with COREV_BUILD_EDITION=enterprise.
 
 let home: ReturnType<typeof tempHome>;
-let inst: ReturnType<typeof testInstance>;
+let inst: Awaited<ReturnType<typeof testInstance>>;
 let idp: Awaited<ReturnType<typeof fakeIdp>>;
 let smtp: Awaited<ReturnType<typeof fakeSmtp>>;
 let ipN = 0;
@@ -80,7 +80,7 @@ let admin: Browser;
 beforeAll(async () => {
   process.env.COREV_TRUST_PROXY = "1";
   home = tempHome();
-  inst = testInstance({ workers: 1 });
+  inst = await testInstance({ workers: 1 });
   idp = await fakeIdp();
   smtp = await fakeSmtp();
 });
@@ -109,7 +109,7 @@ describe("enterprise sign-in", () => {
   });
 
   test("first run: the setup link sets up a provider, and whoever signs in through it becomes instance admin", async () => {
-    const token = issueSetupToken(inst.control)!;
+    const token = (await issueSetupToken(inst.control))!;
     const b = new Browser();
     expect((await b.json("GET", `/api/auth/setup?token=${token}`)).body.valid).toBe(true);
     // Without the link's token, setup routes refuse.
@@ -136,7 +136,7 @@ describe("enterprise sign-in", () => {
     // The link worked once.
     expect((await b.json("GET", `/api/auth/setup?token=${token}`)).body.valid).toBe(false);
     expect((await new Browser().json("GET", "/api/auth/setup/signin", undefined, { "x-corev-setup": token })).status).toBe(403);
-    expect(issueSetupToken(inst.control)).toBeNull();
+    expect(await issueSetupToken(inst.control)).toBeNull();
     admin = b;
     // The client secret went to the token endpoint with HTTP Basic, never in a URL.
     const tok = idp.requests.filter((x) => x.path === "/oidc/token").at(-1)!;

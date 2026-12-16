@@ -5,12 +5,12 @@ import { enterprise, type TestUser } from "./orgs-helpers";
 // Run by orgs.test.ts with COREV_BUILD_EDITION=enterprise.
 
 describe("members", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let ws = "";
   let owner: TestUser, admin: TestUser, maint: TestUser, viewer: TestUser, outsider: TestUser;
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     const root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     admin = e.user("ada@acme.dev");

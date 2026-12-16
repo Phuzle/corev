@@ -10,7 +10,7 @@ import { APP_TOKEN, BOT_TOKEN, fakeSlack, type FakeSlack, TEAM, until } from "./
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 describe("Slack in an organization", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let slack: FakeSlack;
   let ws = "";
   let id = "";
@@ -24,7 +24,7 @@ describe("Slack in an organization", () => {
   const tokenIn = (text: string) => text.match(/\/link\/chat\/([\w-]+)/)![1]!;
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     slack = await fakeSlack({
       users: {
         UADA: { name: "Ada" },

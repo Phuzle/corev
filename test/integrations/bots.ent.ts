@@ -10,7 +10,7 @@ import { fakeTeams, type FakeTeams, TEAMS_APP_ID, TEAMS_SECRET } from "./teams-f
 // Run by bots-e2e.test.ts with COREV_BUILD_EDITION=enterprise.
 
 describe("Discord and Teams in an organization", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let dc: FakeDiscord;
   let teams: FakeTeams;
   let ws = "";
@@ -27,7 +27,7 @@ describe("Discord and Teams in an organization", () => {
   const item = async (id: string) => ((await e.req("GET", `/api/w/${ws}/integrations/items`, { as: owner })).body as any[]).find((x) => x.id === id);
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     dc = await fakeDiscord();
     teams = await fakeTeams({ members: { "29:max": { aad: MAX_AAD, upn: "MAX@acme.dev" } } });
     const root = e.user("root@corp.dev", { admin: true });

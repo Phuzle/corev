@@ -10,10 +10,10 @@ import { MAIN } from "../helpers";
 // A real corev listening on a free local port (stores, vault, workers, the mock connector),
 // so `corev review` talks to it over HTTP like it would from CI. Call after tempHome().
 
-export function served() {
+export async function served() {
   const control = new ControlStore();
-  const vault = new Vault(control);
-  const capacity = new Capacity(control, { workers: 2 });
+  const vault = await Vault.open(control);
+  const capacity = await Capacity.open(control, { workers: 2 });
   const sup = new Supervisor({ control, vault, capacity, command: [process.execPath, MAIN] });
   let app: ReturnType<typeof createApp>;
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (r) => app.fetch(r) });

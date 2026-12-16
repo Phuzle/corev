@@ -6,13 +6,13 @@ import { enterprise, type TestUser } from "./orgs-helpers";
 // COREV_BUILD_EDITION=enterprise.
 
 describe("API tokens", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let ws = "";
   let other = "";
   let owner: TestUser, admin: TestUser, rev: TestUser;
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     const root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     admin = e.user("ada@acme.dev");

@@ -116,10 +116,9 @@ export interface SystemDeps {
 export function systemRoutes(app: Hono, d: SystemDeps) {
   const { control, sup } = d;
 
-  app.get("/api/instance/info", (c) => {
+  app.get("/api/instance/info", async (c) => {
     const m = metricsAccess();
-    const restarts = control
-      .auditLog(500)
+    const restarts = (await control.auditLog(500))
       .filter((r) => ["worker.exited", "system.workers.restart", "system.drain"].includes(r.action))
       .slice(0, 8)
       .map((r) => ({ at: r.at, action: r.action, tenant: r.tenant ?? null, actor: r.actor, detail: r.detail }));
@@ -145,7 +144,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
     return c.json(info);
   });
 
-  app.get("/api/instance/database", (c) => {
+  app.get("/api/instance/database", async (c) => {
     const db = control.db;
     const version = (db.query("SELECT sqlite_version() AS v").get() as { v: string }).v;
     const journal = (db.query("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode;
@@ -154,7 +153,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
       version: `SQLite ${version}`,
       journal_mode: journal,
       control: { path: paths.control, bytes: dbBytes(paths.control), schema: schemaVersion(db), migrated_at: lastMigratedAt(db) },
-      tenants: control.tenants().map((t) => ({ id: t.id, name: t.name, path: tenantDbFile(t.id), bytes: dbBytes(tenantDbFile(t.id)) })),
+      tenants: (await control.tenants()).map((t) => ({ id: t.id, name: t.name, path: tenantDbFile(t.id), bytes: dbBytes(tenantDbFile(t.id)) })),
     };
     return c.json(out);
   });
@@ -166,7 +165,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
   /** Runs a system.* method in each workspace's worker, one at a time; a failure is reported, not thrown. */
   const eachTenant = async <T>(method: string, params: Record<string, unknown> = {}, only: Set<string> | null = null) => {
     const out: { tenant: string; name: string; result?: T; error?: string }[] = [];
-    for (const t of control.tenants()) {
+    for (const t of await control.tenants()) {
       if (only && !only.has(t.id)) continue;
       try {
         out.push({ tenant: t.id, name: t.name, result: await sup.call<T>(t.id, method, { ...params, actor: "system" }, 10 * 60_000) });

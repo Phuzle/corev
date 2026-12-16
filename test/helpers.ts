@@ -23,10 +23,10 @@ export const HOST = { host: "corev.localhost:4985" };
 export const W = { ...HOST, "x-corev": "1", "content-type": "application/json" };
 
 /** A full corev (stores, vault, workers) on a temp home, with an in-process app. */
-export function testInstance(opts: { workers?: number; idleMs?: number } = {}) {
+export async function testInstance(opts: { workers?: number; idleMs?: number } = {}) {
   const control = new ControlStore();
-  const vault = new Vault(control);
-  const capacity = new Capacity(control, { workers: opts.workers ?? 4 });
+  const vault = await Vault.open(control);
+  const capacity = await Capacity.open(control, { workers: opts.workers ?? 4 });
   const sup = new Supervisor({ control, vault, capacity, idleMs: opts.idleMs, command: [process.execPath, MAIN] });
   const app = createApp({ port: 4985, publicPort: 4985, extraHosts: [] }, { control, vault, sup, capacity });
   return {

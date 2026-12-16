@@ -7,7 +7,7 @@ import { HOST, tempHome, testInstance, W } from "../helpers";
 
 describe("review diff through the API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
   let id = "";
@@ -18,7 +18,7 @@ describe("review diff through the API", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     repo = join(home.dir, "repos", "shop");
     mkdirSync(join(repo, "src"), { recursive: true });
     mkdirSync(join(repo, "deploy"), { recursive: true });

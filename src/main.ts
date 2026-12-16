@@ -181,15 +181,15 @@ async function readHidden(label: string): Promise<string> {
 async function key(o: Opts) {
   const which = o.rest[1] ?? "anthropic";
   if (which !== "anthropic" && which !== "openai") die("key takes anthropic or openai");
-  const { control, vault } = openStores();
+  const { control, vault } = await openStores();
   if (vault.locked && !vault.unlock(await readHidden("corev passphrase: "))) die("wrong passphrase");
   await ensureDefaultTenant(control, vault);
-  const tenants = control.tenants();
+  const tenants = await control.tenants();
   const ws = o.workspace || tenants[0]?.id;
-  if (!ws || !control.tenant(ws)) die(`no workspace "${ws}" (have: ${tenants.map((t) => t.id).join(", ")})`);
+  if (!ws || !await control.tenant(ws)) die(`no workspace "${ws}" (have: ${tenants.map((t) => t.id).join(", ")})`);
   const k = await readHidden(`${which} API key for workspace "${ws}": `);
   if (!k) die("no key entered");
-  const store = new TenantStore(ws, vault.tenantKey(ws));
+  const store = new TenantStore(ws, await vault.tenantKey(ws));
   const w = await readWorkspace(store);
   if (which === "anthropic") w.llm.anthropic_key = k;
   else {
@@ -206,12 +206,12 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 const inContainer = () => process.env.COREV_IN_CONTAINER === "1" || existsSync("/.dockerenv");
 
 /** Opens control.db and the vault, turning setup problems into one clear line. */
-function openStores() {
+async function openStores() {
   try {
     // Phase 1 of T-03: corev db and corev backup run on PostgreSQL; the server's stores move in phase 2.
     if (dbConfig()) die("COREV_DATABASE_URL is set, but the server doesn't run on PostgreSQL yet: corev db migrate, db check and backup work with it. Unset it to use SQLite.");
     const control = new ControlStore();
-    return { control, vault: new Vault(control) };
+    return { control, vault: await Vault.open(control) };
   } catch (e) {
     die((e as Error).message);
   }
@@ -219,7 +219,7 @@ function openStores() {
 
 async function serve(o: Opts) {
   privateDir(paths.dir);
-  const { control, vault } = openStores();
+  const { control, vault } = await openStores();
   if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && !inContainer()) {
     die(`binding ${o.host} would let anyone on your network use your keys: set a passphrase first (Settings → Security), or keep --host=127.0.0.1`);
   }
@@ -228,7 +228,7 @@ async function serve(o: Opts) {
   }
   if (!vault.locked) await ensureDefaultTenant(control, vault);
   else console.log("corev: locked; unlock it with your passphrase in the browser");
-  const capacity = new Capacity(control, o.capacity);
+  const capacity = await Capacity.open(control, o.capacity);
   const sup = new Supervisor({ control, vault, capacity });
   const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity });
   const server = Bun.serve({ port: o.port, hostname: o.host, fetch: app.fetch, idleTimeout: 120 });
@@ -259,7 +259,7 @@ async function main() {
     case "dev": {
       if (!IS_DEV) die("`corev dev` is for source checkouts (or COREV_DEV=1)");
       if (o.rest[1] !== "seed") die("usage: corev dev seed");
-      const { control, vault } = openStores();
+      const { control, vault } = await openStores();
       if (vault.locked && !vault.unlock(await readHidden("corev passphrase: "))) die("wrong passphrase");
       const { seed } = await import("./dev/seed");
       const demo = await seed(control, vault);

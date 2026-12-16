@@ -46,19 +46,19 @@ function tokenStatus(r: TokenRow, now = Date.now()): ApiTokenRow["status"] {
 // One audit row per token and reason a minute, so a broken CI loop can't flood the log.
 const recentFailures = new Map<string, number>();
 
-function reject(c: Context, control: ControlStore, r: TokenRow, reason: string): null {
+async function reject(c: Context, control: ControlStore, r: TokenRow, reason: string): Promise<null> {
   const key = `${r.id}:${reason}`;
   const now = Date.now();
   if ((recentFailures.get(key) ?? 0) < now - 60_000) {
     recentFailures.set(key, now);
     if (recentFailures.size > 5000) recentFailures.clear();
-    control.audit({ tenant: r.tenant, actor: `token "${r.name}"`, action: "token.rejected", target: tokenPrefix(r.id), detail: { reason, path: new URL(c.req.url).pathname }, ip: clientIp(c) });
+    await control.audit({ tenant: r.tenant, actor: `token "${r.name}"`, action: "token.rejected", target: tokenPrefix(r.id), detail: { reason, path: new URL(c.req.url).pathname }, ip: clientIp(c) });
   }
   return null;
 }
 
 /** The API token behind a request (`Authorization: Bearer corev_…`), as an actor scoped to its org; null when none or not valid. */
-export function tokenActor(c: Context, control: ControlStore): Actor | null {
+export async function tokenActor(c: Context, control: ControlStore): Promise<Actor | null> {
   const h = c.req.header("authorization") ?? "";
   const m = h.match(/^Bearer\s+(\S+)$/i);
   if (!m || !m[1]!.startsWith(PREFIX)) return null;

@@ -11,7 +11,7 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 describe("corev review on corev Enterprise", () => {
   let home: ReturnType<typeof tempHome>;
-  let s: ReturnType<typeof served>;
+  let s: Awaited<ReturnType<typeof served>>;
   let ws = "";
   let other = "";
   let ref = "";
@@ -39,7 +39,7 @@ describe("corev review on corev Enterprise", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    s = served();
+    s = await served();
     const root = user("root@corp.dev", true);
     const owner = user("olivia@acme.dev");
     ownerCookie = owner.cookie;

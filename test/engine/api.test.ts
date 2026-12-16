@@ -9,14 +9,14 @@ import { HOST, tempHome, testInstance, W } from "../helpers";
 
 describe("review engine through the API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
   const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 2 });
+    inst = await testInstance({ workers: 2 });
     repo = join(home.dir, "repos", "shop");
     mkdirSync(join(repo, "src"), { recursive: true });
     writeFileSync(join(repo, "src", "pay.ts"), "export function pay(cents: number) {\n  return cents;\n}\n");
@@ -159,13 +159,13 @@ describe("review engine through the API", () => {
 
 describe("follow-up reviews, memory and findings", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     repo = join(home.dir, "repos", "cart");
     mkdirSync(join(repo, "src"), { recursive: true });
     writeFileSync(join(repo, "src", "cart.ts"), "export const items: number[] = [];\n");
@@ -234,13 +234,13 @@ describe("follow-up reviews, memory and findings", () => {
 
 describe("repo setup from the detected stack", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     repo = join(home.dir, "repos", "shop-api");
     mkdirSync(join(repo, "src"), { recursive: true });
     mkdirSync(join(repo, "migrations"), { recursive: true });

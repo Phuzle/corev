@@ -14,7 +14,7 @@ runEnterprise("../integrations/slack.ent.ts");
 
 describe("Slack in a Personal worker", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let slack: FakeSlack;
   let ws = "";
   let id = "";
@@ -27,7 +27,7 @@ describe("Slack in a Personal worker", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     slack = await fakeSlack({ users: { U1: { name: "Ada" } } });
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Shop" }) })).json()) as any).id;
   });

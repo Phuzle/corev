@@ -92,16 +92,16 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     for (const t of ids) if (!names.has(t)) throw new HttpError(400, "no such team");
     return { role, teams: ids };
   };
-  const insert = (ws: string, c: Context, v: { email: string | null; role: Role; teams: string[]; label?: string; expires: number; maxUses: number }) => {
+  const insert = async (ws: string, c: Context, v: { email: string | null; role: Role; teams: string[]; label?: string; expires: number; maxUses: number }) => {
     const token = randomToken(24);
     const hash = sha256(token);
     control.db
       .query("INSERT INTO invites (hash, tenant, email, role, teams, created_by, created_at, expires_at, max_uses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(hash, ws, v.email, v.role, JSON.stringify({ teams: v.teams, ...(v.label ? { label: v.label } : {}) }), requestActor(c)?.name ?? null, Date.now(), v.expires, v.maxUses);
-    return { token, hash, url: `${instanceBaseUrl(control, c)}/invite/${token}` };
+    return { token, hash, url: `${await instanceBaseUrl(control, c)}/invite/${token}` };
   };
   const mail = async (c: Context, ws: string, to: string, url: string, role: Role): Promise<string | undefined> => {
-    const org = control.tenant(ws)!.name;
+    const org = (await control.tenant(ws))!.name;
     const by = requestActor(c)?.name ?? "someone";
     try {
       await sendInstanceMail(control, vault, {
@@ -120,8 +120,8 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     return r;
   };
 
-  app.get("/api/w/:ws/invites", (c) => {
-    need(c, "members.manage");
+  app.get("/api/w/:ws/invites", async (c) => {
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const names = teamNames(ws);
     const rows = control.db.query("SELECT * FROM invites WHERE tenant = ? ORDER BY created_at DESC LIMIT 500").all(ws) as InviteRow[];
@@ -130,7 +130,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
 
   /** Email invites: one per address. When mail isn't set up, the links come back to share by hand. */
   app.post("/api/w/:ws/invites", async (c) => {
-    need(c, "members.manage");
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const b = await body<{ emails?: string[] | string; role?: string; teams?: string[] }>(c);
     const g = checkGrant(c, ws, b.role ?? "reviewer", b.teams);
@@ -147,7 +147,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     for (const email of emails) {
       // A fresh invite replaces any pending one for the same address.
       control.db.query("UPDATE invites SET revoked_at = ? WHERE tenant = ? AND email = ? AND revoked_at IS NULL AND uses = 0").run(Date.now(), ws, email);
-      const r = insert(ws, c, { email, ...g, expires: Date.now() + INVITE_DAYS * DAY, maxUses: 1 });
+      const r = await insert(ws, c, { email, ...g, expires: Date.now() + INVITE_DAYS * DAY, maxUses: 1 });
       const error = await mail(c, ws, email, r.url, g.role);
       out.push({ id: r.hash, email, url: r.url, mailed: !error, ...(error ? { error } : {}) });
       audit(c, "invite.created", email, { role: g.role, teams: g.teams, mailed: !error }, ws);
@@ -156,7 +156,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
   });
 
   app.post("/api/w/:ws/invites/links", async (c) => {
-    need(c, "members.manage");
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const b = await body<{ label?: string; role?: string; teams?: string[]; max_uses?: number; expires_days?: number | null }>(c);
     const g = checkGrant(c, ws, b.role ?? "reviewer", b.teams);
@@ -165,7 +165,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     const days = b.expires_days === null ? null : b.expires_days === undefined ? INVITE_DAYS : Number(b.expires_days);
     if (days !== null && (!Number.isFinite(days) || days <= 0 || days > 3650)) throw new HttpError(400, "expires_days is 1 to 3650, or null for never");
     const label = String(b.label ?? "").trim().slice(0, 60) || "Invite link";
-    const r = insert(ws, c, { email: null, ...g, label, expires: days === null ? NEVER : Date.now() + days * DAY, maxUses });
+    const r = await insert(ws, c, { email: null, ...g, label, expires: days === null ? NEVER : Date.now() + days * DAY, maxUses });
     audit(c, "invite.link_created", label, { role: g.role, teams: g.teams, max_uses: maxUses, expires_days: days }, ws);
     const out: InviteLinkCreated = { id: r.hash, url: r.url };
     return c.json(out, 201);
@@ -173,7 +173,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
 
   /** A new link for an email invite (the old one stops working: corev can't show it again). */
   app.post("/api/w/:ws/invites/:id/resend", async (c) => {
-    need(c, "members.manage");
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const old = invite(ws, c.req.param("id"));
     if (!old.email) throw new HttpError(400, "invite links can't be resent: make a new one");
@@ -181,15 +181,15 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     const x = extra(old);
     const g = checkGrant(c, ws, old.role, x.teams.filter((t) => teamNames(ws).has(t)));
     control.db.query("UPDATE invites SET revoked_at = ? WHERE hash = ? AND revoked_at IS NULL").run(Date.now(), old.hash);
-    const r = insert(ws, c, { email: old.email, ...g, expires: Date.now() + INVITE_DAYS * DAY, maxUses: 1 });
+    const r = await insert(ws, c, { email: old.email, ...g, expires: Date.now() + INVITE_DAYS * DAY, maxUses: 1 });
     const error = await mail(c, ws, old.email, r.url, g.role);
     audit(c, "invite.resent", old.email, { mailed: !error }, ws);
     const out: InviteSent = { id: r.hash, email: old.email, url: r.url, mailed: !error, ...(error ? { error } : {}) };
     return c.json(out);
   });
 
-  app.delete("/api/w/:ws/invites/:id", (c) => {
-    need(c, "members.manage");
+  app.delete("/api/w/:ws/invites/:id", async (c) => {
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const r = invite(ws, c.req.param("id"));
     if (!r.revoked_at) control.db.query("UPDATE invites SET revoked_at = ? WHERE hash = ?").run(Date.now(), r.hash);
@@ -200,12 +200,12 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
   // ---- accepting (the /invite/<token> page)
 
   /** What an invite is for, before signing in (under the open /api/auth/ prefix). */
-  app.get("/api/auth/invite/:token", (c) => {
+  app.get("/api/auth/invite/:token", async (c) => {
     const r = byToken(control, c.req.param("token"));
-    if (!r || !control.tenant(r.tenant)) throw new HttpError(404, "this invite link isn't valid: ask for a new one");
+    if (!r || !await control.tenant(r.tenant)) throw new HttpError(404, "this invite link isn't valid: ask for a new one");
     const names = teamNames(r.tenant);
     const out: InvitePreview = {
-      org: { id: r.tenant, name: control.tenant(r.tenant)!.name },
+      org: { id: r.tenant, name: (await control.tenant(r.tenant))!.name },
       role: r.role,
       teams: extra(r).teams.flatMap((t) => (names.has(t) ? [names.get(t)!] : [])),
       invited_by: r.created_by,

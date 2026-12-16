@@ -71,7 +71,7 @@ export class Supervisor {
 
   /** Calls `method` in the tenant's worker, starting it if needed. */
   async call<T = unknown>(tenant: string, method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {
-    if (!this.o.control.tenant(tenant)) throw new HttpError(404, `no workspace "${tenant}"`);
+    if (!await this.o.control.tenant(tenant)) throw new HttpError(404, `no workspace "${tenant}"`);
     const w = await this.get(tenant);
     w.lastUsed = Date.now();
     try {
@@ -181,9 +181,9 @@ export class Supervisor {
     if (this.reviving || this.closed) return;
     this.reviving = true;
     try {
-      for (const t of this.o.control.tenants()) {
+      for (const t of await this.o.control.tenants()) {
         if (this.workers.has(t.id) || this.starting.has(t.id)) continue;
-        const want = this.o.control.getSetting<string[]>(`background.${t.id}`);
+        const want = await this.o.control.getSetting<string[]>(`background.${t.id}`);
         if (!want?.length) continue;
         if (this.workers.size + this.starting.size >= this.o.capacity.get("workers").value) return;
         try {
@@ -244,8 +244,9 @@ export class Supervisor {
 
   private async spawn(tenant: string): Promise<WorkerHandle> {
     safeId(tenant);
-    const t = this.o.control.tenant(tenant)!;
-    const key = this.o.vault.tenantKey(tenant); // throws 423 while locked
+    const t = await this.o.control.tenant(tenant);
+    if (!t) throw new HttpError(404, `no such workspace "${tenant}"`);
+    const key = await this.o.vault.tenantKey(tenant); // throws 423 while locked
     const env = sandboxEnv(tenant, { hostCredentials: t.host_credentials });
     env.COREV_USER_HOME = userHome();
     let w!: WorkerHandle;
@@ -266,7 +267,8 @@ export class Supervisor {
           if (this.isIdle(w)) this.idleNow(w);
         } else if (m.t === "bg") {
           w.background = m.reasons;
-          this.o.control.setSetting(`background.${tenant}`, m.reasons);
+          // Remembered so the worker comes back after a restart; a lost write only means it waits for its first request.
+          this.o.control.setSetting(`background.${tenant}`, m.reasons).catch((e) => console.error(`[supervisor] ${tenant}: saving background duties:`, (e as Error).message));
         } else if (m.t === "evt") {
           this.o.metrics?.onEvent(tenant, m.name, m.data);
           this.events.emit("event", { tenant, name: m.name, data: m.data });
@@ -283,12 +285,12 @@ export class Supervisor {
       }),
     };
     this.workers.set(tenant, w);
-    void proc.exited.then((code) => {
+    void proc.exited.then(async (code) => {
       if (this.workers.get(tenant) === w) this.workers.delete(tenant);
       if (!w.dead) {
         w.dead = true;
         this.o.metrics?.workerCrashes.inc();
-        this.o.control.audit({ tenant, actor: "system", action: "worker.exited", detail: { code } });
+        this.o.control.audit({ tenant, actor: "system", action: "worker.exited", detail: { code } }).catch((e) => console.error("[supervisor] audit:", (e as Error).message));
         this.events.emit("event", { tenant, name: "worker.exited", data: { code } });
       }
       onFail(new HttpError(503, `the ${tenant} worker exited (${code})`));
@@ -350,7 +352,7 @@ export class Supervisor {
       },
       /** Asked before each review starts (src/review.ts startReview). */
       "system.draining": () => this.drainState !== null,
-      "policy.upper": (): Layer[] => [{ name: "instance", entries: this.o.control.policyLayer("instance") }],
+      "policy.upper": async (): Promise<Layer[]> => [{ name: "instance", entries: await this.o.control.policyLayer("instance") }],
       /** Enterprise: the org's members by host login, for comment commands (src/auth/hosts.ts). */
       "members.hosts": () => hostMembers(this.o.control, self().tenant),
       // M7: chat users → members, chat account links (src/integrations/chat/main.ts).

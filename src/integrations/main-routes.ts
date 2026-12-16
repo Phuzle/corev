@@ -20,7 +20,7 @@ export interface IntegrationDeps {
   auth: EnterpriseAuth | null;
   audit(c: Context, action: string, target?: string, detail?: unknown, tenant?: string): void;
   /** Throws 403 unless the request's member has `perm` in the route's workspace (`:ws`). */
-  need(c: Context, perm: Perm): void;
+  need(c: Context, perm: Perm): Promise<void>;
 }
 
 export type IntegrationRoutes = (app: Hono, deps: IntegrationDeps) => void;

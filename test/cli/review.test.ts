@@ -14,7 +14,7 @@ runEnterprise("../cli/review.ent.ts");
 
 describe("corev review on corev Personal", () => {
   let home: ReturnType<typeof tempHome>;
-  let s: ReturnType<typeof served>;
+  let s: Awaited<ReturnType<typeof served>>;
   let ws = "";
   let ref = "";
 
@@ -26,7 +26,7 @@ describe("corev review on corev Personal", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    s = served();
+    s = await served();
     ws = ((await (await s.req("POST", "/api/workspaces", { name: "Shop" })).json()) as { id: string }).id;
     const repo = await dirtyRepo(home.dir);
     expect((await s.req("POST", `/api/w/${ws}/local`, { path: repo })).status).toBe(200);
@@ -189,7 +189,7 @@ describe("corev review on corev Personal", () => {
 
   test("a corev with a passphrase needs COREV_PASSPHRASE, which is never printed", async () => {
     const pass = "correct horse battery";
-    s.vault.setPassphrase(pass);
+    await s.vault.setPassphrase(pass);
     let r = await run([ref, "--group", "quick"]);
     expect(r.code).toBe(EXIT.error);
     expect(r.err.at(-1)).toBe("corev review: this corev has a passphrase: unlock it in the browser, or set COREV_PASSPHRASE for this command");

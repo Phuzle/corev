@@ -26,7 +26,7 @@ function job(id: string, repo: string, n: number, title: string): Job {
 }
 
 describe("MCP in an organization", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let ws = "";
   let other = "";
   let owner: TestUser, rev: TestUser, scoped: TestUser, viewer: TestUser, root: TestUser;
@@ -39,7 +39,7 @@ describe("MCP in an organization", () => {
   };
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     rev = e.user("rita@acme.dev");
@@ -54,7 +54,7 @@ describe("MCP in an organization", () => {
     const team = await e.req("POST", `/api/w/${ws}/teams`, { as: owner, body: { name: "Web", repos: ["github:acme/web"], members: [scoped.id] } });
     expect(team.status).toBe(201);
     teamId = team.body.id;
-    const store = new TenantStore(ws, e.inst.vault.tenantKey(ws));
+    const store = new TenantStore(ws, await e.inst.vault.tenantKey(ws));
     await store.saveReview(job(ORDERS, "acme/orders", 42, "Orders change"));
     await store.saveReview(job(WEB, "acme/web", 17, "Web change"));
     store.close();

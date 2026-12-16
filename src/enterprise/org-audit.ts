@@ -26,7 +26,7 @@ export function auditRoutes(app: Hono, d: EnterpriseDeps) {
   const { control, sup, need } = d;
 
   app.get("/api/w/:ws/org/audit", async (c) => {
-    need(c, "audit.view");
+    await need(c, "audit.view");
     const ws = c.req.param("ws");
     const q = c.req.query();
     const limit = Math.min(Math.max(Number(q.limit) || 1000, 1), MAX);

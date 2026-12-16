@@ -45,7 +45,7 @@ function fakeGitea() {
 
 describe("hosts API: accounts", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let gitea: ReturnType<typeof fakeGitea>;
   let ws = "";
   let host = "";
@@ -61,7 +61,7 @@ describe("hosts API: accounts", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     gitea = fakeGitea();
     host = `127.0.0.1:${gitea.port}`;
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Hosts" }) })).json()) as any).id;

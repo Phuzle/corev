@@ -14,10 +14,10 @@ function slug(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "ws";
 }
 
-export function newTenantId(name: string, control: ControlStore): string {
+export async function newTenantId(name: string, control: ControlStore): Promise<string> {
   for (;;) {
     const id = `${slug(name)}-${Math.random().toString(36).slice(2, 6)}`;
-    if (!control.tenant(id)) return id;
+    if (!await control.tenant(id)) return id;
   }
 }
 
@@ -25,8 +25,8 @@ export function newTenantId(name: string, control: ControlStore): string {
 export async function createTenant(control: ControlStore, vault: Vault, name: string, opts: { id?: string; hostCredentials?: boolean; seed?: (w: Workspace) => void } = {}): Promise<string> {
   const clean = name.trim().slice(0, 40);
   if (!clean) throw new HttpError(400, "name it first");
-  const id = opts.id ?? newTenantId(clean, control);
-  if (control.tenant(id)) throw new HttpError(409, `${id} already exists`);
+  const id = opts.id ?? (await newTenantId(clean, control));
+  if (await control.tenant(id)) throw new HttpError(409, `${id} already exists`);
   const { key, wrapped } = vault.newTenantKey(id);
   mkdirSync(paths.tenant(id), { recursive: true, mode: 0o700 });
   const store = new TenantStore(id, key);
@@ -39,18 +39,18 @@ export async function createTenant(control: ControlStore, vault: Vault, name: st
     store.close();
     key.fill(0);
   }
-  control.addTenant({ id, name: clean, wrapped_key: wrapped, host_credentials: EDITION === "personal" && !!opts.hostCredentials });
+  await control.addTenant({ id, name: clean, wrapped_key: wrapped, host_credentials: EDITION === "personal" && !!opts.hostCredentials });
   return id;
 }
 
-export function deleteTenant(control: ControlStore, id: string) {
-  if (!control.tenant(id)) throw new HttpError(404, `no workspace "${id}"`);
-  control.removeTenant(id);
+export async function deleteTenant(control: ControlStore, id: string) {
+  if (!await control.tenant(id)) throw new HttpError(404, `no workspace "${id}"`);
+  await control.removeTenant(id);
   rmSync(paths.tenant(id), { recursive: true, force: true });
 }
 
 /** A fresh install starts with one workspace (Personal edition). */
 export async function ensureDefaultTenant(control: ControlStore, vault: Vault) {
-  if (control.tenants().length || vault.locked || EDITION !== "personal") return;
+  if ((await control.tenants()).length || vault.locked || EDITION !== "personal") return;
   await createTenant(control, vault, "Personal", { id: "personal" });
 }

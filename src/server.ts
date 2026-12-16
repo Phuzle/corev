@@ -99,8 +99,9 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     setCookie(c, SESSION_COOKIE, t, { httpOnly: true, sameSite: "Lax", path: "/", secure: c.req.header("x-forwarded-proto") === "https" || c.req.url.startsWith("https:") });
   };
 
-  const audit = (c: Context, action: string, target?: string, detail?: unknown, tenant?: string) =>
-    control.audit({ tenant, actor: requestActor(c)?.name ?? "user", action, target, detail, ip: clientIp(c) });
+  /** Writes an instance audit row; a failed write is logged, never thrown into the request that made it. */
+  const audit = async (c: Context, action: string, target?: string, detail?: unknown, tenant?: string) =>
+    control.audit({ tenant, actor: requestActor(c)?.name ?? "user", action, target, detail, ip: clientIp(c) }).catch((e) => console.error("[audit]", (e as Error).message));
 
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status as any);
@@ -157,7 +158,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.use("/api/*", async (c, next) => {
     const path = new URL(c.req.url).pathname;
     if (ent) {
-      const a = ent.actorOf(c);
+      const a = await ent.actorOf(c);
       if (a) setActor(c, a);
       if (open.has(path) || path.startsWith("/api/auth/") || path === "/api/github/app/callback") return next();
       if (vault.locked) throw new HttpError(423, "corev is locked");
@@ -176,31 +177,31 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   // A workspace route needs membership of that workspace (org). Non-members get 404, so
   // org ids can't be probed.
   app.use("/api/w/:ws/*", async (c, next) => {
-    setTenantActor(c, scopedActor(c));
+    setTenantActor(c, await scopedActor(c));
     return next();
   });
   app.use("/api/w/:ws", async (c, next) => {
-    setTenantActor(c, scopedActor(c));
+    setTenantActor(c, await scopedActor(c));
     return next();
   });
-  function scopedActor(c: Context): Actor {
+  async function scopedActor(c: Context): Promise<Actor> {
     const id = c.req.param("ws") ?? "";
     if (!ent) return PERSONAL_ACTOR;
     const a = requestActor(c);
-    const s = a && control.tenant(id) ? ent.inTenant(a, id, { ip: clientIp(c) }) : null;
+    const s = a && (await control.tenant(id)) ? await ent.inTenant(a, id, { ip: clientIp(c) }) : null;
     if (!s) throw new HttpError(404, `no ${TENANT_WORD} "${id}"`);
     return s;
   }
 
   // ---------------------------------------------------------------- instance
 
-  app.get("/api/meta", (c) => {
+  app.get("/api/meta", async (c) => {
     const me = requestActor(c);
     const signedIn = ent ? !!me : !vault.hasPassphrase || sessionOk(c);
     // Enterprise: only the orgs this person belongs to.
     const mine = ent && me ? new Set(me.kind === "user" ? userTenants(control, me.id) : (me.teams ?? []).flatMap((t) => (t.startsWith("tenant:") ? [t.slice(7)] : []))) : null;
     // Orgs whose IP allowlist or required provider keeps this session out are listed apart (src/enterprise/signin/routes.ts).
-    const signin = ent && me ? signInMeta(control, c, me) : null;
+    const signin = ent && me ? await signInMeta(control, c, me) : null;
     for (const b of signin?.blocked_orgs ?? []) mine?.delete(b.id);
     return c.json({
       version: VERSION,
@@ -213,7 +214,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       vault: { mode: vault.mode, locked: vault.locked, passphrase: vault.hasPassphrase, signed_in: signedIn },
       anthropic_models: ANTHROPIC_MODELS,
       efforts: EFFORTS,
-      workspaces: signedIn && !vault.locked ? control.tenants().filter((t) => !mine || mine.has(t.id)).map((t) => ({ id: t.id, name: t.name, host_credentials: t.host_credentials })) : [],
+      workspaces: signedIn && !vault.locked ? (await control.tenants()).filter((t) => !mine || mine.has(t.id)).map((t) => ({ id: t.id, name: t.name, host_credentials: t.host_credentials })) : [],
     });
   });
 
@@ -230,12 +231,12 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       allFailures.push(now);
       // Bounded: the oldest addresses go first.
       if (failures.size > 10_000) failures.delete(failures.keys().next().value!);
-      audit(c, "vault.unlock_failed");
+      await audit(c, "vault.unlock_failed");
       throw new HttpError(403, "wrong passphrase");
     }
     startSession(c);
     await ensureDefaultTenant(control, vault);
-    audit(c, "vault.unlocked");
+    await audit(c, "vault.unlocked");
     return c.json({ ok: true });
   });
 
@@ -248,25 +249,25 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       vault.lock();
       await sup.stopAll();
     }
-    audit(c, "vault.locked");
+    await audit(c, "vault.locked");
     return c.json({ ok: true });
   });
 
   app.post("/api/vault/passphrase", async (c) => {
     const { next, current } = await c.req.json<{ next?: string; current?: string }>();
-    vault.setPassphrase(String(next ?? ""), current === undefined ? undefined : String(current));
+    await vault.setPassphrase(String(next ?? ""), current === undefined ? undefined : String(current));
     // Other browsers must unlock; this one just proved it knows the passphrase.
     sessions.clear();
     startSession(c);
-    audit(c, "vault.passphrase_set");
+    await audit(c, "vault.passphrase_set");
     return c.json({ ok: true });
   });
 
   app.delete("/api/vault/passphrase", async (c) => {
     const { current } = await c.req.json<{ current?: string }>();
-    vault.removePassphrase(String(current ?? ""));
+    await vault.removePassphrase(String(current ?? ""));
     sessions.clear();
-    audit(c, "vault.passphrase_removed");
+    await audit(c, "vault.passphrase_removed");
     return c.json({ ok: true });
   });
 
@@ -274,39 +275,39 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   app.patch("/api/instance/capacity", async (c) => {
     const b = await c.req.json<Partial<Record<CapacityKind, number>>>();
-    for (const k of CAPACITY_KINDS) if (b[k] !== undefined) capacity.set(k, b[k], "user");
-    audit(c, "capacity.set", undefined, b);
+    for (const k of CAPACITY_KINDS) if (b[k] !== undefined) await capacity.set(k, b[k], "user");
+    await audit(c, "capacity.set", undefined, b);
     return c.json(capacity.all());
   });
 
-  app.get("/api/instance/policy", (c) => c.json({ entries: control.policyLayer("instance"), resolved: resolveAll([{ name: "instance", entries: control.policyLayer("instance") }]), settings: SETTINGS }));
+  app.get("/api/instance/policy", async (c) => c.json({ entries: await control.policyLayer("instance"), resolved: resolveAll([{ name: "instance", entries: await control.policyLayer("instance") }]), settings: SETTINGS }));
 
   app.put("/api/instance/policy/:key", async (c) => {
     const key = c.req.param("key");
     if (key.startsWith("capacity.")) throw new HttpError(400, "set capacity in /api/instance/capacity");
     const b = await c.req.json<{ value: unknown; locked?: boolean }>();
-    if (b.value === null) control.setPolicy("instance", "", key, null);
-    else control.setPolicy("instance", "", key, { value: checkWrite([], "instance", key, b.value), locked: !!b.locked }, "user");
-    audit(c, "policy.set", `instance:${key}`, b);
+    if (b.value === null) await control.setPolicy("instance", "", key, null);
+    else await control.setPolicy("instance", "", key, { value: checkWrite([], "instance", key, b.value), locked: !!b.locked }, "user");
+    await audit(c, "policy.set", `instance:${key}`, b);
     return c.json({ ok: true });
   });
 
-  app.get("/api/instance/audit", (c) => c.json(control.auditLog(Math.min(Number(c.req.query("limit")) || 200, 1000))));
+  app.get("/api/instance/audit", async (c) => c.json(await control.auditLog(Math.min(Number(c.req.query("limit")) || 200, 1000))));
 
   // ---------------------------------------------------------------- workspaces
 
-  const tenantOf = (c: Context) => {
+  const tenantOf = async (c: Context) => {
     const id = c.req.param("ws") ?? "";
-    if (!control.tenant(id)) throw new HttpError(404, `no ${TENANT_WORD} "${id}"`);
+    if (!await control.tenant(id)) throw new HttpError(404, `no ${TENANT_WORD} "${id}"`);
     return id;
   };
   /**
    * Calls the tenant worker as the request's actor. The method's rule (src/auth/methods.ts) is
    * checked here; the worker gets the actor as `who` for repo-scoped checks.
    */
-  const call = <T = unknown>(c: Context, method: string, params: Record<string, unknown> = {}, timeoutMs?: number) => {
-    const id = tenantOf(c);
-    const who = tenantActor(c) ?? scopedActor(c);
+  const call = async <T = unknown>(c: Context, method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> => {
+    const id = await tenantOf(c);
+    const who = tenantActor(c) ?? (await scopedActor(c));
     const rule = METHOD_PERMS[method];
     if (ent) {
       if (!rule || rule === "webhook") throw new HttpError(403, "not allowed");
@@ -315,15 +316,16 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     return sup.call<T>(id, method, { ...params, actor: who.kind === "personal" ? "user" : who.name, who }, timeoutMs);
   };
   /** For main-process routes that act on a workspace without a worker call. */
-  const need = (c: Context, perm: Parameters<typeof requirePerm>[1]) => requirePerm(tenantActor(c) ?? scopedActor(c), perm);
-  const withControl = (id: string, w: any) => {
-    const t = control.tenant(id)!;
+  const need = async (c: Context, perm: Parameters<typeof requirePerm>[1]) => requirePerm(tenantActor(c) ?? (await scopedActor(c)), perm);
+  const withControl = async (id: string, w: any) => {
+    const t = await control.tenant(id);
+    if (!t) throw new HttpError(404, `no ${TENANT_WORD} "${id}"`);
     return { ...w, name: t.name, host_credentials: t.host_credentials };
   };
 
   /** A git host webhook for one workspace. The worker checks the signature, dedupes and acts (src/api/triggers.ts). */
   app.post("/hooks/:ws/:provider", async (c) => {
-    const ws = tenantOf(c);
+    const ws = await tenantOf(c);
     if (vault.locked) return c.json({ error: "corev is locked" }, 503);
     const len = Number(c.req.header("content-length") ?? 0);
     if (len > 1024 * 1024) return c.json({ error: "payload too large" }, 413);
@@ -344,33 +346,33 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     if (ent && !requestActor(c)?.instance_admin) throw new HttpError(403, "only instance admins can create organizations");
     const { name } = await c.req.json<{ name?: string }>();
     const id = await createTenant(control, vault, String(name ?? ""));
-    audit(c, "tenant.created", id, undefined, id);
-    return c.json(withControl(id, await sup.call(id, "settings.get")), 201);
+    await audit(c, "tenant.created", id, undefined, id);
+    return c.json(await withControl(id, await sup.call(id, "settings.get")), 201);
   });
 
-  app.get("/api/w/:ws", async (c) => c.json(withControl(tenantOf(c), await call(c, "settings.get"))));
+  app.get("/api/w/:ws", async (c) => c.json(await withControl(await tenantOf(c), await call(c, "settings.get"))));
 
   app.patch("/api/w/:ws", async (c) => {
-    const id = tenantOf(c);
-    need(c, "org.manage");
+    const id = await tenantOf(c);
+    await need(c, "org.manage");
     const b = await c.req.json<any>();
-    if (typeof b.name === "string" && b.name.trim()) control.updateTenant(id, { name: b.name.trim().slice(0, 40) });
+    if (typeof b.name === "string" && b.name.trim()) await control.updateTenant(id, { name: b.name.trim().slice(0, 40) });
     if (typeof b.host_credentials === "boolean") {
       if (EDITION !== "personal" && b.host_credentials) throw new HttpError(400, "organizations can't use the server's own logins");
-      control.updateTenant(id, { host_credentials: b.host_credentials });
-      audit(c, "tenant.host_credentials", id, { on: b.host_credentials }, id);
+      await control.updateTenant(id, { host_credentials: b.host_credentials });
+      await audit(c, "tenant.host_credentials", id, { on: b.host_credentials }, id);
       await sup.stop(id); // its next start gets the new environment
     }
-    return c.json(withControl(id, await call(c, "settings.patch", { patch: b })));
+    return c.json(await withControl(id, await call(c, "settings.patch", { patch: b })));
   });
 
   app.delete("/api/w/:ws", async (c) => {
-    const id = tenantOf(c);
-    need(c, "org.manage");
-    if (EDITION === "personal" && control.tenants().length < 2) throw new HttpError(400, "keep at least one workspace");
+    const id = await tenantOf(c);
+    await need(c, "org.manage");
+    if (EDITION === "personal" && (await control.tenants()).length < 2) throw new HttpError(400, "keep at least one workspace");
     await sup.stop(id);
-    deleteTenant(control, id);
-    audit(c, "tenant.deleted", id, undefined, id);
+    await deleteTenant(control, id);
+    await audit(c, "tenant.deleted", id, undefined, id);
     return c.json({ ok: true });
   });
 
@@ -381,7 +383,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   /** Looks a change up without reviewing it (for building bundles). */
   app.post("/api/w/:ws/preview", async (c) => c.json(await call(c, "preview", { ref: (await c.req.json<any>()).ref })));
 
-  app.post("/api/w/:ws/local", async (c) => c.json(withControl(tenantOf(c), await call(c, "local.add", { path: (await c.req.json<any>()).path }))));
+  app.post("/api/w/:ws/local", async (c) => c.json(await withControl(await tenantOf(c), await call(c, "local.add", { path: (await c.req.json<any>()).path }))));
 
   app.get("/api/w/:ws/policy", async (c) => c.json(await call(c, "policy.resolved", { repo: c.req.query("repo") })));
   app.get("/api/w/:ws/policy/:layer", async (c) => c.json(await call(c, "policy.layer", { layer: c.req.param("layer"), scope: c.req.query("scope") })));
@@ -389,10 +391,10 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.get("/api/w/:ws/audit", async (c) => c.json(await call(c, "audit.list", { limit: c.req.query("limit") })));
 
   /** Live updates for one tenant: review progress, worker restarts. */
-  app.get("/api/w/:ws/events", (c) => {
-    const id = tenantOf(c);
-    need(c, "review.view");
-    const who = tenantActor(c) ?? scopedActor(c);
+  app.get("/api/w/:ws/events", async (c) => {
+    const id = await tenantOf(c);
+    await need(c, "review.view");
+    const who = tenantActor(c) ?? (await scopedActor(c));
     return streamSSE(c, async (stream) => {
       const onEvent = (e: { tenant: string; name: string; data: unknown }) => {
         if (e.tenant !== id) return;
@@ -493,14 +495,14 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     // The state starts with the tenant id (see appManifest); that tenant's worker checks the rest.
     const state = c.req.query("state") ?? "";
     const id = state.split(".")[0];
-    if (!control.tenant(id)) throw new HttpError(400, "this GitHub App setup link expired: start again from Settings");
+    if (!await control.tenant(id)) throw new HttpError(400, "this GitHub App setup link expired: start again from Settings");
     if (vault.locked) throw new HttpError(423, "unlock corev, then start the GitHub App setup again");
     const { ws, install_url } = await sup.call<{ ws: string; install_url: string }>(id, "github.finish", { code: c.req.query("code") ?? "", state });
-    control.audit({ tenant: id, actor: requestActor(c)?.name ?? "user", action: "github_app.created" });
+    await control.audit({ tenant: id, actor: requestActor(c)?.name ?? "user", action: "github_app.created" });
     return c.redirect(install_url || `/w/${encodeURIComponent(ws)}/git-hosts?app=created`);
   });
 
-  app.delete("/api/w/:ws/github/app", async (c) => c.json(withControl(tenantOf(c), await call(c, "github.remove"))));
+  app.delete("/api/w/:ws/github/app", async (c) => c.json(await withControl(await tenantOf(c), await call(c, "github.remove"))));
   app.get("/api/w/:ws/github/app/installations", async (c) => c.json(await call(c, "github.installations", {}, 60_000)));
   app.put("/api/w/:ws/github/app/repos", async (c) => c.json(await call(c, "github.pick", { repos: (await c.req.json<any>()).repos }, 60_000)));
 

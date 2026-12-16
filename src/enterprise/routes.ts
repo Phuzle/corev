@@ -20,7 +20,7 @@ export interface EnterpriseDeps {
   auth: EnterpriseAuth;
   audit(c: Context, action: string, target?: string, detail?: unknown, tenant?: string): void;
   /** Throws 403 unless the request's member has `perm` in the route's org (`:ws`). */
-  need(c: Context, perm: Perm): void;
+  need(c: Context, perm: Perm): Promise<void>;
 }
 
 export type EnterpriseRoutes = (app: Hono, deps: EnterpriseDeps) => void;

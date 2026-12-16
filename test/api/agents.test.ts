@@ -5,7 +5,7 @@ import { HOST, tempHome, testInstance, W } from "../helpers";
 
 describe("agents area", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
   const req = (path: string, init?: { method?: string; body?: unknown }) =>
@@ -13,7 +13,7 @@ describe("agents area", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     repo = join(home.dir, "repos", "app");
     mkdirSync(join(repo, "src"), { recursive: true });
     writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");

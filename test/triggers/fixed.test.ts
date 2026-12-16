@@ -99,9 +99,9 @@ describe("posting keeps each finding's comment id", () => {
 
   test("buildPost keys inline comments by finding; postReview stores the host's ids; auto-post needs policy", async () => {
     const control = new ControlStore();
-    const vault = new Vault(control);
+    const vault = await Vault.open(control);
     const id = await seed(control, vault);
-    const store = new TenantStore(id, vault.tenantKey(id));
+    const store = new TenantStore(id, await vault.tenantKey(id));
     const main: Endpoint = new Endpoint((m) => {
       if (m.t !== "req") return;
       if (m.method === "policy.upper") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: [] }));

@@ -105,11 +105,11 @@ describe("buildPost", () => {
 describe("server guards", () => {
   const o = { port: 4985, publicPort: 4985, extraHosts: [] };
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
-  let app: ReturnType<typeof testInstance>["app"];
-  beforeAll(() => {
+  let inst: Awaited<ReturnType<typeof testInstance>>;
+  let app: Awaited<ReturnType<typeof testInstance>>["app"];
+  beforeAll(async () => {
     home = tempHome();
-    inst = testInstance();
+    inst = await testInstance();
     app = inst.app;
   });
   afterAll(async () => {

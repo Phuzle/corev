@@ -17,7 +17,7 @@ const DEMO1 = "20261201-100000-demo1";
 const SQLI = "f0-src/routes/orders.ts-13";
 
 let home: ReturnType<typeof tempHome>;
-let inst: ReturnType<typeof testInstance>;
+let inst: Awaited<ReturnType<typeof testInstance>>;
 let ws = "";
 let token = "";
 
@@ -33,7 +33,7 @@ const api = async (method: string, path: string, body?: unknown) => {
 
 beforeAll(async () => {
   home = tempHome("corev-mcp-");
-  inst = testInstance({ workers: 2 });
+  inst = await testInstance({ workers: 2 });
   ws = await seed(inst.control, inst.vault);
   const r = await api("POST", `/api/w/${ws}/mcp/tokens`, { name: "Claude Code" });
   expect(r.status).toBe(201);
@@ -78,7 +78,7 @@ describe("auth and transport", () => {
   test("MCP tokens: shown once, kept as a hash, listed by prefix, revocable", async () => {
     const made = await api("POST", `/api/w/${ws}/mcp/tokens`, { name: "Cursor" });
     expect(made.body.token).toMatch(/^corevmcp_pt_[a-f0-9]{12}_[A-Za-z0-9_-]{43}$/);
-    const stored = JSON.stringify(inst.control.getSetting("mcp.tokens"));
+    const stored = JSON.stringify(await inst.control.getSetting("mcp.tokens"));
     expect(stored).not.toContain(made.body.token);
     const list = await api("GET", `/api/w/${ws}/mcp/tokens`);
     expect(list.body.map((t: any) => t.name)).toEqual(["Claude Code", "Cursor"]);
@@ -249,7 +249,7 @@ describe("tools", () => {
   });
 
   test("switches saved before they were policies move to the workspace's policy layer", async () => {
-    const store = new TenantStore(ws, inst.vault.tenantKey(ws));
+    const store = new TenantStore(ws, await inst.vault.tenantKey(ws));
     try {
       await store.setPolicy("tenant", "", "mcp.post_review", null);
       await store.set("mcp.settings", { post_review: true, apply_description: false, updated_by: "user" });
@@ -392,7 +392,7 @@ describe("corev mcp (stdio)", () => {
   }, 30_000);
 
   test("a locked corev still lists its tools and says how to unlock", async () => {
-    inst.vault.setPassphrase("correct horse battery staple");
+    await inst.vault.setPassphrase("correct horse battery staple");
     inst.vault.lock();
     try {
       const list = await rpc(inst.app, "tools/list", {}, { token });

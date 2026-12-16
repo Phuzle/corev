@@ -35,7 +35,7 @@ describe("org helpers", () => {
 describe("Personal edition is unchanged", () => {
   test("no org routes, and API tokens aren't accepted", async () => {
     const home = tempHome();
-    const inst = testInstance({ workers: 1 });
+    const inst = await testInstance({ workers: 1 });
     try {
       // Personal: the person at this computer, no sign-in. The org routes don't exist.
       const meta = await inst.app.request("/api/meta", { headers: { ...HOST, authorization: "Bearer corev_0123456789ab_abcdefghijklmnopqrstuvwxyz" } });

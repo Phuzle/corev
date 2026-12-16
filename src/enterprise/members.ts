@@ -125,8 +125,8 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
     const a = me(c);
     const b = await body<{ role?: string; suspended?: boolean; budget?: TeamBudget | null }>(c);
     // Roles and suspension are people management; a member's own budget is policy.
-    if (b.role !== undefined || b.suspended !== undefined) need(c, "members.manage");
-    if (b.budget !== undefined) need(c, "policy.manage");
+    if (b.role !== undefined || b.suspended !== undefined) await need(c, "members.manage");
+    if (b.budget !== undefined) await need(c, "policy.manage");
     if (b.role === undefined && b.suspended === undefined && b.budget === undefined) throw new HttpError(400, "nothing to change");
     const t = target(ws, c.req.param("user"));
     mayTouch(a, t);
@@ -164,14 +164,14 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
     return c.json(listMembers(control, ws, true).find((m) => m.id === t.user_id));
   });
 
-  app.delete("/api/w/:ws/members/:user", (c) => {
+  app.delete("/api/w/:ws/members/:user", async (c) => {
     const ws = c.req.param("ws");
     const a = me(c);
     const t = target(ws, c.req.param("user"));
     const self = a.kind === "user" && a.id === t.user_id;
     // Anyone may leave; removing someone else takes members.manage.
     if (!self) {
-      need(c, "members.manage");
+      await need(c, "members.manage");
       mayTouch(a, t);
     }
     if (t.role === "owner") keepsAnOwner(ws, t.user_id);

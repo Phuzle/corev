@@ -9,7 +9,7 @@ import { enterprise, type TestUser } from "./orgs-helpers";
 // Run by orgs.test.ts with COREV_BUILD_EDITION=enterprise.
 
 describe("local repos in Enterprise", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let root: TestUser, admin: TestUser, owner: TestUser;
   let ws = "";
   let base = "";
@@ -22,7 +22,7 @@ describe("local repos in Enterprise", () => {
   };
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     root = e.user("root@corp.dev", { admin: true });
     admin = e.user("ada@acme.dev");
     owner = e.user("olivia@acme.dev");

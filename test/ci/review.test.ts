@@ -48,9 +48,9 @@ afterAll(() => home.done());
 
 test("a review with failing CI waits, classifies and posts CI suggestions on their own", async () => {
   const control = new ControlStore();
-  const vault = new Vault(control);
+  const vault = await Vault.open(control);
   const ws = await seed(control, vault);
-  const store = new TenantStore(ws, vault.tenantKey(ws));
+  const store = new TenantStore(ws, await vault.tenantKey(ws));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;
     if (m.method === "policy.upper") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: [] }));

@@ -48,8 +48,8 @@ describe.if(unix)("file modes", () => {
 });
 
 describe("the setup link", () => {
-  test("is written to a file only corev's user can read; the log line names the file, not the link", () => {
-    const token = issueSetupToken(control)!;
+  test("is written to a file only corev's user can read; the log line names the file, not the link", async () => {
+    const token = (await issueSetupToken(control))!;
     const line = saveSetupLink(`http://corev.localhost:4985/setup/${token}`);
     expect(line).toContain(paths.setupLink);
     expect(line).not.toContain(token);
@@ -64,23 +64,23 @@ describe("the setup link", () => {
     if (unix) expect(mode(paths.setupLink)).toBe(0o600);
   });
 
-  test("works for 24 hours", () => {
+  test("works for 24 hours", async () => {
     const now = Date.now();
-    const token = issueSetupToken(control)!;
+    const token = (await issueSetupToken(control))!;
     setSystemTime(new Date(now + 23 * 3_600_000));
-    expect(checkSetupToken(control, token)).toBe(true);
+    expect(await checkSetupToken(control, token)).toBe(true);
     setSystemTime(new Date(now + 24 * 3_600_000 + 1000));
-    expect(checkSetupToken(control, token)).toBe(false);
+    expect(await checkSetupToken(control, token)).toBe(false);
   });
 
-  test("its file is removed once someone becomes the admin", () => {
-    const token = issueSetupToken(control)!;
+  test("its file is removed once someone becomes the admin", async () => {
+    const token = (await issueSetupToken(control))!;
     saveSetupLink(`http://corev.localhost:4985/setup/${token}`);
     control.db.query("INSERT INTO users (id, email, created_at) VALUES ('u1', 'ines@acme.test', 0)").run();
-    expect(consumeSetupToken(control, token, "u1")).toBe(true);
+    expect(await consumeSetupToken(control, token, "u1")).toBe(true);
     expect(existsSync(paths.setupLink)).toBe(false);
     // Later starts make no link and leave no file.
-    expect(issueSetupToken(control)).toBeNull();
+    expect(await issueSetupToken(control)).toBeNull();
     expect(existsSync(paths.setupLink)).toBe(false);
   });
 });

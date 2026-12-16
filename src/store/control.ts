@@ -1,4 +1,6 @@
 import type { Database } from "bun:sqlite";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { type ControlTables, controlOrm, type Orm, type OrmDb } from "./orm";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
 import { openStoreDb } from "./sqlite";
@@ -115,12 +117,17 @@ export interface AuditEntry {
   ip?: string | null;
 }
 
-const row = (r: any): TenantRow => ({ ...r, host_credentials: !!r.host_credentials });
+const row = (r: { id: string; name: string; created_at: number; wrapped_key: string; host_credentials: number; position: number }): TenantRow => ({ ...r, host_credentials: !!r.host_credentials });
 
 export class ControlStore {
   readonly db: Database;
   constructor(file = paths.control) {
     this.db = openStoreDb(file, "control", LEGACY_MIGRATIONS);
+  }
+
+  /** control.db through Drizzle: SQLite here, the control schema on Postgres once the store opens there. */
+  get orm(): Orm<ControlTables> {
+    return controlOrm(this.db);
   }
 
   close() {
@@ -129,75 +136,95 @@ export class ControlStore {
 
   // ---- settings
 
-  getSetting<T>(key: string): T | undefined {
-    const r = this.db.query("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | null;
+  async getSetting<T>(key: string, db: OrmDb = this.orm.db): Promise<T | undefined> {
+    const s = this.orm.t.settings;
+    const [r] = await db.select({ value: s.value }).from(s).where(eq(s.key, key));
     return r ? (JSON.parse(r.value) as T) : undefined;
   }
 
-  setSetting(key: string, value: unknown) {
-    if (value === undefined) this.db.query("DELETE FROM settings WHERE key = ?").run(key);
-    else this.db.query("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, JSON.stringify(value), Date.now());
+  async setSetting(key: string, value: unknown, db: OrmDb = this.orm.db) {
+    const s = this.orm.t.settings;
+    if (value === undefined) {
+      await db.delete(s).where(eq(s.key, key));
+      return;
+    }
+    const r = { key, value: JSON.stringify(value), updated_at: Date.now() };
+    await db.insert(s).values(r).onConflictDoUpdate({ target: s.key, set: { value: r.value, updated_at: r.updated_at } });
   }
 
   // ---- tenants
 
-  tenants(): TenantRow[] {
-    return (this.db.query("SELECT * FROM tenants ORDER BY position, created_at").all() as any[]).map(row);
+  async tenants(db: OrmDb = this.orm.db): Promise<TenantRow[]> {
+    const t = this.orm.t.tenants;
+    return (await db.select().from(t).orderBy(asc(t.position), asc(t.created_at), asc(t.id))).map(row);
   }
 
-  tenant(id: string): TenantRow | undefined {
-    const r = this.db.query("SELECT * FROM tenants WHERE id = ?").get(id);
+  async tenant(id: string): Promise<TenantRow | undefined> {
+    const t = this.orm.t.tenants;
+    const [r] = await this.orm.db.select().from(t).where(eq(t.id, id));
     return r ? row(r) : undefined;
   }
 
-  addTenant(t: Omit<TenantRow, "position" | "created_at"> & { created_at?: number }) {
-    const pos = (this.db.query("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM tenants").get() as { p: number }).p;
-    this.db
-      .query("INSERT INTO tenants (id, name, created_at, wrapped_key, host_credentials, position) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(t.id, t.name, t.created_at ?? Date.now(), t.wrapped_key, t.host_credentials ? 1 : 0, pos);
+  async addTenant(t: Omit<TenantRow, "position" | "created_at"> & { created_at?: number }) {
+    const tn = this.orm.t.tenants;
+    await this.orm.tx(async (db) => {
+      const [p] = await db.select({ p: sql<number>`COALESCE(MAX(${tn.position}), -1) + 1`.mapWith(Number) }).from(tn);
+      await db.insert(tn).values({ id: t.id, name: t.name, created_at: t.created_at ?? Date.now(), wrapped_key: t.wrapped_key, host_credentials: t.host_credentials ? 1 : 0, position: p?.p ?? 0 });
+    });
   }
 
-  updateTenant(id: string, patch: Partial<Pick<TenantRow, "name" | "wrapped_key" | "host_credentials" | "position">>) {
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) continue;
-      this.db.query(`UPDATE tenants SET ${k} = ? WHERE id = ?`).run(typeof v === "boolean" ? (v ? 1 : 0) : (v as any), id);
-    }
+  async updateTenant(id: string, patch: Partial<Pick<TenantRow, "name" | "wrapped_key" | "host_credentials" | "position">>, db: OrmDb = this.orm.db) {
+    const set: { name?: string; wrapped_key?: string; host_credentials?: number; position?: number } = {};
+    if (patch.name !== undefined) set.name = patch.name;
+    if (patch.wrapped_key !== undefined) set.wrapped_key = patch.wrapped_key;
+    if (patch.host_credentials !== undefined) set.host_credentials = patch.host_credentials ? 1 : 0;
+    if (patch.position !== undefined) set.position = patch.position;
+    if (!Object.keys(set).length) return;
+    const t = this.orm.t.tenants;
+    await db.update(t).set(set).where(eq(t.id, id));
   }
 
-  removeTenant(id: string) {
-    this.db.transaction(() => {
-      this.db.query("DELETE FROM tenants WHERE id = ?").run(id);
-      this.db.query("DELETE FROM policies WHERE layer = 'tenant-admin' AND scope = ?").run(id);
-    })();
+  async removeTenant(id: string) {
+    const { t } = this.orm;
+    await this.orm.tx(async (db) => {
+      await db.delete(t.tenants).where(eq(t.tenants.id, id));
+      await db.delete(t.policies).where(and(eq(t.policies.layer, "tenant-admin"), eq(t.policies.scope, id)));
+    });
   }
 
   // ---- policies (instance and team layers; tenant and repo layers live in tenant.db)
 
-  policyLayer(layer: "instance" | "team", scope = ""): Record<string, PolicyEntry> {
+  async policyLayer(layer: "instance" | "team", scope = ""): Promise<Record<string, PolicyEntry>> {
+    const p = this.orm.t.policies;
     const out: Record<string, PolicyEntry> = {};
-    for (const r of this.db.query("SELECT key, value, locked, updated_by FROM policies WHERE layer = ? AND scope = ?").all(layer, scope) as any[]) {
-      out[r.key] = { value: JSON.parse(r.value), locked: !!r.locked, by: r.updated_by ?? undefined };
-    }
+    const rows = await this.orm.db.select({ key: p.key, value: p.value, locked: p.locked, updated_by: p.updated_by }).from(p).where(and(eq(p.layer, layer), eq(p.scope, scope))).orderBy(asc(p.key));
+    for (const r of rows) out[r.key] = { value: JSON.parse(r.value), locked: !!r.locked, by: r.updated_by ?? undefined };
     return out;
   }
 
-  setPolicy(layer: "instance" | "team", scope: string, key: string, entry: PolicyEntry | null, by?: string) {
-    if (!entry) this.db.query("DELETE FROM policies WHERE layer = ? AND scope = ? AND key = ?").run(layer, scope, key);
-    else
-      this.db
-        .query("INSERT INTO policies (layer, scope, key, value, locked, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(layer, scope, key) DO UPDATE SET value = excluded.value, locked = excluded.locked, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
-        .run(layer, scope, key, JSON.stringify(entry.value), entry.locked ? 1 : 0, Date.now(), by ?? null);
+  async setPolicy(layer: "instance" | "team", scope: string, key: string, entry: PolicyEntry | null, by?: string) {
+    const p = this.orm.t.policies;
+    if (!entry) {
+      await this.orm.db.delete(p).where(and(eq(p.layer, layer), eq(p.scope, scope), eq(p.key, key)));
+      return;
+    }
+    const r = { layer, scope, key, value: JSON.stringify(entry.value), locked: entry.locked ? 1 : 0, updated_at: Date.now(), updated_by: by ?? null };
+    await this.orm.db
+      .insert(p)
+      .values(r)
+      .onConflictDoUpdate({ target: [p.layer, p.scope, p.key], set: { value: r.value, locked: r.locked, updated_at: r.updated_at, updated_by: r.updated_by } });
   }
 
   // ---- audit
 
-  audit(e: AuditEntry) {
-    this.db
-      .query("INSERT INTO audit (at, tenant, actor, action, target, detail, ip) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(Date.now(), e.tenant ?? null, e.actor, e.action, e.target ?? null, e.detail === undefined ? null : JSON.stringify(e.detail), e.ip ?? null);
+  async audit(e: AuditEntry) {
+    await this.orm.db.insert(this.orm.t.audit).values({
+      at: Date.now(), tenant: e.tenant ?? null, actor: e.actor, action: e.action, target: e.target ?? null, detail: e.detail === undefined ? null : JSON.stringify(e.detail), ip: e.ip ?? null,
+    });
   }
 
-  auditLog(limit = 200) {
-    return (this.db.query("SELECT * FROM audit ORDER BY id DESC LIMIT ?").all(limit) as any[]).map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null }));
+  async auditLog(limit = 200) {
+    const a = this.orm.t.audit;
+    return (await this.orm.db.select().from(a).orderBy(desc(a.id)).limit(limit)).map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null }));
   }
 }

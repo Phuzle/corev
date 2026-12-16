@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { HttpError } from "../../exec";
 import { IS_DEV } from "../../edition";
@@ -27,8 +28,8 @@ export interface SignInSettings {
   providers: ProviderConfig[];
 }
 
-export function signInSettings(control: ControlStore): SignInSettings {
-  const s = control.getSetting<Partial<SignInSettings>>(KEY) ?? {};
+export async function signInSettings(control: ControlStore): Promise<SignInSettings> {
+  const s = (await control.getSetting<Partial<SignInSettings>>(KEY)) ?? {};
   return {
     public_url: s.public_url ?? "",
     session_days: s.session_days ?? SESSION_DEFAULTS.session_days,
@@ -38,32 +39,39 @@ export function signInSettings(control: ControlStore): SignInSettings {
   };
 }
 
-export function saveSignInSettings(control: ControlStore, s: SignInSettings) {
-  control.setSetting(KEY, s);
+export async function saveSignInSettings(control: ControlStore, s: SignInSettings) {
+  await control.setSetting(KEY, s);
 }
 
-export const provider = (control: ControlStore, id: string) => signInSettings(control).providers.find((p) => p.id === id);
-export const enabledProvider = (control: ControlStore, id: string) => {
-  const p = provider(control, id);
+export const provider = async (control: ControlStore, id: string) => (await signInSettings(control)).providers.find((p) => p.id === id);
+export const enabledProvider = async (control: ControlStore, id: string) => {
+  const p = await provider(control, id);
   return p?.enabled ? p : undefined;
 };
 
 // ---- secrets
 
-export function setInstanceSecret(control: ControlStore, vault: Vault, name: string, value: string | null) {
-  if (value === null) control.db.query("DELETE FROM instance_secrets WHERE name = ?").run(name);
-  else
-    control.db
-      .query("INSERT INTO instance_secrets (name, sealed, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at")
-      .run(name, vault.sealInstance(name, value), Date.now());
+export async function setInstanceSecret(control: ControlStore, vault: Vault, name: string, value: string | null) {
+  const { db, t } = control.orm;
+  const s = t.instance_secrets;
+  if (value === null) {
+    await db.delete(s).where(eq(s.name, name));
+    return;
+  }
+  const r = { name, sealed: vault.sealInstance(name, value), updated_at: Date.now() };
+  await db.insert(s).values(r).onConflictDoUpdate({ target: s.name, set: { sealed: r.sealed, updated_at: r.updated_at } });
 }
 
-export function instanceSecret(control: ControlStore, vault: Vault, name: string): string | null {
-  const r = control.db.query("SELECT sealed FROM instance_secrets WHERE name = ?").get(name) as { sealed: string } | null;
+export async function instanceSecret(control: ControlStore, vault: Vault, name: string): Promise<string | null> {
+  const { db, t } = control.orm;
+  const [r] = await db.select({ sealed: t.instance_secrets.sealed }).from(t.instance_secrets).where(eq(t.instance_secrets.name, name));
   return r ? vault.openInstance(name, r.sealed) : null;
 }
 
-export const hasInstanceSecret = (control: ControlStore, name: string) => !!control.db.query("SELECT 1 FROM instance_secrets WHERE name = ?").get(name);
+export async function hasInstanceSecret(control: ControlStore, name: string): Promise<boolean> {
+  const { db, t } = control.orm;
+  return (await db.select({ name: t.instance_secrets.name }).from(t.instance_secrets).where(eq(t.instance_secrets.name, name))).length > 0;
+}
 
 export const clientSecretName = (providerId: string) => `signin.${providerId}.client_secret`;
 
@@ -74,8 +82,8 @@ export const clientSecretName = (providerId: string) => `signin.${providerId}.cl
  * header has already passed the allowed-hosts check. In source checkouts the page runs on
  * Vite's port and proxies /api, so the browser's Origin (same host name) wins there.
  */
-export function instanceBaseUrl(control: ControlStore, c: Context): string {
-  const set = signInSettings(control).public_url;
+export async function instanceBaseUrl(control: ControlStore, c: Context): Promise<string> {
+  const set = (await signInSettings(control)).public_url;
   if (set) return set;
   const host = c.req.header("host") ?? "corev.localhost";
   const https = new URL(c.req.url).protocol === "https:" || (process.env.COREV_TRUST_PROXY === "1" && c.req.header("x-forwarded-proto") === "https");

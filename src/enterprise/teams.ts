@@ -119,7 +119,7 @@ export function teamRoutes(app: Hono, d: EnterpriseDeps) {
   app.get("/api/w/:ws/teams", (c) => c.json(listTeams(control, c.req.param("ws"))));
 
   app.post("/api/w/:ws/teams", async (c) => {
-    need(c, "members.manage");
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const b = await body<Partial<TeamGrants> & { name?: string; lead?: string; members?: string[] }>(c);
     const name = cleanName(b.name);
@@ -137,7 +137,7 @@ export function teamRoutes(app: Hono, d: EnterpriseDeps) {
   });
 
   app.patch("/api/w/:ws/teams/:id", async (c) => {
-    need(c, "members.manage");
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const t = team(ws, c.req.param("id"));
     const b = await body<Partial<TeamGrants> & { name?: string }>(c);
@@ -153,8 +153,8 @@ export function teamRoutes(app: Hono, d: EnterpriseDeps) {
     return c.json(one(ws, t.id));
   });
 
-  app.delete("/api/w/:ws/teams/:id", (c) => {
-    need(c, "members.manage");
+  app.delete("/api/w/:ws/teams/:id", async (c) => {
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const t = team(ws, c.req.param("id"));
     control.db.query("DELETE FROM teams WHERE id = ?").run(t.id);
@@ -164,7 +164,7 @@ export function teamRoutes(app: Hono, d: EnterpriseDeps) {
 
   /** Adds people to a team, or changes their lead flag. */
   app.put("/api/w/:ws/teams/:id/members/:user", async (c) => {
-    need(c, "members.manage");
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const t = team(ws, c.req.param("id"));
     const uid = c.req.param("user");
@@ -177,8 +177,8 @@ export function teamRoutes(app: Hono, d: EnterpriseDeps) {
     return c.json(one(ws, t.id));
   });
 
-  app.delete("/api/w/:ws/teams/:id/members/:user", (c) => {
-    need(c, "members.manage");
+  app.delete("/api/w/:ws/teams/:id/members/:user", async (c) => {
+    await need(c, "members.manage");
     const ws = c.req.param("ws");
     const t = team(ws, c.req.param("id"));
     const r = control.db.query("DELETE FROM team_members WHERE team_id = ? AND user_id = ?").run(t.id, c.req.param("user"));

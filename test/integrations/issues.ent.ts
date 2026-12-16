@@ -22,12 +22,12 @@ afterAll(clearTenant);
 // COREV_BUILD_EDITION=enterprise.
 
 describe("issue trackers over HTTP: who may set up and file", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let ws = "";
   let owner: TestUser, rev: TestUser, viewer: TestUser;
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     const root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     rev = e.user("rita@acme.dev");
@@ -83,9 +83,9 @@ describe("issue trackers in the worker: repo scope and outbound guardrails", () 
   beforeAll(async () => {
     home = tempHome("corev-issues-ent-");
     control = new ControlStore();
-    const vault = new Vault(control);
+    const vault = await Vault.open(control);
     const ws = await seed(control, vault);
-    store = new TenantStore(ws, vault.tenantKey(ws));
+    store = new TenantStore(ws, await vault.tenantKey(ws));
     // Main answers the instance policy layer with nothing: Enterprise defaults (no private addresses, no http).
     const main: Endpoint = new Endpoint((m) => {
       if (m.t !== "req") return;

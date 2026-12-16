@@ -7,12 +7,12 @@ import { enterprise, type TestUser } from "./orgs-helpers";
 // Run by orgs.test.ts with COREV_BUILD_EDITION=enterprise.
 
 describe("organizations", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let admin: TestUser, owner: TestUser, someone: TestUser;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     expect(EDITION).toBe("enterprise");
-    e = enterprise();
+    e = await enterprise();
     admin = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     someone = e.user("sam@acme.dev");
@@ -58,7 +58,7 @@ describe("organizations", () => {
     expect((await e.req("DELETE", `/api/instance/orgs/${ws}`, { as: admin, body: { confirm: "doomed" } })).status).toBe(400);
     const r = await e.req("DELETE", `/api/instance/orgs/${ws}`, { as: admin, body: { confirm: "Doomed" } });
     expect(r.status).toBe(200);
-    expect(e.inst.control.tenant(ws)).toBeUndefined();
+    expect(await e.inst.control.tenant(ws)).toBeUndefined();
     expect(e.inst.control.db.query("SELECT COUNT(*) AS n FROM memberships WHERE tenant = ?").get(ws)).toEqual({ n: 0 });
     expect((await e.req("GET", `/api/w/${ws}`, { as: owner })).status).toBe(404);
     const row = e.inst.control.db.query("SELECT * FROM audit WHERE action = 'org.deleted' AND target = ?").get(ws);
@@ -67,12 +67,12 @@ describe("organizations", () => {
 });
 
 describe("org settings and roles", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let ws = "";
   let owner: TestUser, adminM: TestUser, maint: TestUser;
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     const root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     adminM = e.user("ada@acme.dev");

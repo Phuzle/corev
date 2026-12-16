@@ -5,12 +5,12 @@ import { tempHome, testInstance, W } from "../helpers";
 // Ten wrong passphrases in ten minutes lock out the address that sent them, not everyone.
 
 let home: ReturnType<typeof tempHome>;
-let inst: ReturnType<typeof testInstance>;
+let inst: Awaited<ReturnType<typeof testInstance>>;
 const PASS = ["correct", "horse", "battery"].join(" ");
 
 beforeAll(async () => {
   home = tempHome();
-  inst = testInstance();
+  inst = await testInstance();
   process.env.COREV_TRUST_PROXY = "1";
   expect((await inst.app.request("/api/vault/passphrase", { method: "POST", headers: W, body: JSON.stringify({ next: PASS }) })).status).toBe(200);
   await inst.app.request("/api/vault/lock", { method: "POST", headers: W, body: "{}" });

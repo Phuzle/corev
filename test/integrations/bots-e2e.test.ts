@@ -19,7 +19,7 @@ runEnterprise("../integrations/bots.ent.ts");
 
 describe("chat apps in a Personal worker", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let dc: FakeDiscord;
   let teams: FakeTeams;
   let g: FakeGoogle;
@@ -41,7 +41,7 @@ describe("chat apps in a Personal worker", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     [dc, teams, g, mm] = await Promise.all([fakeDiscord(), fakeTeams(), fakeGoogle(), fakeMattermost({ users: { [ADA]: { username: "ada" } } })]);
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Shop" }) })).json()) as any).id;
   });

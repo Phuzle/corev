@@ -6,12 +6,12 @@ import { enterprise, type TestUser } from "./orgs-helpers";
 // an allowlist. Run by test/api/system.test.ts with COREV_BUILD_EDITION=enterprise.
 
 describe("System (Enterprise)", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let root: TestUser, owner: TestUser;
   let ws = "";
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     ws = await e.org(root, "Acme Secret Org", owner);

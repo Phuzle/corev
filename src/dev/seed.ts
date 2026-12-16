@@ -87,8 +87,8 @@ function job(id: string, created: number, title: string, changes: { ref: string;
 }
 
 export async function seed(control: ControlStore, vault: Vault): Promise<string> {
-  const id = control.tenant("demo") ? "demo" : await createTenant(control, vault, "Demo", { id: "demo", seed: (w) => (w.orgs = ["acme"]) });
-  const store = new TenantStore(id, vault.tenantKey(id));
+  const id = await control.tenant("demo") ? "demo" : await createTenant(control, vault, "Demo", { id: "demo", seed: (w) => (w.orgs = ["acme"]) });
+  const store = new TenantStore(id, await vault.tenantKey(id));
   try {
     const now = Date.now();
     await store.saveReview(job("20261201-100000-demo1", now - 3 * 86_400_000, "Orders: raw SQL lookup and discounts", [{ ref: "github.com/acme/orders#42", repo: "acme/orders", number: 42, title: "Orders: raw SQL lookup and discounts", diff: DIFF_API }],

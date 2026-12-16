@@ -32,26 +32,26 @@ describe("clientIp", () => {
 
 describe("main-process audit rows", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
-  beforeAll(() => {
+  let inst: Awaited<ReturnType<typeof testInstance>>;
+  beforeAll(async () => {
     home = tempHome();
-    inst = testInstance();
+    inst = await testInstance();
   });
   afterAll(async () => {
     delete process.env.COREV_TRUST_PROXY;
     await inst.close();
     home.done();
   });
-  const lastIp = () => inst.control.auditLog(1)[0];
+  const lastIp = async () => (await inst.control.auditLog(1))[0];
 
   test("don't store a spoofed X-Forwarded-For", async () => {
     await inst.app.request("/api/vault/lock", { method: "POST", headers: { ...W, "x-forwarded-for": "203.0.113.9" }, body: "{}" });
-    expect(lastIp()).toMatchObject({ action: "vault.locked", ip: null });
+    expect(await lastIp()).toMatchObject({ action: "vault.locked", ip: null });
   });
 
   test("behind a proxy, store the proxy's hop, not the whole list", async () => {
     process.env.COREV_TRUST_PROXY = "1";
     await inst.app.request("/api/vault/lock", { method: "POST", headers: { ...W, "x-forwarded-for": "203.0.113.9, 198.51.100.7" }, body: "{}" });
-    expect(lastIp()).toMatchObject({ action: "vault.locked", ip: "198.51.100.7" });
+    expect(await lastIp()).toMatchObject({ action: "vault.locked", ip: "198.51.100.7" });
   });
 });

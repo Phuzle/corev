@@ -95,7 +95,7 @@ test("return paths stay inside corev", () => {
 describe("Personal edition", () => {
   test("has no sign-in routes", async () => {
     const home = tempHome();
-    const inst = testInstance({ workers: 1 });
+    const inst = await testInstance({ workers: 1 });
     try {
       const r = await inst.app.request("/api/auth/providers", { headers: HOST });
       // Not a route: the page (or a 404) answers, never sign-in JSON.

@@ -7,13 +7,13 @@ import { enterprise, type TestUser } from "./orgs-helpers";
 // Run by orgs.test.ts with COREV_BUILD_EDITION=enterprise.
 
 describe("teams", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let ws = "";
   let owner: TestUser, admin: TestUser, maint: TestUser, rev: TestUser, loner: TestUser;
   let web = "";
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     const root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     admin = e.user("ada@acme.dev");
@@ -76,14 +76,14 @@ describe("teams", () => {
     await e.req("PUT", `/api/w/${ws}/teams/${ops.body.id}/members/${rev.id}`, { as: admin, body: {} });
     expect([...(await access(rev)).repos].sort()).toEqual(["github:acme/design", "github:acme/web-*", "gitlab:acme/ops/**"]);
     // The repo check in can() uses them.
-    const who = enterpriseAuth(e.inst.control).inTenant({ kind: "user", id: rev.id, name: "rita", perms: [] }, ws)!;
+    const who = (await enterpriseAuth(e.inst.control).inTenant({ kind: "user", id: rev.id, name: "rita", perms: [] }, ws))!;
     expect(who.repos).toHaveLength(3);
     await e.req("PUT", `/api/w/${ws}/org/settings`, { as: owner, body: { team_scoped_repos: false } });
     await e.req("DELETE", `/api/w/${ws}/teams/${ops.body.id}/members/${rev.id}`, { as: admin });
   });
 
-  test("grants and budgets reach the actor (src/auth/grants.ts reads teams.data)", () => {
-    const who = enterpriseAuth(e.inst.control).inTenant({ kind: "user", id: rev.id, name: "rita", perms: [] }, ws)!;
+  test("grants and budgets reach the actor (src/auth/grants.ts reads teams.data)", async () => {
+    const who = (await enterpriseAuth(e.inst.control).inTenant({ kind: "user", id: rev.id, name: "rita", perms: [] }, ws))!;
     expect(who.grants?.groups).toEqual(["standard"]);
     expect(who.grants?.connectors).toBeUndefined();
     expect(who.budgets?.find((b) => b.id === web)?.monthly_cost_usd).toBe(50);

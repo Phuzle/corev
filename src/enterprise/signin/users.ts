@@ -50,9 +50,9 @@ const newUserId = () => `u_${randomBytes(9).toString("base64url")}`;
  * "restricted" (the default) only people with an invite, from an auto-join domain, or the
  * first-run admin.
  */
-export function maySignUp(control: ControlStore, email: string, method: string, opts: { setup?: boolean; invite?: string | null }): boolean {
+export async function maySignUp(control: ControlStore, email: string, method: string, opts: { setup?: boolean; invite?: string | null }): Promise<boolean> {
   if (opts.setup) return true;
-  if (signInSettings(control).signup === "open") return true;
+  if ((await signInSettings(control)).signup === "open") return true;
   const now = Date.now();
   const valid = "revoked_at IS NULL AND expires_at > ? AND uses < max_uses";
   if (control.db.query(`SELECT 1 FROM invites WHERE email = ? COLLATE NOCASE AND ${valid}`).get(normalEmail(email), now)) return true;
@@ -67,12 +67,14 @@ export interface SignInResult {
 }
 
 /** Finds or creates the user for a verified profile. Throws 403 with a reason when refused. */
-export function upsertUser(control: ControlStore, p: Profile, opts: { setup?: boolean; invite?: string | null } = {}): SignInResult {
+export async function upsertUser(control: ControlStore, p: Profile, opts: { setup?: boolean; invite?: string | null } = {}): Promise<SignInResult> {
   if (!p.email_verified) throw new HttpError(403, `${p.provider} didn't confirm that ${p.email || "your email"} is verified`);
   const email = normalEmail(p.email);
   if (!validEmail(email)) throw new HttpError(403, `${p.provider} gave no usable email address`);
   const now = Date.now();
   const db = control.db;
+  // Read before the (synchronous) transaction: it only matters when the email has no account yet.
+  const mayJoin = await maySignUp(control, email, p.provider, opts);
   return db.transaction((): SignInResult => {
     const ident = db.query("SELECT user_id FROM identities WHERE provider = ? AND subject = ?").get(p.provider, p.subject) as { user_id: string } | null;
     let user = ident ? userById(control, ident.user_id) : null;
@@ -81,7 +83,7 @@ export function upsertUser(control: ControlStore, p: Profile, opts: { setup?: bo
     if (!user) {
       user = userByEmail(control, email);
       if (!user) {
-        if (!maySignUp(control, email, p.provider, opts)) throw new HttpError(403, `${email} has no corev account here: ask an admin for an invite`);
+        if (!mayJoin) throw new HttpError(403, `${email} has no corev account here: ask an admin for an invite`);
         const id = newUserId();
         db.query("INSERT INTO users (id, email, name, avatar, created_at) VALUES (?, ?, ?, ?, ?)").run(id, email, (p.name ?? "").slice(0, 100), safeAvatar(p.avatar), now);
         user = userById(control, id)!;

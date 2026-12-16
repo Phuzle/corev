@@ -1,8 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { randomToken } from "../../crypto";
 import { paths, privateDir } from "../../paths";
 import type { ControlStore } from "../../store/control";
+import type { OrmDb } from "../../store/orm";
 import { sha256 } from "./session";
 import { anyInstanceAdmin } from "./users";
 
@@ -24,20 +26,20 @@ interface Stored {
 export const setupNeeded = (control: ControlStore) => !anyInstanceAdmin(control);
 
 /** A fresh setup token (the previous one stops working); null once an admin exists. */
-export function issueSetupToken(control: ControlStore): string | null {
+export async function issueSetupToken(control: ControlStore): Promise<string | null> {
   if (!setupNeeded(control)) {
-    control.setSetting(KEY, undefined);
+    await control.setSetting(KEY, undefined);
     forgetSetupLink();
     return null;
   }
   const token = randomToken(24);
-  control.setSetting(KEY, { hash: sha256(token), created_at: Date.now() } satisfies Stored);
+  await control.setSetting(KEY, { hash: sha256(token), created_at: Date.now() } satisfies Stored);
   return token;
 }
 
-export function checkSetupToken(control: ControlStore, token: unknown): boolean {
+export async function checkSetupToken(control: ControlStore, token: unknown, db?: OrmDb): Promise<boolean> {
   if (typeof token !== "string" || !token || token.length > 100 || !setupNeeded(control)) return false;
-  const s = control.getSetting<Stored>(KEY);
+  const s = await control.getSetting<Stored>(KEY, db);
   if (!s || Date.now() - s.created_at > TTL_MS) return false;
   const a = Buffer.from(sha256(token));
   const b = Buffer.from(s.hash);
@@ -45,14 +47,15 @@ export function checkSetupToken(control: ControlStore, token: unknown): boolean 
 }
 
 /** Makes `userId` the instance admin if `token` is still the setup token; true when it was. */
-export function consumeSetupToken(control: ControlStore, token: unknown, userId: string): boolean {
-  return control.db.transaction(() => {
-    if (!checkSetupToken(control, token)) return false;
-    control.db.query("UPDATE users SET instance_admin = 1 WHERE id = ?").run(userId);
-    control.setSetting(KEY, undefined);
+export async function consumeSetupToken(control: ControlStore, token: unknown, userId: string): Promise<boolean> {
+  const { t } = control.orm;
+  return control.orm.tx(async (db) => {
+    if (!(await checkSetupToken(control, token, db))) return false;
+    await db.update(t.users).set({ instance_admin: 1 }).where(eq(t.users.id, userId));
+    await control.setSetting(KEY, undefined, db);
     forgetSetupLink();
     return true;
-  })();
+  });
 }
 
 /** Writes the setup link to its 0600 file and returns the line for the log, which names the file but not the link. */

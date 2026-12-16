@@ -89,7 +89,7 @@ describe("tenant skill library", () => {
 
 describe("skills through the API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
   const req = (path: string, init?: { method?: string; body?: unknown }) =>
@@ -97,7 +97,7 @@ describe("skills through the API", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     repo = join(home.dir, "repos", "shop");
     mkdirSync(join(repo, "src", "billing"), { recursive: true });
     writeFileSync(join(repo, "src", "billing", "charge.ts"), "export const charge = (cents: number) => cents;\n");

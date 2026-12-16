@@ -97,21 +97,21 @@ describe("vault", () => {
   afterAll(() => home.done());
   test("key file, passphrase, and back", async () => {
     const control = new ControlStore();
-    const v = new Vault(control);
+    const v = await Vault.open(control);
     expect(v.mode).toBe("file");
     if (process.platform !== "win32") expect(statSync(paths.masterKey).mode & 0o077).toBe(0);
     const id = await createTenant(control, v, "Acme");
-    const dek = v.tenantKey(id);
-    v.setPassphrase("a long passphrase");
+    const dek = await v.tenantKey(id);
+    await v.setPassphrase("a long passphrase");
     expect(existsSync(paths.masterKey)).toBe(false);
-    const again = new Vault(control);
+    const again = await Vault.open(control);
     expect(again.locked).toBe(true);
-    expect(() => again.tenantKey(id)).toThrow(/locked/);
+    expect(async () => await again.tenantKey(id)).toThrow(/locked/);
     expect(again.unlock("wrong passphrase!")).toBe(false);
     expect(again.unlock("a long passphrase")).toBe(true);
-    expect(again.tenantKey(id).equals(dek)).toBe(true);
-    again.removePassphrase("a long passphrase");
-    expect(new Vault(control).tenantKey(id).equals(dek)).toBe(true);
+    expect((await again.tenantKey(id)).equals(dek)).toBe(true);
+    await again.removePassphrase("a long passphrase");
+    expect((await (await Vault.open(control)).tenantKey(id)).equals(dek)).toBe(true);
     control.close();
   });
 });
@@ -122,20 +122,20 @@ describe("tenant storage", () => {
   afterAll(() => home.done());
   test("secrets are sealed on disk and open only with their tenant's key", async () => {
     const control = new ControlStore();
-    const vault = new Vault(control);
+    const vault = await Vault.open(control);
     await createTenant(control, vault, "Lyzr", { id: "lyzr-ab12", seed: (w) => { w.orgs = ["LyzrCore"]; w.github.token = "ghp_sealedtoken"; } });
     await createTenant(control, vault, "Personal", { id: "personal" });
     // New workspaces start sandboxed.
-    expect(control.tenant("lyzr-ab12")!.host_credentials).toBe(false);
+    expect((await control.tenant("lyzr-ab12"))!.host_credentials).toBe(false);
     for (const f of [tenantDbFile("lyzr-ab12"), `${tenantDbFile("lyzr-ab12")}-wal`]) {
       if (existsSync(f)) expect(readFileSync(f).includes("ghp_sealedtoken")).toBe(false);
     }
-    const store = new TenantStore("lyzr-ab12", vault.tenantKey("lyzr-ab12"));
+    const store = new TenantStore("lyzr-ab12", await vault.tenantKey("lyzr-ab12"));
     const w = await readWorkspace(store);
     expect(w.github.token).toBe("ghp_sealedtoken");
     expect(w.orgs).toEqual(["LyzrCore"]);
     store.close();
-    const wrong = new TenantStore("lyzr-ab12", vault.tenantKey("personal"));
+    const wrong = new TenantStore("lyzr-ab12", await vault.tenantKey("personal"));
     expect(() => wrong.secret("github.token")).toThrow();
     wrong.close();
     control.close();
@@ -181,7 +181,7 @@ describe("semaphore", () => {
 
 describe("isolation (real worker processes)", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let a = "";
   let b = "";
   let repoA = "";
@@ -193,7 +193,7 @@ describe("isolation (real worker processes)", () => {
   const SLOW = 30_000;
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     repoA = join(home.dir, "repos", "a");
     repoB = join(home.dir, "repos", "b");
     await Promise.all([repoA, repoB].map(async (r) => {
@@ -234,7 +234,7 @@ describe("isolation (real worker processes)", () => {
 
   test("a worker refuses requests for another tenant", async () => {
     const control = inst.control;
-    const key = inst.vault.tenantKey(a);
+    const key = await inst.vault.tenantKey(a);
     const msgs: any[] = [];
     const proc = Bun.spawn([process.execPath, MAIN, "worker", `--tenant=${a}`], {
       env: { ...sandboxEnv(a), COREV_HOME: home.dir },

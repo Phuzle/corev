@@ -15,7 +15,7 @@ interface Hit {
 
 describe("governance API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
   const hits: Hit[] = [];
@@ -35,7 +35,7 @@ describe("governance API", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 2 });
+    inst = await testInstance({ workers: 2 });
     receiver = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",

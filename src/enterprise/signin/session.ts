@@ -55,25 +55,25 @@ export const sessionMethod = (a: Actor) => methods.get(a);
 export const sessionHashOf = (c: Context) => hashes.get(c.req.raw);
 
 /** Secure cookies when the page is served over TLS: directly, behind a trusted proxy, or per the public URL. */
-export const secureCookies = (c: Context, control: ControlStore) =>
+export const secureCookies = async (c: Context, control: ControlStore) =>
   new URL(c.req.url).protocol === "https:" ||
   (process.env.COREV_TRUST_PROXY === "1" && c.req.header("x-forwarded-proto") === "https") ||
-  signInSettings(control).public_url.startsWith("https:");
+  (await signInSettings(control)).public_url.startsWith("https:");
 
-function lifetimes(control: ControlStore) {
-  const s = signInSettings(control);
+async function lifetimes(control: ControlStore) {
+  const s = await signInSettings(control);
   return { lifetime: s.session_days * DAY, idle: s.idle_hours * HOUR };
 }
 
 /** The signed-in user of a request, as an actor with no org role yet; null when none. */
-export function sessionActor(c: Context, control: ControlStore): Actor | null {
+export async function sessionActor(c: Context, control: ControlStore): Promise<Actor | null> {
   const token = getCookie(c, SESSION_COOKIE);
   if (!token || token.length > 100) return null;
   const hash = sha256(token);
   const s = control.db.query("SELECT * FROM sessions WHERE hash = ?").get(hash) as SessionRow | null;
   if (!s) return null;
   const now = Date.now();
-  const { idle } = lifetimes(control);
+  const { idle } = await lifetimes(control);
   if (s.expires_at <= now || s.last_seen + idle <= now) {
     control.db.query("DELETE FROM sessions WHERE hash = ?").run(hash);
     return null;
@@ -91,27 +91,27 @@ export function sessionActor(c: Context, control: ControlStore): Actor | null {
 }
 
 /** Starts a session for `userId`, replacing the one this browser had (rotation). */
-export function startSession(c: Context, control: ControlStore, userId: string, method: string, ip: string | null): string {
+export async function startSession(c: Context, control: ControlStore, userId: string, method: string, ip: string | null): Promise<string> {
   const old = getCookie(c, SESSION_COOKIE);
   if (old && old.length <= 100) control.db.query("DELETE FROM sessions WHERE hash = ?").run(sha256(old));
   const token = randomToken();
   const now = Date.now();
-  const { lifetime } = lifetimes(control);
+  const { lifetime } = await lifetimes(control);
   const ua = (c.req.header("user-agent") ?? "").slice(0, 300);
   control.db
     .query("INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, ip, user_agent, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(sha256(token), userId, now, now, now + lifetime, ip, ua, method);
   control.db.query("UPDATE users SET last_seen = ? WHERE id = ?").run(now, userId);
-  setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", path: "/", secure: secureCookies(c, control), maxAge: Math.floor(lifetime / 1000) });
+  setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", path: "/", secure: await secureCookies(c, control), maxAge: Math.floor(lifetime / 1000) });
   return sha256(token);
 }
 
 /** Tests and tools: a session row for `userId` without a request. Returns the raw cookie
  * token (send it as `${SESSION_COOKIE}=<token>`); only its SHA-256 is stored. */
-export function createSession(control: ControlStore, userId: string, opts: { method?: string; ip?: string | null; userAgent?: string } = {}): string {
+export async function createSession(control: ControlStore, userId: string, opts: { method?: string; ip?: string | null; userAgent?: string } = {}): Promise<string> {
   const token = randomToken();
   const now = Date.now();
-  const { lifetime } = lifetimes(control);
+  const { lifetime } = await lifetimes(control);
   control.db
     .query("INSERT INTO sessions (hash, user_id, created_at, last_seen, expires_at, ip, user_agent, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(sha256(token), userId, now, now, now + lifetime, opts.ip ?? null, opts.userAgent ?? null, opts.method ?? "dev");
@@ -119,9 +119,9 @@ export function createSession(control: ControlStore, userId: string, opts: { met
 }
 
 /** Ends this browser's session. */
-export function endSession(c: Context, control: ControlStore): string | null {
+export async function endSession(c: Context, control: ControlStore): Promise<string | null> {
   const token = getCookie(c, SESSION_COOKIE);
-  deleteCookie(c, SESSION_COOKIE, { path: "/", secure: secureCookies(c, control) });
+  deleteCookie(c, SESSION_COOKIE, { path: "/", secure: await secureCookies(c, control) });
   if (!token || token.length > 100) return null;
   const hash = sha256(token);
   const r = control.db.query("DELETE FROM sessions WHERE hash = ? RETURNING user_id").get(hash) as { user_id: string } | null;
@@ -136,9 +136,9 @@ export function deviceName(ua: string | null): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-export function listSessions(control: ControlStore, userId: string, currentHash?: string): SessionView[] {
+export async function listSessions(control: ControlStore, userId: string, currentHash?: string): Promise<SessionView[]> {
   const now = Date.now();
-  const { idle } = lifetimes(control);
+  const { idle } = await lifetimes(control);
   const rows = control.db.query("SELECT * FROM sessions WHERE user_id = ? ORDER BY last_seen DESC").all(userId) as SessionRow[];
   return rows
     .filter((s) => s.expires_at > now && s.last_seen + idle > now)
@@ -167,8 +167,8 @@ export function revokeOtherSessions(control: ControlStore, userId: string, keepH
 }
 
 /** Drops expired sessions (called now and then). */
-export function pruneSessions(control: ControlStore) {
+export async function pruneSessions(control: ControlStore) {
   const now = Date.now();
-  const { idle } = lifetimes(control);
+  const { idle } = await lifetimes(control);
   control.db.query("DELETE FROM sessions WHERE expires_at <= ? OR last_seen <= ?").run(now, now - idle);
 }

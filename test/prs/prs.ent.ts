@@ -33,9 +33,9 @@ describe("PR pages in the worker: team repo scopes", () => {
   beforeAll(async () => {
     home = tempHome("corev-prs-ent-");
     control = new ControlStore();
-    const vault = new Vault(control);
+    const vault = await Vault.open(control);
     const ws = await seed(control, vault);
-    store = new TenantStore(ws, vault.tenantKey(ws));
+    store = new TenantStore(ws, await vault.tenantKey(ws));
     const main: Endpoint = new Endpoint((m) => {
       if (m.t !== "req") return;
       queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: m.method === "policy.upper" ? [] : m.method === "members.hosts" ? [] : null }));
@@ -147,12 +147,12 @@ describe("PR pages in the worker: team repo scopes", () => {
 });
 
 describe("PR pages over HTTP: who may do what", () => {
-  let e: ReturnType<typeof enterprise>;
+  let e: Awaited<ReturnType<typeof enterprise>>;
   let ws = "";
   let owner: TestUser, rev: TestUser, viewer: TestUser;
 
   beforeAll(async () => {
-    e = enterprise();
+    e = await enterprise();
     const root = e.user("root@corp.dev", { admin: true });
     owner = e.user("olivia@acme.dev");
     rev = e.user("rita@acme.dev");

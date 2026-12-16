@@ -1,6 +1,6 @@
 import { HttpError } from "./exec";
 import { SETTINGS } from "./policy/registry";
-import { coerce } from "./policy/resolve";
+import { coerce, type PolicyEntry } from "./policy/resolve";
 import type { ControlStore } from "./store/control";
 
 // Instance-wide capacity: how many tenant workers may be alive, how many model
@@ -60,7 +60,20 @@ export class Capacity {
   private fixed: Partial<Record<CapacityKind, CapacityValue>> = {};
   private listeners: (() => void)[] = [];
 
-  constructor(private control: ControlStore, flags: Partial<Record<CapacityKind, number>> = {}) {
+  /** The instance policy layer as last read: get() and all() stay synchronous for the supervisor's hot paths. */
+  private dashboard: Record<string, PolicyEntry> = {};
+
+  /** Reads the dashboard's values from control.db, then builds the semaphores. */
+  static async open(control: ControlStore, flags: Partial<Record<CapacityKind, number>> = {}): Promise<Capacity> {
+    return new Capacity(control, flags, await control.policyLayer("instance"));
+  }
+
+  private constructor(
+    private control: ControlStore,
+    flags: Partial<Record<CapacityKind, number>>,
+    dashboard: Record<string, PolicyEntry>,
+  ) {
+    this.dashboard = dashboard;
     for (const k of CAPACITY_KINDS) {
       if (flags[k] !== undefined) this.fixed[k] = { value: this.check(k, flags[k]), source: "flag" };
       else if (process.env[ENV[k]]) this.fixed[k] = { value: this.check(k, process.env[ENV[k]]), source: "env" };
@@ -75,7 +88,7 @@ export class Capacity {
 
   get(k: CapacityKind): CapacityValue {
     if (this.fixed[k]) return this.fixed[k]!;
-    const e = this.control.policyLayer("instance")[`capacity.${k}`];
+    const e = this.dashboard[`capacity.${k}`];
     if (e) return { value: this.check(k, e.value), source: "dashboard" };
     return { value: SETTINGS[`capacity.${k}`].default as number, source: "default" };
   }
@@ -85,15 +98,16 @@ export class Capacity {
   }
 
   /** From the dashboard. Refused when a flag or env var set it. */
-  set(k: CapacityKind, v: unknown, by: string) {
+  async set(k: CapacityKind, v: unknown, by: string) {
     if (this.fixed[k]) throw new HttpError(403, `${k} is set by ${this.fixed[k]!.source === "flag" ? `--${k}` : ENV[k]}; change it there`);
     const n = this.check(k, v);
-    this.control.setPolicy("instance", "", `capacity.${k}`, { value: n }, by);
-    this.apply();
+    await this.control.setPolicy("instance", "", `capacity.${k}`, { value: n }, by);
+    await this.apply();
   }
 
   /** Re-reads values (after a change) and resizes the semaphores. */
-  apply() {
+  async apply() {
+    this.dashboard = await this.control.policyLayer("instance");
     this.model.resize(this.get("concurrency").value);
     this.sandbox.resize(this.get("sandboxes").value);
     for (const l of this.listeners) l();

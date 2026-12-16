@@ -19,7 +19,7 @@ const PEOPLE: { id: string; email: string; name: string; role: Role | null; admi
 ];
 
 export async function seedEnterprise(control: ControlStore, vault: Vault, demo: string): Promise<string> {
-  const acme = control.tenant("acme") ? "acme" : await createTenant(control, vault, "Acme Inc.", { id: "acme" });
+  const acme = await control.tenant("acme") ? "acme" : await createTenant(control, vault, "Acme Inc.", { id: "acme" });
   const now = Date.now();
   const db = control.db;
   db.transaction(() => {
@@ -43,6 +43,6 @@ export async function seedEnterprise(control: ControlStore, vault: Vault, demo: 
     db.query("INSERT INTO teams (id, tenant, name, created_at, data) VALUES (?, ?, 'Platform', ?, ?) ON CONFLICT DO NOTHING").run(team, demo, now, JSON.stringify({ repos: ["github:acme/api", "github:acme/web", "github:acme/orders", "gitlab:acme/*"] }));
     for (const u of ["u_seed_rev", "u_seed_view"]) db.query("INSERT INTO team_members (team_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(team, u);
   })();
-  control.audit({ actor: "cli", action: "dev.seed.enterprise", detail: { orgs: [demo, acme], people: PEOPLE.length } });
+  await control.audit({ actor: "cli", action: "dev.seed.enterprise", detail: { orgs: [demo, acme], people: PEOPLE.length } });
   return `seeded orgs "${demo}" and "${acme}" with ${PEOPLE.length} people (one per role, an instance admin, one with no org); sign in as any of them from the sign-in page`;
 }

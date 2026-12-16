@@ -49,9 +49,9 @@ const stable = (v: unknown) => JSON.parse(JSON.stringify(v).replaceAll(fake.base
 beforeAll(async () => {
   home = tempHome("corev-issues-");
   control = new ControlStore();
-  const vault = new Vault(control);
+  const vault = await Vault.open(control);
   ws = await seed(control, vault);
-  store = new TenantStore(ws, vault.tenantKey(ws));
+  store = new TenantStore(ws, await vault.tenantKey(ws));
   const main: Endpoint = new Endpoint((m) => {
     if (m.t !== "req") return;
     if (m.method === "policy.upper") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: [] }));

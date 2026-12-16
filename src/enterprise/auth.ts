@@ -13,19 +13,19 @@ import { isSuspended } from "./members";
 
 export interface EnterpriseAuth {
   /** The signed-in person or API token behind a request; null when nobody. */
-  actorOf(c: Context): Actor | null;
+  actorOf(c: Context): Promise<Actor | null>;
   /**
    * That actor's role, permissions and repo scope in one org; null when not a member. With `net`
    * (every HTTP request passes it), also null when the org's IP allowlist or required sign-in
    * provider keeps this request out (src/enterprise/signin/users.ts orgBlock).
    */
-  inTenant(a: Actor, tenant: string, net?: { ip: string | null }): Actor | null;
+  inTenant(a: Actor, tenant: string, net?: { ip: string | null }): Promise<Actor | null>;
 }
 
 export function enterpriseAuth(control: ControlStore): EnterpriseAuth {
   return {
-    actorOf: (c) => sessionActor(c, control) ?? tokenActor(c, control),
-    inTenant(a, tenant, net) {
+    actorOf: async (c) => (await sessionActor(c, control)) ?? (await tokenActor(c, control)),
+    async inTenant(a, tenant, net) {
       if (net && orgBlock(control, tenant, a.kind === "user" ? (sessionMethod(a) ?? "") : undefined, net.ip)) return null;
       if (a.kind === "token") {
         // A token belongs to one org and carries its own scopes (set by tokenActor).

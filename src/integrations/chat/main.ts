@@ -58,7 +58,7 @@ function identityUser(control: ControlStore, provider: ChatProvider, subject: st
 }
 
 /** The member (with their role, perms, teams and grants in `tenant`) behind a chat user, or null. */
-export function chatMember(control: ControlStore, tenant: string, p: any): { who: Actor | null; via?: "identity" | "email" } {
+export async function chatMember(control: ControlStore, tenant: string, p: any): Promise<{ who: Actor | null; via?: "identity" | "email" }> {
   if (!auth) return { who: null };
   const { provider, subject } = chatUserOf(p);
   let via: "identity" | "email" = "identity";
@@ -71,7 +71,7 @@ export function chatMember(control: ControlStore, tenant: string, p: any): { who
     }
   }
   if (!u) return { who: null };
-  const who = auth.inTenant({ kind: "user", id: u.id, name: u.name || u.email, email: u.email, perms: [] }, tenant);
+  const who = await auth.inTenant({ kind: "user", id: u.id, name: u.name || u.email, email: u.email, perms: [] }, tenant);
   if (!who) return { who: null };
   if (via === "identity") control.db.query("UPDATE identities SET last_used = ? WHERE (provider = ? OR provider LIKE ?) AND subject = ?").run(Date.now(), provider, `${provider}:%`, subject);
   return { who, via };
@@ -131,10 +131,10 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   const { control } = deps;
 
   /** The signed-in member of `:ws` (Enterprise only). */
-  const me = (c: Context): Actor => {
+  const me = async (c: Context): Promise<Actor> => {
     if (!deps.auth) throw new HttpError(404, "linking chat accounts is for organizations: Personal uses an allowlist");
-    deps.need(c, "review.view");
-    const a = deps.auth.actorOf(c);
+    await deps.need(c, "review.view");
+    const a = await deps.auth.actorOf(c);
     if (!a || a.kind !== "user") throw new HttpError(403, "sign in as a person to link a chat account");
     return a;
   };
@@ -151,8 +151,8 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
     control.db.query("SELECT user_id, json_extract(data, '$.via') AS via FROM identities WHERE (provider = ? OR provider LIKE ?) AND subject = ? LIMIT 1").get(provider, `${provider}:%`, subject) as { user_id: string; via: string | null } | null;
 
   /** What a link connects, for the page to show before the member confirms. */
-  app.get("/api/w/:ws/chat/links/:token", (c) => {
-    const a = me(c);
+  app.get("/api/w/:ws/chat/links/:token", async (c) => {
+    const a = await me(c);
     const r = linkOf(c);
     const o = owner(r.provider, r.subject);
     return c.json({
@@ -169,8 +169,8 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   });
 
   /** The member confirms: the chat account becomes one of their identities. One use only. */
-  app.post("/api/w/:ws/chat/links/:token", (c) => {
-    const a = me(c);
+  app.post("/api/w/:ws/chat/links/:token", async (c) => {
+    const a = await me(c);
     const r = linkOf(c);
     const st = stateOf(r);
     if (st === "used") throw new HttpError(409, "this link was already used: ask the bot for a new one");
@@ -194,8 +194,8 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   });
 
   /** The signed-in member's chat accounts (linked from chat, or from signing in with the app). */
-  app.get("/api/w/:ws/chat/identities", (c) => {
-    const a = me(c);
+  app.get("/api/w/:ws/chat/identities", async (c) => {
+    const a = await me(c);
     const rows = control.db
       .query(`SELECT provider, subject, created_at, last_used, data FROM identities WHERE user_id = ? AND (${CHAT_PROVIDERS.map(() => "provider = ? OR provider LIKE ?").join(" OR ")}) ORDER BY created_at`)
       .all(a.id, ...CHAT_PROVIDERS.flatMap((p) => [p, `${p}:%`])) as { provider: string; subject: string; created_at: number; last_used: number | null; data: string }[];
@@ -230,7 +230,7 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   app.post("/hooks/chat/:ws/:integration", async (c) => {
     const w = ws(c);
     const integration = c.req.param("integration") ?? "";
-    if (!control.tenant(w) || !/^(teams|googlechat|mattermost)-[0-9a-f]{8}$/.test(integration)) return c.json({ error: "not found" }, 404);
+    if (!await control.tenant(w) || !/^(teams|googlechat|mattermost)-[0-9a-f]{8}$/.test(integration)) return c.json({ error: "not found" }, 404);
     if (deps.vault.locked) return c.json({ error: "corev is locked" }, 503);
     const ip = clientIp(c) ?? "direct";
     if (limited(`${w}|${integration}`, 600) || limited(`ip|${ip}`, 300)) return c.json({ error: "slow down" }, 429);
@@ -253,17 +253,17 @@ export const registerChatMain: IntegrationRoutes = (app, deps) => {
   });
 
   /** The instance's public URL (Enterprise sign-in settings), for the chat app pages' endpoint URLs. */
-  app.get("/api/w/:ws/integrations/chat/endpoint", (c) => {
-    if (!control.tenant(ws(c))) throw new HttpError(404, "no such workspace");
-    deps.need(c, "integrations.manage");
+  app.get("/api/w/:ws/integrations/chat/endpoint", async (c) => {
+    if (!await control.tenant(ws(c))) throw new HttpError(404, "no such workspace");
+    await deps.need(c, "integrations.manage");
     // Read as data: core doesn't import the Enterprise settings module.
-    const s = control.getSetting<{ public_url?: string }>("instance.signin");
+    const s = await control.getSetting<{ public_url?: string }>("instance.signin");
     return c.json({ public_url: typeof s?.public_url === "string" && s.public_url ? s.public_url : null });
   });
 
   /** Removes one of the member's chat links (a sign-in identity can't be removed here). */
   app.delete("/api/w/:ws/chat/identities", async (c) => {
-    const a = me(c);
+    const a = await me(c);
     const b = await c.req.json<{ provider?: string; subject?: string }>().catch(() => ({}) as { provider?: string; subject?: string });
     const r = control.db
       .query("DELETE FROM identities WHERE user_id = ? AND provider = ? AND subject = ? AND json_extract(data, '$.via') = 'chat-link'")

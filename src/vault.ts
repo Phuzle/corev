@@ -5,6 +5,7 @@ import { EDITION, IS_DEV } from "./edition";
 import { HttpError } from "./exec";
 import { paths } from "./paths";
 import type { ControlStore } from "./store/control";
+import type { OrmDb } from "./store/orm";
 
 // The master key wraps each tenant's data key. Where it comes from:
 //   env:        COREV_MASTER_KEY (base64 or hex, 32 bytes) or COREV_MASTER_KEY_FILE
@@ -13,6 +14,8 @@ import type { ControlStore } from "./store/control";
 // Enterprise requires env (a file is allowed only in dev builds).
 
 export type VaultMode = "env" | "passphrase" | "file";
+
+const PASSPHRASE_KEY = "vault.passphrase";
 
 interface PassphraseMeta {
   salt: string;
@@ -30,7 +33,15 @@ export class Vault {
   mode: VaultMode;
   private kek: Buffer | null = null;
 
-  constructor(private control: ControlStore) {
+  /** Reads how the master key is kept (the passphrase's salt and verifier live in control.db). */
+  static async open(control: ControlStore): Promise<Vault> {
+    return new Vault(control, await control.getSetting<PassphraseMeta>(PASSPHRASE_KEY));
+  }
+
+  private constructor(
+    private control: ControlStore,
+    private meta: PassphraseMeta | undefined,
+  ) {
     const env = process.env.COREV_MASTER_KEY;
     const envFile = process.env.COREV_MASTER_KEY_FILE;
     if (env || envFile) {
@@ -38,7 +49,7 @@ export class Vault {
       this.kek = env ? parseKey(env, "COREV_MASTER_KEY") : parseKey(readFileSync(envFile!, "utf8"), `COREV_MASTER_KEY_FILE (${envFile})`);
       return;
     }
-    if (this.control.getSetting<PassphraseMeta>("vault.passphrase")) {
+    if (meta) {
       this.mode = "passphrase";
       return;
     }
@@ -71,7 +82,7 @@ export class Vault {
   }
 
   unlock(passphrase: string): boolean {
-    const meta = this.control.getSetting<PassphraseMeta>("vault.passphrase");
+    const meta = this.meta;
     if (!meta) return !this.locked;
     const k = deriveKey(passphrase, Buffer.from(meta.salt, "base64"));
     if (!checkVerifier(k, meta.verifier)) return false;
@@ -84,39 +95,41 @@ export class Vault {
   }
 
   /** Sets or changes the passphrase. Re-wraps every tenant key under the new master key. */
-  setPassphrase(next: string, current?: string) {
+  async setPassphrase(next: string, current?: string) {
     if (this.mode === "env") throw new HttpError(400, "the master key comes from COREV_MASTER_KEY; a passphrase can't replace it");
     if (next.length < 10) throw new HttpError(400, "use a passphrase of at least 10 characters");
     if (this.mode === "passphrase" && !this.unlock(current ?? "")) throw new HttpError(403, "the current passphrase is wrong");
     const old = this.need();
     const salt = newKey().subarray(0, 16);
     const k = deriveKey(next, salt);
-    this.rewrap(old, k, () => this.control.setSetting("vault.passphrase", { salt: salt.toString("base64"), verifier: makeVerifier(k) } satisfies PassphraseMeta));
+    const meta: PassphraseMeta = { salt: salt.toString("base64"), verifier: makeVerifier(k) };
+    await this.rewrap(old, k, (db) => this.control.setSetting(PASSPHRASE_KEY, meta, db));
     rmSync(paths.masterKey, { force: true });
+    this.meta = meta;
     this.mode = "passphrase";
     this.kek = k;
   }
 
   /** Back to a key file: corev starts unlocked again. */
-  removePassphrase(current: string) {
+  async removePassphrase(current: string) {
     if (this.mode !== "passphrase") return;
     if (!this.unlock(current)) throw new HttpError(403, "the passphrase is wrong");
     const old = this.need();
     const k = newKey();
     this.writeKeyFile(k);
-    this.rewrap(old, k, () => this.control.setSetting("vault.passphrase", undefined));
+    await this.rewrap(old, k, (db) => this.control.setSetting(PASSPHRASE_KEY, undefined, db));
+    this.meta = undefined;
     this.mode = "file";
     this.kek = k;
   }
 
-  private rewrap(oldKek: Buffer, newKek: Buffer, also: () => void) {
-    const db = this.control.db;
-    db.transaction(() => {
-      for (const t of this.control.tenants()) {
-        this.control.updateTenant(t.id, { wrapped_key: wrapKey(newKek, unwrapKey(oldKek, t.wrapped_key, t.id), t.id) });
+  private async rewrap(oldKek: Buffer, newKek: Buffer, also: (db: OrmDb) => Promise<void>) {
+    await this.control.orm.tx(async (db) => {
+      for (const t of await this.control.tenants(db)) {
+        await this.control.updateTenant(t.id, { wrapped_key: wrapKey(newKek, unwrapKey(oldKek, t.wrapped_key, t.id), t.id) }, db);
       }
-      also();
-    })();
+      await also(db);
+    });
   }
 
   newTenantKey(tenant: string): { key: Buffer; wrapped: string } {
@@ -133,8 +146,8 @@ export class Vault {
     return openText(this.need(), sealed, `instance:${name}`);
   }
 
-  tenantKey(tenant: string): Buffer {
-    const t = this.control.tenant(tenant);
+  async tenantKey(tenant: string): Promise<Buffer> {
+    const t = await this.control.tenant(tenant);
     if (!t) throw new HttpError(404, `no such ${tenant}`);
     return unwrapKey(this.need(), t.wrapped_key, tenant);
   }

@@ -14,7 +14,7 @@ export interface HostMember {
   who: Actor;
 }
 
-export function hostMembers(control: ControlStore, tenant: string): HostMember[] {
+export async function hostMembers(control: ControlStore, tenant: string): Promise<HostMember[]> {
   if (EDITION !== "enterprise") return [];
   const auth = enterpriseAuth(control);
   const rows = control.db
@@ -27,7 +27,7 @@ export function hostMembers(control: ControlStore, tenant: string): HostMember[]
     .all(tenant) as { provider: string; login: string; id: string; email: string; name: string }[];
   const out: HostMember[] = [];
   for (const r of rows) {
-    const who = auth.inTenant({ kind: "user", id: r.id, name: r.name || r.email, email: r.email, perms: [] }, tenant);
+    const who = await auth.inTenant({ kind: "user", id: r.id, name: r.name || r.email, email: r.email, perms: [] }, tenant);
     if (who) out.push({ provider: r.provider.split(":")[0]!.toLowerCase(), login: r.login.replace(/^@/, "").toLowerCase(), who });
   }
   return out;

@@ -133,8 +133,8 @@ function userActor(deps: IntegrationDeps, id: string): Actor | null {
 }
 
 /** The member in one org, narrowed to the granted scopes; null when they left or may not use MCP. */
-function memberWith(deps: IntegrationDeps, base: Actor, tenant: string, scopes: string[], ip: string | null): Actor | null {
-  const m = deps.auth?.inTenant(base, tenant, { ip });
+async function memberWith(deps: IntegrationDeps, base: Actor, tenant: string, scopes: string[], ip: string | null): Promise<Actor | null> {
+  const m = await deps.auth?.inTenant(base, tenant, { ip });
   if (!m || !can(m, "mcp.use")) return null;
   return { ...m, perms: m.perms.filter((p) => scopes.includes(p)) };
 }
@@ -157,12 +157,12 @@ function issue(deps: IntegrationDeps, g: { client_id: string; tenant: string; us
 }
 
 /** The member behind an OAuth access token, in its org with its scopes; null when not valid. */
-export function oauthActor(deps: IntegrationDeps, token: string, ip: string | null): { ws: string; who: Actor; client: string } | null {
+export async function oauthActor(deps: IntegrationDeps, token: string, ip: string | null): Promise<{ ws: string; who: Actor; client: string } | null> {
   if (!deps.auth || !token.startsWith(ACCESS_PREFIX) || token.length > 200) return null;
   const r = deps.control.db.query("SELECT * FROM oauth_grants WHERE hash = ? AND kind = 'access'").get(sha256(token)) as GrantRow | null;
   if (!r || r.expires_at <= Date.now()) return null;
   const base = userActor(deps, r.user_id);
-  const who = base && memberWith(deps, base, r.tenant, parse<string[]>(r.scopes, []), ip);
+  const who = base && await memberWith(deps, base, r.tenant, parse<string[]>(r.scopes, []), ip);
   if (!who) return null;
   const d = parse<GrantData>(r.data, { family: "" });
   if (!d.last_used || d.last_used < Date.now() - 60_000) {
@@ -319,14 +319,17 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     if (q.request) {
       const p = pending.get(q.request);
       if (!p) return errorPage(c, "This sign-in link expired or was already used.");
-      const me = deps.auth?.actorOf(c);
+      const me = await deps.auth?.actorOf(c);
       // Not signed in: the corev page shows sign-in, then comes back to this short URL.
       if (!me || me.kind !== "user") return next();
       p.user = me.id;
       const ip = clientAddress(c);
-      const orgs = (control.db.query("SELECT m.tenant AS id, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ? ORDER BY t.position, t.name").all(me.id) as { id: string; name: string }[])
-        .map((o) => ({ ...o, m: deps.auth!.inTenant(me, o.id, { ip }) }))
-        .filter((o) => o.m && can(o.m, "mcp.use"));
+      const mine = control.db.query("SELECT m.tenant AS id, t.name FROM memberships m JOIN tenants t ON t.id = m.tenant WHERE m.user_id = ? ORDER BY t.position, t.name").all(me.id) as { id: string; name: string }[];
+      const orgs: { id: string; name: string; m: Actor | null }[] = [];
+      for (const o of mine) {
+        const m = await deps.auth!.inTenant(me, o.id, { ip });
+        if (m && can(m, "mcp.use")) orgs.push({ ...o, m });
+      }
       if (!orgs.length) return errorPage(c, "None of your organizations lets you use corev's MCP server (it needs the mcp.use permission).", 403);
       const redirectHost = (() => {
         try {
@@ -375,7 +378,7 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     const { f, all } = await formOf(c);
     const p = pending.get(f.request ?? "");
     if (!p || p.created + PENDING_MS < Date.now()) return errorPage(c, "This sign-in link expired or was already used.");
-    const me = deps.auth.actorOf(c);
+    const me = await deps.auth.actorOf(c);
     if (!me || me.kind !== "user" || me.id !== p.user || !sameSecret(f.csrf ?? "", p.csrf)) return errorPage(c, "Sign in to corev and approve again.", 403);
     pending.delete(f.request!);
     if (f.decision !== "approve") return redirectError(c, p, "access_denied", "the member didn't approve");
@@ -383,13 +386,13 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     const scopes = [...new Set(picked.filter((s) => p.scopes.includes(s)))];
     if (!scopes.includes("mcp.use")) scopes.unshift("mcp.use");
     const org = f.org ?? "";
-    if (!memberWith(deps, me, org, scopes, clientAddress(c))) return errorPage(c, "You can't use corev's MCP server in that organization.", 403);
+    if (!await memberWith(deps, me, org, scopes, clientAddress(c))) return errorPage(c, "You can't use corev's MCP server in that organization.", 403);
     const code = secret();
     const now = Date.now();
     control.db
       .query("INSERT INTO oauth_grants (hash, kind, client_id, tenant, user_id, scopes, created_at, expires_at, data) VALUES (?, 'code', ?, ?, ?, ?, ?, ?, ?)")
       .run(sha256(code), p.client_id, org, me.id, JSON.stringify(scopes), now, now + CODE_MS, JSON.stringify({ family: shortId() + shortId(), challenge: p.challenge, redirect_uri: p.redirect_uri }));
-    control.audit({ tenant: org, actor: me.name, action: "mcp.oauth.approved", target: p.client_id, detail: { client: p.client_name, scopes } });
+    await control.audit({ tenant: org, actor: me.name, action: "mcp.oauth.approved", target: p.client_id, detail: { client: p.client_name, scopes } });
     const u = new URL(p.redirect_uri);
     u.searchParams.set("code", code);
     if (p.state) u.searchParams.set("state", p.state);
@@ -427,7 +430,7 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       control.db.query("UPDATE oauth_grants SET used_at = ? WHERE hash = ?").run(Date.now(), r.hash);
       const scopes = parse<string[]>(r.scopes, []);
       const base = userActor(deps, r.user_id);
-      if (!base || !memberWith(deps, base, r.tenant, scopes, ip)) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
+      if (!base || !await memberWith(deps, base, r.tenant, scopes, ip)) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
       c.header("Cache-Control", "no-store");
       return c.json(issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
     }
@@ -439,7 +442,7 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       if (r.used_at) {
         // Rotation: an old refresh token coming back means it leaked. Revoke the whole family.
         revokeFamily(deps, d.family);
-        control.audit({ tenant: r.tenant, actor: "corev", action: "mcp.oauth.refresh_reused", target: r.client_id });
+        await control.audit({ tenant: r.tenant, actor: "corev", action: "mcp.oauth.refresh_reused", target: r.client_id });
         return tokenError(c, "invalid_grant", "this refresh token was already used; the app must sign in again");
       }
       if (r.expires_at <= Date.now()) return tokenError(c, "invalid_grant", "the refresh token expired");
@@ -454,7 +457,7 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       // The access tokens of the old pair go with it.
       control.db.query("DELETE FROM oauth_grants WHERE kind = 'access' AND json_extract(data, '$.family') = ?").run(d.family);
       const base = userActor(deps, r.user_id);
-      if (!base || !memberWith(deps, base, r.tenant, scopes, ip)) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
+      if (!base || !await memberWith(deps, base, r.tenant, scopes, ip)) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
       c.header("Cache-Control", "no-store");
       return c.json(issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
     }

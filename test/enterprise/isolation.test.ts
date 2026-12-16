@@ -18,7 +18,7 @@ enterpriseOnly(import.meta.path);
 if (isEnterprise)
   describe("Enterprise isolation", () => {
     let home: ReturnType<typeof tempHome>;
-    let inst: ReturnType<typeof testInstance>;
+    let inst: Awaited<ReturnType<typeof testInstance>>;
     const MASTER = randomBytes(32).toString("base64");
     const SECRET = "ghp_" + "Q1w2E3r4T5y6U7i8O9p0A1s2D3f4G5h6J7k8";
     let A = "";
@@ -69,7 +69,7 @@ if (isEnterprise)
     beforeAll(async () => {
       home = tempHome("corev-ent-");
       process.env.COREV_MASTER_KEY = MASTER;
-      inst = testInstance({ workers: 3 });
+      inst = await testInstance({ workers: 3 });
       const c = inst.control;
       u.admin = seedUser(c, { id: "u_admin", email: "root@corp.test", admin: true });
       u.alice = seedUser(c, { id: "u_alice", email: "alice@a.test" });

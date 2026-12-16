@@ -11,7 +11,7 @@ import { HOST, tempHome, testInstance, W } from "../helpers";
 
 describe("integrations API: email", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let smtp: Awaited<ReturnType<typeof fakeSmtp>>;
   let ws = "";
   const PASS = "smtp-" + "p4ss-w0rd-123456";
@@ -27,7 +27,7 @@ describe("integrations API: email", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 1 });
+    inst = await testInstance({ workers: 1 });
     smtp = await fakeSmtp({ users: { corev: PASS }, auth: ["PLAIN", "LOGIN"], requireAuth: true });
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Mail" }) })).json()) as any).id;
   });

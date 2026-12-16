@@ -75,8 +75,9 @@ function cleanSettings(cur: OrgSettings, patch: Partial<OrgSettings>): OrgSettin
   return next;
 }
 
-function summary(control: ControlStore, id: string): OrgSummary {
-  const t = control.tenant(id)!;
+async function summary(control: ControlStore, id: string): Promise<OrgSummary> {
+  const t = await control.tenant(id);
+  if (!t) throw new HttpError(404, `no organization "${id}"`);
   const n = (sql: string) => (control.db.query(sql).get(id) as { n: number }).n;
   const owners = control.db
     .query("SELECT u.id, u.email, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.tenant = ? AND m.role = 'owner' ORDER BY m.created_at")
@@ -89,7 +90,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
 
   // ---- the instance admin's Organizations page (/api/instance/* is instance-admin only)
 
-  app.get("/api/instance/orgs", (c) => c.json(control.tenants().map((t) => summary(control, t.id))));
+  app.get("/api/instance/orgs", async (c) => c.json(await Promise.all((await control.tenants()).map((t) => summary(control, t.id)))));
 
   app.post("/api/instance/orgs", async (c) => {
     const b = await body<{ name?: string; owner_email?: string; owner_id?: string }>(c);
@@ -113,38 +114,38 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
     control.db.query("INSERT INTO memberships (tenant, user_id, role, created_at, invited_by) VALUES (?, ?, 'owner', ?, ?)").run(id, first.id, Date.now(), requestActor(c)?.name ?? null);
     audit(c, "org.created", id, { name, owner: first.email }, id);
     audit(c, "member.added", first.email, { role: "owner" }, id);
-    return c.json(summary(control, id), 201);
+    return c.json(await summary(control, id), 201);
   });
 
   app.patch("/api/instance/orgs/:id", async (c) => {
     const id = c.req.param("id");
-    if (!control.tenant(id)) throw new HttpError(404, "no such organization");
+    if (!await control.tenant(id)) throw new HttpError(404, "no such organization");
     const { name } = await body<{ name?: string }>(c);
     const clean = String(name ?? "").trim().slice(0, 40);
     if (!clean) throw new HttpError(400, "name the organization");
-    const before = control.tenant(id)!.name;
-    control.updateTenant(id, { name: clean });
+    const before = (await control.tenant(id))!.name;
+    await control.updateTenant(id, { name: clean });
     audit(c, "org.renamed", id, { from: before, to: clean }, id);
-    return c.json(summary(control, id));
+    return c.json(await summary(control, id));
   });
 
   app.delete("/api/instance/orgs/:id", async (c) => {
     const id = c.req.param("id");
-    const t = control.tenant(id);
+    const t = await control.tenant(id);
     if (!t) throw new HttpError(404, "no such organization");
     const { confirm } = await body<{ confirm?: string }>(c);
     if (String(confirm ?? "") !== t.name) throw new HttpError(400, `type the organization's name ("${t.name}") to delete it`);
     await sup.stop(id);
-    deleteTenant(control, id);
+    await deleteTenant(control, id);
     audit(c, "org.deleted", id, { name: t.name });
     return c.json({ ok: true });
   });
 
   // ---- one org's access settings
 
-  app.get("/api/w/:ws/org/settings", (c) => {
+  app.get("/api/w/:ws/org/settings", async (c) => {
     const a = tenantActor(c);
-    if (!a?.perms.includes("members.manage") && !a?.perms.includes("org.manage")) need(c, "members.manage");
+    if (!a?.perms.includes("members.manage") && !a?.perms.includes("org.manage")) await need(c, "members.manage");
     return c.json(orgSettings(control, c.req.param("ws")));
   });
 
@@ -153,7 +154,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
     const patch = await body<Partial<OrgSettings>>(c);
     const keys = Object.keys(patch).filter((k) => k in DEFAULT_ORG_SETTINGS) as (keyof OrgSettings)[];
     if (!keys.length) throw new HttpError(400, "nothing to change");
-    for (const k of keys) need(c, MEMBER_KEYS.has(k) ? "members.manage" : "org.manage");
+    for (const k of keys) await need(c, MEMBER_KEYS.has(k) ? "members.manage" : "org.manage");
     const a = tenantActor(c)!;
     if (isRole(patch.auto_join_role)) mustGrant(a, patch.auto_join_role);
     const cur = orgSettings(control, ws);

@@ -21,9 +21,9 @@ describe("database admin on SQLite", () => {
   beforeAll(async () => {
     ({ dir: home, done } = tempHome("corev-admin-"));
     control = new ControlStore();
-    const vault = new Vault(control);
+    const vault = await Vault.open(control);
     id = await createTenant(control, vault, "Acme");
-    key = vault.tenantKey(id);
+    key = await vault.tenantKey(id);
     const t = new TenantStore(id, key);
     await t.setSecret("token", ["ghp", "fake", "1"].join("_"));
     await t.set("x", { a: 1 });

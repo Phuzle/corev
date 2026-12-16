@@ -8,7 +8,7 @@ import { HOST, tempHome, testInstance, W } from "../helpers";
 
 describe("connections, settings and system API", () => {
   let home: ReturnType<typeof tempHome>;
-  let inst: ReturnType<typeof testInstance>;
+  let inst: Awaited<ReturnType<typeof testInstance>>;
   let ws = "";
   let repo = "";
   const KEY = "sk-" + "test0Secret0Key0Abcdefghijklmnop";
@@ -25,7 +25,7 @@ describe("connections, settings and system API", () => {
 
   beforeAll(async () => {
     home = tempHome();
-    inst = testInstance({ workers: 2 });
+    inst = await testInstance({ workers: 2 });
     repo = join(home.dir, "repos", "shop");
     mkdirSync(join(repo, "src"), { recursive: true });
     writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "shop", devDependencies: { typescript: "5" } }));
