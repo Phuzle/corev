@@ -69,8 +69,13 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   // Personal edition with a passphrase: unlocking gives the browser a session.
   const sessions = new Map<string, number>();
-  // Wrong passphrases per client address: one address can't lock everyone else out.
+  // Wrong passphrases per client address (an IPv6 /64 counts as one), so one address can't lock
+  // everyone else out, plus a ceiling for all addresses together, so many addresses can't
+  // guess without limit.
   const failures = new Map<string, number[]>();
+  let allFailures: number[] = [];
+  const PER_ADDRESS = 10;
+  const ALL_ADDRESSES = 100;
   const sessionOk = (c: Context) => {
     const t = getCookie(c, SESSION_COOKIE);
     const exp = t ? sessions.get(t) : undefined;
@@ -214,13 +219,15 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   app.post("/api/vault/unlock", async (c) => {
     const now = Date.now();
-    const who = clientIp(c) ?? "unknown";
+    const who = lockoutKey(clientIp(c));
     const mine = (failures.get(who) ?? []).filter((t) => t >= now - 600_000);
-    if (mine.length >= 10) throw new HttpError(429, "too many wrong passphrases: wait a few minutes");
+    allFailures = allFailures.filter((t) => t >= now - 600_000);
+    if (mine.length >= PER_ADDRESS || allFailures.length >= ALL_ADDRESSES) throw new HttpError(429, "too many wrong passphrases: wait a few minutes");
     const { passphrase } = await c.req.json<{ passphrase?: string }>();
     if (vault.hasPassphrase && !vault.unlock(String(passphrase ?? ""))) {
       failures.delete(who);
       failures.set(who, [...mine, now]);
+      allFailures.push(now);
       // Bounded: the oldest addresses go first.
       if (failures.size > 10_000) failures.delete(failures.keys().next().value!);
       audit(c, "vault.unlock_failed");
@@ -526,4 +533,15 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   });
 
   return app;
+}
+
+/** The lockout bucket for a client address: an IPv6 address by its /64, which one client usually holds whole. */
+export function lockoutKey(ip: string | null): string {
+  if (!ip) return "unknown";
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.toLowerCase().split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
