@@ -4,7 +4,7 @@ import { annotateDiff } from "../diff";
 import { HttpError } from "../exec";
 import { SETTINGS } from "../policy/registry";
 import { checkWrite, type Layer, resolveAll } from "../policy/resolve";
-import { fetchChange, providers } from "../providers";
+import { checkLocalAllowed, fetchChange, providers } from "../providers";
 import { bindAccount, tenantAccounts, V2_KINDS } from "../hosts";
 import { githubHandlers } from "../providers/github-app";
 import { expandPath, repoRoot } from "../providers/local";
@@ -115,7 +115,9 @@ export function handlers(): Record<string, Handler> {
     "local.add": async (p) => {
       const path = expandPath(str(p.path));
       if (!path) throw new HttpError(400, "use an absolute path (or ~/...)");
+      await checkLocalAllowed(path);
       const root = await repoRoot(path);
+      await checkLocalAllowed(root);
       tenant().store.audit({ actor: str(p.actor) || "user", action: "local_repo.add", target: root });
       return publicWorkspace(updateWorkspace(ws(), (w) => {
         if (!w.local_repos.includes(root)) w.local_repos.push(root);

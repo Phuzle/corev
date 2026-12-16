@@ -282,6 +282,7 @@ Edit them on **Governance → Policies** (`policy.manage`), with a scope switch 
 | Posting | `posting.enabled`, `posting.autopost_allowed` (off), `posting.min_severity`, `posting.max_comments` | What may be posted, and whether without approval |
 | Models | `models.local_only`, `models.allowed_connectors`, `models.default` | Which connectors and models may run |
 | Outbound | `guardrails.outbound_allow_private` (off), `guardrails.outbound_private_ranges`, `guardrails.outbound_allow_http` (off) | Instance only. Whether connectors, git hosts and webhooks may reach private networks or plain `http`. Cloud metadata addresses are always refused. |
+| Local repos | `repos.local_paths` (empty) | Instance only, set under **Governance → Policies** at the instance level. Folders on the server under which orgs may add and review local git repos. Empty means local repos are off. |
 
 In Enterprise the outbound settings start off: a connector at `http://10.0.0.5` is refused until an instance admin allows plain `http` and that range. See [threat model](threat-model.md) for what each guardrail covers and what it doesn't.
 

@@ -5,6 +5,9 @@ import { github, parseGitHubRef } from "./github";
 import { gitlab, parseGitLabRef } from "./gitlab";
 import { local, parseLocalRef, repoRoot } from "./local";
 import { realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import { EDITION } from "../edition";
+import { inWorker, policy } from "../worker/context";
 import type { ChangeComment, CheckRun, OpenChange, Provider, ProviderId, WebhookEvent } from "./types";
 
 /** The v1 providers (workspace-configured). v2 hosts (host.ts) are per account: see providerFor. */
@@ -47,14 +50,9 @@ export async function fetchChange(w: Workspace, input: string) {
  * realpath, so `..` and symlinks can't reach a repo outside the list.
  */
 export async function checkLocalRepo(w: Workspace, path: string) {
-  const real = (p: string) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return null;
-    }
-  };
+  await checkLocalAllowed(path);
   const root = real(await repoRoot(path));
+  if (root) await checkLocalAllowed(root);
   const allowed = w.local_repos.map(real).filter(Boolean);
   if (!root || !allowed.includes(root)) throw new HttpError(403, `${path} isn't one of this workspace's local repos: add it in Settings → Local first`);
 }
@@ -117,4 +115,31 @@ export async function branchChecks(w: Workspace, provider: ProviderId, repo: str
 export function parseWebhook(provider: ProviderId, headers: Record<string, string>, body: string, secret: string): WebhookEvent | null {
   const p = isV2Kind(provider) ? HOSTS[provider] : v1(provider);
   return p?.parseWebhook ? p.parseWebhook(headers, body, secret) : unsupported(provider, "receive webhooks");
+}
+
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Enterprise: a local repo must sit under a folder an instance admin listed in repos.local_paths
+ * (none: local repos are off), so an org member can't read any repo the server's user can.
+ * Checked before anything touches the path, with the same answer whether it exists or not.
+ * Personal: any path.
+ */
+export async function checkLocalAllowed(path: string): Promise<void> {
+  if (EDITION !== "enterprise") return;
+  const listed = inWorker() ? await policy<string[]>("repos.local_paths") : [];
+  const folders = listed.filter((f) => isAbsolute(f)).map((f) => real(f) ?? resolve(f));
+  if (!folders.length) throw new HttpError(403, "local repos are off on this server: an instance admin can allow folders for them (Local repo folders, repos.local_paths)");
+  const p = real(path) ?? resolve(path);
+  const inside = folders.some((f) => {
+    const rel = relative(f, p);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  });
+  if (!inside) throw new HttpError(403, `${path} isn't under a folder this server allows for local repos`);
 }

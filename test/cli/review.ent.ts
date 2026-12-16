@@ -49,6 +49,8 @@ describe("corev review on corev Enterprise", () => {
     r = await as(root.cookie, "POST", "/api/instance/orgs", { name: "Other", owner_id: owner.id });
     other = r.body.id;
     const repo = await dirtyRepo(home.dir);
+    // Enterprise: local repos only under folders the instance allows.
+    expect((await as(root.cookie, "PUT", "/api/instance/policy/repos.local_paths", { value: [home.dir] })).status).toBe(200);
     expect((await as(owner.cookie, "POST", `/api/w/${ws}/local`, { path: repo })).status).toBe(200);
     ref = `local:${repo}::uncommitted`;
     full = (await as(owner.cookie, "POST", `/api/w/${ws}/tokens`, { name: "GitHub Actions", scopes: ["review.view", "review.run", "review.post"] })).body.token;

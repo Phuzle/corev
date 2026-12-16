@@ -95,6 +95,7 @@ const defs: SettingDef[] = [
   { key: "guardrails.outbound_allow_private", group: "guardrails", label: "Allow private addresses", help: "Let connectors, git hosts and webhooks reach loopback and private networks (a local Ollama, a self-hosted Gitea). Cloud metadata addresses are always refused.", type: "boolean", default: EDITION === "personal", merge: "override", layers: ["instance"] },
   { key: "guardrails.outbound_private_ranges", group: "guardrails", label: "Private ranges allowed", help: "CIDRs to allow when private addresses are otherwise refused, e.g. 10.20.0.0/16.", type: "string[]", default: [], merge: "override", layers: ["instance"] },
   { key: "guardrails.outbound_allow_http", group: "guardrails", label: "Allow plain http", help: "Let connectors, git hosts and webhooks use http:// URLs.", type: "boolean", default: EDITION === "personal", merge: "override", layers: ["instance"] },
+  { key: "repos.local_paths", group: "guardrails", label: "Local repo folders", help: "Folders on the server (absolute paths) under which organizations may add and review local git repos. Empty: local repos are off.", type: "string[]", default: [], merge: "override", layers: ["instance"], enterprise: true },
   { key: "guardrails.repo_scope", group: "guardrails", label: "Repositories allowed", help: "Owners or owner/repo patterns; empty: any.", type: "string[]", default: [], merge: "override", layers: ["instance", "tenant", "team"] },
 
   // ---- data

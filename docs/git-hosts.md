@@ -162,6 +162,8 @@ Any git repo on the computer running corev, from any host. Add it on **Repositor
 
 Nothing is posted for local repos. Use **Copy as Markdown** on the review and paste it anywhere. In Docker, corev only sees folders you mount into the container.
 
+In Enterprise, local repos are off until an instance admin lists the server folders they may come from (`repos.local_paths`, under **Governance → Policies** at the instance level). A repo must be inside one of those folders, after following symlinks, to be added or reviewed. Personal has no such limit.
+
 ## Several accounts and self-hosted servers
 
 Gitea, Bitbucket and Azure DevOps take several accounts each, for example Codeberg plus your own Forgejo. corev picks the account whose host matches the change (for Azure, also its organization). Use **Test** on an account to ask the host who it acts as.

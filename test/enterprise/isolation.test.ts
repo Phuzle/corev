@@ -93,6 +93,8 @@ if (isEnterprise)
       seedTeam(c, A, teamId, "Web", { repos: [`local:${shop}`], groups: ["quick"], budget: { reviews_per_day: 1 } }, [u.rita.id]);
       tokenRO = seedToken(c, A, u.alice.id, ["review.view"]);
 
+      // Local repos only under folders the instance allows.
+      expect((await req("admin", "PUT", "/api/instance/policy/repos.local_paths", { value: [home.dir] })).status).toBe(200);
       for (const p of [shop, vault]) expect((await req("alice", "POST", `/api/w/${A}/local`, { path: p })).status).toBe(200);
       // Alice (owner) reviews both repos.
       for (const p of [vault, shop]) {
