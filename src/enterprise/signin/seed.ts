@@ -18,8 +18,8 @@ const PEOPLE: { id: string; email: string; name: string; role: Role | null; admi
   { id: "u_seed_none", email: "nico.nobody@corev.test", name: "Nico Berg", role: null },
 ];
 
-export function seedEnterprise(control: ControlStore, vault: Vault, demo: string): string {
-  const acme = control.tenant("acme") ? "acme" : createTenant(control, vault, "Acme Inc.", { id: "acme" });
+export async function seedEnterprise(control: ControlStore, vault: Vault, demo: string): Promise<string> {
+  const acme = control.tenant("acme") ? "acme" : await createTenant(control, vault, "Acme Inc.", { id: "acme" });
   const now = Date.now();
   const db = control.db;
   db.transaction(() => {

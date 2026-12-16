@@ -254,7 +254,7 @@ export const system: ApiArea = {
      * Deletes log rows older than `days`: trigger history, webhook ids seen, CI check history,
      * alert delivery log and MCP call log. Reviews, findings, memory and audit logs stay.
      */
-    "system.prune": (p: { days?: number }) => {
+    "system.prune": async (p: { days?: number }) => {
       const days = Math.min(3650, Math.max(1, Math.floor(Number(p?.days) || 30)));
       const before = Date.now() - days * DAY;
       const db = tenant().store.db;
@@ -272,7 +272,7 @@ export const system: ApiArea = {
         if (has("alert_deliveries")) rows += changes(db.query("DELETE FROM alert_deliveries WHERE status != 'pending' AND updated_at < ?").run(before));
         if (has("mcp_calls")) rows += changes(db.query("DELETE FROM mcp_calls WHERE at < ?").run(before));
       })();
-      if (rows) tenant().store.audit({ actor: "system", action: "system.prune", detail: { days, rows } });
+      if (rows) await tenant().store.audit({ actor: "system", action: "system.prune", detail: { days, rows } });
       return { rows };
     },
   }),

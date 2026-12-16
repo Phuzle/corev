@@ -35,13 +35,16 @@ export function hostLoginsOf(actorId: string): string[] {
 }
 
 const logged = new Map<string, number>();
+/** Audits a refused command. The hook that calls it is synchronous: the write is logged, not awaited. */
 function refuse(u: HostUser, repo: string | undefined, reason: string) {
   // The poller asks twice per event (would it start, then start): log once.
   const k = `${keyOf(u)}|${repo}|${reason}`;
   if ((logged.get(k) ?? 0) > Date.now() - 60_000) return;
   logged.set(k, Date.now());
   if (logged.size > 1000) logged.delete(logged.keys().next().value!);
-  tenant().store.audit({ actor: `${u.provider}:${u.login}`, action: "trigger.command_refused", target: repo, detail: { reason } });
+  tenant()
+    .store.audit({ actor: `${u.provider}:${u.login}`, action: "trigger.command_refused", target: repo, detail: { reason } })
+    .catch((e) => console.error("[audit]", (e as Error).message));
 }
 
 /** Enterprise: comment commands are decided by membership, not the allowlist. */

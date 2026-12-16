@@ -269,18 +269,18 @@ export const governance: ApiArea = {
       return alerts().store.channels();
     },
 
-    "governance.alerts.channel.create": (p) => {
+    "governance.alerts.channel.create": async (p) => {
       rememberOrigin(p.origin);
       const b = (p.channel ?? {}) as AlertChannelWrite;
       if (!isChannelType(b.type)) throw new HttpError(400, `type must be one of ${CHANNEL_TYPES.join(", ")}`);
       const { name, config } = channelInput(b, b.type);
       checkChannel(b.type, config);
       const item = alerts().store.saveChannel({ type: b.type, name: name || DRIVERS[b.type].label, enabled: b.enabled !== false, config });
-      tenant().store.audit({ actor: "user", action: "alerts.channel.create", target: item.id, detail: { type: item.type, name: item.name } });
+      await tenant().store.audit({ actor: "user", action: "alerts.channel.create", target: item.id, detail: { type: item.type, name: item.name } });
       return item;
     },
 
-    "governance.alerts.channel.update": (p) => {
+    "governance.alerts.channel.update": async (p) => {
       const { store } = alerts();
       const id = str(p.id);
       const cur = store.channel(id);
@@ -299,14 +299,14 @@ export const governance: ApiArea = {
       const plain = Object.fromEntries(Object.entries(merged).filter(([k]) => !secret.has(k)));
       const secrets = Object.fromEntries(Object.entries(sent).filter(([k]) => secret.has(k)));
       const item = store.saveChannel({ id, type: cur.type, name: name ?? cur.name ?? cur.type, enabled: b.enabled ?? cur.enabled !== false, config: { ...plain, ...secrets } });
-      tenant().store.audit({ actor: "user", action: "alerts.channel.update", target: id, detail: { fields: Object.keys(b.config ?? {}), enabled: item.enabled } });
+      await tenant().store.audit({ actor: "user", action: "alerts.channel.update", target: id, detail: { fields: Object.keys(b.config ?? {}), enabled: item.enabled } });
       return item;
     },
 
-    "governance.alerts.channel.delete": (p) => {
+    "governance.alerts.channel.delete": async (p) => {
       const id = str(p.id);
       if (!alerts().store.deleteChannel(id)) throw new HttpError(404, `no alert channel "${id}"`);
-      tenant().store.audit({ actor: "user", action: "alerts.channel.delete", target: id });
+      await tenant().store.audit({ actor: "user", action: "alerts.channel.delete", target: id });
       return { ok: true };
     },
 
@@ -317,17 +317,17 @@ export const governance: ApiArea = {
 
     "governance.alerts.subscriptions": () => alerts().store.subscriptions(),
 
-    "governance.alerts.subscription.create": (p) => {
+    "governance.alerts.subscription.create": async (p) => {
       const s = subscriptionInput((p.subscription ?? {}) as AlertSubscriptionWrite);
       const full = { id: "new", channel_id: s.channel_id ?? "", events: s.events ?? [], filters: s.filters ?? {}, scope: { tenant: tenant().id } };
       const errs = validateSubscription(full);
       if (errs.length) throw new HttpError(400, errs.join("; "));
       const item = alerts().store.saveSubscription({ channel_id: full.channel_id, events: full.events, filters: full.filters, enabled: s.enabled !== false });
-      tenant().store.audit({ actor: "user", action: "alerts.subscription.create", target: item.id, detail: { channel: item.channel_id, events: item.events } });
+      await tenant().store.audit({ actor: "user", action: "alerts.subscription.create", target: item.id, detail: { channel: item.channel_id, events: item.events } });
       return item;
     },
 
-    "governance.alerts.subscription.update": (p) => {
+    "governance.alerts.subscription.update": async (p) => {
       const { store } = alerts();
       const cur = store.subscription(str(p.id));
       const s = subscriptionInput((p.subscription ?? {}) as AlertSubscriptionWrite);
@@ -337,14 +337,14 @@ export const governance: ApiArea = {
       // Personal workspaces have no locks, but keep the check where Enterprise will need it.
       checkEdit({ ...cur, scope: { tenant: tenant().id } }, { tenant: tenant().id }, next);
       const item = store.saveSubscription({ id: cur.id, channel_id: next.channel_id, events: next.events, filters: next.filters, enabled: next.enabled });
-      tenant().store.audit({ actor: "user", action: "alerts.subscription.update", target: item.id, detail: { events: item.events, enabled: item.enabled } });
+      await tenant().store.audit({ actor: "user", action: "alerts.subscription.update", target: item.id, detail: { events: item.events, enabled: item.enabled } });
       return item;
     },
 
-    "governance.alerts.subscription.delete": (p) => {
+    "governance.alerts.subscription.delete": async (p) => {
       const id = str(p.id);
       if (!alerts().store.deleteSubscription(id)) throw new HttpError(404, `no alert subscription "${id}"`);
-      tenant().store.audit({ actor: "user", action: "alerts.subscription.delete", target: id });
+      await tenant().store.audit({ actor: "user", action: "alerts.subscription.delete", target: id });
       return { ok: true };
     },
 

@@ -681,7 +681,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     job.state = res.stopped === "cancelled" ? "cancelled" : "done";
     job.finished = Date.now();
     const redactions = res.redactions + (ci?.redactions ?? 0);
-    if (redactions) t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.id, detail: { count: redactions } });
+    if (redactions) await t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.id, detail: { count: redactions } });
     const kept = new Map<string, number>();
     for (const f of res.findings) for (const a of f.agents) kept.set(a, (kept.get(a) ?? 0) + 1);
     await t.store.history.record(job.id, repo, res.runs, new Map([...agents.values()].map((a) => [a.id, a.version])), kept);
@@ -851,7 +851,7 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   const selected = req.findings.map((sel) => job.findings.find((f) => f.id === sel.id && f.change === req.change)).filter((f): f is Finding => !!f);
   const check = checkPost({ repo: c.repo, approved: !auto, findings: selected.map((f) => ({ id: f.id, severity: f.severity, suggestion: f.suggestion, inline: f.inline })), policy: auto ? { ...values, "review.mode": job.options?.mode } : values });
   if (!check.allowed) {
-    tenant().store.audit({ actor: "system", action: "guardrail.post_blocked", target: job.id, detail: { by: check.blocked_by } });
+    await tenant().store.audit({ actor: "system", action: "guardrail.post_blocked", target: job.id, detail: { by: check.blocked_by } });
     throw new HttpError(403, `posting blocked by policy (${check.blocked_by}): ${check.dropped[0]?.detail ?? ""}`.trim());
   }
   const keep = new Set(check.kept.map((k) => k.id));
@@ -863,7 +863,7 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   // Re-read: the review may have been edited while the host was answering.
   const latest = await getJob(ws, id);
   const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login, ...(res.ids && Object.keys(res.ids).length ? { ids: res.ids } : {}), ...(auto ? { auto: true } : {}) };
-  tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length, ...(auto ? { auto: true } : {}) } });
+  await tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length, ...(auto ? { auto: true } : {}) } });
   latest.changes[req.change].posted = posted;
   await save(latest);
   // CI suggestions (§4a) go with the review by default, as their own comment. A failure
@@ -885,7 +885,7 @@ export async function postCiSuggestions(ws: string, id: string, change: number) 
   const latest = await getJob(ws, id);
   latest.changes[change].ci!.posted = posted;
   await save(latest);
-  tenant().store.audit({ actor: posted.by, action: "review.ci_posted", target: id, detail: { change, suggestions: latest.changes[change].ci!.suggestions.length } });
+  await tenant().store.audit({ actor: posted.by, action: "review.ci_posted", target: id, detail: { change, suggestions: latest.changes[change].ci!.suggestions.length } });
   return posted;
 }
 
@@ -906,7 +906,7 @@ export async function setFindingState(ws: string, id: string, findingId: string,
   f.reason = state === "rejected" ? reason.trim().slice(0, 1000) || undefined : undefined;
   await save(job);
   const t = tenant();
-  t.store.audit({ actor, action: `finding.${state}`, target: `${id}/${findingId}`, detail: { reason: f.reason } });
+  await t.store.audit({ actor, action: `finding.${state}`, target: `${id}/${findingId}`, detail: { reason: f.reason } });
   if (state === "rejected" && f.reason) {
     const c = job.changes[f.change];
     const values = await policyValues(c.repo);
@@ -948,7 +948,7 @@ export async function postDescription(ws: string, id: string, change: number, ed
   const res = await provider.post(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body: suggestionComment(s, who.login, c.description!.model), comments: [] });
   c.description!.posted = { url: res.url, at: Date.now(), by: who.login };
   await save(job);
-  tenant().store.audit({ actor: who.login, action: "review.description_posted", target: job.id, detail: { change } });
+  await tenant().store.audit({ actor: who.login, action: "review.description_posted", target: job.id, detail: { change } });
   return c.description!.posted;
 }
 
@@ -964,7 +964,7 @@ export async function applyDescription(ws: string, id: string, change: number, e
   await provider.updateDescription(w, c.ref, { title: title.trim() || undefined, body });
   c.description!.applied = { at: Date.now(), by: who.login };
   await save(job);
-  tenant().store.audit({ actor: who.login, action: "review.description_applied", target: job.id, detail: { change, title_changed: !!title.trim() } });
+  await tenant().store.audit({ actor: who.login, action: "review.description_applied", target: job.id, detail: { change, title_changed: !!title.trim() } });
   return c.description!.applied;
 }
 
@@ -1000,7 +1000,7 @@ export async function acceptRepoSetup(ws: string, ref: string, keys: string[], a
   const c = await fetchChange(getWorkspace(ws), ref);
   try {
     const s = acceptPending(tenant().store, repoKey(c), keys, await lockedSetupKeys(c.repo));
-    tenant().store.audit({ actor, action: "repo.setup.accept", target: s.key, detail: { keys } });
+    await tenant().store.audit({ actor, action: "repo.setup.accept", target: s.key, detail: { keys } });
     return s;
   } catch (e) {
     throw new HttpError(409, (e as Error).message);
@@ -1012,7 +1012,7 @@ export async function editRepoSetup(ws: string, ref: string, setup: RepoSetup, e
   const c = await fetchChange(getWorkspace(ws), ref);
   try {
     const s = editSetup(tenant().store, repoKey(c), setup, edited);
-    tenant().store.audit({ actor, action: "repo.setup.edit", target: s.key, detail: { keys: edited } });
+    await tenant().store.audit({ actor, action: "repo.setup.edit", target: s.key, detail: { keys: edited } });
     return s;
   } catch (e) {
     throw new HttpError(409, (e as Error).message);

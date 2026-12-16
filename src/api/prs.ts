@@ -208,7 +208,7 @@ export const prs: ApiArea = {
       const key = trackableKey(str(p.host), str(p.repo));
       requireOn("repos.manage", key);
       await groupStore().track(key, actorOf(p));
-      tenant().store.audit({ actor: actorOf(p), action: "prs.repo.add", target: key });
+      await tenant().store.audit({ actor: actorOf(p), action: "prs.repo.add", target: key });
       return { repos: await prRepos() };
     },
 
@@ -216,7 +216,7 @@ export const prs: ApiArea = {
       const key = str(p.key).trim();
       requireOn("repos.manage", key);
       if (!(await groupStore().untrack(key))) throw new HttpError(404, `${key} wasn't added to the PR pages`);
-      tenant().store.audit({ actor: actorOf(p), action: "prs.repo.remove", target: key });
+      await tenant().store.audit({ actor: actorOf(p), action: "prs.repo.remove", target: key });
       return { repos: await prRepos() };
     },
 
@@ -234,7 +234,7 @@ export const prs: ApiArea = {
     "prs.groups.create": async (p): Promise<PrGroupDetail> => {
       const members = membersToAdd(p.prs);
       const g = await groupStore().create({ name: str(p.name), description: p.description === undefined ? "" : str(p.description), members, by: actorOf(p) });
-      tenant().store.audit({ actor: actorOf(p), action: "prs.group.create", target: g.id, detail: { name: g.name, prs: members.length } });
+      await tenant().store.audit({ actor: actorOf(p), action: "prs.group.create", target: g.id, detail: { name: g.name, prs: members.length } });
       return groupDetail(g);
     },
 
@@ -254,7 +254,7 @@ export const prs: ApiArea = {
         add,
         remove,
       });
-      tenant().store.audit({ actor: actorOf(p), action: "prs.group.update", target: g.id, detail: { added: add.length, removed: remove.length, ...(typeof p.archived === "boolean" ? { archived: p.archived } : {}), ...(p.name !== undefined ? { name: next.name } : {}) } });
+      await tenant().store.audit({ actor: actorOf(p), action: "prs.group.update", target: g.id, detail: { added: add.length, removed: remove.length, ...(typeof p.archived === "boolean" ? { archived: p.archived } : {}), ...(p.name !== undefined ? { name: next.name } : {}) } });
       return groupDetail(next);
     },
 
@@ -265,7 +265,7 @@ export const prs: ApiArea = {
       const hidden = g.members.filter((m) => !visible(m.repo_key)).length;
       if (hidden) throw new HttpError(403, `this group has ${hidden} PR${hidden === 1 ? "" : "s"} in repositories your teams can't read: archive it instead, or ask someone who can see them`);
       await s.delete(g.id);
-      tenant().store.audit({ actor: actorOf(p), action: "prs.group.delete", target: g.id, detail: { name: g.name, prs: g.members.map((m) => m.ref) } });
+      await tenant().store.audit({ actor: actorOf(p), action: "prs.group.delete", target: g.id, detail: { name: g.name, prs: g.members.map((m) => m.ref) } });
       return { deleted: { id: g.id, name: g.name, description: g.description, archived: g.archived, prs: g.members.map((m) => m.ref) } };
     },
 
@@ -294,7 +294,7 @@ export const prs: ApiArea = {
         } else await s.update(id, { archived: action === "archive" });
         out.done.push(id);
       }
-      tenant().store.audit({ actor: actorOf(p), action: `prs.groups.${action}`, detail: out });
+      await tenant().store.audit({ actor: actorOf(p), action: `prs.groups.${action}`, detail: out });
       return out;
     },
 
@@ -310,7 +310,7 @@ export const prs: ApiArea = {
     "prs.groups.suggestions.dismiss": async (p) => {
       const key = str(p.key);
       await groupStore().dismiss(key, actorOf(p));
-      tenant().store.audit({ actor: actorOf(p), action: "prs.suggestion.dismiss", target: key });
+      await tenant().store.audit({ actor: actorOf(p), action: "prs.suggestion.dismiss", target: key });
       return { ok: true };
     },
 
@@ -328,7 +328,7 @@ export const prs: ApiArea = {
       if (options.mode === "autopost") throw new HttpError(400, "a group review doesn't post by itself: post it from the review");
       const job = await startReview(tenant().id, refs, options);
       await s.setLastReview(g.id, { id: job.id, at: job.created });
-      tenant().store.audit({ actor: actorOf(p), action: "review.start", target: job.id, detail: { refs, group: g.id } });
+      await tenant().store.audit({ actor: actorOf(p), action: "review.start", target: job.id, detail: { refs, group: g.id } });
       return { id: job.id, refs };
     },
   }),

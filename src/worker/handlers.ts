@@ -118,7 +118,7 @@ export function handlers(): Record<string, Handler> {
       await checkLocalAllowed(path);
       const root = await repoRoot(path);
       await checkLocalAllowed(root);
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "local_repo.add", target: root });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "local_repo.add", target: root });
       return publicWorkspace(updateWorkspace(ws(), (w) => {
         if (!w.local_repos.includes(root)) w.local_repos.push(root);
       }));
@@ -128,14 +128,14 @@ export function handlers(): Record<string, Handler> {
     "reviews.start": async (p) => {
       const refs = Array.isArray(p.refs) ? p.refs.map(String) : [str(p.refs)];
       const job = await startReview(ws(), refs, p.options ?? {});
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "review.start", target: job.id, detail: { refs, options: job.options } });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.start", target: job.id, detail: { refs, options: job.options } });
       return { id: job.id };
     },
     "usage.now": () => usageNow(ws()),
     "reviews.estimate": (p) => estimateReview(ws(), Array.isArray(p.refs) ? p.refs.map(String) : [str(p.refs)], p.options ?? {}),
-    "reviews.cancel": (p) => {
+    "reviews.cancel": async (p) => {
       cancelJob(ws(), str(p.id));
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "review.cancel", target: str(p.id) });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.cancel", target: str(p.id) });
       return { ok: true };
     },
 
@@ -183,12 +183,12 @@ export function handlers(): Record<string, Handler> {
       const a = p.agent as AgentDef;
       if (!a || typeof a !== "object") throw new HttpError(400, "send the agent");
       await tenant().store.agents.saveAgent(a);
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "agent.save", target: a.id });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "agent.save", target: a.id });
       return { ok: true };
     },
     "agents.delete": async (p) => {
       await tenant().store.agents.deleteAgent(str(p.id));
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "agent.delete", target: str(p.id) });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "agent.delete", target: str(p.id) });
       return { ok: true };
     },
     "groups.save": async (p) => {
@@ -199,12 +199,12 @@ export function handlers(): Record<string, Handler> {
       } catch (e) {
         throw new HttpError(400, (e as Error).message);
       }
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "group.save", target: g.id });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "group.save", target: g.id });
       return { ok: true };
     },
     "groups.delete": async (p) => {
       await tenant().store.agents.deleteGroup(str(p.id));
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "group.delete", target: str(p.id) });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "group.delete", target: str(p.id) });
       return { ok: true };
     },
     "agents.history": async (p) =>
@@ -219,16 +219,16 @@ export function handlers(): Record<string, Handler> {
 
     // ---- model connectors (keys are never returned)
     "connectors.list": () => ({ connectors: tenant().store.connectors.list(), presets: listPresets({ dev: IS_DEV }), prices: tenant().store.get("prices") ?? {} }),
-    "connectors.save": (p) => {
+    "connectors.save": async (p) => {
       const c = p.connector;
       if (!c || typeof c !== "object") throw new HttpError(400, "send the connector");
       tenant().store.connectors.save(c);
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "connector.save", target: str(c.id), detail: { type: c.type, key_changed: c.api_key !== undefined } });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "connector.save", target: str(c.id), detail: { type: c.type, key_changed: c.api_key !== undefined } });
       return { ok: true };
     },
-    "connectors.delete": (p) => {
+    "connectors.delete": async (p) => {
       tenant().store.connectors.delete(str(p.id));
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "connector.delete", target: str(p.id) });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "connector.delete", target: str(p.id) });
       return { ok: true };
     },
     "connectors.test": async (p) => testConnection(connector(str(p.id)), { fetch: await guardedFor() }),
@@ -262,7 +262,7 @@ export function handlers(): Record<string, Handler> {
         summary: str(p.summary),
         findings: Array.isArray(p.findings) ? p.findings : [],
       });
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "review.post", target: str(p.id), detail: posted });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.post", target: str(p.id), detail: posted });
       return posted;
     },
 
@@ -286,7 +286,7 @@ export function handlers(): Record<string, Handler> {
       const higher: Layer[] = (await policyLayers()).filter((l) => l.name === "instance" || (layer !== "tenant" && l.name === "tenant"));
       if (p.value === null) await tenant().store.setPolicy(layer, scope, key, null);
       else await tenant().store.setPolicy(layer, scope, key, { value: checkWrite(higher, layer, key, p.value), locked: !!p.locked }, str(p.actor) || undefined);
-      tenant().store.audit({ actor: str(p.actor) || "user", action: "policy.set", target: `${layer}${scope ? `:${scope}` : ""}:${key}`, detail: { value: p.value, locked: !!p.locked } });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "policy.set", target: `${layer}${scope ? `:${scope}` : ""}:${key}`, detail: { value: p.value, locked: !!p.locked } });
       return { ok: true };
     },
 

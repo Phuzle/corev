@@ -51,7 +51,7 @@ export interface ChatDeps {
   url(path: string): string;
   /** The tenant id, for links. */
   ws(): string;
-  audit(actor: string, action: string, target?: string, detail?: unknown): void;
+  audit(actor: string, action: string, target?: string, detail?: unknown): void | Promise<void>;
 }
 
 export interface ChatRuntimeOptions {

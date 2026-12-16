@@ -133,7 +133,7 @@ export const mcpArea: ApiArea = {
         await store.setPolicy("tenant", "", key, { value: checkWrite(instance, "tenant", key, p[k]), locked: !!org[key]?.locked }, actorOf(p));
         changed[k] = p[k];
       }
-      store.audit({ actor: actorOf(p), action: "mcp.settings", detail: changed });
+      await store.audit({ actor: actorOf(p), action: "mcp.settings", detail: changed });
       return mcpSettings();
     },
     /** Main writes one row per MCP request (never the arguments). */
@@ -247,7 +247,7 @@ export const mcpArea: ApiArea = {
         evidence: { text: str(p.evidence).slice(0, 2000), links: strs(p.links, 20) },
         key: null,
       });
-      tenant().store.audit({ actor: actorOf(p), action: "memory.proposed", target: r.proposal.id, detail: { via: "mcp", scope } });
+      await tenant().store.audit({ actor: actorOf(p), action: "memory.proposed", target: r.proposal.id, detail: { via: "mcp", scope } });
       return { proposal: { id: r.proposal.id, scope: r.proposal.scope, tab_name: r.proposal.tab_name, state: r.proposal.state }, created: r.created, masked: r.masked.length };
     },
     /** A repo's detected stack and setup as corev last saw it, read-only (no detection run). */

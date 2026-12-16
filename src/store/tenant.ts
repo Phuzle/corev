@@ -233,13 +233,14 @@ export class TenantStore {
 
   // ---- audit
 
-  audit(e: { actor: string; action: string; target?: string | null; detail?: unknown; ip?: string | null }) {
-    this.db
-      .query("INSERT INTO audit (at, actor, action, target, detail, ip) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(Date.now(), e.actor, e.action, e.target ?? null, e.detail === undefined ? null : JSON.stringify(e.detail), e.ip ?? null);
+  async audit(e: { actor: string; action: string; target?: string | null; detail?: unknown; ip?: string | null }): Promise<void> {
+    const { db, t } = this.orm;
+    await db.insert(t.audit).values({ at: Date.now(), actor: e.actor, action: e.action, target: e.target ?? null, detail: e.detail === undefined ? null : JSON.stringify(e.detail), ip: e.ip ?? null });
   }
 
-  auditLog(limit = 200) {
-    return (this.db.query("SELECT * FROM audit ORDER BY id DESC LIMIT ?").all(limit) as any[]).map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null }));
+  async auditLog(limit = 200) {
+    const { db, t } = this.orm;
+    const rows = await db.select().from(t.audit).orderBy(desc(t.audit.id)).limit(limit);
+    return rows.map((r) => ({ ...r, detail: r.detail ? (JSON.parse(r.detail) as unknown) : null }));
   }
 }

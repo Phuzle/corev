@@ -87,7 +87,7 @@ function job(id: string, created: number, title: string, changes: { ref: string;
 }
 
 export async function seed(control: ControlStore, vault: Vault): Promise<string> {
-  const id = control.tenant("demo") ? "demo" : createTenant(control, vault, "Demo", { id: "demo", seed: (w) => (w.orgs = ["acme"]) });
+  const id = control.tenant("demo") ? "demo" : await createTenant(control, vault, "Demo", { id: "demo", seed: (w) => (w.orgs = ["acme"]) });
   const store = new TenantStore(id, vault.tenantKey(id));
   try {
     const now = Date.now();
@@ -107,7 +107,7 @@ export async function seed(control: ControlStore, vault: Vault): Promise<string>
       ]));
     await seedHistory(store, now);
     await seedPrs(store, now);
-    store.audit({ actor: "cli", action: "dev.seed" });
+    await store.audit({ actor: "cli", action: "dev.seed" });
   } finally {
     store.close();
   }

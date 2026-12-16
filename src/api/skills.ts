@@ -127,13 +127,13 @@ export const skills: ApiArea = {
       const origin = ORIGINS.includes(p.origin) ? (p.origin as SkillOrigin) : undefined;
       await wrap(() => store().save(name, p.text, { origin, by: actorOf(p), create: p.create === true }));
       // The audit keeps the name and origin, never the text.
-      tenant().store.audit({ actor: actorOf(p), action: "skill.save", target: name, detail: { origin: origin ?? null, create: p.create === true } });
+      await tenant().store.audit({ actor: actorOf(p), action: "skill.save", target: name, detail: { origin: origin ?? null, create: p.create === true } });
       return detail(name);
     },
     "skills.delete": async (p) => {
       const name = checkName(str(p.name));
       if (!(await store().delete(name))) throw new HttpError(404, builtinSkills().some((s) => s.name === name) ? `"${name}" is a built-in skill: turn it off instead` : `no skill "${name}"`);
-      tenant().store.audit({ actor: actorOf(p), action: "skill.delete", target: name });
+      await tenant().store.audit({ actor: actorOf(p), action: "skill.delete", target: name });
       return { ok: true };
     },
     "skills.enable": async (p) => {
@@ -141,7 +141,7 @@ export const skills: ApiArea = {
       if (typeof p.enabled !== "boolean") throw new HttpError(400, "send enabled: true or false");
       if (!(await store().get(name)) && !builtinSkills().some((s) => s.name === name)) throw new HttpError(404, `no skill "${name}"`);
       await store().setEnabled(name, p.enabled);
-      tenant().store.audit({ actor: actorOf(p), action: p.enabled ? "skill.enable" : "skill.disable", target: name });
+      await tenant().store.audit({ actor: actorOf(p), action: p.enabled ? "skill.enable" : "skill.disable", target: name });
       return { ok: true, enabled: p.enabled };
     },
     "skills.import.preview": (p) => {

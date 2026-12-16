@@ -259,8 +259,8 @@ export function wireAlerts() {
   };
   const store = c.store;
   const audit = store.audit.bind(store);
-  store.audit = (e) => {
-    audit(e);
+  store.audit = async (e) => {
+    await audit(e);
     onAudit(e).catch((err) => console.error("[alerts] feed:", (err as Error).message));
   };
   alerts();

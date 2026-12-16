@@ -48,7 +48,7 @@ if (isEnterprise)
       }
       // A worker context good enough for the comment-command hook: main answers from this control.db.
       store = new TenantStore(T, randomBytes(32));
-      (store as any).audit = (e: any) => audits.push(e);
+      (store as any).audit = async (e: any) => void audits.push(e);
       setTenant({
         id: T,
         store,

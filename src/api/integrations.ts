@@ -40,7 +40,7 @@ function settings(): EmailSettings {
   };
 }
 
-function save(b: Record<string, unknown>): EmailSettings {
+async function save(b: Record<string, unknown>): Promise<EmailSettings> {
   const host = str(b.host).trim().toLowerCase();
   if (!HOST.test(host)) throw new HttpError(400, "host must be a host name, e.g. smtp.example.com");
   const port = Number(b.port);
@@ -57,7 +57,7 @@ function save(b: Record<string, unknown>): EmailSettings {
   t.store.set(SMTP_KEY, { preset: preset || "custom", host, port, security, user, from, updated_at: Date.now() } satisfies SmtpSettings);
   if (typeof b.pass === "string" && b.pass) t.store.setSecret(SMTP_PASS, b.pass);
   else if (b.pass === null) t.store.setSecret(SMTP_PASS, null);
-  t.store.audit({ actor: "user", action: "email.settings", target: host, detail: { preset: preset || "custom", port, security, pass: typeof b.pass === "string" ? "replaced" : b.pass === null ? "cleared" : "kept" } });
+  await t.store.audit({ actor: "user", action: "email.settings", target: host, detail: { preset: preset || "custom", port, security, pass: typeof b.pass === "string" ? "replaced" : b.pass === null ? "cleared" : "kept" } });
   return settings();
 }
 
@@ -136,11 +136,11 @@ export const integrations: ApiArea = {
     "integrations.email.save": (p) => save(p),
 
     // Forgets the sender and erases the stored password. Email alert channels stay, and fail until it's set up again.
-    "integrations.email.remove": () => {
+    "integrations.email.remove": async () => {
       const t = tenant();
       t.store.set(SMTP_KEY, null);
       t.store.setSecret(SMTP_PASS, null);
-      t.store.audit({ actor: "user", action: "email.removed" });
+      await t.store.audit({ actor: "user", action: "email.removed" });
       return settings();
     },
 

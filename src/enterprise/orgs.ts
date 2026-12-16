@@ -108,7 +108,7 @@ export function orgRoutes(app: Hono, d: EnterpriseDeps) {
       if (me?.kind !== "user") throw new HttpError(400, "pick the first owner");
       owner = { id: me.id, email: me.email ?? me.name };
     }
-    const id = createTenant(control, vault, name);
+    const id = await createTenant(control, vault, name);
     const first = owner ?? ensureUser(control, String(b.owner_email));
     control.db.query("INSERT INTO memberships (tenant, user_id, role, created_at, invited_by) VALUES (?, ?, 'owner', ?, ?)").run(id, first.id, Date.now(), requestActor(c)?.name ?? null);
     audit(c, "org.created", id, { name, owner: first.email }, id);

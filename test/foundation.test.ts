@@ -95,12 +95,12 @@ describe("vault", () => {
   let home: ReturnType<typeof tempHome>;
   beforeAll(() => (home = tempHome()));
   afterAll(() => home.done());
-  test("key file, passphrase, and back", () => {
+  test("key file, passphrase, and back", async () => {
     const control = new ControlStore();
     const v = new Vault(control);
     expect(v.mode).toBe("file");
     if (process.platform !== "win32") expect(statSync(paths.masterKey).mode & 0o077).toBe(0);
-    const id = createTenant(control, v, "Acme");
+    const id = await createTenant(control, v, "Acme");
     const dek = v.tenantKey(id);
     v.setPassphrase("a long passphrase");
     expect(existsSync(paths.masterKey)).toBe(false);
@@ -120,11 +120,11 @@ describe("tenant storage", () => {
   let home: ReturnType<typeof tempHome>;
   beforeAll(() => (home = tempHome()));
   afterAll(() => home.done());
-  test("secrets are sealed on disk and open only with their tenant's key", () => {
+  test("secrets are sealed on disk and open only with their tenant's key", async () => {
     const control = new ControlStore();
     const vault = new Vault(control);
-    createTenant(control, vault, "Lyzr", { id: "lyzr-ab12", seed: (w) => { w.orgs = ["LyzrCore"]; w.github.token = "ghp_sealedtoken"; } });
-    createTenant(control, vault, "Personal", { id: "personal" });
+    await createTenant(control, vault, "Lyzr", { id: "lyzr-ab12", seed: (w) => { w.orgs = ["LyzrCore"]; w.github.token = "ghp_sealedtoken"; } });
+    await createTenant(control, vault, "Personal", { id: "personal" });
     // New workspaces start sandboxed.
     expect(control.tenant("lyzr-ab12")!.host_credentials).toBe(false);
     for (const f of [tenantDbFile("lyzr-ab12"), `${tenantDbFile("lyzr-ab12")}-wal`]) {
@@ -201,8 +201,8 @@ describe("isolation (real worker processes)", () => {
       await Bun.$`git init -q ${r} && git -C ${r} -c user.email=t@t -c user.name=t commit -q --allow-empty -m init`.quiet();
       writeFileSync(join(r, "x.txt"), "changed\n");
     }));
-    a = createTenant(inst.control, inst.vault, "Acme");
-    b = createTenant(inst.control, inst.vault, "Beta");
+    a = await createTenant(inst.control, inst.vault, "Acme");
+    b = await createTenant(inst.control, inst.vault, "Beta");
   }, SLOW);
   afterAll(async () => {
     await inst.close();

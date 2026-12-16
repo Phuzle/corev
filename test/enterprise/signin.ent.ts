@@ -497,7 +497,7 @@ describe("org sign-in policy", () => {
 
   test("auto-join by verified email domain, with the org's default role", async () => {
     const { createTenant } = await import("../../src/store/tenants");
-    createTenant(inst.control, inst.vault, "Acme", { id: "acme" });
+    await createTenant(inst.control, inst.vault, "Acme", { id: "acme" });
     setPolicy("acme", { allowed_domains: ["acme.test"], auto_join_role: "reviewer" });
     const b = new Browser();
     // Restricted sign-up still lets an auto-join domain in.
@@ -540,7 +540,7 @@ describe("org sign-in policy", () => {
 describe("dev sign-in", () => {
   test("only seeded people, only in source checkouts", async () => {
     const { seedEnterprise } = await import("../../src/enterprise/signin/seed");
-    seedEnterprise(inst.control, inst.vault, "acme");
+    await seedEnterprise(inst.control, inst.vault, "acme");
     const opts = (await new Browser().json("GET", "/api/auth/providers")).body;
     const rev = opts.dev_users.find((u: any) => u.email === "raj.reviewer@corev.test");
     expect(rev.summary).toContain("reviewer in");

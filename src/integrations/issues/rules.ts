@@ -58,7 +58,7 @@ export async function runRules(id: string): Promise<void> {
       for (const x of r.failed) notes.push(`Rule “${label}” couldn't file ${x.findings.length === 1 ? "an issue" : `${x.findings.length} findings`} in ${rec.name}: ${x.error}`);
     } catch (e) {
       notes.push(`Rule “${label}” couldn't file in ${rec.name}: ${(e as Error).message}`);
-      tenant().store.audit({ actor: "corev", action: "issue.failed", target: id, detail: { integration: rec.id, kind: rec.kind, rule: label, error: (e as Error).message } });
+      await tenant().store.audit({ actor: "corev", action: "issue.failed", target: id, detail: { integration: rec.id, kind: rec.kind, rule: label, error: (e as Error).message } });
     }
   }
   await noteOnReview(id, notes);

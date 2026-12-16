@@ -63,7 +63,7 @@ describe("reply when fixed", () => {
     expect(await replyWhenFixed(t.db, j, deps)).toBe(0);
     expect(await replyWhenFixed(t.db, job("r3", 3000, { followup: j.followup }), deps)).toBe(0);
     expect(replies).toHaveLength(1);
-    expect(t.db.auditLog().some((a: any) => a.action === "review.replied_fixed")).toBe(true);
+    expect((await t.db.auditLog()).some((a: any) => a.action === "review.replied_fixed")).toBe(true);
   });
 
   test("off by default (policy), and never for findings it didn't post", async () => {

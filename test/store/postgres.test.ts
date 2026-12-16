@@ -47,13 +47,13 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     ({ dir: home, done } = tempHome("corev-pg-"));
     const control = new ControlStore();
     const vault = new Vault(control);
-    ids = [createTenant(control, vault, "Acme"), createTenant(control, vault, "Globex")];
+    ids = [await createTenant(control, vault, "Acme"), await createTenant(control, vault, "Globex")];
     keys = Object.fromEntries(ids.map((id) => [id, vault.tenantKey(id)]));
     for (const id of ids) {
       const t = new TenantStore(id, keys[id]);
       t.setSecret("token", `${token}_${id}`);
       t.set("who", id);
-      for (let i = 0; i < 3; i++) t.audit({ actor: id, action: `a${i}` });
+      for (let i = 0; i < 3; i++) await t.audit({ actor: id, action: `a${i}` });
       t.close();
     }
     control.close();

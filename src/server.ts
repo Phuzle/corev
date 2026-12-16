@@ -234,7 +234,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       throw new HttpError(403, "wrong passphrase");
     }
     startSession(c);
-    ensureDefaultTenant(control, vault);
+    await ensureDefaultTenant(control, vault);
     audit(c, "vault.unlocked");
     return c.json({ ok: true });
   });
@@ -343,7 +343,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.post("/api/workspaces", async (c) => {
     if (ent && !requestActor(c)?.instance_admin) throw new HttpError(403, "only instance admins can create organizations");
     const { name } = await c.req.json<{ name?: string }>();
-    const id = createTenant(control, vault, String(name ?? ""));
+    const id = await createTenant(control, vault, String(name ?? ""));
     audit(c, "tenant.created", id, undefined, id);
     return c.json(withControl(id, await sup.call(id, "settings.get")), 201);
   });

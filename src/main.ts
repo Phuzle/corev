@@ -183,7 +183,7 @@ async function key(o: Opts) {
   if (which !== "anthropic" && which !== "openai") die("key takes anthropic or openai");
   const { control, vault } = openStores();
   if (vault.locked && !vault.unlock(await readHidden("corev passphrase: "))) die("wrong passphrase");
-  ensureDefaultTenant(control, vault);
+  await ensureDefaultTenant(control, vault);
   const tenants = control.tenants();
   const ws = o.workspace || tenants[0]?.id;
   if (!ws || !control.tenant(ws)) die(`no workspace "${ws}" (have: ${tenants.map((t) => t.id).join(", ")})`);
@@ -197,7 +197,7 @@ async function key(o: Opts) {
     w.llm.provider = "openai";
   }
   writeWorkspace(store, w);
-  store.audit({ actor: "cli", action: "secret.set", target: `llm.${which}_key` });
+  await store.audit({ actor: "cli", action: "secret.set", target: `llm.${which}_key` });
   store.close();
   console.log(`saved, encrypted, in workspace "${ws}"`);
 }
@@ -217,7 +217,7 @@ function openStores() {
   }
 }
 
-function serve(o: Opts) {
+async function serve(o: Opts) {
   privateDir(paths.dir);
   const { control, vault } = openStores();
   if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && !inContainer()) {
@@ -226,7 +226,7 @@ function serve(o: Opts) {
   if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && inContainer()) {
     console.warn("corev: running in a container without a passphrase; publish the port to 127.0.0.1 only (-p 127.0.0.1:4985:4985)");
   }
-  if (!vault.locked) ensureDefaultTenant(control, vault);
+  if (!vault.locked) await ensureDefaultTenant(control, vault);
   else console.log("corev: locked; unlock it with your passphrase in the browser");
   const capacity = new Capacity(control, o.capacity);
   const sup = new Supervisor({ control, vault, capacity });
@@ -264,7 +264,7 @@ async function main() {
       const { seed } = await import("./dev/seed");
       const demo = await seed(control, vault);
       console.log(`seeded workspace "${demo}" with demo reviews`);
-      if (EDITION === "enterprise") console.log((await import("./enterprise/signin/seed")).seedEnterprise(control, vault, demo));
+      if (EDITION === "enterprise") console.log(await (await import("./enterprise/signin/seed")).seedEnterprise(control, vault, demo));
       return;
     }
     case "down":

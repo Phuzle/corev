@@ -23,7 +23,7 @@ async function test(id: string, actor: string): Promise<HostCheck> {
     check = { at: Date.now(), ok: false, login: null, via: null, error: e instanceof Error ? e.message : String(e) };
   }
   recordCheck(t.store, id, check);
-  t.store.audit({ actor, action: "host_account.tested", target: id, detail: { ok: check.ok, login: check.login } });
+  await t.store.audit({ actor, action: "host_account.tested", target: id, detail: { ok: check.ok, login: check.login } });
   return check;
 }
 
@@ -44,7 +44,7 @@ function input(p: Record<string, unknown>): Partial<HostAccountInput> {
 async function saveAndTest(p: Record<string, unknown>, id?: string): Promise<HostAccountView> {
   const t = tenant();
   const actor = actorOf(p);
-  const v = saveAccount(t.store, { ...input(p), ...(id ? { id } : {}) }, await outboundPolicy(), actor);
+  const v = await saveAccount(t.store, { ...input(p), ...(id ? { id } : {}) }, await outboundPolicy(), actor);
   if (v.has_secret && !v.checked) await test(v.id, actor);
   return getAccountView(t.store, v.id);
 }
@@ -65,8 +65,8 @@ export const hosts: ApiArea = {
     "hosts.list": (): HostAccountsResponse => ({ accounts: listAccounts(tenant().store), kinds: HOST_KINDS }),
     "hosts.add": (p) => saveAndTest(p),
     "hosts.update": (p) => saveAndTest(p, str(p.id)),
-    "hosts.remove": (p) => {
-      removeAccount(tenant().store, str(p.id), actorOf(p));
+    "hosts.remove": async (p) => {
+      await removeAccount(tenant().store, str(p.id), actorOf(p));
       return { ok: true };
     },
     "hosts.test": (p) => test(str(p.id), actorOf(p)),

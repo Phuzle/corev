@@ -18,16 +18,16 @@ describe("database admin on SQLite", () => {
   let control: ControlStore;
   let id: string;
   let key: Buffer;
-  beforeAll(() => {
+  beforeAll(async () => {
     ({ dir: home, done } = tempHome("corev-admin-"));
     control = new ControlStore();
     const vault = new Vault(control);
-    id = createTenant(control, vault, "Acme");
+    id = await createTenant(control, vault, "Acme");
     key = vault.tenantKey(id);
     const t = new TenantStore(id, key);
     t.setSecret("token", ["ghp", "fake", "1"].join("_"));
     t.set("x", { a: 1 });
-    t.audit({ actor: "me", action: "test" });
+    await t.audit({ actor: "me", action: "test" });
     t.close();
   });
   afterAll(() => {

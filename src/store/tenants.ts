@@ -22,7 +22,7 @@ export function newTenantId(name: string, control: ControlStore): string {
 }
 
 /** Creates a tenant: control row with its wrapped key, folder, and seeded settings. */
-export function createTenant(control: ControlStore, vault: Vault, name: string, opts: { id?: string; hostCredentials?: boolean; seed?: (w: Workspace) => void } = {}): string {
+export async function createTenant(control: ControlStore, vault: Vault, name: string, opts: { id?: string; hostCredentials?: boolean; seed?: (w: Workspace) => void } = {}): Promise<string> {
   const clean = name.trim().slice(0, 40);
   if (!clean) throw new HttpError(400, "name it first");
   const id = opts.id ?? newTenantId(clean, control);
@@ -34,7 +34,7 @@ export function createTenant(control: ControlStore, vault: Vault, name: string, 
     const w = newWorkspace(clean, id);
     opts.seed?.(w);
     writeWorkspace(store, w);
-    store.audit({ actor: "system", action: "tenant.created", target: id });
+    await store.audit({ actor: "system", action: "tenant.created", target: id });
   } finally {
     store.close();
     key.fill(0);
@@ -50,7 +50,7 @@ export function deleteTenant(control: ControlStore, id: string) {
 }
 
 /** A fresh install starts with one workspace (Personal edition). */
-export function ensureDefaultTenant(control: ControlStore, vault: Vault) {
+export async function ensureDefaultTenant(control: ControlStore, vault: Vault) {
   if (control.tenants().length || vault.locked || EDITION !== "personal") return;
-  createTenant(control, vault, "Personal", { id: "personal" });
+  await createTenant(control, vault, "Personal", { id: "personal" });
 }

@@ -83,19 +83,19 @@ export function githubHandlers(): Record<string, Handler> {
     "github.installations": () => listInstallations(),
     "github.pick": async (p) => {
       const out = await setPicked(p.repos);
-      tenant().store.audit({ actor: String(p.actor || "user"), action: "github_app.repos_picked", detail: { count: out.picked.length } });
+      await tenant().store.audit({ actor: String(p.actor || "user"), action: "github_app.repos_picked", detail: { count: out.picked.length } });
       return out;
     },
     "github.login.state": (): GhLoginState => ghLoginState(),
     "github.login.start": async (p): Promise<GhLoginState> => {
       const state = await startGhLogin(getWorkspace(ws()));
-      tenant().store.audit({ actor: String(p.actor || "user"), action: "github.gh_login.started" });
+      await tenant().store.audit({ actor: String(p.actor || "user"), action: "github.gh_login.started" });
       return state;
     },
     "github.login.cancel": (): GhLoginState => cancelGhLogin(),
     "github.logout": async (p) => {
       const out = await ghLogout(getWorkspace(ws()));
-      tenant().store.audit({ actor: String(p.actor || "user"), action: "github.gh_logout" });
+      await tenant().store.audit({ actor: String(p.actor || "user"), action: "github.gh_logout" });
       return out;
     },
   };

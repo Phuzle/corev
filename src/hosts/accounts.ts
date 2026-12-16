@@ -138,7 +138,7 @@ function checkUrls(kind: V2HostKind, host: string, apiBase: string | undefined, 
 }
 
 /** Adds an account, or edits one when `id` is given. Without a new secret an edit keeps the saved one. */
-export function saveAccount(store: TenantStore, input: Partial<HostAccountInput> & { id?: string }, outbound: OutboundPolicy, actor: string): HostAccountView {
+export async function saveAccount(store: TenantStore, input: Partial<HostAccountInput> & { id?: string }, outbound: OutboundPolicy, actor: string): Promise<HostAccountView> {
   const existing = input.id ? row(store, input.id) : null;
   if (input.id && !existing) throw new HttpError(404, `no git host account "${input.id}"`);
   const kind = existing?.kind ?? input.kind;
@@ -176,16 +176,16 @@ export function saveAccount(store: TenantStore, input: Partial<HostAccountInput>
   };
   write(store, id, data);
   if (secret) store.setSecret(secretName(id), secret);
-  store.audit({ actor, action: existing ? "host_account.updated" : "host_account.added", target: id, detail: { kind, host, api_base: apiBase ?? null, auth, secret: secret ? "replaced" : "kept" } });
+  await store.audit({ actor, action: existing ? "host_account.updated" : "host_account.added", target: id, detail: { kind, host, api_base: apiBase ?? null, auth, secret: secret ? "replaced" : "kept" } });
   return view(store, id, data);
 }
 
-export function removeAccount(store: TenantStore, id: string, actor: string) {
+export async function removeAccount(store: TenantStore, id: string, actor: string) {
   const d = row(store, id);
   if (!d) throw new HttpError(404, `no git host account "${id}"`);
   store.db.query("DELETE FROM host_accounts WHERE id = ?").run(id);
   store.setSecret(secretName(id), null);
-  store.audit({ actor, action: "host_account.removed", target: id, detail: { kind: d.kind, host: d.host } });
+  await store.audit({ actor, action: "host_account.removed", target: id, detail: { kind: d.kind, host: d.host } });
 }
 
 /** Keeps the result of a Test (or of the check on save) with the account. */

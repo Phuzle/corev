@@ -38,7 +38,8 @@ export function clearTenant() {
 /** Throws unless `id` is this worker's tenant. A second check behind main's routing. */
 export function assertTenant(id: string) {
   if (tenant().id !== id) {
-    ctx!.store.audit({ actor: "system", action: "isolation.rejected", target: id });
+    // Refused at once; the audit row follows.
+    ctx!.store.audit({ actor: "system", action: "isolation.rejected", target: id }).catch((e) => console.error("[audit]", (e as Error).message));
     throw new HttpError(404, `no workspace "${id}"`);
   }
 }

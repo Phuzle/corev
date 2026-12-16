@@ -58,7 +58,7 @@ export const integrationsCore: ApiArea = {
         const s = integrations();
         const r = s.create(kind, { name, config, enabled: p.enabled !== false, created_by: actorOf(p) });
         for (const [f, v] of Object.entries(secrets)) s.setSecret(r.id, f, v);
-        tenant().store.audit({ actor: actorOf(p), action: "integration.created", target: r.id, detail: { kind, name, secrets: Object.keys(secrets) } });
+        await tenant().store.audit({ actor: actorOf(p), action: "integration.created", target: r.id, detail: { kind, name, secrets: Object.keys(secrets) } });
         await syncIntegrations();
         return s.get(r.id);
       },
@@ -76,7 +76,7 @@ export const integrationsCore: ApiArea = {
           ...(typeof p.enabled === "boolean" ? { enabled: p.enabled } : {}),
           config,
         });
-        tenant().store.audit({
+        await tenant().store.audit({
           actor: actorOf(p), action: "integration.updated", target: cur.id,
           detail: { kind: cur.kind, ...(typeof p.enabled === "boolean" && p.enabled !== cur.enabled ? { enabled: p.enabled } : {}), secrets: Object.fromEntries(Object.entries(secrets).map(([k, v]) => [k, v === null ? "cleared" : "replaced"])) },
         });
@@ -87,7 +87,7 @@ export const integrationsCore: ApiArea = {
         const s = integrations();
         const cur = s.require(str(p.id));
         s.remove(cur.id);
-        tenant().store.audit({ actor: actorOf(p), action: "integration.removed", target: cur.id, detail: { kind: cur.kind, name: cur.name } });
+        await tenant().store.audit({ actor: actorOf(p), action: "integration.removed", target: cur.id, detail: { kind: cur.kind, name: cur.name } });
         await syncIntegrations();
         return { ok: true };
       },
@@ -99,7 +99,7 @@ export const integrationsCore: ApiArea = {
         const r = await d.test(contextFor(cur)).catch((e) => ({ ok: false, detail: (e as Error).message }));
         // A request-only integration (a tracker) has no connection: the last test is its status.
         if (!d.start) s.setStatus(cur.id, { state: r.ok ? "connected" : "error", detail: r.detail });
-        tenant().store.audit({ actor: actorOf(p), action: "integration.tested", target: cur.id, detail: { ok: r.ok } });
+        await tenant().store.audit({ actor: actorOf(p), action: "integration.tested", target: cur.id, detail: { ok: r.ok } });
         return r;
       },
     };

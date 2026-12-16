@@ -49,12 +49,12 @@ export async function replyWhenFixed(store: TenantStore, job: Job, deps: FixedDe
       try {
         await deps.reply(c.ref, commentId, fixedReply(c.head_sha));
       } catch (e) {
-        store.audit({ actor: "corev", action: "review.reply_fixed_failed", target: job.id, detail: { finding: r.finding.id, error: (e as Error).message.slice(0, 200) } });
+        await store.audit({ actor: "corev", action: "review.reply_fixed_failed", target: job.id, detail: { finding: r.finding.id, error: (e as Error).message.slice(0, 200) } });
         continue;
       }
       replied.add(commentId);
       store.set(ledgerKey(job.thread), [...replied].slice(-2000));
-      store.audit({ actor: "corev", action: "review.replied_fixed", target: job.id, detail: { finding: r.finding.id, comment: commentId } });
+      await store.audit({ actor: "corev", action: "review.replied_fixed", target: job.id, detail: { finding: r.finding.id, comment: commentId } });
       n++;
     }
     return n;

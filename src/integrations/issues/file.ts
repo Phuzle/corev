@@ -203,11 +203,11 @@ export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
         const grouped = p.draft.findings.length > 1;
         saveLinks(job.id, rec.id, p.draft.findings, made.key, made.url, actor, { target: p.target, ...(req.rule ? { rule: req.rule } : {}), ...(grouped ? { grouped: true } : {}) });
         result.filed.push({ key: made.key, url: made.url, findings: p.draft.findings });
-        tenant().store.audit({ actor, action: "issue.filed", target: job.id, detail: { integration: rec.id, kind: rec.kind, key: made.key, findings: p.draft.findings, ...(req.rule ? { rule: req.rule } : {}) } });
+        await tenant().store.audit({ actor, action: "issue.filed", target: job.id, detail: { integration: rec.id, kind: rec.kind, key: made.key, findings: p.draft.findings, ...(req.rule ? { rule: req.rule } : {}) } });
       } catch (e) {
         const error = (e as Error).message;
         result.failed.push({ findings: p.draft.findings, error });
-        tenant().store.audit({ actor, action: "issue.failed", target: job.id, detail: { integration: rec.id, kind: rec.kind, findings: p.draft.findings, error, ...(req.rule ? { rule: req.rule } : {}) } });
+        await tenant().store.audit({ actor, action: "issue.failed", target: job.id, detail: { integration: rec.id, kind: rec.kind, findings: p.draft.findings, error, ...(req.rule ? { rule: req.rule } : {}) } });
       }
     }
     if (rec.status.state !== "connected" && result.filed.length) integrations().setStatus(rec.id, { state: "connected", detail: `filed ${result.filed.at(-1)!.key}` });

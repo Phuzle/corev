@@ -35,7 +35,7 @@ export const triggers: ApiArea = {
       "triggers.list": () => list(),
 
       /** Creates or replaces a repo's triggers. Turning webhooks on makes a secret if there is none. */
-      "triggers.save": (p) => {
+      "triggers.save": async (p) => {
         const { provider, repo, key } = checkRepo(p.provider, p.repo);
         requireOn("repos.manage", key);
         const s = triggerStore();
@@ -50,33 +50,33 @@ export const triggers: ApiArea = {
           const { etag, polled_at, ...data } = st;
           s.savePoll(key, { ...data, next_at: null }, etag, polled_at ?? 0);
         }
-        tenant().store.audit({ actor: actorOf(p), action: before ? "triggers.update" : "triggers.create", target: key, detail: { config } });
+        await tenant().store.audit({ actor: actorOf(p), action: before ? "triggers.update" : "triggers.create", target: key, detail: { config } });
         const view = s.view(tenant().id, { provider, repo, key, config, updated_at: Date.now() });
         return secret ? { ...view, secret } : view;
       },
 
-      "triggers.remove": (p) => {
+      "triggers.remove": async (p) => {
         const { key } = checkRepo(p.provider, p.repo);
         requireOn("repos.manage", key);
         if (!triggerStore().remove(key)) throw new HttpError(404, "this repo has no triggers");
-        tenant().store.audit({ actor: actorOf(p), action: "triggers.delete", target: key });
+        await tenant().store.audit({ actor: actorOf(p), action: "triggers.delete", target: key });
         return { ok: true };
       },
 
       /** A new webhook secret, returned this once. The old one stops working. */
-      "triggers.secret": (p): WebhookSecretResponse => {
+      "triggers.secret": async (p): Promise<WebhookSecretResponse> => {
         const { provider, key } = checkRepo(p.provider, p.repo);
         requireOn("repos.manage", key);
         const s = triggerStore();
         if (!s.get(key)) throw new HttpError(404, "save the repo's triggers first");
         const secret = s.rotateSecret(key);
-        tenant().store.audit({ actor: actorOf(p), action: "triggers.secret_rotated", target: key });
+        await tenant().store.audit({ actor: actorOf(p), action: "triggers.secret_rotated", target: key });
         return { secret, webhook_path: webhookPath(tenant().id, provider) };
       },
 
-      "triggers.allow": (p) => {
+      "triggers.allow": async (p) => {
         const allow = triggerStore().setAllow(p.allow);
-        tenant().store.audit({ actor: actorOf(p), action: "triggers.allow", detail: { count: allow.length } });
+        await tenant().store.audit({ actor: actorOf(p), action: "triggers.allow", detail: { count: allow.length } });
         return { allow };
       },
 

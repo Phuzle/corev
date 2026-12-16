@@ -31,7 +31,8 @@ export function runWorker(tenantId: string) {
       const store = new TenantStore(tenantId, Buffer.from(m.key, "base64"));
       ep = new Endpoint(send, tenantId, {}, (req) => {
         if (req.tenant !== tenantId) {
-          store.audit({ actor: "system", action: "isolation.rejected", target: req.tenant, detail: { method: req.method } });
+          // The guard is synchronous: refuse at once, and the audit row follows.
+          store.audit({ actor: "system", action: "isolation.rejected", target: req.tenant, detail: { method: req.method } }).catch((e) => console.error("[audit]", (e as Error).message));
           throw new HttpError(403, "this worker serves another tenant");
         }
       });
@@ -46,12 +47,10 @@ export function runWorker(tenantId: string) {
       });
       ep.setHandlers(withWho(handlers()));
       setBackgroundSender((reasons) => send({ t: "bg", reasons }));
-      store.failUnfinished("interrupted by a restart").then(
-        (n) => {
-          if (n) store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
-        },
-        (e) => console.error("[worker] marking interrupted reviews:", (e as Error).message),
-      );
+      void (async () => {
+        const n = await store.failUnfinished("interrupted by a restart");
+        if (n) await store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
+      })().catch((e) => console.error("[worker] marking interrupted reviews:", (e as Error).message));
       send({ t: "ready", pid: process.pid });
       return;
     }
