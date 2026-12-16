@@ -69,7 +69,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   // Personal edition with a passphrase: unlocking gives the browser a session.
   const sessions = new Map<string, number>();
-  const failures: number[] = [];
+  // Wrong passphrases per client address: one address can't lock everyone else out.
+  const failures = new Map<string, number[]>();
   const sessionOk = (c: Context) => {
     const t = getCookie(c, SESSION_COOKIE);
     const exp = t ? sessions.get(t) : undefined;
@@ -213,11 +214,15 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   app.post("/api/vault/unlock", async (c) => {
     const now = Date.now();
-    while (failures.length && failures[0] < now - 600_000) failures.shift();
-    if (failures.length >= 10) throw new HttpError(429, "too many wrong passphrases: wait a few minutes");
+    const who = clientIp(c) ?? "unknown";
+    const mine = (failures.get(who) ?? []).filter((t) => t >= now - 600_000);
+    if (mine.length >= 10) throw new HttpError(429, "too many wrong passphrases: wait a few minutes");
     const { passphrase } = await c.req.json<{ passphrase?: string }>();
     if (vault.hasPassphrase && !vault.unlock(String(passphrase ?? ""))) {
-      failures.push(now);
+      failures.delete(who);
+      failures.set(who, [...mine, now]);
+      // Bounded: the oldest addresses go first.
+      if (failures.size > 10_000) failures.delete(failures.keys().next().value!);
       audit(c, "vault.unlock_failed");
       throw new HttpError(403, "wrong passphrase");
     }

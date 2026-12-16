@@ -74,7 +74,7 @@ master key ──wraps──▶ tenant data key ──seals──▶ tenant secr
 
 - By default the master key is a random 32-byte key in `master.key` next to `control.db`, mode `0600` in a `0700` folder. Anyone who can read the data folder as you can read your secrets.
 - With a passphrase (**Settings → Security**), the master key is derived with scrypt (N = 2^15, r = 8, p = 1, a random 16-byte salt). corev re-wraps every tenant key under it and deletes `master.key`. A sealed check value tells a wrong passphrase apart. corev then starts locked: nothing that needs a key works until someone unlocks it in the browser.
-- Unlocking gives the browser a session cookie (`corev_session`, `HttpOnly`, `SameSite=Lax`), valid while used within 12 hours. When no browser session is left and nothing is running, corev locks itself again. Ten wrong passphrases in 10 minutes block unlocking for a while.
+- Unlocking gives the browser a session cookie (`corev_session`, `HttpOnly`, `SameSite=Lax`), valid while used within 12 hours. When no browser session is left and nothing is running, corev locks itself again. Ten wrong passphrases in 10 minutes from one client address block unlocking from that address for a while; other addresses can still unlock.
 - Removing the passphrase writes a new `master.key` and re-wraps the tenant keys under it.
 
 **Enterprise.** The master key must come from `COREV_MASTER_KEY` or `COREV_MASTER_KEY_FILE`; corev refuses to start without one. A passphrase can't replace it. See [enterprise](enterprise.md#the-master-key).
