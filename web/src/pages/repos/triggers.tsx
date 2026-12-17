@@ -234,17 +234,17 @@ function Allowlist({ ws, provider, allow, edition }: { ws: string; provider: Tri
     if (!login) return;
     save.mutate([...allow, `${provider}:${login}`], { onSuccess: () => setUser("") });
   };
+  // Enterprise decides by membership (src/auth/hosts.ts), so the allowlist has no effect there.
+  if (edition === "enterprise")
+    return (
+      <p className="rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
+        Runs for members who sign in with their {hostMeta[provider].name} account and have <Code>review.run</Code> on this repo. Anyone else's command is denied and
+        recorded in the audit log.
+      </p>
+    );
   return (
     <div className="space-y-2 rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
-      <p>
-        {edition === "enterprise" ? (
-          <>
-            Until roles arrive, runs only for {hostMeta[provider].name} users on this list (later: members with <Code>review.run</Code>).
-          </>
-        ) : (
-          <>Runs only for these {hostMeta[provider].name} users, in every repo of this workspace. Anyone else's command is logged as denied.</>
-        )}
-      </p>
+      <p>Runs only for these {hostMeta[provider].name} users, in every repo of this workspace. Anyone else's command is logged as denied.</p>
       {mine.length > 0 ? (
         <div className="flex flex-wrap gap-1">
           {mine.map((u) => (

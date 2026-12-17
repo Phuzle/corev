@@ -182,7 +182,7 @@ By default a review starts only when someone asks: from the queue, a review link
 | --- | --- |
 | When a PR opens | for every new pull request, and for a draft when it's marked ready. Tick the drafts box to review drafts too. |
 | On new commits | on every push to an open pull request. Follow-up runs review what changed since the last run. |
-| @corev comment | when someone on the allowlist comments `@corev review`, optionally `quick`, `standard` or `deep`, on a line of its own |
+| @corev comment | when someone allowed to (see below) comments `@corev review`, optionally `quick`, `standard` or `deep`, on a line of its own |
 | Label | when the label you name is added to a pull request |
 
 Each repo also sets the agent group, effort and mode for these runs: **Review only**, **Post after approval**, or **Auto-post**. Auto-post needs the **Auto-post allowed** policy; without it, triggered reviews wait for someone to post them.
