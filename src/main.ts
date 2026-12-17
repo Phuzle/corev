@@ -23,7 +23,8 @@ Usage:
   corev serve               run in the foreground (for Docker, brew services, systemd)
   corev down                stop the background server
   corev status | logs | open
-  corev key [anthropic|openai] [--workspace=ID]   save an API key (typed hidden)
+  corev key [anthropic|openai] [--workspace=ID] [--model=NAME]
+                            save an API key (typed hidden); openai needs --model
   corev dev seed            add a Demo workspace with finished reviews (source checkouts)
   corev review <PR URL>…    review from CI or a terminal (corev review --help)
   corev mcp                 corev's MCP server over stdio, for Claude Code and other agents (corev mcp --help)
@@ -53,11 +54,12 @@ interface Opts {
   workspace: string;
   tenant: string;
   capacity: Partial<Record<CapacityKind, number>>;
+  model: string;
   rest: string[];
 }
 
 function parse(argv: string[]): Opts {
-  const o: Opts = { port: Number(process.env.COREV_PORT) || DEFAULT_PORT, host: process.env.COREV_BIND ?? "127.0.0.1", publicPort: 0, extraHosts: (process.env.COREV_ALLOWED_HOSTS ?? "").split(",").filter(Boolean), open: true, workspace: "", tenant: "", capacity: {}, rest: [] };
+  const o: Opts = { port: Number(process.env.COREV_PORT) || DEFAULT_PORT, host: process.env.COREV_BIND ?? "127.0.0.1", publicPort: 0, extraHosts: (process.env.COREV_ALLOWED_HOSTS ?? "").split(",").filter(Boolean), open: true, workspace: "", tenant: "", capacity: {}, model: "", rest: [] };
   for (const a of argv) {
     const [k, v] = a.includes("=") ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a, ""];
     if (k === "--port") o.port = Number(v);
@@ -67,6 +69,7 @@ function parse(argv: string[]): Opts {
     else if (k === "--no-open") o.open = false;
     else if (k === "--workspace") o.workspace = v;
     else if (k === "--tenant") o.tenant = v;
+    else if (k === "--model") o.model = v;
     else if (k === "--workers" || k === "--concurrency" || k === "--sandboxes") {
       const n = Number(v);
       if (!Number.isInteger(n) || n < 1) die(`${k} takes a whole number above 0`);
@@ -179,19 +182,29 @@ async function key(o: Opts) {
   const tenants = await control.tenants();
   const ws = o.workspace || tenants[0]?.id;
   if (!ws || !await control.tenant(ws)) die(`no workspace "${ws}" (have: ${tenants.map((t) => t.id).join(", ")})`);
-  const k = await readHidden(`${which} API key for workspace "${ws}": `);
-  if (!k) die("no key entered");
   const store = await TenantStore.open(ws, await vault.tenantKey(ws));
   const w = await readWorkspace(store);
-  if (which === "anthropic") w.llm.anthropic_key = k;
-  else {
-    w.llm.openai_key = k;
+  let k: string;
+  if (which === "anthropic") {
+    k = await readHidden(`anthropic API key for workspace "${ws}": `);
+    if (!k) die("no key entered");
+    w.llm.anthropic_key = k;
+    w.llm.provider = "anthropic";
+  } else {
+    // The OpenAI fallback has no default model: reviews need one named.
+    const model = o.model || w.llm.openai_model;
+    if (!model) die("corev key openai needs --model=NAME, the model reviews run on (for example --model=gpt-5)");
+    k = await readHidden(`openai API key for workspace "${ws}" (Enter to use OPENAI_API_KEY): `);
+    if (k) w.llm.openai_key = k;
+    w.llm.openai_model = model;
     w.llm.provider = "openai";
   }
   await writeWorkspace(store, w);
-  await store.audit({ actor: "cli", action: "secret.set", target: `llm.${which}_key` });
+  if (k) await store.audit({ actor: "cli", action: "secret.set", target: `llm.${which}_key` });
   store.close();
-  console.log(`saved, encrypted, in workspace "${ws}"`);
+  if (k) console.log(`saved, encrypted, in workspace "${ws}"`);
+  else if (w.llm.openai_key) console.log(`kept the saved key; workspace "${ws}" now reviews with ${w.llm.openai_model}`);
+  else console.log(`workspace "${ws}" reviews with ${w.llm.openai_model} and OPENAI_API_KEY; turn on Settings → Use this computer's logins`);
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);

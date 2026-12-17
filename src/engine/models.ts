@@ -9,7 +9,7 @@ import { type Orm, type TenantTables, tenantOrm, upsertKeyed } from "../store/or
 
 // Which connector and model an agent runs on. Saved connectors live in the
 // tenant's `connectors` table, their API key in the sealed secrets table. A
-// workspace with no saved connector uses its Settings → Model choice as the
+// workspace with no saved connector uses the key and model `corev key` saved as the
 // connector "workspace"; a dev build with no credentials at all uses the mock.
 
 export interface ModelChoice {
@@ -126,7 +126,7 @@ function withCaps(cfg: ConnectorConfig, probed: Partial<Capabilities> | undefine
   return probed ? { ...base, ...probed, local: base.local } : base;
 }
 
-/** The connector made from Settings → Model, used until the workspace saves its own. */
+/** The connector made from what `corev key` saved, used until the workspace saves its own. */
 export function workspaceConnector(w: Workspace, hostCredentials: boolean): { cfg: ConnectorConfig; model: string } | null {
   if (w.llm.provider === "openai") {
     if (!openaiCredential(w) || !w.llm.openai_model.trim()) return null;

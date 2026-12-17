@@ -91,7 +91,10 @@ The same fallback applies when a workspace has no connector at all: with the swi
 ```bash
 corev key anthropic
 corev key anthropic --workspace=<id>
+corev key openai --model=gpt-5
 ```
+
+OpenAI has no default model, so `corev key openai` needs `--model` the first time. Press Enter instead of typing a key to use `OPENAI_API_KEY`, with **Use this computer's logins** on. Each `corev key` call also switches the workspace to that provider.
 
 Enterprise organizations can't use the server's own logins or environment: every connector needs its own key.
 

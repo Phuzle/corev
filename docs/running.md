@@ -12,7 +12,7 @@ corev status        # is it running? (exit code 1 if not)
 corev logs          # follow the log
 corev open          # open the page (starts corev first if needed)
 corev key           # save an Anthropic key without the browser, typed hidden
-corev key openai    # save an OpenAI key
+corev key openai --model=gpt-5   # save an OpenAI key and the model to use
 corev review <PR>   # review from a terminal or CI (corev review --help)
 corev mcp           # corev's MCP server over stdio (corev mcp --help)
 corev version       # print the version

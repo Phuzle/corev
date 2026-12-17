@@ -17,6 +17,7 @@ A flag wins over its variable.
 | `--concurrency=N` | `COREV_CONCURRENCY` | `16` | model calls in flight across the instance |
 | `--sandboxes=N` | `COREV_SANDBOXES` | `8` | git, gh and glab subprocesses at once |
 | `--workspace=ID` | | first workspace | for `corev key`: which workspace gets the key |
+| `--model=NAME` | | | for `corev key openai`: the model reviews run on (required the first time) |
 
 Without `--workers`, `--concurrency` and `--sandboxes`, the values come from the [System page](system.md). Set by flag or variable, they are locked there.
 
@@ -38,7 +39,7 @@ With **Settings → Use this computer's logins** on, corev Personal may use cred
 | Variable | Used for |
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | Anthropic, when no key is saved. An `ant auth login` profile works too (`ANTHROPIC_CONFIG_DIR`) |
-| `OPENAI_API_KEY` | OpenAI, when no key is saved (see [models](models.md)) |
+| `OPENAI_API_KEY` | OpenAI, after `corev key openai --model=NAME` with no key typed (see [models](models.md)) |
 | `GITLAB_TOKEN` | GitLab, when no token is saved |
 | `gh` and `glab` logins | GitHub and GitLab, through their CLIs |
 
