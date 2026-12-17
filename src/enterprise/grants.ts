@@ -1,7 +1,7 @@
-import { teamGrants } from "../enterprise/teams";
 import type { ControlStore } from "../store/control";
 import { and, asc, eq, sql } from "drizzle-orm";
-import type { Actor, Role } from "./rbac";
+import type { Actor, Role } from "../auth/rbac";
+import { teamGrants } from "./teams";
 
 // Main-process side of team grants: what a member's teams allow beyond repo patterns
 // (agent groups, connectors) and the budgets that apply to their runs. They travel to

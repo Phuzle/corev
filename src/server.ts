@@ -4,23 +4,20 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { matchedRoutes } from "hono/route";
 import { streamSSE } from "hono/streaming";
-import { AREAS } from "./api";
+import { apiAreas } from "./api";
 import { METHOD_PERMS } from "./auth/methods";
 import { type Actor, budgetReaches, can, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
 import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/request";
-import { enterpriseAuth, userTenants } from "./enterprise/auth";
-import { ENTERPRISE_ROUTES } from "./enterprise/routes";
 import { INTEGRATION_ROUTES, MACHINE_PATHS } from "./integrations/main-routes";
 import { clientIp, ipAllowed } from "./auth/client-ip";
 import { systemRoutes } from "./api/system";
 import { checkMetricsAccess, Metrics, metricsAccess } from "./metrics";
-import { signInMeta } from "./enterprise/signin/routes";
-import { setupNeeded } from "./enterprise/signin/setup";
 import { assets } from "./assets.gen";
 import { type Capacity, CAPACITY_KINDS, type CapacityKind } from "./capacity";
 import { ANTHROPIC_MODELS, EFFORTS } from "./config";
 import { randomToken } from "./crypto";
 import { COPYRIGHT, EDITION, TENANT_WORD, VERSION } from "./edition";
+import { enterprise } from "./edition-ext";
 import { HttpError } from "./exec";
 import { paths } from "./paths";
 import { SETTINGS } from "./policy/registry";
@@ -62,7 +59,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   const { control, vault, sup, capacity } = d;
   const hosts = allowedHosts(o);
   const app = new Hono();
-  const ent = EDITION === "enterprise" ? enterpriseAuth(control) : null;
+  const ext = enterprise();
+  const ent = ext ? ext.auth(control) : null;
   const metrics = d.metrics ?? new Metrics();
   sup.useMetrics(metrics);
   metrics.attach({ workers: () => sup.status(), workersMax: () => capacity.get("workers").value, capacity: () => capacity.stats(), draining: () => !!sup.drain });
@@ -199,9 +197,9 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     const me = requestActor(c);
     const signedIn = ent ? !!me : !vault.hasPassphrase || sessionOk(c);
     // Enterprise: only the orgs this person belongs to.
-    const mine = ent && me ? new Set(me.kind === "user" ? await userTenants(control, me.id) : (me.teams ?? []).flatMap((t) => (t.startsWith("tenant:") ? [t.slice(7)] : []))) : null;
+    const mine = ext && me ? new Set(me.kind === "user" ? await ext.userTenants(control, me.id) : (me.teams ?? []).flatMap((t) => (t.startsWith("tenant:") ? [t.slice(7)] : []))) : null;
     // Orgs whose IP allowlist or required provider keeps this session out are listed apart (src/enterprise/signin/routes.ts).
-    const signin = ent && me ? await signInMeta(control, c, me) : null;
+    const signin = ext && me ? await ext.signInMeta(control, c, me) : null;
     for (const b of signin?.blocked_orgs ?? []) mine?.delete(b.id);
     return c.json({
       version: VERSION,
@@ -210,7 +208,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       tenant_word: TENANT_WORD,
       config_dir: signedIn && (!ent || me?.instance_admin) ? paths.dir : null,
       me: ent && me ? { id: me.id, name: me.name, email: me.email ?? null, kind: me.kind, instance_admin: !!me.instance_admin, ...signin } : null,
-      setup_needed: ent ? await setupNeeded(control) : false,
+      setup_needed: ext ? await ext.setupNeeded(control) : false,
       vault: { mode: vault.mode, locked: vault.locked, passphrase: vault.hasPassphrase, signed_in: signedIn },
       anthropic_models: ANTHROPIC_MODELS,
       efforts: EFFORTS,
@@ -338,7 +336,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   });
 
   // Enterprise-only routes (sign-in, members, teams, invites, tokens): src/enterprise/routes.ts.
-  if (ent) for (const r of ENTERPRISE_ROUTES) r(app, { control, vault, sup, auth: ent, audit, need });
+  if (ext && ent) for (const r of ext.routes) r(app, { control, vault, sup, auth: ent, audit, need });
   // M7 (both editions): chat account linking, chat app webhooks, corev's MCP server.
   for (const r of INTEGRATION_ROUTES) r(app, { control, vault, sup, auth: ent ?? null, audit, need });
 
@@ -516,7 +514,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   // System page: info, database, maintenance and drain (src/api/system.ts).
   systemRoutes(app, { control, sup, metrics, audit });
-  for (const area of AREAS) area.routes(app, call);
+  for (const area of apiAreas()) area.routes(app, call);
 
   app.get("*", async (c) => {
     const path = new URL(c.req.url).pathname;

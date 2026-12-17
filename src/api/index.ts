@@ -10,8 +10,11 @@ import { reviews } from "./reviews";
 import { skills } from "./skills";
 import { system } from "./system";
 import { triggers } from "./triggers";
-import { signInAlerts } from "../enterprise/signin/alerts-area";
+import { enterprise } from "../edition-ext";
 import { INTEGRATION_AREAS } from "../integrations/areas";
 import type { ApiArea } from "./types";
 
-export const AREAS: ApiArea[] = [reviews, agents, skills, connectors, repos, governance, integrations, system, triggers, hosts, prs, ci, signInAlerts, ...INTEGRATION_AREAS];
+export const AREAS: ApiArea[] = [reviews, agents, skills, connectors, repos, governance, integrations, system, triggers, hosts, prs, ci, ...INTEGRATION_AREAS];
+
+/** AREAS plus, in Enterprise, its own areas (src/enterprise/ext.ts). */
+export const apiAreas = (): ApiArea[] => [...AREAS, ...(enterprise()?.areas ?? [])];

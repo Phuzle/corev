@@ -172,7 +172,7 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
       audit(c, b.suspended ? "member.suspended" : "member.restored", t.email, revoked ? { tokens_revoked: revoked } : undefined, ws);
     }
     if (b.budget !== undefined) {
-      // memberships.data { budget }: read with the team budgets by src/auth/grants.ts.
+      // memberships.data { budget }: read with the team budgets by src/enterprise/grants.ts.
       const [row] = await control.orm.db.select({ data: mem.data }).from(mem).where(ofMember(ws, t.user_id));
       const cur = parseJson<Record<string, unknown>>(row?.data, {});
       const { budget: old, ...rest } = cur;

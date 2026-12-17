@@ -11,7 +11,7 @@ import { body, DAY, isPerm, isRole, parseJson, sha256 } from "./org-util";
 import { clientIp } from "../auth/client-ip";
 import type { EnterpriseDeps } from "./routes";
 import { teamScope } from "./teams";
-import { memberGrants } from "../auth/grants";
+import { memberGrants } from "./grants";
 
 // Org-scoped API tokens for CI, the CLI and the MCP server: `Authorization: Bearer corev_<id>_<secret>`.
 // control.db `api_tokens` keeps only the SHA-256 of the whole token, looked up by that hash
@@ -93,7 +93,7 @@ export async function tokenActor(c: Context, control: ControlStore): Promise<Act
     email: who.email,
     perms,
     ...(scope.repos ? { repos: scope.repos } : {}),
-    // Grants and budgets as for its creator (src/auth/grants.ts). `teams` marks the token's org, then
+    // Grants and budgets as for its creator (src/enterprise/grants.ts). `teams` marks the token's org, then
     // lists the creator's teams so their policy layers apply as they do to the creator.
     ...(extra.grants ? { grants: extra.grants } : {}),
     ...(extra.budgets ? { budgets: extra.budgets } : {}),

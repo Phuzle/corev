@@ -12,7 +12,7 @@ import { listModels, listPresets, probe, testConnection } from "../connectors";
 import { EDITION, IS_DEV } from "../edition";
 import type { AgentDef, GroupDef } from "../engine/types";
 import { outboundFetch } from "../engine/models";
-import { AREAS } from "../api";
+import { apiAreas } from "../api";
 import { currentWho } from "../auth/worker";
 import { staleEntries } from "../memory";
 import { redactFromPolicy } from "../engine/run";
@@ -47,7 +47,7 @@ async function guardedFor() {
 
 export function handlers(): Record<string, Handler> {
   const ws = () => tenant().id;
-  const areas = Object.assign({}, ...AREAS.map((a) => a.handlers())) as Record<string, Handler>;
+  const areas = Object.assign({}, ...apiAreas().map((a) => a.handlers())) as Record<string, Handler>;
   return {
     ...areas,
     "settings.get": async () => publicWorkspace(await getWorkspace(ws())),

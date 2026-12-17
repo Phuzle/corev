@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomToken } from "../../crypto";
 import { paths, privateDir } from "../../paths";
 import type { ControlStore } from "../../store/control";
@@ -64,6 +64,18 @@ export function saveSetupLink(link: string): string {
   writeFileSync(paths.setupLink, `${link}\n`, { mode: 0o600 });
   if (process.platform !== "win32") chmodSync(paths.setupLink, 0o600);
   return `corev: no instance admin yet. The one-time setup link is in ${paths.setupLink} (only this user can read it). Open it to set up sign-in and become the admin; it works for 24 hours, until the next restart, or until it's used.`;
+}
+
+/** For `corev up`: the setup link and how to use it, while the server has one in its file. */
+export function setupNotice(): string | null {
+  let link: string;
+  try {
+    link = readFileSync(paths.setupLink, "utf8").trim();
+  } catch {
+    return null;
+  }
+  if (!link) return null;
+  return `No instance admin yet. Open this one-time setup link to set up sign-in and become the admin:\n  ${link}\n(also in ${paths.setupLink}; it works until someone uses it, the server restarts, or 24 hours pass)`;
 }
 
 export function forgetSetupLink() {

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadEdition } from "../src/edition-ext";
 import { paths } from "../src/paths";
 import { setOutboundResolver } from "../src/policy/outbound";
 import { dbConfig, defaultSchema, setSchemaHook } from "../src/store/config";
@@ -15,6 +16,8 @@ process.env.COREV_HOME = mkdtempSync(join(tmpdir(), "corev-test-"));
 // names that don't exist (git.acme.dev): call them all public, so no test needs DNS. Tests of the
 // guard pass their own resolver; private addresses are tested as IP literals.
 setOutboundResolver(async () => ["93.184.215.14"]);
+// Enterprise suites run with COREV_BUILD_EDITION=enterprise: load its code as src/main.ts does.
+await loadEdition();
 for (const k of ["COREV_MASTER_KEY", "COREV_MASTER_KEY_FILE", "COREV_WORKERS", "COREV_CONCURRENCY", "COREV_SANDBOXES"]) delete process.env[k];
 
 // Many suites start real worker processes in their hooks, and a Bun process takes about a

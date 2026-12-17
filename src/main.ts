@@ -4,6 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Capacity, type CapacityKind } from "./capacity";
 import { DEFAULT_PORT, readWorkspace, writeWorkspace } from "./config";
 import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
+import { enterprise, loadEdition } from "./edition-ext";
 import { openPrivateLog, paths, privateDir } from "./paths";
 import { selfCommand } from "./self";
 import { createApp } from "./server";
@@ -124,17 +125,9 @@ async function up(o: Opts) {
   }
   console.log(`corev is running at ${url(o)}`);
   // Enterprise first run: the server keeps the setup link out of its log, in a file only this user can read.
-  const setup = EDITION === "enterprise" ? readSetupLink() : null;
-  if (setup) console.log(`\nNo instance admin yet. Open this one-time setup link to set up sign-in and become the admin:\n  ${setup}\n(also in ${paths.setupLink}; it works until someone uses it, the server restarts, or 24 hours pass)`);
+  const setup = enterprise()?.setupNotice();
+  if (setup) console.log(`\n${setup}`);
   if (o.open) openBrowser(url(o));
-}
-
-function readSetupLink(): string | null {
-  try {
-    return readFileSync(paths.setupLink, "utf8").trim() || null;
-  } catch {
-    return null;
-  }
 }
 
 async function down(o: Opts) {
@@ -262,7 +255,8 @@ async function main() {
       const { seed } = await import("./dev/seed");
       const demo = await seed(control, vault);
       console.log(`seeded workspace "${demo}" with demo reviews`);
-      if (EDITION === "enterprise") console.log(await (await import("./enterprise/signin/seed")).seedEnterprise(control, vault, demo));
+      const ext = enterprise();
+      if (ext) console.log(await ext.seed(control, vault, demo));
       return;
     }
     case "down":
@@ -295,6 +289,9 @@ async function main() {
       die(`unknown command "${cmd}" (corev --help)`);
   }
 }
+
+// Enterprise code first (src/edition-ext.ts), then the command.
+await loadEdition();
 
 // `corev review` and `corev mcp` read their own flags (and their own --help).
 const sub = process.argv[2];

@@ -83,7 +83,7 @@ describe("teams", () => {
     await e.req("DELETE", `/api/w/${ws}/teams/${ops.body.id}/members/${rev.id}`, { as: admin });
   });
 
-  test("grants and budgets reach the actor (src/auth/grants.ts reads teams.data)", async () => {
+  test("grants and budgets reach the actor (src/enterprise/grants.ts reads teams.data)", async () => {
     const who = (await enterpriseAuth(e.inst.control).inTenant({ kind: "user", id: rev.id, name: "rita", perms: [] }, ws))!;
     expect(who.grants?.groups).toEqual(["standard"]);
     expect(who.grants?.connectors).toBeUndefined();

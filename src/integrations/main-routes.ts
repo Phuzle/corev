@@ -1,5 +1,5 @@
 import type { Context, Hono } from "hono";
-import type { EnterpriseAuth } from "../enterprise/auth";
+import type { EnterpriseAuth } from "../edition-ext";
 import type { Perm } from "../auth/rbac";
 import type { ControlStore } from "../store/control";
 import type { Vault } from "../vault";
