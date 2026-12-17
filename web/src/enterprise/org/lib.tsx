@@ -1,7 +1,7 @@
 // Shared by the Enterprise org pages: data hooks, role icons and small helpers.
 import type { MyAccess, OrgMember, OrgRole, OrgSettings, OrgTeam, RolesInfo } from "@shared/orgs";
 import { useParams } from "@tanstack/react-router";
-import { Blocks, BookOpen, Bot, Brain, Building2, Cable, CheckCheck, Crown, Eye, FileClock, FileText, FolderGit2, GitPullRequest, type LucideIcon, Mail, Pencil, Play, Plug, Send, SendHorizontal, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Upload, UserCog, Users, Wrench } from "lucide-react";
+import { Blocks, BookOpen, Bot, Brain, Building2, Cable, CheckCheck, Crown, Eye, FileClock, FileText, FolderGit2, GitPullRequest, type LucideIcon, Mail, Pencil, Play, Plug, Send, SendHorizontal, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, UserCog, Users, Wrench } from "lucide-react";
 import type { ReactElement } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -135,8 +135,6 @@ export const PERM_META: Record<string, { label: string; group: "Organization" | 
   "repos.manage": { label: "Repo setup and triggers", group: "Configuration" },
   "agents.manage": { label: "Agents and agent groups", group: "Configuration" },
   "skills.manage": { label: "Skills", group: "Configuration" },
-  "skills.publish": { label: "Publish skills", group: "Configuration" },
-  "slack.manage": { label: "The Slack app", group: "Configuration" },
   "review.view": { label: "See reviews", group: "Reviews" },
   "review.run": { label: "Run reviews", group: "Reviews" },
   "review.post": { label: "Post reviews to the PR", group: "Reviews" },
@@ -145,7 +143,6 @@ export const PERM_META: Record<string, { label: string; group: "Organization" | 
   "memory.view": { label: "Read memory", group: "Memory" },
   "memory.manage": { label: "Edit memory", group: "Memory" },
   "memory.approve": { label: "Approve memory proposals", group: "Memory" },
-  "cori.use": { label: "Ask Cori", group: "Assistants" },
   "mcp.use": { label: "Use corev's MCP server", group: "Assistants" },
 };
 export const PERM_GROUPS = ["Organization", "Configuration", "Reviews", "Memory", "Assistants"] as const;
@@ -160,7 +157,6 @@ const permIcons: Record<string, LucideIcon> = {
   "repos.manage": FolderGit2,
   "agents.manage": Bot,
   "skills.manage": BookOpen,
-  "skills.publish": Upload,
   "review.view": Eye,
   "review.run": Play,
   "review.post": Send,
@@ -169,14 +165,12 @@ const permIcons: Record<string, LucideIcon> = {
   "memory.view": Brain,
   "memory.manage": Pencil,
   "memory.approve": CheckCheck,
-  "cori.use": Sparkles,
   "mcp.use": Cable,
 };
 const groupIcons: Record<string, LucideIcon> = { Organization: Building2, Configuration: Settings2, Reviews: GitPullRequest, Memory: Brain, Assistants: Sparkles };
 
-/** What a permission is about. slack.manage and mcp.use name products, so they get their marks. */
+/** What a permission is about. mcp.use names a product, so it gets its mark. */
 export function PermIcon({ id, className }: { id: string; className?: string }) {
-  if (id === "slack.manage") return <BrandIcon brand="slack" tone="mono" className={className ?? "size-4"} />;
   if (id === "mcp.use") return <BrandIcon brand="mcp" tone="mono" className={className ?? "size-4"} />;
   const Icon = permIcons[id] ?? ShieldCheck;
   return <Icon className={className} />;

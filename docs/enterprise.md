@@ -205,7 +205,6 @@ Each org member has one role. The roles nest: each one has everything the one be
 | `review.run` | yes | yes | yes | yes | |
 | `review.post` | yes | yes | yes | yes | |
 | `mcp.use` | yes | yes | yes | yes | |
-| `cori.use` | yes | yes | yes | yes | |
 | `review.autopost` | yes | yes | yes | | |
 | `review.edit_description` | yes | yes | yes | | |
 | `repos.manage` | yes | yes | yes | | |
@@ -218,8 +217,6 @@ Each org member has one role. The roles nest: each one has everything the one be
 | `connectors.manage` | yes | yes | | | |
 | `integrations.manage` | yes | yes | | | |
 | `audit.view` | yes | yes | | | |
-| `skills.publish` | yes | yes | | | |
-| `slack.manage` | yes | yes | | | |
 | `org.manage` | yes | | | | |
 
 What each permission allows:
@@ -244,7 +241,6 @@ What each permission allows:
 | `audit.view` | The org audit log |
 | `mcp.use` | corev's MCP server |
 | `org.manage` | Rename or delete the org; its required sign-in method, IP allowlist and team-scoped repos |
-| `skills.publish`, `slack.manage`, `cori.use` | In the matrix; no feature checks them yet |
 
 Checks that take a repo (`review.*`, setup, triggers) also need the repo to be in the member's teams. Every call into an org's worker is checked against a table of methods and the permission each needs; a method missing from the table is refused.
 
