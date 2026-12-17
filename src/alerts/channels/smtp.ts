@@ -489,7 +489,7 @@ class Session {
     const { user, pass } = this.cfg;
     if (!user) return;
     if (!pass) throw new SmtpError("config", "smtp.pass is required with smtp.user");
-    if (!this.secure && !LOOPBACK(this.host) && !this.cfg.allowInsecureAuth)
+    if (!this.secure && !LOOPBACK(this.host))
       throw new SmtpError("config", `refusing to send the SMTP password to ${this.where} without TLS; set security to "starttls" or "tls"`);
     const offered = (this.caps.get("AUTH") ?? "").split(/\s+/).filter(Boolean);
     if (!offered.length)

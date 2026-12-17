@@ -27,8 +27,6 @@ export interface SmtpConfig {
   /** Per-step timeout (connect, greeting, each reply). Default 30 000 ms. */
   timeoutMs?: number;
   tls?: { rejectUnauthorized?: boolean; servername?: string; ca?: string | string[]; minVersion?: "TLSv1.2" | "TLSv1.3" };
-  /** Allow AUTH over a connection without TLS to a non-loopback host. Default false. */
-  allowInsecureAuth?: boolean;
 }
 
 export interface EmailConfig {
