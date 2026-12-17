@@ -203,7 +203,7 @@ Headers:
 | `X-Corev-Timestamp` | Unix time in seconds |
 | `X-Corev-Signature` | `sha256=` + the hex HMAC-SHA256, keyed with the secret, of `<timestamp>.<raw body>` |
 | `X-Corev-Event` | the event type, e.g. `review.finished` |
-| `X-Corev-Delivery` | the delivery id; the same on every retry of one delivery. Test sends have none. |
+| `X-Corev-Delivery` | the delivery id; the same on every retry of one delivery. Test sends get a `tst_` id of their own. |
 | `User-Agent` | `corev-alerts/1` |
 
 To verify a delivery:

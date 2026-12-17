@@ -65,8 +65,8 @@ export interface AlertBus {
   idle(): Promise<void>;
   /** The delivery log, newest first. */
   history(q?: LogQuery): Promise<DeliveryRecord[]>;
-  /** Sends a channel's test message (the UI's "Send test"). */
-  test(channel: Channel): Promise<SendResult>;
+  /** Sends a channel's test message (the UI's "Send test"). Webhooks get `deliveryId` as X-Corev-Delivery. */
+  test(channel: Channel, deliveryId?: string): Promise<SendResult>;
   readonly queue: DeliveryQueue;
 }
 
@@ -135,6 +135,6 @@ export function createAlertBus(opts: AlertBusOptions): AlertBus {
     stop: () => queue.stop(),
     idle: () => queue.idle(),
     history: async (q) => opts.store.listLog(q),
-    test: async (channel) => testChannel(channel, { ...opts.sendOptions, baseUrl: await baseUrl(), instance: opts.instance, tenant: opts.tenant, now }),
+    test: async (channel, deliveryId) => testChannel(channel, { ...opts.sendOptions, deliveryId, baseUrl: await baseUrl(), instance: opts.instance, tenant: opts.tenant, now }),
   };
 }

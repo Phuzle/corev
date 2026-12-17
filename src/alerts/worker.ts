@@ -267,11 +267,10 @@ export function wireAlerts() {
 }
 
 /** Logs a test send in the delivery log, so the Email and Alerts pages show it. */
-export async function logTest(channelId: string, result: { ok: boolean; response?: string; error?: string }) {
-  const id = newId("tst");
+export async function logTest(channelId: string, result: { ok: boolean; response?: string; error?: string }, deliveryId = newId("tst")) {
   await alerts().store.appendLog({
     id: newId("dla"),
-    delivery_id: id,
+    delivery_id: deliveryId,
     event_type: "test",
     channel_id: channelId,
     status: result.ok ? "sent" : "failed",

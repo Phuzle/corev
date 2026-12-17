@@ -1,7 +1,7 @@
 import { desc, like } from "drizzle-orm";
 import type { Context } from "hono";
 import { DRIVERS, validateChannel } from "../alerts/channels/index";
-import { EVENTS, GROUPS, isEventType } from "../alerts/events";
+import { EVENTS, GROUPS, isEventType, newId } from "../alerts/events";
 import { secretKeys } from "../alerts/store";
 import { checkEdit, validateSubscription } from "../alerts/subscriptions";
 import { CHANNEL_TYPES, type ChannelType, isChannelType } from "../alerts/types";
@@ -174,14 +174,15 @@ async function sendTest(channelId: string) {
   const ch = await withSmtp(await store.channel(channelId));
   if (!ch) throw new HttpError(404, `no alert channel "${channelId}"`);
   if (ch.type === "email" && !(ch.config as { smtp: { host: string } }).smtp.host) throw new HttpError(409, "set up email in Integrations → Email first");
+  const deliveryId = newId("tst");
   try {
-    const r = await bus.test(ch);
+    const r = await bus.test(ch, deliveryId);
     const out = { ok: true, status: r.status, response: r.response ?? (r.status ? `HTTP ${r.status}` : "accepted") };
-    await logTest(channelId, out);
+    await logTest(channelId, out, deliveryId);
     return out;
   } catch (e) {
     const out = { ok: false, error: (e as Error).message };
-    await logTest(channelId, out);
+    await logTest(channelId, out, deliveryId);
     return out;
   }
 }

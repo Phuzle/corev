@@ -317,5 +317,7 @@ describe("alert bus", () => {
     const bus = createAlertBus({ store: new MemoryAlertStore(), channels, subscriptions: [], baseUrl: "https://corev.acme.dev", sendOptions: { fetch: f.fetch } });
     await bus.test(channels[0]!);
     expect(JSON.parse(f.calls[0]!.body).text).toContain("corev test alert");
+    await bus.test(channels[2]!, "tst_1");
+    expect(f.calls[1]!.headers["x-corev-delivery"]).toBe("tst_1");
   });
 });
