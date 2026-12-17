@@ -61,6 +61,8 @@ On the setup page you add at least one sign-in method (and the instance email, f
 
 Instance admins manage the instance from the **Instance** group in the sidebar: **Organizations**, **Sign-in providers** and **Instance email**, plus the **System** page (capacity and the instance audit log). Instance admins are not members of an organization unless someone adds them.
 
+The setup link is the only way to become an instance admin. corev has no page or API yet to add a second instance admin, remove one, or turn off a user's account. To take away someone's access to an organization, suspend or remove them there (see [members and invites](#members-and-invites)).
+
 ## Sign-in methods
 
 There are no passwords. People sign in with a provider or an email link or code. Set them up in **Instance → Sign-in providers**.
