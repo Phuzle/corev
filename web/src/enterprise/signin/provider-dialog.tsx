@@ -15,7 +15,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { brandOf, call, type Target } from "./api";
 
-// Configure one sign-in provider. Used by Settings → Instance → Sign-in providers and by the
+// Configure one sign-in provider. Used by Instance → Sign-in providers and by the
 // first-run setup. Client secrets are write-only: empty keeps the stored one.
 
 export interface Draft {

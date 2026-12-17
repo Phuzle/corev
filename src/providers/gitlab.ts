@@ -26,7 +26,7 @@ export async function token(w: Workspace): Promise<string> {
   const hit = glabTokens.get(w.gitlab.host);
   if (hit && Date.now() - hit.at < 300_000) return hit.token;
   const r = await run(["glab", "config", "get", "token", "--host", w.gitlab.host], { timeoutMs: 15_000 });
-  if (r.code === 127) throw new HttpError(501, "glab isn't installed: install it (brew install glab), or paste a token in Settings → GitLab");
+  if (r.code === 127) throw new HttpError(501, "glab isn't installed: install it (brew install glab), or paste a token on the Git hosts page");
   if (!r.ok || !r.stdout.trim()) throw new HttpError(401, `not logged in to glab for ${w.gitlab.host}: run \`glab auth login\``);
   glabTokens.set(w.gitlab.host, { token: r.stdout.trim(), at: Date.now() });
   return r.stdout.trim();

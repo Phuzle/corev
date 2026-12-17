@@ -6,7 +6,7 @@ import type { ControlStore } from "../../store/control";
 import type { Vault } from "../../vault";
 import { hasInstanceSecret, instanceSecret, setInstanceSecret } from "./settings";
 
-// The instance's own SMTP sender (Settings → Instance → Email): sign-in links and codes,
+// The instance's own SMTP sender (Instance → Instance email): sign-in links and codes,
 // invites, new-device notices. Same fields and provider presets as workspace email.
 
 const KEY = "instance.email";

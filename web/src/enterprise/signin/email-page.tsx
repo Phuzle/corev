@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ADMIN, call } from "./api";
 import { InstanceEmailForm } from "./email-form";
 
-// Settings → Instance → Email (instance admins): the SMTP server corev sends its own mail
+// Instance → Instance email (instance admins): the SMTP server corev sends its own mail
 // through: sign-in links and codes, invites and new-device notices.
 
 const KEY = ["instance", "email"];

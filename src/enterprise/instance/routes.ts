@@ -24,7 +24,7 @@ import {
   signInSettings,
 } from "./settings";
 
-// Settings → Instance → Sign-in providers and Email, for instance admins (/api/instance/*,
+// Instance → Sign-in providers and Instance email, for instance admins (/api/instance/*,
 // which the /api guard limits to them). Before the first admin exists, the same handlers
 // answer under /api/auth/setup/* to whoever holds the one-time setup link.
 
@@ -96,7 +96,7 @@ export function registerInstance(app: Hono, deps: EnterpriseDeps) {
       if (next.enabled && !willHave) throw new HttpError(400, "add the client secret before turning this provider on");
       if (typeof secret === "string" && secret) await setInstanceSecret(control, vault, clientSecretName(id), secret.trim());
       else if (secret === null) await setInstanceSecret(control, vault, clientSecretName(id), null);
-    } else if (next.enabled && !await instanceMailReady(control)) throw new HttpError(400, "set up the instance's email first (Settings → Instance → Email)");
+    } else if (next.enabled && !await instanceMailReady(control)) throw new HttpError(400, "set up the instance's email first (Instance → Instance email)");
     s.providers = prev ? s.providers.map((p) => (p.id === id ? next : p)) : [...s.providers, next];
     await saveSignInSettings(control, s);
     clearProviderCache();

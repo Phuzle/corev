@@ -51,7 +51,7 @@ corev status    # is it running?
 corev serve     # run in the foreground (brew services, systemd, Docker)
 ```
 
-Then add a [model](docs/models.md) and a [git host](docs/git-hosts.md) in the page, and review a pull request. Flags and environment variables are in [configuration](docs/configuration.md); keeping it running is in [running corev](docs/running.md).
+Then add a [model](docs/models.md) on **Models** and a [git host](docs/git-hosts.md) on **Git hosts**, and review a pull request. Flags and environment variables are in [configuration](docs/configuration.md); keeping it running is in [running corev](docs/running.md).
 
 ## Security
 

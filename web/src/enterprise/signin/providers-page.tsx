@@ -30,7 +30,7 @@ import { Switch } from "@/components/ui/switch";
 import { ADMIN, call } from "./api";
 import { type Draft, newOidcId, ProviderDialogBody, ProviderMark, ProviderTile, providerTitle } from "./provider-dialog";
 
-// Settings → Instance → Sign-in providers (instance admins): which providers people can sign
+// Instance → Sign-in providers (instance admins): which providers people can sign
 // in with, the instance's public URL, session lifetime and idle timeout, and who may sign up.
 
 const KEY = ["instance", "signin"];

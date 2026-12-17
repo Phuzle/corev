@@ -19,7 +19,7 @@ export { instanceMailReady };
 /** Sends one email over the instance's SMTP. Throws HttpError 501 before email is set up, 502 when the server refuses. */
 export async function sendInstanceMail(control: ControlStore, vault: Vault, msg: InstanceMail): Promise<void> {
   const smtp = await instanceSmtp(control, vault);
-  if (!smtp) throw new HttpError(501, "set up the instance's email first (Settings → Instance → Email)");
+  if (!smtp) throw new HttpError(501, "set up the instance's email first (Instance → Instance email)");
   try {
     await sendMail(smtp, { to: [msg.to], subject: msg.subject, text: msg.text, html: msg.html, headers: { "Auto-Submitted": "auto-generated" } });
   } catch (e) {

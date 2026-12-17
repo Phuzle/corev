@@ -184,7 +184,7 @@ export function pickModel(w: Workspace, store: ConnectorView, hostCredentials: b
       cfg = MOCK;
       model = "mock";
     }
-    if (!cfg || !model) throw new HttpError(400, "no model set up: add a connector under Connectors → Models, or set a model in Settings → Model");
+    if (!cfg || !model) throw new HttpError(400, "no model set up: add one on the Models page, or save a key with corev key");
   }
   if (input.allowed.length && !input.allowed.includes(cfg.id)) throw new HttpError(403, `connector "${cfg.id}" isn't allowed by policy (models.allowed_connectors)`);
   if (input.localOnly && !isLocalConnector(cfg)) throw new HttpError(403, `connector "${cfg.id}" isn't local, and policy allows local models only`);
