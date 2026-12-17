@@ -99,7 +99,7 @@ const defs: SettingDef[] = [
   { key: "guardrails.repo_scope", group: "guardrails", label: "Repositories allowed", help: "Owners or owner/repo patterns; empty: any.", type: "string[]", default: [], merge: "override", layers: ["instance", "tenant", "team"] },
 
   // ---- data
-  { key: "data.retention_days", group: "data", label: "Keep reviews for (days)", help: "Empty: forever.", type: "number", min: 1, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant"] },
+  { key: "data.retention_days", group: "data", label: "Keep reviews for (days)", help: "Not applied yet: corev doesn't delete old reviews or audit logs.", type: "number", min: 1, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant"] },
   { key: "data.store_code", group: "data", label: "Store code with reviews", help: "Off: keep findings only, without diffs or file contents.", type: "boolean", default: true, merge: "override", layers: ["instance", "tenant"] },
 
   // ---- capacity (instance only; also settable by flags and env)
