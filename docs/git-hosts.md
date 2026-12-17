@@ -62,12 +62,13 @@ The app asks for these permissions:
 | Permission | Access |
 | --- | --- |
 | Pull requests | Read and write |
+| Issues | Read and write, for [GitHub Issues](integrations.md#issue-trackers) |
 | Contents, Metadata | Read |
 | Checks, Commit statuses, Actions | Read |
 
 The app's own webhook is off. Reviews start when you ask, by polling, or through a repo webhook you add (see [Triggers](#triggers)). Under **Repos corev reviews** you can narrow which of the app's repos show up in your lists and can be polled.
 
-An app made with an older corev may lack the Checks, Commit statuses and Actions permissions. Add them to the app on GitHub to get CI-aware reviews.
+An app made with an older corev may lack some of these. Add them to the app on GitHub (app settings → Permissions & events), then accept the new permissions on each installation: Checks, Commit statuses and Actions for CI-aware reviews, Issues for GitHub Issues.
 
 ### GitHub Enterprise Server
 

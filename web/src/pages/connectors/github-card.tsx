@@ -184,7 +184,7 @@ export function GitHubCard({ ws, w, who, idLoading, retest, testing }: { ws: str
               </Button>
             </form>
           )}
-          <p className="text-xs text-muted-foreground">Permissions: pull requests (read & write); contents, checks, commit statuses, actions and metadata (read). The webhook is off: reviews start when you ask, or by polling.</p>
+          <p className="text-xs text-muted-foreground">Permissions: pull requests and issues (read & write); contents, checks, commit statuses, actions and metadata (read). The webhook is off: reviews start when you ask, or by polling.</p>
         </div>
       </CardContent>
       <AlertDialog open={forget} onOpenChange={setForget}>

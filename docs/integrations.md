@@ -112,7 +112,7 @@ Teams, Google Chat and the Mattermost button call corev at `<public address>/hoo
 | GitHub Issues | the workspace's GitHub sign-in (or a token, when GitHub isn't set up) | the reviewed repo, or a fixed repo |
 | GitLab Issues | the workspace's GitLab sign-in (or a token with the `api` scope) | the reviewed project, or a fixed project |
 
-GitHub Issues with a token needs `repo` (classic) or Issues read and write (fine-grained). A GitHub App needs the Issues: write permission, which the app corev creates doesn't ask for: add it on GitHub.
+GitHub Issues with a token needs `repo` (classic) or Issues read and write (fine-grained). A GitHub App needs Issues read and write. Apps corev creates ask for it; an app made with an older corev, or by hand, needs it added on GitHub.
 
 Each tracker also takes labels, a severity-to-priority map (Jira priority, Linear priority, or a label on GitHub and GitLab), and whether to include the code around the finding.
 

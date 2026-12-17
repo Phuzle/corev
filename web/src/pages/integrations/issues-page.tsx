@@ -709,7 +709,7 @@ function HostAuth({ ws, kind, hasToken, value, onChange }: { ws: string; kind: "
           <BrandIcon brand={brand} />
           <AlertTitle>Uses your {kind === "github_issues" ? "GitHub" : "GitLab"} git host</AlertTitle>
           <AlertDescription>
-            {h.host} · {via[h.actor] ?? h.actor}. No extra token needed{h.actor === "app" ? "; the app needs the Issues: write permission" : ""}.
+            {h.host} · {via[h.actor] ?? h.actor}. No extra token needed{h.actor === "app" ? "; the app needs Issues read and write (apps from an older corev: add it on GitHub)" : ""}.
           </AlertDescription>
         </Alert>
       ) : (

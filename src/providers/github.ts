@@ -792,7 +792,7 @@ export function appManifest(w: Workspace, origin: string, org: string) {
     // Off until a trigger sets a public webhook URL; polling works without it.
     hook_attributes: { url: "https://example.invalid/corev-webhook", active: false },
     // Read-only CI access lets corev wait for checks and read failed logs.
-    default_permissions: { pull_requests: "write", contents: "read", metadata: "read", checks: "read", statuses: "read", actions: "read" },
+    default_permissions: { pull_requests: "write", issues: "write", contents: "read", metadata: "read", checks: "read", statuses: "read", actions: "read" },
     default_events: [],
   };
   const base = webBase(w.github.host);

@@ -128,7 +128,7 @@ describe("connections, settings and system API", () => {
     const m = JSON.parse(r.manifest);
     expect(m.redirect_url).toBe(`http://${HOST.host}/api/github/app/callback`);
     expect(m.public).toBe(false);
-    expect(m.default_permissions).toEqual({ pull_requests: "write", contents: "read", metadata: "read", checks: "read", statuses: "read", actions: "read" });
+    expect(m.default_permissions).toEqual({ pull_requests: "write", issues: "write", contents: "read", metadata: "read", checks: "read", statuses: "read", actions: "read" });
   });
 
   test("rename, allowed orgs and this computer's logins", async () => {
