@@ -29,6 +29,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Build archives
         run: sh scripts/release-build.sh "0.0.0-ci.${GITHUB_SHA::7}"
+      - name: Keep Enterprise code out of the Personal edition
+        run: bun scripts/check-edition.ts --release dist/release
       - name: Check the Homebrew formulas and Scoop manifests
         run: |
           out=$(mktemp -d)

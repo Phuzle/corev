@@ -39,7 +39,7 @@ An AI code reviewer people run themselves, in two editions built from this one c
 
 ## Editions
 
-The edition is fixed at build time: `COREV_BUILD_EDITION=enterprise`. `src/edition.ts` holds the build-time facts (`EDITION`, `VERSION`, `SITE_URL`). Core code must not import `src/enterprise/**` or `web/src/enterprise/**`: that code is under a different licence (PolyForm Noncommercial; the rest is FSL-1.1-ALv2). Never call corev "open source".
+The edition is fixed at build time: `COREV_BUILD_EDITION=enterprise`. `src/edition.ts` holds the build-time facts (`EDITION`, `VERSION`, `SITE_URL`). Core code must not import `src/enterprise/**` or `web/src/enterprise/**`: that code is under a different licence (PolyForm Noncommercial; the rest is FSL-1.1-ALv2), and the Personal binary and page must not contain it. Core reaches it only through `src/edition-ext.ts` (`enterprise()`) and `web/src/app/edition.ts` (`enterpriseUi()`), which load `src/enterprise/ext.ts` and `web/src/enterprise/ext.tsx` in the Enterprise build only; add new hooks there. Each edition has its own page build (`web/dist`, `web/dist-enterprise`). Never call corev "open source".
 
 ## Run it
 
@@ -58,6 +58,7 @@ There is no model key in development: use the mock connector, which source check
 bunx tsc --noEmit -p . && (cd web && bunx tsc -b --noEmit && bunx oxlint src)
 (cd web && bun run build) && bun run embed      # after web changes, before bun test
 bun scripts/embed-skills.ts --check             # after changing a built-in skill
+bun scripts/check-edition.ts                    # no Enterprise code in the Personal server bundle or page
 bun test
 COREV_BUILD_EDITION=enterprise bun test ./test/enterprise/<suite>.ent.ts   # one Enterprise suite
 ```
