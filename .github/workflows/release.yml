@@ -68,7 +68,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun run build:web && bun run embed && bun test
+      - run: bun run build:web && COREV_BUILD_EDITION=enterprise bun run build:web && bun run embed && bun test
 
       - name: Build archives (both editions)
         run: SKIP_WEB=1 sh scripts/release-build.sh "${TAG#v}"

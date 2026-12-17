@@ -3,8 +3,14 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+// One page per edition (src/app/edition.ts): the Personal build leaves out src/enterprise.
+// scripts/embed.ts puts the matching folder in each binary.
+const enterprise = process.env.COREV_BUILD_EDITION === 'enterprise'
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: { __COREV_ENTERPRISE__: JSON.stringify(enterprise) },
+  build: { outDir: enterprise ? 'dist-enterprise' : 'dist' },
   resolve: {
     alias: {
       '@shared': path.resolve(import.meta.dirname, '../src/shared'),

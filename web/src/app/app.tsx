@@ -7,7 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AccentSync } from "@/lib/appearance";
 import { ApiError } from "@/lib/client";
-import { EnterpriseSignIn, enterpriseMode, leaveSignInUrls } from "@/enterprise/signin/gate";
+import { enterpriseUi } from "./edition";
 import { metaQuery } from "./meta";
 import { makeRouter } from "./router";
 import { UnlockScreen } from "./unlock";
@@ -36,11 +36,9 @@ function Gate() {
       </main>
     );
   }
-  if (meta.data.edition === "enterprise") {
-    const mode = enterpriseMode(meta.data);
-    if (mode) return <EnterpriseSignIn mode={mode} />;
-    leaveSignInUrls(meta.data);
-  }
+  const ent = meta.data.edition === "enterprise" ? enterpriseUi() : null;
+  const gate = ent?.gate(meta.data);
+  if (gate) return gate;
   if (meta.data.vault.passphrase && (!meta.data.vault.signed_in || meta.data.vault.locked)) return <UnlockScreen meta={meta.data} />;
   return <RouterProvider router={router} />;
 }

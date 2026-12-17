@@ -11,10 +11,11 @@ const sha = (await $`git -C ${root} rev-parse --short HEAD`.nothrow().text()).tr
 const version = `0.0.0-local+${sha}`;
 const exe = process.platform === "win32" ? ".exe" : "";
 
-await $`cd ${join(root, "web")} && bun run build`;
-await $`bun ${join(root, "scripts", "embed.ts")}`;
 mkdirSync(dir, { recursive: true });
 for (const edition of ["personal", "enterprise"] as const) {
+  // Each edition has its own page: the Personal one leaves out web/src/enterprise.
+  await $`cd ${join(root, "web")} && bun run build`.env({ ...process.env, COREV_BUILD_EDITION: edition });
+  await $`bun ${join(root, "scripts", "embed.ts")}`.env({ ...process.env, COREV_BUILD_EDITION: edition });
   const out = join(dir, (edition === "enterprise" ? "corev-enterprise" : "corev") + exe);
   await $`bun build ${join(root, "src", "main.ts")} --compile --minify ${"--env=COREV_BUILD_*"} --outfile ${out}`.env({
     ...process.env,
@@ -25,5 +26,6 @@ for (const edition of ["personal", "enterprise"] as const) {
   if (process.platform !== "win32") chmodSync(out, 0o755);
   console.log(`built ${out}`);
 }
+await $`bun ${join(root, "scripts", "embed.ts")}`.env({ ...process.env, COREV_BUILD_EDITION: "personal" });
 console.log(`\ncorev ${version} is in ${dir}.${(process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").includes(dir) ? "" : ` Add it to your PATH to run \`corev\`.`}`);
 console.log("corev-enterprise needs COREV_MASTER_KEY (openssl rand -base64 32).");

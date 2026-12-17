@@ -1,10 +1,11 @@
 // Writes src/assets.gen.ts: one `with { type: "file" }` import per built UI
-// file, so `bun build --compile` embeds the whole page in the binary.
+// file, so `bun build --compile` embeds the whole page in the binary. Each edition has its
+// own page (web/vite.config.ts): web/dist, or web/dist-enterprise with COREV_BUILD_EDITION=enterprise.
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const dist = join(root, "web", "dist");
+const dist = join(root, "web", process.env.COREV_BUILD_EDITION === "enterprise" ? "dist-enterprise" : "dist");
 const out = join(root, "src", "assets.gen.ts");
 
 function walk(dir: string): string[] {
@@ -21,4 +22,4 @@ lines.push("", "export const assets: Record<string, string> = {");
 files.forEach((f, i) => lines.push(`  ${JSON.stringify("/" + relative(dist, f).split("\\").join("/"))}: f${i},`));
 lines.push("};", "");
 writeFileSync(out, lines.join("\n"));
-console.log(`embedded ${files.length} file(s) into src/assets.gen.ts`);
+console.log(`embedded ${files.length} file(s) from ${relative(root, dist)} into src/assets.gen.ts`);

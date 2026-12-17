@@ -10,15 +10,21 @@ import { routes as repos } from "@/pages/repos/routes";
 import { routes as integrations } from "@/pages/integrations/routes";
 import { routes as governance } from "@/pages/governance/routes";
 import { routes as settings } from "@/pages/settings/routes";
-import { inviteRoute, routes as org } from "@/enterprise/org/routes";
-import { routes as signin } from "@/enterprise/signin/routes";
+import { type EnterpriseUi, enterpriseUi } from "./edition";
 import { indexRoute, rootRoute, wsRoute } from "./root";
 
-// Each area owns its routes in src/pages/<area>/routes.tsx.
-const routeTree = rootRoute.addChildren([indexRoute, inviteRoute, wsRoute.addChildren([...reviews, ...prs, ...agents, ...skills, ...memory, ...connectors, ...repos, ...integrations, ...governance, ...settings, ...org, ...signin])]);
+// Each area owns its routes in src/pages/<area>/routes.tsx. Enterprise adds its own (./edition.ts), so the
+// tree is built on first use, after main.tsx loaded them.
+function buildTree() {
+  const ent = enterpriseUi();
+  const invite: EnterpriseUi["inviteRoute"][] = ent ? [ent.inviteRoute] : [];
+  const entWs: EnterpriseUi["wsRoutes"] = ent?.wsRoutes ?? [];
+  return rootRoute.addChildren([indexRoute, ...invite, wsRoute.addChildren([...reviews, ...prs, ...agents, ...skills, ...memory, ...connectors, ...repos, ...integrations, ...governance, ...settings, ...entWs])]);
+}
+let routeTree: ReturnType<typeof buildTree> | undefined;
 
 export const makeRouter = (qc: QueryClient) =>
-  createRouter({ routeTree, context: { qc }, defaultPreload: "intent", defaultPreloadStaleTime: 0, scrollRestoration: true });
+  createRouter({ routeTree: (routeTree ??= buildTree()), context: { qc }, defaultPreload: "intent", defaultPreloadStaleTime: 0, scrollRestoration: true });
 
 declare module "@tanstack/react-router" {
   interface Register {

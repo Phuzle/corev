@@ -1,6 +1,7 @@
 node_modules
 dist
 web/dist
+web/dist-enterprise
 src/assets.gen.ts
 .DS_Store
 *.log
