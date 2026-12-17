@@ -2,7 +2,7 @@
 
 corev keeps its data in SQLite unless `COREV_DATABASE_URL` is set. With it, corev uses PostgreSQL 14 or newer through Bun's built-in client, so there is nothing extra to install.
 
-Starting corev with `COREV_DATABASE_URL` set applies pending migrations to the instance schema, and each workspace's when its worker starts. Settings → System → Database shows the server version and, per schema, its migration count, last migration, size and health; compacting runs `VACUUM (ANALYZE)` on each table. Deleting a workspace drops its schema.
+Starting corev with `COREV_DATABASE_URL` set applies pending migrations to the instance schema, and each workspace's when its worker starts. The System page's Database tab shows the server version and, per schema, its migration count, last migration, size and health; compacting runs `VACUUM (ANALYZE)` on each table. Deleting a workspace drops its schema.
 
 ## Layout
 
