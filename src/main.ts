@@ -40,7 +40,7 @@ Options:
   --workers=N               tenant worker processes alive at once ($COREV_WORKERS)
   --concurrency=N           model calls in flight across corev ($COREV_CONCURRENCY)
   --sandboxes=N             git/gh/glab subprocesses at once ($COREV_SANDBOXES)
-                            (without these, set them in Settings → Instance → Capacity)
+                            (without these, set them on the System page)
 
 Settings, keys and reviews live in ${paths.dir}.`;
 
