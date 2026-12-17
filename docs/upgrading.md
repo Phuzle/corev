@@ -10,7 +10,7 @@ How to move corev to a new version with each install method, what happens to you
 
 ## Upgrade by install method
 
-Stop the old server and start the new one right after the binary changes. corev starts its workspace worker processes from its own binary, so a server left running after an upgrade can end up with workers from another version. `corev up` doesn't restart a server that is already running: run `corev down` first.
+Stop the old server and start the new one right after the binary changes. corev starts its workspace worker processes from its own binary, so once the file changes, a server left running refuses to start new workers (requests answer 503 and say to restart); workers already running keep going until they stop. `corev up` doesn't restart a server that is already running: run `corev down` first.
 
 **Homebrew** (macOS, Linux):
 

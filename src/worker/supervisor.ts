@@ -7,7 +7,7 @@ import type { AlertMetric, Metrics, ReviewMetric } from "../metrics";
 import { HttpError } from "../exec";
 import { safeId } from "../paths";
 import type { Layer } from "../policy/resolve";
-import { selfCommand, userHome } from "../self";
+import { selfBinaryGuard, selfCommand, userHome } from "../self";
 import { workerDbConfig } from "../store/config";
 import type { ControlStore } from "../store/control";
 import type { Vault } from "../vault";
@@ -59,8 +59,10 @@ export class Supervisor {
   private drainState: DrainState | null = null;
   /** Workers to stop once their reviews finish (a graceful restart; the next call starts them again). */
   private restartWhenIdle = new Set<string>();
+  private checkBinary: (() => void) | null;
 
   constructor(private o: SupervisorOptions) {
+    this.checkBinary = o.command ? null : selfBinaryGuard();
     this.idleMs = o.idleMs ?? 15 * 60_000;
     this.sweep = setInterval(() => this.stopIdle(), Math.min(60_000, this.idleMs)).unref();
     // After a restart: start the workers that have background duties (polling, chat bots).
@@ -247,6 +249,7 @@ export class Supervisor {
     const t = await this.o.control.tenant(tenant);
     if (!t) throw new HttpError(404, `no such workspace "${tenant}"`);
     const key = await this.o.vault.tenantKey(tenant); // throws 423 while locked
+    this.checkBinary?.();
     const env = sandboxEnv(tenant, { hostCredentials: t.host_credentials });
     env.COREV_USER_HOME = userHome();
     let w!: WorkerHandle;
