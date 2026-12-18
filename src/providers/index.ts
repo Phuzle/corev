@@ -117,9 +117,10 @@ export function parseWebhook(provider: ProviderId, headers: Record<string, strin
   return p?.parseWebhook ? p.parseWebhook(headers, body, secret) : unsupported(provider, "receive webhooks");
 }
 
+// native: on Windows it also expands 8.3 short names (RUNNER~1), as git prints the long ones.
 const real = (p: string) => {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return null;
   }

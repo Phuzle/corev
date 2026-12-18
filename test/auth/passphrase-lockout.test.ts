@@ -48,4 +48,4 @@ test("many addresses together hit the overall ceiling", async () => {
     for (let i = 0; i < 5 && sent < 100; i++, sent++) expect(await unlock(`203.0.113.${a}`, "wrong one here")).toBe(403);
   }
   expect(await unlock("192.0.2.200", PASS)).toBe(429);
-});
+}, 30_000); // ~80 passphrase checks: slower than the 5 s default on CI's macOS runners
