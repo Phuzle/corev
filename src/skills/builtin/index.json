@@ -1,0 +1,742 @@
+{
+  "schema": 1,
+  "publishers": {
+    "phuzle": {
+      "name": "Phuzle",
+      "verified": true,
+      "url": "https://github.com/Phuzle"
+    }
+  },
+  "skills": [
+    {
+      "publisher": "phuzle",
+      "name": "accessibility",
+      "version": 1,
+      "description": "Checks UI changes against WCAG 2.2 AA, covering semantic elements, accessible names and labels, ARIA misuse, keyboard access, focus management and visibility, live regions, motion, target size, dragging, forms and sign-in, alt text, contrast and colour-only meaning.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "css",
+        "html"
+      ],
+      "checksum": "sha256:c53ba1c6e2afca328147d3cfb4a62a06f2b840faac32300c30cf4fd2b9ea0921",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "api-design",
+      "version": 1,
+      "description": "Checks changes to HTTP, gRPC and GraphQL interfaces for breaking changes, versioning, pagination, idempotency keys, error shapes, status codes, nullability, consistent naming, and drift between code and OpenAPI or proto files.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [],
+      "checksum": "sha256:283539ec9b2d0c931aba858f1da95465d5fff2aae8ccd862c0a3a8de11074e0f",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "ci-doctor",
+      "version": 1,
+      "description": "Reads failed CI checks on a pull request and says what is breaking and how to fix it, telling failures the change caused from ones already failing on the base branch and from flaky checks.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [],
+      "checksum": "sha256:29204135c2213f0de247d0af22dd5f3ee7a89803b06d3d8eaa21ebe5e7f96940",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "concurrency",
+      "version": 1,
+      "description": "Finds races and ordering bugs, such as lost updates, check-then-act, missing locks or transactions, deadlocks, leaked goroutines and tasks, dropped cancellation, swallowed async errors, retries without idempotency and unbounded fan-out.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "go"
+      ],
+      "checksum": "sha256:9cc3b799d5542a3b2a224d4524696b67d79cccbc11828812d6aaf3df3bbc3bec",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "data-migrations",
+      "version": 1,
+      "description": "Finds schema and data migrations that lock big tables, lose data or break the running code (indexes without CONCURRENTLY, constraints without NOT VALID, one-shot backfills, renames, drops, missing downs) in SQL and ORM migrations for Postgres and MySQL.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "sql"
+      ],
+      "checksum": "sha256:49e28d0da573092a5b41a4046b63e424ccad2ab856b3746359be59256b585949",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "dependencies",
+      "version": 1,
+      "description": "Reviews manifest, lockfile and registry changes for supply-chain and upgrade risk, such as typosquats and dependency confusion, loose ranges and branch pins, lockfile drift or tampering, install scripts, licences, unhandled major bumps and misplaced or leftover dependencies.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [],
+      "checksum": "sha256:5184c7b68c7697ea1f9ff317f0c5a74c70597a4c4c89d50acd0da763d952f176",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "docs-consistency",
+      "version": 1,
+      "description": "Checks that docs, READMEs, changelogs, API specs, docstrings and comments match the behaviour in the change, including a docs change bundled with its app change, such as renamed flags or keys still documented, wrong defaults, stale examples and missing migration notes.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "markdown"
+      ],
+      "checksum": "sha256:5d8840e937606e4987d8ac527a3dfa9f753952a3e504fe7b503b8e365042438e",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "error-handling",
+      "version": 1,
+      "description": "Finds errors that are swallowed, over-caught or stripped of their cause, internals leaked to users, partial failures, missing cleanup, bad retries and timeouts, unhandled rejections, and language traps such as Go err shadowing, Rust unwrap in libraries and shell set -e gaps.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript",
+        "python",
+        "go",
+        "rust",
+        "java",
+        "kotlin",
+        "csharp",
+        "c",
+        "cpp",
+        "ruby",
+        "php",
+        "swift",
+        "shell"
+      ],
+      "checksum": "sha256:a5257fb4b88cc4e3b27bcbab444b6e67ed575fbe48b67e3b7e716087350a33ff",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "feature-flags",
+      "version": 1,
+      "description": "Checks feature-flag usage for unsafe defaults when the flag service is down, missing kill switches, inconsistent evaluation in one request, untested branches, stale flags, key typos, client-side or authorization flags, and data changes only one branch can handle.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript",
+        "python",
+        "go",
+        "rust",
+        "java",
+        "kotlin",
+        "csharp",
+        "c",
+        "cpp",
+        "ruby",
+        "php",
+        "swift"
+      ],
+      "checksum": "sha256:6566359acbc038b52606e25b0ebfce059114cde8db0bea6354e8cd78bf545722",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "formal-verification",
+      "version": 1,
+      "description": "Checks invariants, pre- and postconditions, termination, bounds and overflow in core logic (money, auth, quotas, rate limits, schedulers, locks, algorithms), and sketches property tests or small formal specs where they pay off.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [],
+      "checksum": "sha256:b3fad2241b404f35d18fdc8a97f436cb7558af78207c5af09f5fa9cd60787bf4",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "i18n-time-money",
+      "version": 1,
+      "description": "Finds time, locale, money and unit bugs, such as naive or misparsed datetimes, DST and month-end arithmetic, wrong format tokens, locale-dependent formatting and case mapping, untranslatable UI copy, floats for money, lost cents and mixed-up units.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript",
+        "python",
+        "go",
+        "rust",
+        "java",
+        "kotlin",
+        "csharp",
+        "c",
+        "cpp",
+        "ruby",
+        "php",
+        "swift",
+        "sql",
+        "html"
+      ],
+      "checksum": "sha256:57b2e848dba28ab240bcba9818a473a1d024f45b928a78f658a7b306a4cfbec8",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "infra-ci",
+      "version": 1,
+      "description": "Reviews infrastructure and CI changes for security posture, blast radius and rollout safety, such as root or privileged containers, public buckets and open ingress, wildcard IAM and RBAC, secrets in images, manifests or state, pipeline injection, and destructive or all-at-once rollouts.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "dockerfile",
+        "kubernetes",
+        "terraform",
+        "ci"
+      ],
+      "checksum": "sha256:db8dc04ee69204cc68c151a1949094c1fc17f664c8e9c4fac259e8dc570c8ba2",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-ci",
+      "version": 1,
+      "description": "CI pipeline edge cases in GitHub Actions and GitLab CI, such as expression injection in run steps, unpinned actions and includes, token permissions, untrusted PR triggers, conditions that skip or hide failures, cache keys, deploy concurrency, and rules that run the wrong jobs.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "ci"
+      ],
+      "checksum": "sha256:a031a89ff09cb3f7a81b69bf66c73b6db324486b22a02112da4eb5023ec408c6",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-cpp",
+      "version": 1,
+      "description": "C and C++ memory and undefined-behaviour bugs that compile cleanly, such as iterator invalidation, dangling views and references, use after move, rule-of-five gaps, signed and unsigned arithmetic traps, unchecked C string and allocation calls, and thread or destructor lifetime errors.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "checksum": "sha256:5fbb590e8452a17a000855b1f8a0a0dd78df005f74bec77a2881f76ab1303ebb",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-csharp",
+      "version": 1,
+      "description": "C# and .NET pitfalls that compile cleanly, such as async void and sync-over-async, unobserved tasks, HttpClient and DbContext lifetimes, LINQ deferred execution, EF Core query shape, captive DI dependencies, culture-sensitive strings, DateTime kinds and unsafe serializer settings.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "csharp"
+      ],
+      "checksum": "sha256:2806bb90aec5fe0bf7a864ca67c005836ba2c581b39d2e2d4a9da6bb64b2c3a6",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-css",
+      "version": 1,
+      "description": "CSS, SCSS, Less and Tailwind traps that break layout, such as stacking contexts and z-index, fixed elements in transformed parents, mobile 100vh, overflow clipping, flex truncation, specificity escalation, janky animations, leaky global selectors, Sass deprecations and purged dynamic classes.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "css"
+      ],
+      "checksum": "sha256:bf9d35a431098559e16073c2fb92c708afa816feffbed289674368055c0249d9",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-dockerfile",
+      "version": 1,
+      "description": "Dockerfile edge cases that build fine but ship slow, bloated, stale or unsafe images, such as cache-busting layer order, apt and package manager misuse, unpinned bases and downloads, secrets in ARG or ENV, root users, shell-form CMD that drops signals, and pipes without pipefail.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "dockerfile"
+      ],
+      "checksum": "sha256:2ff0f84ce2be100b4dd26086f519e800eb9f42a7a8f5aed15ba4b1d4f4881cb9",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-go",
+      "version": 1,
+      "description": "Go edge cases that compile cleanly but break in production, such as nil maps and typed-nil errors, goroutine and context leaks, slice aliasing, defer misuse, response bodies and client timeouts, and silent integer truncation.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "go"
+      ],
+      "checksum": "sha256:f7961c78c5de8c34628c357c9f69039378f89b8b2c279b3198e10cdb3d192320",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-java",
+      "version": 1,
+      "description": "Java and Kotlin bugs that compile cleanly, such as boxed equality, broken equals and hashCode, stream collector traps, BigDecimal and overflow, leaked resources and threads, Spring proxy and JPA pitfalls, and Kotlin null-safety and coroutine cancellation mistakes.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "java",
+        "kotlin"
+      ],
+      "checksum": "sha256:b3ebd824264f4134da00535cab95b3224312200ab24fa407580182be987e7a88",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-javascript",
+      "version": 1,
+      "description": "JavaScript runtime traps shared by JS and TS, such as unawaited async callbacks and floating promises, coercion and NaN, number precision, lost `this`, shallow copies, in-place sort, stateful regexes, env strings, stream and emitter errors, ESM/CJS interop and prototype pollution.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "javascript",
+        "typescript"
+      ],
+      "checksum": "sha256:b0ec16c3b29c8d40c272de45feb60fc189b892bab8769738acd4775dec13e416",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-kubernetes",
+      "version": 1,
+      "description": "Kubernetes manifest and Helm chart edge cases that apply cleanly but fail at runtime, such as wrong requests and limits, probes that cause restart cascades, immutable selectors, Service, HPA and PDB mismatches, YAML 1.1 type traps, shutdown timing and Helm templating mistakes.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "kubernetes"
+      ],
+      "checksum": "sha256:2e7c0b6b3fbcf695d9ccac862ced3306feafb545df8df5cf8fd3310e0c0b144f",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-php",
+      "version": 1,
+      "description": "PHP and Laravel bugs that pass tests, such as loose comparisons and type juggling, falsy return values, array key and reference traps, JSON and DateTime pitfalls, byte-based string functions, and Laravel mass assignment, env() and before-commit dispatch mistakes.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "php"
+      ],
+      "checksum": "sha256:ce6dffaf93b5ad5e97f326d95d951fd5e0a14a79d668a26456c2a31fe08cf672",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-python",
+      "version": 1,
+      "description": "Python behaviour that passes tests and breaks in production, such as mutable defaults, late-binding closures, broad excepts, mutation during iteration, eager defaults, asyncio misuse, missing request timeouts, pandas chained assignment, Django ORM traps and syntax newer than requires-python.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "python"
+      ],
+      "checksum": "sha256:4bf947da522c1d2ad9080fe9edaa0e822490dbc7b80ed732ecf875e84b1b189d",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-ruby",
+      "version": 1,
+      "description": "Ruby and Rails bugs that pass tests, such as nils hidden by safe navigation, memoisation that never sticks, string vs symbol keys, broad rescues, Active Record calls that skip validations or callbacks, and side effects or jobs that run before commit.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "ruby"
+      ],
+      "checksum": "sha256:e065fe66e0259b733102df26bbf66d69e182565251d26b89194700de017ca485",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-rust",
+      "version": 1,
+      "description": "Rust failure modes that pass the compiler and clippy, such as panics from unwrap, indexing and overflow, unsound unsafe and FFI, blocking or lock-holding in async code, ignored results, NaN ordering, inconsistent Eq and Hash, and serde or cargo feature mismatches.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "rust"
+      ],
+      "checksum": "sha256:d8dc6b74ea7d5d4d5a4b9cb718070f292c7486d54320d9599ed3f6c582e9d269",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-shell",
+      "version": 1,
+      "description": "Shell script and Makefile bugs, such as unquoted expansions, set -e and pipefail gaps, unchecked cd and curl, bashisms under /bin/sh, subshell variable loss, unsafe temp files and eval, GNU vs BSD tool differences, leaked secrets, and Makefile tab, $$ and per-line shell traps.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "shell"
+      ],
+      "checksum": "sha256:7534bd4dc28ad4a32b9ce1d3d34fc1da710c35519fe4a298ea47ccd7c4b1081a",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-sql",
+      "version": 1,
+      "description": "SQL that runs but returns or writes the wrong rows, such as NULL comparison traps, join fan-out and LEFT JOINs turned inner, unstable pagination, timestamp ranges and zones, integer division, unsafe UPDATE and upsert forms, and PostgreSQL dynamic SQL and SECURITY DEFINER.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "sql"
+      ],
+      "checksum": "sha256:55fc76eb4e8d12f08c923c68d3c65657a8f24dbd1a44f7e5a4c783e637e4bfe9",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-swift",
+      "version": 1,
+      "description": "Swift crashes, leaks and races that compile cleanly, such as force unwraps and try!, retain cycles in stored closures, actor isolation and unstructured Task mistakes, SwiftUI state ownership, Codable mismatches, NSRange built from String.count, DateFormatter locale and secrets in UserDefaults.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "swift"
+      ],
+      "checksum": "sha256:50a6105d18e10afc061d6b0bf4b759d50b0eea3282b4f270ec8e54b1af969631",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-terraform",
+      "version": 1,
+      "description": "Terraform and OpenTofu edge cases that plan cleanly but hurt on apply, such as count index shifts, renames without moved blocks, lifecycle misuse, unpinned providers and modules, secrets in tfvars or plan output, values unknown until apply, and AWS S3 split resources.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "terraform"
+      ],
+      "checksum": "sha256:a0a718f92932d3a605e041c5a4371f62e57aad53f596e6be29a781dadf0ba252",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "lang-typescript",
+      "version": 1,
+      "description": "TypeScript type-system holes and React pitfalls, such as `any` leaks, unchecked casts and `!`, unvalidated JSON typed as `T`, missing exhaustiveness checks, enum quirks, hook rules, stale closures and effect cleanup, state mutation, hydration mismatches and Server Component boundaries.",
+      "kind": "language",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript"
+      ],
+      "checksum": "sha256:fafe2a060eef2e8c464a1fc8fb9dee6da6d17145ee5c3f2de777b97a23bddf16",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "observability",
+      "version": 1,
+      "description": "Checks that changed code can be debugged and operated in production, such as log context, levels and structure, double logging, missing metrics and spans on new paths, lost trace context, metric cardinality and units, and health checks that lie.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript",
+        "python",
+        "go",
+        "rust",
+        "java",
+        "kotlin",
+        "csharp",
+        "c",
+        "cpp",
+        "ruby",
+        "php",
+        "swift"
+      ],
+      "checksum": "sha256:80a4ac0ee0c0f26667b39dede09b869a9435570b8a72adff717b8f04051cd42e",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "performance",
+      "version": 1,
+      "description": "Finds changes that make code measurably slower or hungrier at realistic scale, such as N+1 queries, unbounded work, quadratic loops, blocking I/O on async paths, hot-path allocation, bundle bloat and render churn.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript",
+        "python",
+        "go",
+        "rust",
+        "java",
+        "kotlin",
+        "csharp",
+        "c",
+        "cpp",
+        "ruby",
+        "php",
+        "swift",
+        "sql"
+      ],
+      "checksum": "sha256:f368380fc36e8ab6840771b9f37ebec993386eb5db96ee15eae18d8c518cb1a8",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "privacy",
+      "version": 1,
+      "description": "Finds personal data handled carelessly, such as PII sent to analytics, error trackers or LLMs, tracking before consent, new personal fields missing from export, deletion and retention, PII in URLs or shared caches, unprotected sensitive data, and reversible pseudonymisation.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript",
+        "python",
+        "go",
+        "rust",
+        "java",
+        "kotlin",
+        "csharp",
+        "c",
+        "cpp",
+        "ruby",
+        "php",
+        "swift",
+        "sql"
+      ],
+      "checksum": "sha256:981f0febc5909945aea261a9695f5d14bafd1e824db7ee298a7df5cfc3f51a4d",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "security",
+      "version": 1,
+      "description": "Finds exploitable security flaws in changed code, mapped to OWASP Top 10 and ASVS, such as injection, missing authorization on any path, SSRF, path traversal, secrets in code or logs, unsafe deserialization, crypto misuse, CSRF and CORS mistakes, and token lifetimes.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [],
+      "checksum": "sha256:75c5ba7eaaf36c654d78daf4c125cdb3ae722e137f1a6432c182383744ea3fc0",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "statechart",
+      "version": 1,
+      "description": "Finds unhandled events, impossible states, unguarded status updates, stuck states and stale async results in stateful code (XState, reducers, enum switches, UI status flags, workflows, order and payment lifecycles), and sketches a statechart.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [],
+      "checksum": "sha256:87c29935403f9cb0f9740b7a3f066b6025bbd8cce7d86df8d318883b736b1c78",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "testing",
+      "version": 1,
+      "description": "Checks whether the tests prove the change, such as changed behaviour with no test, missing edge cases, assertions that can't fail, unawaited async tests, testing the mock, flaky tests, focused or skipped tests, and weakened or deleted assertions.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "typescript",
+        "javascript",
+        "python",
+        "go",
+        "rust",
+        "java",
+        "kotlin",
+        "csharp",
+        "c",
+        "cpp",
+        "ruby",
+        "php",
+        "swift"
+      ],
+      "checksum": "sha256:a73fbed8986ad014c63cf54b01e4825734a41786f01b5ab48bdaa9c0c07db948",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "ui",
+      "version": 1,
+      "description": "Checks user-facing UI changes for missing loading, empty and error states, layouts that break at some widths, design-token drift, layout shift, double submits, optimistic updates without rollback, stale data after mutations, focus order, contrast and unclear copy.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [
+        "css",
+        "html"
+      ],
+      "checksum": "sha256:4789fb01212a11c1559ea933ae3577ab29ec592be0226031b459e340e5856173",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    },
+    {
+      "publisher": "phuzle",
+      "name": "unslop",
+      "version": 1,
+      "description": "Catches low-effort or machine-written code and prose, such as invented APIs, copy-paste drift, impossible checks, needless wrappers, dead parameters, comments that restate code, vague names, and filler or hype in docs and PR text. Also sets the bar for how corev's own findings read.",
+      "kind": "review",
+      "author": "Phuzle",
+      "licence": "FSL-1.1-ALv2",
+      "languages": [],
+      "checksum": "sha256:a723846323e9fb474f5135e36e03106a03fcbb5aea34000de07f8d4973561eb2",
+      "preinstalled": true,
+      "default_on": true,
+      "status": "active",
+      "reason": null
+    }
+  ]
+}

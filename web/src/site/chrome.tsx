@@ -150,7 +150,7 @@ export function SiteFooter() {
       "Skills",
       [
         { label: "Built-in skills", icon: <BookOpen />, href: "/skills/" },
-        { label: "Skills on GitHub", icon: githubMark, href: `${REPO}/tree/main/src/skills/builtin` },
+        { label: "Skills on GitHub", icon: githubMark, href: `${REPO}/tree/main/src/skills/builtin/skills/phuzle` },
       ],
     ],
     [

@@ -1,4 +1,4 @@
-// Scores the built-in skills against their eval fixtures (test/fixtures/skills/<skill>/<case>.json).
+// Scores the built-in skills against their eval fixtures (src/skills/builtin/fixtures/phuzle/<skill>/<case>.json, from corev-skills).
 //
 //   bun run eval:skills                          all skills, mock model (checks the wiring, scores mean nothing)
 //   bun run eval:skills -- --model anthropic/claude-opus-5-5 security ui
@@ -84,7 +84,7 @@ function hit(f: Finding, e: Fixture["expect"][number]): boolean {
   return e.mentions.some((m) => text.includes(m.toLowerCase()));
 }
 
-const root = join(import.meta.dir, "..", "test", "fixtures", "skills");
+const root = join(import.meta.dir, "..", "src", "skills", "builtin", "fixtures", "phuzle");
 const opts = args();
 const pick = choice(opts.model);
 const skills = builtinSkills();

@@ -10,3 +10,6 @@ src/assets.gen.ts
 
 # Local notes shared by the agents working on this clone
 .hq
+
+# Left behind if bun run skills is interrupted
+/src/skills/.builtin-*

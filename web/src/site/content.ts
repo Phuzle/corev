@@ -1,8 +1,8 @@
 // What the site shows besides the home page: the repo's docs/*.md and the built-in
-// skills in src/skills/builtin, read as text at build time.
+// skills in src/skills/builtin (the corev-skills release in skills.lock), read as text at build time.
 
 const docFiles = import.meta.glob("../../../docs/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-const skillFiles = import.meta.glob("../../../src/skills/builtin/*/SKILL.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const skillFiles = import.meta.glob("../../../src/skills/builtin/skills/phuzle/*/SKILL.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 export const REPO = "https://github.com/phuzle/corev";
 

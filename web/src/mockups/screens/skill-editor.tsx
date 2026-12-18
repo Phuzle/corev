@@ -430,7 +430,7 @@ function Editor({ opened }: { opened: Opened }) {
               <CardHeader>
                 <CardTitle>Eval fixtures</CardTitle>
                 <CardDescription>
-                  3 seeded PRs and 1 clean one, in <InlineCode>test/fixtures/skills/statechart/</InlineCode>
+                  3 seeded PRs and 1 clean one, in <InlineCode>fixtures/phuzle/statechart/</InlineCode>
                 </CardDescription>
                 <CardAction>
                   <FlaskConical className="size-4 text-muted-foreground" />

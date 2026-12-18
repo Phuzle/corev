@@ -3,16 +3,18 @@
 //
 //   bun test/skills/make-fixture.ts spec.json [more.json ...]
 //
-// spec: { skill, case, description, language, clean,
+// spec: { publisher?, skill, case, description, language, clean,
 //         files: [{ path, before: string | null, after: string }],
 //         expect: [{ path, find?: string, line?: number, mentions: string[] }] }
-// Writes test/fixtures/skills/<skill>/<case>.json.
+// Writes src/skills/builtin/fixtures/<publisher>/<skill>/<case>.json (publisher defaults to phuzle).
+// Link src/skills/builtin to your corev-skills clone first, so the fixture lands there.
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { annotateDiff } from "../../src/diff";
 
 interface Spec {
+  publisher?: string;
   skill: string;
   case: string;
   description: string;
@@ -65,8 +67,9 @@ for (const specPath of process.argv.slice(2)) {
   });
   const clean = spec.clean ?? expect.length === 0;
   const fixture = { description: spec.description, language: spec.language, diff, expect, clean };
-  const outDir = join(root, "test", "fixtures", "skills", spec.skill);
+  const rel = `src/skills/builtin/fixtures/${spec.publisher ?? "phuzle"}/${spec.skill}`;
+  const outDir = join(root, rel);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, `${spec.case}.json`), JSON.stringify(fixture, null, 2) + "\n");
-  console.log(`wrote test/fixtures/skills/${spec.skill}/${spec.case}.json (${expect.length} expected finding(s))`);
+  console.log(`wrote ${rel}/${spec.case}.json (${expect.length} expected finding(s))`);
 }

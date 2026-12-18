@@ -6,7 +6,7 @@ The home page, the docs (rendered from [`docs/`](../docs)) and the built-in skil
 | --- | --- |
 | `/` | home page |
 | `/docs/`, `/docs/<page>/` | `docs/README.md` and `docs/<page>.md` |
-| `/skills/`, `/skills/<name>/` | `src/skills/builtin/<name>/SKILL.md` |
+| `/skills/`, `/skills/<name>/` | `src/skills/builtin/skills/phuzle/<name>/SKILL.md` (the corev-skills release in `skills.lock`) |
 | `/install`, `/install.sh`, `/install.ps1` | the install scripts |
 | `/download/latest/<file>`, `/download/vX.Y.Z/<file>` | 302 to the GitHub release file |
 | `/healthz` | `ok`, for the container's health check |

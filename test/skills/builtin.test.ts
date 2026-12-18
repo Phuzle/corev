@@ -7,8 +7,8 @@ import { isLanguageId } from "../../src/engine/languages";
 import { builtinSkills, lintSkill, loadSkillsFromDir, parseSkill, routeSkills, skillBody, skillIndex } from "../../src/engine/skills";
 
 const root = join(import.meta.dir, "..", "..");
-const builtinDir = join(root, "src", "skills", "builtin");
-const fixturesDir = join(root, "test", "fixtures", "skills");
+const builtinDir = join(root, "src", "skills", "builtin", "skills", "phuzle");
+const fixturesDir = join(root, "src", "skills", "builtin", "fixtures", "phuzle");
 
 /** The skills this suite holds to the full bar: ≥2 seeded fixtures and 1 clean one each. */
 const CORE_SKILLS = [

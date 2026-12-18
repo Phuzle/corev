@@ -25,7 +25,7 @@ An AI code reviewer people run themselves, in two editions built from this one c
 | `src/policy/` | policy registry, layers and locks, limits, guardrails, redaction |
 | `src/triggers/`, `src/ci/` | polling, webhooks, comment commands, CI-aware reviews |
 | `src/integrations/`, `src/alerts/` | chat apps, issue trackers, email, webhooks, corev's MCP server; the alert bus |
-| `src/skills/builtin/` | built-in skills (`SKILL.md` each); `builtin.gen.ts` embeds them |
+| `src/skills/builtin/` | the [corev-skills](https://github.com/Phuzle/corev-skills) release pinned in `skills.lock` (`bun run skills`); `builtin.gen.ts` embeds its preinstalled skills |
 | `src/enterprise/` | Enterprise only: sign-in, orgs, teams, members, invites, tokens, audit |
 | `src/shared/` | types shared by the server and the web page |
 | `web/src/pages/`, `web/src/app/` | the app's pages and shell |

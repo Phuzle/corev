@@ -169,7 +169,7 @@ export function SkillPage({ name }: { name: string }) {
   useEffect(() => {
     document.title = s ? `${s.name} skill · corev` : "Not found · corev";
   }, [s]);
-  const path = `src/skills/builtin/${name}`;
+  const path = `src/skills/builtin/skills/phuzle/${name}`;
 
   return (
     <div className="min-h-svh bg-background">

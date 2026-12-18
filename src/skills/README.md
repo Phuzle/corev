@@ -12,7 +12,9 @@ my-skill/
 
 Skills come from three places:
 
-- **Built-in**: `src/skills/builtin/<name>/`, embedded in the binary.
+- **Built-in**: Phuzle's skills from [Phuzle/corev-skills](https://github.com/Phuzle/corev-skills),
+  pinned by tag and checksum in `skills.lock`. `bun run skills` puts that release in
+  `src/skills/builtin/` and `scripts/embed-skills.ts` embeds the preinstalled ones.
 - **Tenant library**: added in the UI, uploaded as a zip, or imported from a git URL.
 - **Repo**: `.corev/skills/**` and `.claude/skills/**` in the repo under review,
   read from the **base branch** only, so a pull request can't change its own review.
@@ -55,10 +57,29 @@ pattern without `/` matches the file name anywhere (`*.sql`). Case is ignored.
 Agents get a short index of the attached skills (name and description) and load the
 full text with the `read_skill` tool when they need it.
 
-## Adding a built-in skill
+## Adding or changing a built-in skill
 
-1. Create `src/skills/builtin/<name>/SKILL.md` (60–180 lines) and any `references/`.
-2. Add eval fixtures in `test/fixtures/skills/<name>/`: two or more cases with seeded
-   issues and one clean case. `bun test/skills/make-fixture.ts spec.json` builds them
-   from before/after file contents.
-3. Run `bun scripts/embed-skills.ts`, then `bun test test/skills`.
+Built-in skills live in [Phuzle/corev-skills](https://github.com/Phuzle/corev-skills), with
+their eval fixtures; its CONTRIBUTING.md has the rules. To try a change in corev, link
+`src/skills/builtin` to your clone:
+
+```sh
+bun run skills --link ../corev-skills    # the link and the old folder stay out of git
+bun scripts/embed-skills.ts && bun test test/skills
+bun test/skills/make-fixture.ts spec.json   # writes into the clone's fixtures/
+bun run skills --unlink                  # back to the release in skills.lock
+```
+
+A new corev-skills release reaches corev by updating `skills.lock` (tag and the zip's
+sha256, printed in the release notes) and running `bun run skills`.
+
+## Names and state
+
+Phuzle's skills keep their bare names (`security`); a skill from any other publisher is
+`publisher/name` (`acme/xstate`), so it can never take a built-in's place. A workspace's own
+skill can replace a built-in only on purpose: saving under a built-in's name needs `fork: true`.
+
+Whether a skill is on comes from two sets of state, never mixed (`src/skills/market.ts`): the
+marketplace's (index.json: status, default_on…) and the workspace's (the `skill_state` table:
+enabled, pinned version, source, forked, who changed it). Order: revoked (unless an admin turned
+it back on), then a locked policy, then the workspace's choice, then `default_on`.

@@ -38,7 +38,7 @@ export function headings(md: string) {
 }
 
 /**
- * Where a link in a Markdown file under `base` (e.g. "docs" or "src/skills/builtin/x") points on this site.
+ * Where a link in a Markdown file under `base` (e.g. "docs" or "src/skills/builtin/skills/phuzle/x") points on this site.
  * Sibling docs become /docs/<name>/; everything else in the repo opens on GitHub.
  */
 export function resolveHref(href: string, base: string): string {

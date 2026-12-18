@@ -49,7 +49,7 @@ A comment that disagrees with the code is a bug. Fix one of them in the same cha
 
 ## corev's prompts, skills and review comments
 
-corev's findings follow the same rules. The built-in `unslop` review skill (`src/skills/builtin/unslop/`) checks them in the verify step, so a prompt or skill change that makes findings wordier fails there.
+corev's findings follow the same rules. The built-in `unslop` review skill (`unslop` in Phuzle/corev-skills) checks them in the verify step, so a prompt or skill change that makes findings wordier fails there.
 
 - Title names the defect: "Retry loop never waits between attempts", not "Potential issue with retries".
 - Body: what breaks, the input or sequence where it breaks, and the fix, in two to four sentences.
