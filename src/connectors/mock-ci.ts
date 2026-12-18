@@ -10,6 +10,7 @@ import type { ChatRequest } from "./types";
 
 /** `output_name` the CI doctor sends (CI_OUTPUT in src/ci/doctor.ts). */
 const OUTPUT = "ci_doctor";
+const PASSED = /^\s*(\S+\s+)?\((pass|skip|todo)\)/i;
 const ERROR = /\b(error|fail(ed|ure)?|assert(ion)?|expected|exception|panic|cannot|not found)\b/i;
 
 const userText = (req: ChatRequest) =>
@@ -26,7 +27,8 @@ export function ciDoctorReply(req: ChatRequest): string | null {
   const checks = [...text.matchAll(/<ci_check change="\d+" name="([^"]*)" class="(new|known_failing|flaky)"[^>]*>\n<log_tail>\n([\s\S]*?)\n<\/log_tail>/g)].map((m) => {
     const [, name, cls, log] = m;
     const lines = log === "(no log available)" ? [] : log.split("\n");
-    const error = lines.find((l) => ERROR.test(l))?.trim().slice(0, 200) ?? "";
+    // Test runners' "(pass)" and "(skip)" lines can name a failure ("a failed login says why") without being one.
+    const error = lines.find((l) => ERROR.test(l) && !PASSED.test(l))?.trim().slice(0, 200) ?? "";
     let path: string | null = null;
     let line: number | null = null;
     for (const hit of log.matchAll(/([\w./-]+\.[a-z]{1,5})[:(](\d+)/gi)) {
