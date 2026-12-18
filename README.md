@@ -36,7 +36,7 @@ Windows: `irm https://corev.phuzle.com/install.ps1 | iex`, or Scoop. Until then,
 
 ```bash
 git clone https://github.com/phuzle/corev && cd corev
-bun install && bun run build
+bun install && bun run skills && bun run build
 ./dist/corev
 ```
 
@@ -61,6 +61,7 @@ Each workspace or organization runs in its own worker process with its own datab
 
 ```bash
 bun install
+bun run skills       # the built-in skills: the corev-skills release in skills.lock
 bun run dev          # API and web page with hot reload
 bun test
 bun run build        # dist/corev with the page embedded

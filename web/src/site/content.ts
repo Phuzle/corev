@@ -5,6 +5,8 @@ const docFiles = import.meta.glob("../../../docs/*.md", { query: "?raw", import:
 const skillFiles = import.meta.glob("../../../src/skills/builtin/skills/phuzle/*/SKILL.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 export const REPO = "https://github.com/phuzle/corev";
+/** Where the skills live; src/skills/builtin is a release of it (skills.lock). */
+export const SKILLS_REPO = "https://github.com/phuzle/corev-skills";
 
 export interface Doc {
   slug: string;

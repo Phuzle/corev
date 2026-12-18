@@ -21,8 +21,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - run: bun run skills
       - run: bun run build:web
       - run: bun run embed
+      - run: bun run skills --check
       - run: bun scripts/embed-skills.ts --check
       - run: bun run typecheck
       - run: bun test
@@ -52,6 +54,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - run: bun run skills
       - run: bun scripts/db-generate.ts --check
       - run: bun test test/store test/ci
 

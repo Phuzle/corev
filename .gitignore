@@ -13,3 +13,6 @@ src/assets.gen.ts
 
 # Left behind if bun run skills is interrupted
 /src/skills/.builtin-*
+
+# The corev-skills release from skills.lock (bun run skills), or a link to a local clone
+/src/skills/builtin

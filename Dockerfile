@@ -10,6 +10,8 @@ COPY package.json bun.lock* ./
 COPY web/package.json web/
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY . .
+# The built-in skills: the corev-skills release in skills.lock (skipped if the context already holds it).
+RUN bun run skills
 ARG VERSION=0.0.0-docker
 ARG EDITION=personal
 ARG SITE_URL=

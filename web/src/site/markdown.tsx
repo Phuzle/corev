@@ -38,10 +38,10 @@ export function headings(md: string) {
 }
 
 /**
- * Where a link in a Markdown file under `base` (e.g. "docs" or "src/skills/builtin/skills/phuzle/x") points on this site.
- * Sibling docs become /docs/<name>/; everything else in the repo opens on GitHub.
+ * Where a link in a Markdown file under `base` (e.g. "docs" or "skills/phuzle/x" in `repo`) points on this site.
+ * Sibling docs become /docs/<name>/; everything else opens on GitHub, in corev unless `repo` says otherwise.
  */
-export function resolveHref(href: string, base: string): string {
+export function resolveHref(href: string, base: string, repo = REPO): string {
   if (/^[a-z]+:/i.test(href) || href.startsWith("#")) return href;
   const [path, hash = ""] = href.split("#");
   const parts = base.split("/").filter(Boolean);
@@ -52,8 +52,8 @@ export function resolveHref(href: string, base: string): string {
   const full = parts.join("/");
   const anchor = hash ? `#${hash}` : "";
   const doc = full.match(/^docs\/([^/]+)\.md$/);
-  if (doc) return `/docs/${doc[1] === "README" ? "" : `${doc[1]}/`}${anchor}`;
-  return `${REPO}/${full.includes(".") ? "blob" : "tree"}/main/${full}${anchor}`;
+  if (doc && repo === REPO) return `/docs/${doc[1] === "README" ? "" : `${doc[1]}/`}${anchor}`;
+  return `${repo}/${full.includes(".") ? "blob" : "tree"}/main/${full}${anchor}`;
 }
 
 function Heading({ level, children }: { level: 2 | 3 | 4; children?: ReactNode }) {
@@ -88,7 +88,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-function components(base: string): Components {
+function components(base: string, repo: string): Components {
   return {
     h1: ({ children }) => <h1 className="mt-10 mb-4 font-heading text-3xl font-semibold tracking-tight">{children}</h1>,
     h2: ({ children }) => <Heading level={2}>{children}</Heading>,
@@ -96,7 +96,7 @@ function components(base: string): Components {
     h4: ({ children }) => <Heading level={4}>{children}</Heading>,
     p: ({ children }) => <p className="my-4 leading-7">{children}</p>,
     a: ({ href = "", children }) => {
-      const to = resolveHref(href, base);
+      const to = resolveHref(href, base, repo);
       const external = /^https?:/.test(to);
       return (
         <Link href={to} className="font-medium text-primary underline-offset-4 hover:underline" {...(external ? { target: "_blank", rel: "noreferrer" } : {})}>
@@ -128,14 +128,14 @@ function components(base: string): Components {
         {children}
       </td>
     ),
-    img: ({ src, alt }) => <img src={typeof src === "string" ? resolveHref(src, base).replace(`${REPO}/blob/`, `${REPO}/raw/`) : undefined} alt={alt ?? ""} className="my-6 rounded-lg border" />,
+    img: ({ src, alt }) => <img src={typeof src === "string" ? resolveHref(src, base, repo).replace(`${repo}/blob/`, `${repo}/raw/`) : undefined} alt={alt ?? ""} className="my-6 rounded-lg border" />,
   };
 }
 
-export function Markdown({ text, base, ...rest }: { text: string; base: string } & Omit<ComponentProps<"div">, "children">) {
+export function Markdown({ text, base, repo = REPO, ...rest }: { text: string; base: string; repo?: string } & Omit<ComponentProps<"div">, "children">) {
   return (
     <div {...rest}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components(base)}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components(base, repo)}>
         {text}
       </ReactMarkdown>
     </div>

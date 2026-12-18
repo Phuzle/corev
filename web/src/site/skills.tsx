@@ -1,4 +1,4 @@
-// /skills/ and /skills/<name>/: the skills built into corev, read from src/skills/builtin.
+// /skills/ and /skills/<name>/: the skills built into corev, read from src/skills/builtin (a corev-skills release).
 // (The public registry in the site-skills mockup comes later.)
 import { ArrowLeft, Bot, Braces, Database, FileQuestion, Languages, ListChecks, type LucideIcon, Search, SearchX, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -10,7 +10,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SiteFooter, SiteHeader } from "./chrome";
-import { REPO, type Skill, skills } from "./content";
+import { SKILLS_REPO, type Skill, skills } from "./content";
 import { Markdown } from "./markdown";
 import { Link } from "./router";
 
@@ -169,7 +169,7 @@ export function SkillPage({ name }: { name: string }) {
   useEffect(() => {
     document.title = s ? `${s.name} skill · corev` : "Not found · corev";
   }, [s]);
-  const path = `src/skills/builtin/skills/phuzle/${name}`;
+  const path = `skills/phuzle/${name}`;
 
   return (
     <div className="min-h-svh bg-background">
@@ -185,7 +185,7 @@ export function SkillPage({ name }: { name: string }) {
             <article className="min-w-0">
               <h1 className="font-mono text-3xl font-semibold tracking-tight">{s.name}</h1>
               <p className="mt-3 text-lg text-muted-foreground">{s.description}</p>
-              <Markdown text={s.body} base={path} className="mt-4 text-[0.9375rem]" />
+              <Markdown text={s.body} base={path} repo={SKILLS_REPO} className="mt-4 text-[0.9375rem]" />
             </article>
             <aside className="space-y-6 text-sm lg:sticky lg:top-20 lg:self-start">
               <div className="space-y-2">
@@ -217,7 +217,7 @@ export function SkillPage({ name }: { name: string }) {
                 </div>
               )}
               <Button variant="outline" className="w-full" asChild>
-                <a href={`${REPO}/tree/main/${path}`}>
+                <a href={`${SKILLS_REPO}/tree/main/${path}`}>
                   <BrandIcon brand="github" tone="mono" /> View on GitHub
                 </a>
               </Button>

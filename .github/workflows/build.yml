@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - run: bun run skills
       - name: Build archives
         run: sh scripts/release-build.sh "0.0.0-ci.${GITHUB_SHA::7}"
       - name: Keep Enterprise code out of the Personal edition

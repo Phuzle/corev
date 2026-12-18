@@ -44,7 +44,7 @@ The edition is fixed at build time: `COREV_BUILD_EDITION=enterprise`. `src/editi
 ## Run it
 
 ```bash
-bun install && (cd web && bun install)
+bun install && (cd web && bun install) && bun run skills   # skills: the corev-skills release in skills.lock
 bun run dev                          # API and page with hot reload, data in .dev-data/
 bun run dev --edition=enterprise
 bun src/main.ts dev seed             # demo data

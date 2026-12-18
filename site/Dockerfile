@@ -8,6 +8,8 @@ COPY package.json bun.lock* ./
 COPY web/package.json web/
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY . .
+# The built-in skills: the corev-skills release in skills.lock (skipped if the context already holds it).
+RUN bun run skills
 ARG SITE_URL=https://corev.phuzle.com
 RUN cd web && COREV_BUILD_SITE_URL=$SITE_URL bun run build:site
 

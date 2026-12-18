@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { REPO } from "./content";
+import { REPO, SKILLS_REPO } from "./content";
 import { Link } from "./router";
 
 /** Sections of the home page, reachable from every page. */
@@ -150,7 +150,7 @@ export function SiteFooter() {
       "Skills",
       [
         { label: "Built-in skills", icon: <BookOpen />, href: "/skills/" },
-        { label: "Skills on GitHub", icon: githubMark, href: `${REPO}/tree/main/src/skills/builtin/skills/phuzle` },
+        { label: "Skills on GitHub", icon: githubMark, href: `${SKILLS_REPO}/tree/main/skills/phuzle` },
       ],
     ],
     [
