@@ -234,6 +234,10 @@ export function validatePrsSearch(s: Record<string, unknown>): PrsSearch {
     const v = text(s[k]);
     if (v) out[k] = v;
   }
+  // The server refuses other states, and a saved filter would bring a bad one back on every visit.
+  const states = listOf(out.state).filter((x): x is PrState => (STATES as string[]).includes(x));
+  if (states.length) out.state = states.join(",");
+  else delete out.state;
   if (s.updated === "1d" || s.updated === "7d" || s.updated === "30d") out.updated = s.updated;
   if (zero(s.drafts) === 0) out.drafts = 0;
   if (zero(s.bots) === 0) out.bots = 0;
