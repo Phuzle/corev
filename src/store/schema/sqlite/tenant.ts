@@ -185,6 +185,75 @@ export const skill_state = table("skill_state", {
   updated_by: text(),
 });
 
+// 4c: third-party skills (T-18). A skill's other files (references/…), by skill name or
+// publisher/name, next to its SKILL.md in `skills`. Text only: binaries are skipped on import.
+export const skill_files = table(
+  "skill_files",
+  {
+    skill: text().notNull(),
+    path: text().notNull(),
+    text: text().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.skill, t.path] })],
+);
+
+// Where third-party skills come from: a git repo or a private server (https index.json + zips).
+// `name` is the publisher part of every skill installed from it (name/skill). Sign-in secrets are
+// sealed in `secrets` as skill-source:<id>; `host_key` holds the ssh host keys someone trusted.
+export const skill_sources = table("skill_sources", {
+  id: text().primaryKey(),
+  name: text().notNull().unique(),
+  type: text().notNull(),
+  url: text().notNull(),
+  ref: text(),
+  subfolder: text(),
+  auth: text().notNull().default("none"),
+  auth_user: text(),
+  ca: text(),
+  host_key: text(),
+  approved: integer().notNull().default(0),
+  pin: text(),
+  ref_kind: text(),
+  checked_at: integer(),
+  check_error: text(),
+  created_at: integer().notNull(),
+  created_by: text(),
+  updated_at: integer().notNull(),
+});
+
+// One row per installed third-party skill: where it came from and what it is pinned to (a commit
+// SHA or a zip's sha256). source_id is null for a one-time import or once its source is removed.
+// approved_pin: the pin an admin approved (skills.require_approval); review: the static checks, JSON.
+export const skill_installs = table("skill_installs", {
+  ref: text().primaryKey(),
+  source_id: text(),
+  kind: text().notNull(),
+  path: text(),
+  pin: text().notNull(),
+  checksum: text().notNull(),
+  version: integer().notNull().default(1),
+  licence: text(),
+  author: text(),
+  approved_pin: text(),
+  review: text(),
+  installed_at: integer().notNull(),
+  installed_by: text(),
+});
+
+// A newer version found by a check, saved whole so its review and diff never fetch. Never
+// installed by itself: someone applies it. moved: JSON { tag, was, now } when a tag moved.
+export const skill_updates = table("skill_updates", {
+  ref: text().primaryKey(),
+  pin: text().notNull(),
+  checksum: text().notNull(),
+  version: integer().notNull(),
+  text: text().notNull(),
+  files: text().notNull(),
+  moved: text(),
+  review: text(),
+  found_at: integer().notNull(),
+});
+
 // 5: alerts (M4).
 export const alert_channels = table(
   "alert_channels",

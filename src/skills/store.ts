@@ -113,7 +113,8 @@ export class SkillStore {
     if (isBuiltin && !state?.forked && !opts.fork) {
       throw new SkillStoreError(409, `"${name}" is a built-in skill: save it as a fork to replace it in this workspace (fork: true), or pick another name`);
     }
-    if (!prev && (await this.list()).length >= SKILL_LIMITS.skillsPerSource) throw new SkillStoreError(400, `a workspace can have up to ${SKILL_LIMITS.skillsPerSource} skills`);
+    // Third-party skills (publisher/name) count against their source, not here.
+    if (!prev && (await this.list()).filter((r) => !r.name.includes("/")).length >= SKILL_LIMITS.skillsPerSource) throw new SkillStoreError(400, `a workspace can have up to ${SKILL_LIMITS.skillsPerSource} skills`);
     const now = Date.now();
     const { db, t } = this.o;
     const row = { name, text, origin: opts.origin ?? prev?.origin ?? "editor", created_at: prev?.created_at ?? now, updated_at: now, updated_by: opts.by ?? null };
@@ -129,6 +130,7 @@ export class SkillStore {
     const { db, t } = this.o;
     const gone = (await db.delete(t.skills).where(eq(t.skills.name, name)).returning({ name: t.skills.name })).length > 0;
     if (gone) {
+      await db.delete(t.skill_files).where(eq(t.skill_files.skill, name));
       // A fork's built-in comes back; the workspace's on/off choice for that name stays.
       if (builtinSkills().some((b) => b.ref === name)) await this.setState(name, { source: "builtin", forked: false }, by);
       else await db.delete(t.skill_state).where(eq(t.skill_state.ref, name));
@@ -136,13 +138,38 @@ export class SkillStore {
     return gone;
   }
 
-  /** Tenant skills, parsed. A row that no longer parses (the format got stricter) is left out. */
+  /**
+   * Tenant skills, parsed, with their other files. A third-party skill is stored as
+   * publisher/name (T-18). A row that no longer parses (the format got stricter) is left out.
+   */
   async skills(): Promise<Skill[]> {
     const out: Skill[] = [];
+    const files = await this.allFiles();
     for (const r of await this.list()) {
+      const slash = r.name.indexOf("/");
       try {
-        out.push(parseSkill(r.text, { source: "tenant", origin: `tenant:${r.name}` }));
+        out.push(parseSkill(r.text, { source: "tenant", origin: `tenant:${r.name}`, files: files.get(r.name) ?? {}, publisher: slash > 0 ? r.name.slice(0, slash) : undefined }));
       } catch {}
+    }
+    return out;
+  }
+
+  /** Every file of one skill, SKILL.md included, as stored. */
+  async files(name: string): Promise<Record<string, string>> {
+    const row = await this.get(name);
+    if (!row) return {};
+    const { db, t } = this.o;
+    const rest = await db.select({ path: t.skill_files.path, text: t.skill_files.text }).from(t.skill_files).where(eq(t.skill_files.skill, name));
+    return { "SKILL.md": row.text, ...Object.fromEntries(rest.map((f) => [f.path, f.text])) };
+  }
+
+  private async allFiles(): Promise<Map<string, Record<string, string>>> {
+    const { db, t } = this.o;
+    const out = new Map<string, Record<string, string>>();
+    for (const f of await db.select().from(t.skill_files)) {
+      const m = out.get(f.skill) ?? {};
+      m[f.path] = f.text;
+      out.set(f.skill, m);
     }
     return out;
   }

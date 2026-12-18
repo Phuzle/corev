@@ -1,0 +1,692 @@
+import { randomBytes, X509Certificate } from "node:crypto";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { builtinSkills, SKILL_LIMITS } from "../../engine/skills";
+import { HttpError } from "../../exec";
+import { type OutboundPolicy } from "../../policy/outbound";
+import { outboundPolicy } from "../../policy/outbound-fetch";
+import { resolve } from "../../policy/resolve";
+import { SETTINGS } from "../../policy/registry";
+import type { TenantStore } from "../../store/tenant";
+import { inWorker, policyLayers } from "../../worker/context";
+import { DEFAULT_PUBLISHER, RESERVED_PUBLISHERS } from "../market";
+import { SkillStore } from "../store";
+import { discoverSkills, type Found } from "./discover";
+import { checkHeaderName, checkSourceUrl, type Fetch, SourceError } from "./fetch";
+import { checkRef, type GitAuth, gitSnapshot, type GitUrl, newDeployKey, parseGitUrl, parseKeyscan, type RefKind, scanHostKeys } from "./git";
+import { staticReview, type StaticReview } from "./review";
+import { fetchServerSkill, readServerIndex, type ServerAuth } from "./server";
+
+// Third-party skill sources (T-18): git repos and private servers a workspace follows.
+//
+// Installing copies every file of the skill into the tenant store, pinned to what was fetched
+// (a commit SHA, or a zip's sha256), so a review never fetches and never changes under a
+// review. A skill is named <source>/<skill>, so it can never replace a built-in (built-ins
+// have bare names), and is saved off. A check (daily, or on demand) fetches again and saves
+// what changed as an update; nothing is applied until someone does, and an update goes
+// through the same review. Removing a source keeps the skills installed from it.
+//
+// Sign-in secrets are sealed per tenant as skill-source:<id>, sent only to the source's own
+// host (sourceFetch drops them on a redirect elsewhere; git gets them scoped to its URL), and
+// never returned or logged.
+
+export type SourceType = "git" | "server";
+/** git: none, token (https), deploy-key (ssh). server: none, bearer, basic, header. */
+export type SourceAuth = "none" | "token" | "deploy-key" | "bearer" | "basic" | "header";
+export type SourcesPolicy = "any" | "approved" | "marketplace";
+
+const GIT_AUTH: SourceAuth[] = ["none", "token", "deploy-key"];
+const SERVER_AUTH: SourceAuth[] = ["none", "bearer", "basic", "header"];
+const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_SOURCES = 50;
+const MAX_SECRET = 16 * 1024;
+const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** Where a check stands. Derived from the row, never stored as a flag. */
+export type SourceStatus = { state: "unchecked" } | { state: "ok"; at: number } | { state: "error"; at: number; error: string };
+
+export interface SourceView {
+  id: string;
+  name: string;
+  type: SourceType;
+  url: string;
+  host: string;
+  ref: string | null;
+  subfolder: string | null;
+  auth: SourceAuth;
+  /** basic: the user name; header: the header's name. Never the secret. */
+  auth_user: string | null;
+  has_secret: boolean;
+  ca: boolean;
+  host_keys: { type: string; fingerprint: string }[];
+  approved: boolean;
+  /** Allowed by skills.sources right now. */
+  allowed: boolean;
+  pin: string | null;
+  ref_kind: RefKind | null;
+  status: SourceStatus;
+  installed: number;
+  updates: number;
+  created_at: number;
+  created_by: string | null;
+}
+
+export interface SourceInput {
+  name: string;
+  type: SourceType;
+  url: string;
+  ref?: string | null;
+  subfolder?: string | null;
+  auth?: SourceAuth;
+  /** basic: user name; header: header name; token: an optional user name for git. */
+  auth_user?: string | null;
+  /** token, password, header value, or a deploy key's private half. Sealed, never returned. */
+  secret?: string | null;
+  ca?: string | null;
+  /** ssh: the known_hosts lines someone compared and trusted (from scanHostKeys). */
+  host_key?: string | null;
+}
+
+/** A skill a source offers, as a preview shows it. */
+export interface Offered {
+  name: string;
+  ref: string;
+  path: string;
+  description: string;
+  licence: string | null;
+  author: string | null;
+  checksum: string;
+  version: number | null;
+  installed: "no" | "same" | "different";
+  review: StaticReview | null;
+}
+
+export interface SourceDeps {
+  store: TenantStore;
+  fetch?: Fetch;
+  run?: Parameters<typeof gitSnapshot>[3]["run"];
+  outbound?: OutboundPolicy;
+  policy?: { sources: SourcesPolicy; requireApproval: boolean };
+  now?: () => number;
+}
+
+type Row = typeof import("../../store/schema/sqlite/tenant").skill_sources.$inferSelect;
+
+const secretName = (id: string) => `skill-source:${id}`;
+const bool = (v: unknown) => v === 1 || v === true;
+
+/** skills.sources and skills.require_approval for this workspace. */
+export async function sourcesPolicy(deps: Pick<SourceDeps, "policy"> = {}): Promise<{ sources: SourcesPolicy; requireApproval: boolean }> {
+  if (deps.policy) return deps.policy;
+  if (!inWorker()) return { sources: SETTINGS["skills.sources"].default as SourcesPolicy, requireApproval: SETTINGS["skills.require_approval"].default === true };
+  const layers = await policyLayers();
+  return { sources: resolve<SourcesPolicy>(layers, "skills.sources").value, requireApproval: resolve<boolean>(layers, "skills.require_approval").value === true };
+}
+
+const allowedBy = (policy: SourcesPolicy, approved: boolean) => policy === "any" || (policy === "approved" && approved);
+
+function hostOf(r: Pick<Row, "type" | "url">): string {
+  return r.type === "git" ? parseGitUrl(r.url).host : new URL(r.url).host;
+}
+
+function checkName(name: string): string {
+  const n = String(name ?? "").trim();
+  if (!NAME_RE.test(n) || n.length > 39) throw new SourceError(400, "a source's name is kebab-case, up to 39 characters: it becomes the first part of each skill's name (name/skill)");
+  if ((RESERVED_PUBLISHERS as readonly string[]).includes(n) || n === DEFAULT_PUBLISHER) throw new SourceError(400, `"${n}" is reserved: pick another name for the source`);
+  return n;
+}
+
+function checkCa(pem: string | null | undefined): string | null {
+  if (!pem?.trim()) return null;
+  if (pem.length > 64 * 1024) throw new SourceError(400, "the CA certificate is larger than 64 KB");
+  try {
+    const cert = new X509Certificate(pem);
+    if (!cert.ca) throw new Error("not a CA");
+  } catch {
+    throw new SourceError(400, "the CA must be a PEM certificate of a certificate authority");
+  }
+  return pem.trim();
+}
+
+function checkSubfolder(sub: string | null | undefined): string | null {
+  const s = String(sub ?? "").trim().replace(/^\/+|\/+$/g, "");
+  if (!s) return null;
+  if (s.length > 200 || s.split("/").some((p) => !p || p === "." || p === ".." || !/^[A-Za-z0-9._ -]+$/.test(p))) throw new SourceError(400, "the folder must be a path inside the repo, like tools/skills");
+  return s;
+}
+
+/** The ssh known_hosts lines someone trusted, checked against the source's host. */
+function checkHostKey(g: GitUrl, lines: string | null | undefined): string | null {
+  if (g.scheme !== "ssh") return null;
+  const keys = parseKeyscan(String(lines ?? ""));
+  if (!keys.length) throw new SourceError(400, `trust ${g.host}'s host key first: compare its fingerprint with the one the host publishes`);
+  const want = g.port ? `[${g.host}]:${g.port}` : g.host;
+  if (keys.some((k) => k.line.split(" ")[0].toLowerCase() !== want)) throw new SourceError(400, `the host key is for another host, not ${want}`);
+  return keys.map((k) => k.line).join("\n");
+}
+
+export class SkillSources {
+  constructor(private deps: SourceDeps) {}
+
+  private get o() {
+    return this.deps.store.orm;
+  }
+  private now() {
+    return (this.deps.now ?? Date.now)();
+  }
+  private async outbound() {
+    return this.deps.outbound ?? (await outboundPolicy());
+  }
+
+  private async rows(): Promise<Row[]> {
+    const { db, t } = this.o;
+    return (await db.select().from(t.skill_sources).orderBy(asc(t.skill_sources.name))) as Row[];
+  }
+
+  private async row(id: string): Promise<Row> {
+    const { db, t } = this.o;
+    const [r] = await db.select().from(t.skill_sources).where(eq(t.skill_sources.id, id));
+    if (!r) throw new SourceError(404, `no skill source "${String(id).slice(0, 64)}"`);
+    return r as Row;
+  }
+
+  async list(): Promise<SourceView[]> {
+    const policy = await sourcesPolicy(this.deps);
+    const { db, t } = this.o;
+    const installs = await db.select({ ref: t.skill_installs.ref, source_id: t.skill_installs.source_id }).from(t.skill_installs);
+    const updates = new Set((await db.select({ ref: t.skill_updates.ref }).from(t.skill_updates)).map((u) => u.ref));
+    const out: SourceView[] = [];
+    for (const r of await this.rows()) {
+      const mine = installs.filter((i) => i.source_id === r.id);
+      out.push(this.view(r, policy.sources, await this.deps.store.hasSecret(secretName(r.id)), mine.length, mine.filter((i) => updates.has(i.ref)).length));
+    }
+    return out;
+  }
+
+  async get(id: string): Promise<SourceView> {
+    return (await this.list()).find((s) => s.id === id) ?? (await this.row(id), null as never);
+  }
+
+  private view(r: Row, policy: SourcesPolicy, hasSecret: boolean, installed: number, updates: number): SourceView {
+    const status: SourceStatus = !r.checked_at ? { state: "unchecked" } : r.check_error ? { state: "error", at: r.checked_at, error: r.check_error } : { state: "ok", at: r.checked_at };
+    return {
+      id: r.id,
+      name: r.name,
+      type: r.type as SourceType,
+      url: r.url,
+      host: hostOf(r),
+      ref: r.ref ?? null,
+      subfolder: r.subfolder ?? null,
+      auth: r.auth as SourceAuth,
+      auth_user: r.auth_user ?? null,
+      has_secret: hasSecret,
+      ca: !!r.ca,
+      host_keys: parseKeyscan(r.host_key ?? "").map((k) => ({ type: k.type, fingerprint: k.fingerprint })),
+      approved: bool(r.approved),
+      allowed: allowedBy(policy, bool(r.approved)),
+      pin: r.pin ?? null,
+      ref_kind: (r.ref_kind as RefKind | null) ?? null,
+      status,
+      installed,
+      updates,
+      created_at: r.created_at,
+      created_by: r.created_by ?? null,
+    };
+  }
+
+  /** ssh only: the host's keys, for someone to compare before trusting one. */
+  async hostKeys(url: string) {
+    const g = parseGitUrl(url);
+    if (g.scheme !== "ssh") throw new SourceError(400, "host keys are for ssh URLs");
+    return (await scanHostKeys(g, { outbound: await this.outbound(), run: this.deps.run })).map((k) => ({ ...k }));
+  }
+
+  /**
+   * Adds a source. Under skills.sources "approved" it waits for an admin (approve); under
+   * "marketplace" none can be added. A deploy key is made here when none is given: its public
+   * half comes back once, to add to the repo. Nothing is fetched until a check or a preview.
+   */
+  async add(input: SourceInput, actor: { name: string; admin: boolean }): Promise<{ source: SourceView; public_key?: string }> {
+    const policy = await sourcesPolicy(this.deps);
+    if (policy.sources === "marketplace") throw new SourceError(403, "skills.sources allows the marketplace only: an admin can change it in Policies");
+    const name = checkName(input.name);
+    const type = input.type;
+    if (type !== "git" && type !== "server") throw new SourceError(400, "type is git or server");
+    const auth = (input.auth ?? "none") as SourceAuth;
+    if (!(type === "git" ? GIT_AUTH : SERVER_AUTH).includes(auth)) throw new SourceError(400, `a ${type} source signs in with ${(type === "git" ? GIT_AUTH : SERVER_AUTH).join(", ")}`);
+    let url: string;
+    let ref: string | null = null;
+    let hostKey: string | null = null;
+    let authUser: string | null = input.auth_user?.trim() || null;
+    if (type === "git") {
+      const g = parseGitUrl(input.url);
+      if (g.scheme === "ssh" && auth !== "deploy-key") throw new SourceError(400, "an ssh URL signs in with a deploy key");
+      if (g.scheme === "https" && auth === "deploy-key") throw new SourceError(400, "a deploy key needs the repo's ssh URL (git@host:owner/repo.git)");
+      url = g.url;
+      ref = checkRef(input.ref?.trim() || "main");
+      hostKey = checkHostKey(g, input.host_key);
+      if (authUser && !/^[A-Za-z0-9._@-]{1,100}$/.test(authUser)) throw new SourceError(400, "the user name isn't valid");
+    } else {
+      url = checkSourceUrl(input.url).href;
+      if (auth === "header") authUser = checkHeaderName(authUser ?? "");
+      if (auth === "basic" && (!authUser || authUser.includes(":") || authUser.length > 200)) throw new SourceError(400, "basic sign-in needs a user name without a colon");
+      if (auth !== "header" && auth !== "basic") authUser = null;
+    }
+    const ca = type === "server" ? checkCa(input.ca) : null;
+    let secret = input.secret ?? null;
+    if (secret && secret.length > MAX_SECRET) throw new SourceError(400, "the secret is too long");
+    let publicKey: string | undefined;
+    if (auth === "deploy-key" && !secret) ({ privateKey: secret, publicKey } = await newDeployKey({ run: this.deps.run }));
+    if (auth !== "none" && !secret) throw new SourceError(400, auth === "basic" ? "enter the password" : "enter the token");
+    if (auth === "none") secret = null;
+    const rows = await this.rows();
+    if (rows.length >= MAX_SOURCES) throw new SourceError(400, `a workspace can follow up to ${MAX_SOURCES} sources`);
+    if (rows.some((r) => r.name === name)) throw new SourceError(409, `a source named "${name}" already exists`);
+    const id = randomBytes(8).toString("hex");
+    const now = this.now();
+    const row = {
+      id,
+      name,
+      type,
+      url,
+      ref,
+      subfolder: type === "git" ? checkSubfolder(input.subfolder) : null,
+      auth,
+      auth_user: authUser,
+      ca,
+      host_key: hostKey,
+      // An admin's own source needs no second approval.
+      approved: policy.sources === "any" || actor.admin ? 1 : 0,
+      created_at: now,
+      created_by: actor.name,
+      updated_at: now,
+    };
+    await this.o.tx(async (db) => {
+      await db.insert(this.o.t.skill_sources).values(row);
+      if (secret) await this.deps.store.setSecret(secretName(id), secret, db);
+    });
+    // The audit names the source and its sign-in kind, never the secret.
+    await this.deps.store.audit({ actor: actor.name, action: "skill_source.add", target: name, detail: { type, host: hostOf(row), auth, approved: !!row.approved } });
+    return { source: await this.get(id), ...(publicKey ? { public_key: publicKey } : {}) };
+  }
+
+  /** Removes a source and its secret. Skills installed from it stay, with no source to update from. */
+  async remove(id: string, actor: string): Promise<void> {
+    const r = await this.row(id);
+    const { t } = this.o;
+    await this.o.tx(async (db) => {
+      await db.update(t.skill_installs).set({ source_id: null }).where(eq(t.skill_installs.source_id, id));
+      await db.delete(t.skill_sources).where(eq(t.skill_sources.id, id));
+      await this.deps.store.setSecret(secretName(id), null, db);
+    });
+    await this.deps.store.audit({ actor, action: "skill_source.remove", target: r.name });
+  }
+
+  async approve(id: string, actor: string): Promise<SourceView> {
+    const r = await this.row(id);
+    await this.o.db.update(this.o.t.skill_sources).set({ approved: 1, updated_at: this.now() }).where(eq(this.o.t.skill_sources.id, id));
+    await this.deps.store.audit({ actor, action: "skill_source.approve", target: r.name });
+    return this.get(id);
+  }
+
+  private async assertAllowed(r: Row) {
+    const policy = await sourcesPolicy(this.deps);
+    if (!allowedBy(policy.sources, bool(r.approved))) {
+      throw new SourceError(403, policy.sources === "marketplace" ? "skills.sources allows the marketplace only" : `"${r.name}" waits for an admin to approve it`);
+    }
+  }
+
+  /** Fetches what the source offers now, pinned. Never stores anything. */
+  private async snapshot(r: Row): Promise<{ pin: string; kind: RefKind | null; found: Found[]; errors: string[]; versions: Map<string, number> }> {
+    const secret = await this.deps.store.secret(secretName(r.id));
+    if (r.type === "git") {
+      const g = parseGitUrl(r.url);
+      const auth: GitAuth = r.auth === "token" && secret ? { kind: "token", token: secret, username: r.auth_user ?? undefined } : r.auth === "deploy-key" && secret ? { kind: "deploy-key", privateKey: secret, knownHosts: r.host_key ?? null } : { kind: "none" };
+      const snap = await gitSnapshot(g, r.ref ?? "main", auth, { fetch: this.deps.fetch, outbound: await this.outbound(), run: this.deps.run });
+      const d = discoverSkills(snap.files, { publisher: r.name, subfolder: r.subfolder });
+      const errors = [...d.errors.map((e) => `${e.origin}: ${e.message}`), ...snap.skipped.filter((s) => d.skills.some((f) => s.path.startsWith(`${f.path}/`))).map((s) => `${s.path}: ${s.why}`)];
+      return { pin: snap.commit, kind: snap.kind, found: d.skills, errors, versions: new Map() };
+    }
+    const auth = serverAuth(r, secret);
+    const idx = await readServerIndex(r.url, auth, this.deps.fetch);
+    const found: Found[] = [];
+    const errors: string[] = [];
+    const versions = new Map<string, number>();
+    for (const e of idx.entries.slice(0, SKILL_LIMITS.skillsPerSource)) {
+      if (e.entry.status === "revoked") {
+        errors.push(`${e.entry.name}: revoked by the server${e.entry.reason ? `: ${e.entry.reason}` : ""}`);
+        continue;
+      }
+      try {
+        const f = await fetchServerSkill(e, r.url, auth, r.name, this.deps.fetch);
+        found.push(f);
+        versions.set(f.skill.ref, f.version);
+      } catch (err) {
+        if (!(err instanceof SourceError)) throw err;
+        errors.push(`${e.entry.name}: ${err.message}`);
+      }
+    }
+    return { pin: idx.pin, kind: null, found, errors, versions };
+  }
+
+  /** What the source offers, each with how it compares to the installed copy. */
+  async preview(id: string): Promise<{ pin: string; ref_kind: RefKind | null; skills: Offered[]; errors: string[] }> {
+    const r = await this.row(id);
+    await this.assertAllowed(r);
+    const snap = await this.snapshot(r);
+    const installs = await this.installs();
+    return {
+      pin: snap.pin,
+      ref_kind: snap.kind,
+      errors: snap.errors,
+      skills: snap.found.map((f) => {
+        const i = installs.get(f.skill.ref);
+        return {
+          name: f.skill.name,
+          ref: f.skill.ref,
+          path: f.path,
+          description: f.skill.description,
+          licence: f.licence,
+          author: f.author,
+          checksum: f.checksum,
+          version: snap.versions.get(f.skill.ref) ?? null,
+          installed: !i ? "no" : i.checksum === f.checksum ? "same" : "different",
+          review: staticReview(f),
+        };
+      }),
+    };
+  }
+
+  private async installs() {
+    const { db, t } = this.o;
+    return new Map((await db.select().from(t.skill_installs)).map((i) => [i.ref, i]));
+  }
+
+  /**
+   * Installs skills from a source, by name, from a fresh fetch. Each is stored whole, pinned,
+   * and saved off; under skills.require_approval it stays off until an admin approves it.
+   */
+  async install(id: string, names: string[], actor: { name: string; admin: boolean }): Promise<{ installed: string[]; pin: string }> {
+    const r = await this.row(id);
+    await this.assertAllowed(r);
+    const want = new Set(names.map(String));
+    if (!want.size) throw new SourceError(400, "pick the skills to install");
+    const snap = await this.snapshot(r);
+    const picked = snap.found.filter((f) => want.has(f.skill.name));
+    const missing = [...want].filter((n) => !picked.some((f) => f.skill.name === n));
+    if (missing.length) throw new SourceError(404, `not in ${r.name} at ${short(snap.pin)}: ${missing.join(", ")}`);
+    const policy = await sourcesPolicy(this.deps);
+    const builtins = new Set(builtinSkills().map((b) => b.ref));
+    const installed: string[] = [];
+    for (const f of picked) {
+      // A source's skills are named source/skill: they can't take a built-in's bare name.
+      if (builtins.has(f.skill.ref)) throw new SourceError(409, `"${f.skill.ref}" would replace a built-in skill`);
+      await this.write(f.skill.ref, f, { source_id: r.id, kind: r.type, pin: snap.pin, version: snap.versions.get(f.skill.ref) ?? f.skill.version ?? 1, approved: !policy.requireApproval || actor.admin, by: actor.name });
+      installed.push(f.skill.ref);
+    }
+    await this.recordCheck(r.id, { pin: snap.pin, kind: snap.kind });
+    await this.deps.store.audit({ actor: actor.name, action: "skill.install", target: r.name, detail: { skills: installed, pin: snap.pin } });
+    return { installed, pin: snap.pin };
+  }
+
+  /** Stores one skill's files, install row and state (off). Replaces an earlier copy of the same ref. */
+  private async write(ref: string, f: Pick<Found, "files" | "checksum" | "licence" | "author" | "path">, m: { source_id: string | null; kind: string; pin: string; version: number; approved: boolean; by: string; keepEnabled?: boolean }) {
+    const skills = new SkillStore(this.deps.store);
+    const prev = (await skills.states()).get(ref);
+    const { t } = this.o;
+    const now = this.now();
+    const text = f.files["SKILL.md"];
+    if (typeof text !== "string") throw new SourceError(422, `${ref}: no SKILL.md`);
+    await this.o.tx(async (db) => {
+      await db
+        .insert(t.skills)
+        .values({ name: ref, text, origin: "skill", created_at: now, updated_at: now, updated_by: m.by })
+        .onConflictDoUpdate({ target: t.skills.name, set: { text, origin: "skill", updated_at: now, updated_by: m.by } });
+      await db.delete(t.skill_files).where(eq(t.skill_files.skill, ref));
+      const rows = Object.entries(f.files)
+        .filter(([p]) => p !== "SKILL.md")
+        .map(([path, text]) => ({ skill: ref, path, text }));
+      if (rows.length) await db.insert(t.skill_files).values(rows);
+      const install = { ref, source_id: m.source_id, kind: m.kind, path: f.path, pin: m.pin, checksum: f.checksum, version: m.version, licence: f.licence, author: f.author, approved_pin: m.approved ? m.pin : null, review: JSON.stringify(staticReview(f as Found)), installed_at: now, installed_by: m.by };
+      const { ref: _r, ...set } = install;
+      await db.insert(t.skill_installs).values(install).onConflictDoUpdate({ target: t.skill_installs.ref, set });
+      await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, ref));
+    });
+    // New installs are off. An update keeps the workspace's choice only when no approval is needed.
+    await skills.setState(ref, { source: "source", installed: true, enabled: m.keepEnabled && m.approved ? (prev?.enabled ?? false) : false }, m.by);
+  }
+
+  private async recordCheck(id: string, r: { pin?: string; kind?: RefKind | null; error?: string }) {
+    const { db, t } = this.o;
+    const now = this.now();
+    await db
+      .update(t.skill_sources)
+      .set(r.error ? { checked_at: now, check_error: r.error.slice(0, 500), updated_at: now } : { checked_at: now, check_error: null, pin: r.pin ?? null, ref_kind: r.kind ?? null, updated_at: now })
+      .where(eq(t.skill_sources.id, id));
+  }
+
+  /**
+   * Fetches a source again and saves each installed skill that changed as an update (whole, so
+   * its review and diff never fetch). Nothing is applied. A tag that now points at another
+   * commit is flagged as moved. An offline source records the error and changes nothing else.
+   */
+  async check(id: string, actor = "system"): Promise<{ pin: string | null; updates: string[]; moved: { tag: string; was: string; now: string } | null; error?: string }> {
+    const r = await this.row(id);
+    await this.assertAllowed(r);
+    let snap;
+    try {
+      snap = await this.snapshot(r);
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      await this.recordCheck(id, { error: e.message });
+      return { pin: r.pin ?? null, updates: [], moved: null, error: e.message };
+    }
+    const moved = r.type === "git" && r.ref_kind === "tag" && snap.kind === "tag" && r.pin && r.pin !== snap.pin ? { tag: r.ref!, was: r.pin, now: snap.pin } : null;
+    const { db, t } = this.o;
+    const mine = (await db.select().from(t.skill_installs).where(eq(t.skill_installs.source_id, id))) as (typeof t.skill_installs.$inferSelect)[];
+    const updates: string[] = [];
+    for (const i of mine) {
+      const f = snap.found.find((x) => x.skill.ref === i.ref);
+      if (!f || f.checksum === i.checksum) {
+        await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, i.ref));
+        continue;
+      }
+      const { "SKILL.md": text, ...files } = f.files;
+      const u = {
+        ref: i.ref,
+        pin: snap.pin,
+        checksum: f.checksum,
+        version: snap.versions.get(f.skill.ref) ?? f.skill.version ?? i.version + 1,
+        text,
+        files: JSON.stringify({ files, path: f.path, licence: f.licence, author: f.author }),
+        moved: moved ? JSON.stringify(moved) : null,
+        review: JSON.stringify(staticReview(f)),
+        found_at: this.now(),
+      };
+      const { ref: _r, ...set } = u;
+      await db.insert(t.skill_updates).values(u).onConflictDoUpdate({ target: t.skill_updates.ref, set });
+      updates.push(i.ref);
+    }
+    await this.recordCheck(id, { pin: snap.pin, kind: snap.kind });
+    if (updates.length || moved) await this.deps.store.audit({ actor, action: "skill_source.check", target: r.name, detail: { pin: snap.pin, updates, moved } });
+    return { pin: snap.pin, updates, moved };
+  }
+
+  /** Sources not checked for a day, for the daily check. */
+  async due(): Promise<string[]> {
+    const policy = await sourcesPolicy(this.deps);
+    const now = this.now();
+    return (await this.rows()).filter((r) => allowedBy(policy.sources, bool(r.approved)) && (!r.checked_at || now - r.checked_at >= CHECK_EVERY_MS)).map((r) => r.id);
+  }
+
+  /** Pending updates, with what changed, read from the stored copies. */
+  async updates(): Promise<UpdateView[]> {
+    const { db, t } = this.o;
+    const ups = await db.select().from(t.skill_updates).orderBy(asc(t.skill_updates.ref));
+    if (!ups.length) return [];
+    const installs = await this.installs();
+    const skills = new SkillStore(this.deps.store);
+    const out: UpdateView[] = [];
+    for (const u of ups) {
+      const i = installs.get(u.ref);
+      if (!i) continue;
+      const cur = await skills.files(u.ref);
+      const next = { "SKILL.md": u.text, ...(JSON.parse(u.files).files as Record<string, string>) };
+      out.push({
+        ref: u.ref,
+        from: { pin: i.pin, version: i.version, checksum: i.checksum },
+        to: { pin: u.pin, version: u.version, checksum: u.checksum },
+        moved: u.moved ? JSON.parse(u.moved) : null,
+        changes: diffFiles(cur, next),
+        review: u.review ? JSON.parse(u.review) : null,
+        found_at: u.found_at,
+      });
+    }
+    return out;
+  }
+
+  /** Applies a saved update. Under skills.require_approval the skill goes off until an admin approves this version. */
+  async applyUpdate(ref: string, actor: { name: string; admin: boolean }): Promise<void> {
+    const { db, t } = this.o;
+    const [u] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, ref));
+    if (!u) throw new SourceError(404, `no update for "${ref}"`);
+    const i = (await this.installs()).get(ref)!;
+    if (i.source_id) await this.assertAllowed(await this.row(i.source_id));
+    const extra = JSON.parse(u.files) as { files: Record<string, string>; path: string; licence: string | null; author: string | null };
+    const policy = await sourcesPolicy(this.deps);
+    await this.write(ref, { files: { "SKILL.md": u.text, ...extra.files }, checksum: u.checksum, licence: extra.licence, author: extra.author, path: extra.path }, { source_id: i.source_id, kind: i.kind, pin: u.pin, version: u.version, approved: !policy.requireApproval || actor.admin, by: actor.name, keepEnabled: true });
+    await this.deps.store.audit({ actor: actor.name, action: "skill.update", target: ref, detail: { from: i.pin, to: u.pin, moved: u.moved ? JSON.parse(u.moved) : null } });
+  }
+
+  async dismissUpdate(ref: string, actor: string) {
+    const { db, t } = this.o;
+    const gone = await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, ref)).returning({ ref: t.skill_updates.ref });
+    if (!gone.length) throw new SourceError(404, `no update for "${ref}"`);
+    await this.deps.store.audit({ actor, action: "skill.update_dismiss", target: ref });
+  }
+
+  /** An admin approves the installed version of a skill (skills.require_approval). */
+  async approveSkill(ref: string, actor: string): Promise<void> {
+    const { db, t } = this.o;
+    const [i] = await db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
+    if (!i) throw new SourceError(404, `"${ref}" isn't an installed third-party skill`);
+    await db.update(t.skill_installs).set({ approved_pin: i.pin }).where(eq(t.skill_installs.ref, ref));
+    await this.deps.store.audit({ actor, action: "skill.approve", target: ref, detail: { pin: i.pin } });
+  }
+
+  /** Whether a skill may be turned on: third-party skills under skills.require_approval need the installed version approved. */
+  async mayEnable(ref: string): Promise<{ ok: true } | { ok: false; why: string }> {
+    const { db, t } = this.o;
+    const [i] = await db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
+    if (!i) return { ok: true };
+    if (i.source_id) {
+      const [r] = await db.select().from(t.skill_sources).where(eq(t.skill_sources.id, i.source_id));
+      const policy = await sourcesPolicy(this.deps);
+      if (r && !allowedBy(policy.sources, bool(r.approved))) return { ok: false, why: `its source "${r.name}" isn't allowed by skills.sources` };
+    }
+    const policy = await sourcesPolicy(this.deps);
+    if (policy.requireApproval && i.approved_pin !== i.pin) return { ok: false, why: "an admin has to approve this version first (skills.require_approval)" };
+    return { ok: true };
+  }
+
+  /** Where each installed third-party skill came from, by ref. */
+  async installInfo(refs?: string[]) {
+    const { db, t } = this.o;
+    const q = db.select().from(t.skill_installs);
+    const rows = refs?.length ? await q.where(inArray(t.skill_installs.ref, refs)) : await q;
+    const names = new Map((await this.rows()).map((r) => [r.id, r.name]));
+    const policy = await sourcesPolicy(this.deps);
+    return rows.map((i) => ({
+      ref: i.ref,
+      source: i.source_id ? (names.get(i.source_id) ?? null) : null,
+      kind: i.kind,
+      pin: i.pin,
+      version: i.version,
+      licence: i.licence ?? null,
+      author: i.author ?? null,
+      approved: !policy.requireApproval || i.approved_pin === i.pin,
+      review: i.review ? (JSON.parse(i.review) as StaticReview) : null,
+    }));
+  }
+
+  /** Uninstalls a third-party skill: its text, files, install row, update and state. */
+  async uninstall(ref: string, actor: string) {
+    const { t } = this.o;
+    const [i] = await this.o.db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
+    if (!i) throw new SourceError(404, `"${ref}" isn't an installed third-party skill`);
+    await this.o.tx(async (db) => {
+      await db.delete(t.skills).where(eq(t.skills.name, ref));
+      await db.delete(t.skill_files).where(eq(t.skill_files.skill, ref));
+      await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, ref));
+      await db.delete(t.skill_installs).where(eq(t.skill_installs.ref, ref));
+      await db.delete(t.skill_state).where(and(eq(t.skill_state.ref, ref)));
+    });
+    await this.deps.store.audit({ actor, action: "skill.uninstall", target: ref });
+  }
+}
+
+export interface UpdateView {
+  ref: string;
+  from: { pin: string; version: number; checksum: string };
+  to: { pin: string; version: number; checksum: string };
+  moved: { tag: string; was: string; now: string } | null;
+  changes: FileChange[];
+  review: StaticReview | null;
+  found_at: number;
+}
+
+export type FileChange = { path: string; change: "added" | "removed" } | { path: string; change: "changed"; before: string; after: string };
+
+/** Which files an update adds, removes or changes. Changed files carry both texts for a diff. */
+export function diffFiles(a: Record<string, string>, b: Record<string, string>): FileChange[] {
+  const out: FileChange[] = [];
+  for (const p of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+    if (!(p in a)) out.push({ path: p, change: "added" });
+    else if (!(p in b)) out.push({ path: p, change: "removed" });
+    else if (a[p] !== b[p]) out.push({ path: p, change: "changed", before: a[p], after: b[p] });
+  }
+  return out;
+}
+
+const short = (pin: string) => (pin.startsWith("sha256:") ? pin.slice(7, 19) : pin.slice(0, 12));
+
+function serverAuth(r: Row, secret: string | undefined): ServerAuth {
+  const headers: Record<string, string> = {};
+  if (secret) {
+    if (r.auth === "bearer") headers.authorization = `Bearer ${secret}`;
+    else if (r.auth === "basic") headers.authorization = `Basic ${Buffer.from(`${r.auth_user ?? ""}:${secret}`).toString("base64")}`;
+    else if (r.auth === "header" && r.auth_user) headers[r.auth_user.toLowerCase()] = secret;
+  }
+  return { headers, ca: r.ca ?? null };
+}
+
+let started = false;
+
+/**
+ * Checks this worker's sources for updates: once soon after it starts, then hourly for any not
+ * checked in a day. It never keeps the worker running by itself, and never applies an update.
+ */
+export function startSourceChecks(store: () => TenantStore, tickMs = 60 * 60 * 1000) {
+  if (started || !inWorker()) return;
+  started = true;
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const s = new SkillSources({ store: store() });
+      for (const id of await s.due()) {
+        try {
+          await s.check(id);
+        } catch (e) {
+          console.error("[skills] checking a source:", (e as Error).message);
+        }
+      }
+    } catch (e) {
+      console.error("[skills] listing sources:", (e as Error).message);
+    } finally {
+      busy = false;
+    }
+  };
+  setTimeout(() => void tick(), 30_000).unref?.();
+  setInterval(() => void tick(), tickMs).unref?.();
+}

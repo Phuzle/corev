@@ -20,16 +20,16 @@ const QUIET_ENV = { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", GH_PAGE
  * In a tenant worker it waits for a sandbox slot, and inherits the worker's
  * sandboxed environment.
  */
-export function run(cmd: string[], opts: { cwd?: string; stdin?: string; timeoutMs?: number } = {}): Promise<RunResult> {
+export function run(cmd: string[], opts: { cwd?: string; stdin?: string; timeoutMs?: number; env?: Record<string, string> } = {}): Promise<RunResult> {
   return gates.sandbox(() => runNow(cmd, opts));
 }
 
-async function runNow(cmd: string[], opts: { cwd?: string; stdin?: string; timeoutMs?: number }): Promise<RunResult> {
+async function runNow(cmd: string[], opts: { cwd?: string; stdin?: string; timeoutMs?: number; env?: Record<string, string> }): Promise<RunResult> {
   let proc;
   try {
     proc = Bun.spawn(cmd, {
       cwd: opts.cwd,
-      env: { ...process.env, ...QUIET_ENV },
+      env: { ...process.env, ...QUIET_ENV, ...opts.env },
       stdin: opts.stdin === undefined ? "ignore" : new TextEncoder().encode(opts.stdin),
       stdout: "pipe",
       stderr: "pipe",

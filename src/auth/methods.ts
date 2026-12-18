@@ -18,6 +18,7 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
     "skills.list", "skills.get", "skills.route", "repos.list", "policy.resolved", "policy.layer", "governance.registry", "governance.scopes",
     "usage.now", "governance.usage.history", "governance.alerts.catalog", "hosts.list", "hosts.resolve", "triggers.list", "triggers.events",
     "github.installations", "github.login.state", "governance.guardrails.try",
+    "skills.sources.list", "skills.installs.list", "skills.updates.list",
   ]),
   ...of("review.view", ["reviews.list", "reviews.get", "reviews.diff", "reviews.cost", "reviews.markdown", "governance.guardrails.events"]),
   // T-02 PR pages: reads need review.view (the worker keeps members to their teams' repos);
@@ -31,6 +32,9 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
   ...of("repos.manage", ["reviews.delete", "repos.setup", "repos.setup.accept", "repos.setup.edit", "local.add", "triggers.save", "triggers.remove", "triggers.secret", "triggers.allow", "triggers.poll"]),
   ...of("agents.manage", ["agents.save", "agents.delete", "groups.save", "groups.delete"]),
   ...of("skills.manage", ["skills.save", "skills.delete", "skills.enable", "skills.import.preview"]),
+  // T-18 third-party skill sources. Approving a source or a skill version is an admin's call.
+  ...of("skills.manage", ["skills.sources.add", "skills.sources.remove", "skills.sources.hostkeys", "skills.sources.check", "skills.sources.preview", "skills.sources.install", "skills.installs.uninstall", "skills.updates.apply", "skills.updates.dismiss"]),
+  ...of("policy.manage", ["skills.sources.approve", "skills.installs.approve"]),
   ...of("memory.view", ["memory.list", "memory.export"]),
   ...of("memory.manage", ["memory.entry.create", "memory.entry.update", "memory.entry.delete", "memory.tab.create", "memory.tab.delete", "memory.tab.rename", "memory.tab.reorder", "memory.import", "memory.import.preview"]),
   ...of("memory.approve", ["memory.proposal.approve", "memory.proposal.dismiss"]),

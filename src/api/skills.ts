@@ -2,6 +2,7 @@ import { builtinSkills, parseSkill, routeSkills, type Skill } from "../engine/sk
 import { HttpError } from "../exec";
 import { builtinSkillFiles } from "../skills/builtin.gen";
 import type { SkillDetail, SkillImportPreview, SkillItem, SkillOrigin, SkillRouteResult } from "../shared/engine";
+import { SkillSources } from "../skills/sources";
 import { convertToSkill, type LibraryEntry, librarySkills, libraryView, type SkillState, SkillStore, SkillStoreError, type StoredSkill } from "../skills/store";
 import { tenant } from "../worker/context";
 import { actorOf, type ApiArea, str } from "./types";
@@ -19,6 +20,15 @@ function checkName(name: string) {
   if (!NAME_RE.test(name) || name.length > 64) throw new HttpError(400, "a skill name is kebab-case: lower-case letters, digits and single hyphens, up to 64");
   // `new` is the editor's own page (/skills/new), so a skill can't take that name.
   if (name === "new" || name === "import" || name === "route") throw new HttpError(400, `"${name}" is reserved: pick another skill name`);
+  return name;
+}
+
+/** A library name: a workspace or built-in skill, or a third-party one as source/skill (T-18). */
+function checkRef(name: string) {
+  const slash = name.indexOf("/");
+  if (slash < 0) return checkName(name);
+  if (!NAME_RE.test(name.slice(0, slash)) || slash > 39) throw new HttpError(400, "name a third-party skill as source/skill");
+  checkName(name.slice(slash + 1));
   return name;
 }
 
@@ -121,7 +131,7 @@ export const skills: ApiArea = {
 
   handlers: () => ({
     "skills.list": async () => ({ skills: await listItems() }),
-    "skills.get": (p) => detail(checkName(str(p.name))),
+    "skills.get": (p) => detail(checkRef(str(p.name))),
     "skills.save": async (p) => {
       const name = checkName(str(p.name));
       if (typeof p.text !== "string") throw new HttpError(400, "send the SKILL.md as text");
@@ -138,9 +148,13 @@ export const skills: ApiArea = {
       return { ok: true };
     },
     "skills.enable": async (p) => {
-      const name = checkName(str(p.name));
+      const name = checkRef(str(p.name));
       if (typeof p.enabled !== "boolean") throw new HttpError(400, "send enabled: true or false");
       if (!(await store().get(name)) && !builtinSkills().some((s) => s.ref === name)) throw new HttpError(404, `no skill "${name}"`);
+      if (p.enabled) {
+        const may = await new SkillSources({ store: tenant().store }).mayEnable(name);
+        if (!may.ok) throw new HttpError(403, `"${name}" can't be turned on: ${may.why}`);
+      }
       await store().setEnabled(name, p.enabled, actorOf(p));
       await tenant().store.audit({ actor: actorOf(p), action: p.enabled ? "skill.enable" : "skill.disable", target: name });
       return { ok: true, enabled: p.enabled };

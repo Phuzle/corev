@@ -34,11 +34,20 @@ export function safeEntryName(name: string): boolean {
   return parts.every((p) => p !== "" && p !== "." && p !== "..");
 }
 
+export interface ZipOptions {
+  /** Unpack only entries this returns true for (given the name and unpacked size); others are skipped. Names are checked either way. */
+  include?: (name: string, size: number) => boolean;
+  /** "skip" leaves links out instead of refusing the archive (a whole repo's archive may hold links outside the skills). */
+  links?: "refuse" | "skip";
+  /** Entries left out because of `links: "skip"`. */
+  skippedLinks?: string[];
+}
+
 /**
  * Unpacks a zip into a map of path → bytes (folders left out). Throws ZipError on links,
  * unsafe names, duplicates, unsupported entries, a bad CRC, or anything over the limits.
  */
-export function readZip(data: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMITS): Map<string, Uint8Array> {
+export function readZip(data: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMITS, opts: ZipOptions = {}): Map<string, Uint8Array> {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   // The end of central directory record is in the last 64 KiB + 22 bytes.
   let eocd = -1;
@@ -80,13 +89,18 @@ export function readZip(data: Uint8Array, limits: ZipLimits = DEFAULT_ZIP_LIMITS
     // Unix modes live in the high 16 bits when the archive was made on Unix (3) or macOS (19).
     const mode = madeBy === 3 || madeBy === 19 ? external >>> 16 : 0;
     const type = mode & 0o170000;
-    if (type === 0o120000) throw new ZipError(`links are not allowed in a zip: ${name}`);
+    if (type === 0o120000) {
+      if (opts.links !== "skip") throw new ZipError(`links are not allowed in a zip: ${name}`);
+      opts.skippedLinks?.push(name);
+      continue;
+    }
     if (type !== 0 && type !== 0o100000 && type !== 0o040000) throw new ZipError(`not a plain file: ${name}`);
     if (flags & 0x1) throw new ZipError(`encrypted entries are not supported: ${name}`);
     const key = name.replace(/\/$/, "");
     if (seen.has(key.toLowerCase())) throw new ZipError(`duplicate path in zip: ${name}`);
     seen.add(key.toLowerCase());
     if (name.endsWith("/") || type === 0o040000) continue;
+    if (opts.include && !opts.include(key, usize)) continue;
 
     if (usize > limits.maxFileBytes) throw new ZipError(`${name} is larger than ${limits.maxFileBytes} bytes`);
     total += usize;
