@@ -34,7 +34,8 @@ function pages(): { path: string; title: string; description?: string }[] {
     list.push({ path: `/docs/${slug}`, title: `${title} · corev docs`, description: para })
   }
   list.push({ path: '/skills/', title: 'Built-in skills · corev' })
-  const skills = path.join(root, 'src', 'skills', 'builtin')
+  // Phuzle's skills in the corev-skills release (skills.lock).
+  const skills = path.join(root, 'src', 'skills', 'builtin', 'skills', 'phuzle')
   for (const name of readdirSync(skills, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
     const text = readFileSync(path.join(skills, name, 'SKILL.md'), 'utf8')
     const description = text.match(/^description:\s*(.+)$/m)?.[1].replace(/^["']|["']$/g, '')
