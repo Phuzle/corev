@@ -34,7 +34,8 @@ for bin in corev corev-enterprise; do
   [ -f "$tmp/$name/LICENSE" ] || { echo "$name has no LICENSE" >&2; exit 1; }
   if [ "$bin" = corev-enterprise ]; then
     [ -f "$tmp/$name/LICENSE-ENTERPRISE" ] || { echo "$name has no LICENSE-ENTERPRISE" >&2; exit 1; }
-    export COREV_MASTER_KEY="$(openssl rand -base64 32)"
+    # Hex, not base64: Git Bash on Windows rewrites a value starting with "/" as a path for .exe files.
+    export COREV_MASTER_KEY="$(openssl rand -hex 32)"
   fi
 
   COREV_HOME="$tmp/home-$bin" "$b" serve --port=$port &
