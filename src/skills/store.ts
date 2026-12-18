@@ -243,6 +243,18 @@ export async function libraryView(host: SkillHost): Promise<LibraryView> {
   return { entries, clashes };
 }
 
+/**
+ * What a run gets: the library's skills that are on, merged with the repo's skills, and the names
+ * it must never attach (off in this workspace: turned off, revoked, or default_on false). The
+ * off-list also stops a repo skill from standing in for a built-in the workspace turned off.
+ */
+export async function runSkills(host: SkillHost, repoSkills: Skill[] = []): Promise<{ skills: Skill[]; disabled: string[] }> {
+  const { entries } = await libraryView(host);
+  const on = entries.filter((e) => e.enabled).map((e) => e.skill);
+  const disabled = entries.filter((e) => !e.enabled).map((e) => e.skill.ref);
+  return { skills: repoSkills.length ? mergeSkills(on, repoSkills).skills : on, disabled };
+}
+
 /** The skills reviews in this workspace can use: the library without the ones that are off. */
 export async function librarySkills(host: SkillHost): Promise<Skill[]> {
   return (await libraryView(host)).entries.filter((e) => e.enabled).map((e) => e.skill);

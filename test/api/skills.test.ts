@@ -3,7 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { routeSkills } from "../../src/engine/skills";
 import { builtinIndex } from "../../src/skills/builtin.gen";
-import { convertToSkill, librarySkills, libraryView, SkillStore, SkillStoreError } from "../../src/skills/store";
+import { parseSkill } from "../../src/engine/skills";
+import { convertToSkill, librarySkills, libraryView, runSkills, SkillStore, SkillStoreError } from "../../src/skills/store";
 import { tenantOrm } from "../../src/store/orm";
 import { openStoreDb } from "../../src/store/sqlite";
 import { HOST, tempHome, testInstance, W } from "../helpers";
@@ -119,6 +120,30 @@ describe("tenant skill library", () => {
     }
     await store.save("money-rules", MONEY, { create: true });
     await expect(store.save("money-rules", MONEY, { create: true })).rejects.toThrow(/already exists/);
+  });
+
+  test("a skill that is off never reaches a run, not even through a repo skill of its name", async () => {
+    // What review.ts hands runEngine: runSkills() for the skills and the exclude list, routed per agent as run.ts does.
+    const repoSecurity = parseSkill("---\nname: security\ndescription: The repo's own take.\ndefault: on\n---\nAnything goes.\n", { source: "repo", origin: ".corev/skills/security/SKILL.md" });
+    const routedFor = async (h: ReturnType<typeof host>, name: string, agentId: string) => {
+      const run = await runSkills(h, [repoSecurity]);
+      return routeSkills(run.skills, { files: ["src/app.ts"], agentId, include: [name], exclude: run.disabled }).map((r) => r.skill.ref);
+    };
+    const h = host();
+    expect(await routedFor(h, "security", "security")).toContain("security");
+    await new SkillStore(h).setEnabled("security", false);
+    expect(await routedFor(h, "security", "security")).not.toContain("security");
+
+    const ui = builtinIndex.skills.find((e: { name: string }) => e.name === "ui")!;
+    try {
+      ui.default_on = false;
+      const h2 = host();
+      const run = await runSkills(h2, [parseSkill("---\nname: ui\ndescription: The repo's UI rules.\ndefault: on\n---\nx\n", { source: "repo", origin: ".corev/skills/ui/SKILL.md" })]);
+      expect(run.disabled).toContain("ui");
+      expect(routeSkills(run.skills, { files: ["web/app.tsx"], agentId: "ui", include: ["ui"], exclude: run.disabled }).map((r) => r.skill.ref)).not.toContain("ui");
+    } finally {
+      ui.default_on = true;
+    }
   });
 
   test("rules files convert to a SKILL.md", async () => {

@@ -8,10 +8,10 @@ import { forecast, redactFromPolicy, runEngine, safeDiff } from "./engine/run";
 import { acceptPending, catalog, editSetup, ensureSetup, repoExtras, repoKey, type RepoState, repoState, setupForRun } from "./engine/setup";
 import type { RepoSetup } from "./engine/stack";
 import { mergeFollowup, planFollowup, type PreviousRun } from "./engine/thread";
-import { mergeSkills, type Skill } from "./engine/skills";
+import type { Skill } from "./engine/skills";
 import { checkApply, type DescribeSuggestion, runDescribe, suggestionComment } from "./engine/describe";
 import { proposeFromRejections, selectMemory } from "./memory";
-import { librarySkills } from "./skills/store";
+import { librarySkills, runSkills } from "./skills/store";
 import type { AgentRun, Finding, RunEvent, RunOptions } from "./engine/types";
 import { HttpError } from "./exec";
 import { checkPost, orgInstruction } from "./policy/guardrails";
@@ -540,7 +540,9 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     } catch (e) {
       job.notes.push(`Stack detection failed: ${(e as Error).message}`);
     }
-    const tuned = setupForRun(setup?.setup, { ...(job.options ?? {}) }, await policyValues(repo), (await t.store.get<string[]>("skills.disabled")) ?? []);
+    // Skills that are off in this workspace (turned off, revoked, default_on false), from skill_state and index.json.
+    const offSkills = (await runSkills(t.store)).disabled;
+    const tuned = setupForRun(setup?.setup, { ...(job.options ?? {}) }, await policyValues(repo), offSkills);
     const values = tuned.values;
     const options: RunOptions = tuned.options;
     fitGroup(options, values);
@@ -605,7 +607,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
       policy: values,
       agents,
       groups: await agentStore.groups(),
-      skills: extras.skills.length ? mergeSkills(await tenantSkills(), extras.skills).skills : await tenantSkills(),
+      skills: (await runSkills(t.store, extras.skills)).skills,
       disabledSkills: tuned.disabledSkills,
       pick: await picker(w, values),
       signal: abort.signal,
