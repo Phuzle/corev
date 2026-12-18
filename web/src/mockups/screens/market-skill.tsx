@@ -270,7 +270,7 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
             <span className="font-medium text-foreground">{s.author}</span>
           </span>
           <span className="flex items-center gap-1">
-            <Scale className="size-3.5" /> {s.licence}
+            <Scale className="size-3.5" /> {s.licence || "No licence stated"}
           </span>
           <span className="flex items-center gap-1">
             <Download className="size-3.5" />

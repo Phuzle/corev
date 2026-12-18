@@ -965,6 +965,22 @@ export interface Skill {
   evals?: { found: string; falsePositives: string };
   repo?: string;
   forked?: boolean;
+  /** Installed from a source or a one-time import: where from, pinned to what, and a waiting update. */
+  origin?: SkillOrigin;
+}
+
+export interface SkillOrigin {
+  /** A source's name, or the file of a one-time import. */
+  name: string;
+  kind: "git" | "server" | "zip";
+  url?: string;
+  version: string;
+  /** Commit SHA or zip sha256. */
+  pin: string;
+  /** Newer version found by the daily check; never installed by itself. */
+  update?: string;
+  /** "" when the skill states none. */
+  licence: string;
 }
 
 export const skills: Skill[] = [
@@ -992,6 +1008,12 @@ export const skills: Skill[] = [
   { id: "lang-go", description: "Go edge cases: nil maps, loop variable capture, context, goroutine leaks.", source: "built-in", enabled: true, autoAttach: "*.go", agents: ["Go edge cases"], files: 2, updated: "v2.0.0" },
   { id: "acme-money", description: "Money at Acme: integer minor units, banker's rounding only in reports, ISO 4217 codes.", source: "library", enabled: true, autoAttach: "src/ledger/**, *money*, *price*", agents: ["Payments invariants"], files: 2, updated: "edited 2 days ago by Arjun", forked: false },
   { id: "security-acme", description: "Fork of security with Acme's internal auth library rules.", source: "library", enabled: true, autoAttach: "always for Security", agents: ["Security"], files: 7, updated: "forked from v2.0.0", forked: true },
+  { id: "webhook-delivery", description: "Retries, idempotency keys, signature checks and replay windows for webhooks.", source: "library", enabled: true, autoAttach: "webhook handlers, *webhook*, queues", agents: ["Payments invariants"], files: 6, updated: "3 weeks ago", evals: { found: "16/18", falsePositives: "1" }, origin: { name: "phuzle/corev-skills", kind: "git", url: "https://github.com/phuzle/corev-skills", version: "1.2.0", pin: "3127047", update: "1.3.0", licence: "MIT" } },
+  { id: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", source: "library", enabled: false, autoAttach: "every PR", agents: ["Lead"], files: 3, updated: "2 h ago", origin: { name: "lena-k/review-skills", kind: "git", url: "https://github.com/lena-k/review-skills", version: "1.4.0", pin: "9b2e7f1", licence: "Apache-2.0" } },
+  { id: "commit-messages", description: "Conventional commit format for PR titles.", source: "library", enabled: true, autoAttach: "PR titles", agents: ["Docs consistency"], files: 1, updated: "2 h ago", origin: { name: "lena-k/review-skills", kind: "git", url: "https://github.com/lena-k/review-skills", version: "1.0.0", pin: "9b2e7f1", licence: "" } },
+  { id: "acme-ledger-rules", description: "Acme's double-entry ledger rules: balanced postings, immutable journal rows, minor units only.", source: "library", enabled: true, autoAttach: "src/ledger/**, *.sql", agents: ["Payments invariants"], files: 3, updated: "yesterday", origin: { name: "acme/corev-skills", kind: "git", url: "git@github.acme.dev:platform/corev-skills.git", version: "4.0.0", pin: "e8d41b0", licence: "Proprietary" } },
+  { id: "acme-k8s-baseline", description: "Acme's cluster rules: resource limits, no hostPath, images from the internal registry only.", source: "library", enabled: true, autoAttach: "k8s/**, charts/**", agents: ["Infra/CI"], files: 2, updated: "5 days ago", origin: { name: "skills.acme.internal", kind: "server", url: "https://skills.acme.internal/corev/index.json", version: "1.1.0", pin: "sha256 2b7d…c4e0", update: "1.2.0", licence: "Proprietary" } },
+  { id: "payments-retries", description: "Backoff, jitter and retry budgets for payment calls.", source: "library", enabled: false, autoAttach: "src/payments/**", agents: ["Payments invariants"], files: 3, updated: "last week", origin: { name: "team-skills.zip", kind: "zip", version: "1.0.0", pin: "sha256 3f9c…0d2e", licence: "" } },
   { id: "payments-ledger", description: "Ledger rules for this repo: double entry, idempotent writes.", source: "repo", enabled: true, autoAttach: "src/ledger/**", agents: ["Payments invariants"], files: 1, updated: "main @ 9b1e0c2", repo: "acme/payments · .corev/skills/" },
   { id: "web-copy", description: "Product copy rules for acme/web (sentence case, no exclamation marks).", source: "repo", enabled: true, autoAttach: "src/**/*.tsx", agents: ["Docs consistency"], files: 1, updated: "main @ 44d8a71", repo: "acme/web · .claude/skills/" },
 ];
@@ -2017,6 +2039,10 @@ export const registrySkills: RegistrySkill[] = [
   // Private registry (Enterprise demo org)
   { name: "acme-ledger-rules", description: "Acme's double-entry ledger rules: balanced postings, immutable journal rows, minor units only.", author: "Acme Platform", verified: false, version: "4.0.0", licence: "Proprietary", languages: ["typescript", "sql"], category: "Payments", installs: 38, updated: "yesterday", registry: "acme/corev-skills", evals: { seeded: 9, found: 9, clean: 3, falsePositives: 0 }, installed: { version: "4.0.0", pinned: true } },
   { name: "acme-auth-lib", description: "Use @acme/auth for every route: no hand-rolled JWT parsing, scopes checked server-side.", author: "Acme Security", verified: false, version: "2.3.0", licence: "Proprietary", languages: ["typescript", "go"], category: "Security", installs: 41, updated: "4 days ago", registry: "acme/corev-skills", evals: { seeded: 7, found: 6, clean: 3, falsePositives: 0 } },
+  { name: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", author: "@lena-k", verified: false, version: "1.4.0", licence: "Apache-2.0", languages: ["any"], category: "Docs", installs: 0, updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: "1.4.0", pinned: true } },
+  { name: "commit-messages", description: "Conventional commit format for PR titles.", author: "@lena-k", verified: false, version: "1.0.0", licence: "", languages: ["any"], category: "Docs", installs: 0, updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: "1.0.0", pinned: true } },
+  { name: "acme-k8s-baseline", description: "Acme's cluster rules: resource limits, no hostPath, images from the internal registry only.", author: "Acme Platform", verified: false, version: "1.2.0", licence: "Proprietary", languages: ["yaml"], category: "Infra", installs: 0, updated: "today", registry: "skills.acme.internal", evals: { seeded: 6, found: 6, clean: 2, falsePositives: 0 }, installed: { version: "1.1.0", pinned: false } },
+  { name: "acme-pii-fields", description: "Which fields count as PII at Acme, and where they may be logged.", author: "Acme Security", verified: false, version: "0.9.0", licence: "Proprietary", languages: ["any"], category: "Security", installs: 0, updated: "2 weeks ago", registry: "skills.acme.internal", evals: { seeded: 4, found: 4, clean: 2, falsePositives: 0 } },
 ];
 
 export const marketSkillName = "webhook-delivery";
@@ -2107,29 +2133,86 @@ Use this when the change sends or receives webhooks.
   ],
 };
 
+/** A skill source: a git repo, or a private server with an https index.json and one zip per skill. */
 export interface SkillRegistry {
   name: string;
   url: string;
+  /** How corev reads it. */
+  type: "git" | "server";
   kind: "public" | "private";
   skills: number;
   synced: string;
   approved: boolean;
   official?: boolean;
   addedBy?: string;
+  /** Sign-in, as shown: the secret itself is never sent back. */
   auth?: string;
+  /** Git: the branch or tag followed. */
+  ref?: string;
+  /** Git: only skills under this folder. */
+  subfolder?: string;
+  /** What installs are pinned to: a commit SHA (git) or the index's sha256 (server). */
+  pin: string;
+  /** Server: an extra CA certificate to trust. TLS is always checked. */
+  ca?: string;
+  /** Enterprise: "instance" sources are added by an instance admin and fetched by the main process; orgs never see the secret. */
+  scope?: "instance" | "org";
+  /** Skills installed from it. */
+  installed: number;
+  /** Installed skills with a newer version waiting for review. */
+  updates?: number;
+  /** Last check: fine, couldn't reach it, or the followed tag now points somewhere else. */
+  status: "ok" | "offline" | "moved";
+  statusNote?: string;
 }
 
 export const skillRegistries: SkillRegistry[] = [
-  { name: "phuzle/corev-skills", url: "https://github.com/phuzle/corev-skills", kind: "public", skills: 148, synced: "5 min ago", approved: true, official: true },
-  { name: "acme/corev-skills", url: "git@github.acme.dev:platform/corev-skills.git", kind: "private", skills: 12, synced: "1 h ago", approved: true, addedBy: "Maya Chen", auth: "deploy key ····c41e" },
-  { name: "skillhub-community", url: "https://git.skillhub.dev/community/index.git", kind: "public", skills: 412, synced: "never", approved: false, addedBy: "Arjun Mehta" },
+  { name: "phuzle/corev-skills", url: "https://github.com/phuzle/corev-skills", type: "git", kind: "public", skills: 148, synced: "5 min ago", approved: true, official: true, ref: "main", pin: "3127047", scope: "instance", installed: 19, updates: 1, status: "ok" },
+  { name: "acme/corev-skills", url: "git@github.acme.dev:platform/corev-skills.git", type: "git", kind: "private", skills: 12, synced: "1 h ago", approved: true, addedBy: "Maya Chen", auth: "deploy key ····c41e", ref: "main", pin: "e8d41b0", scope: "org", installed: 1, status: "ok" },
+  { name: "skills.acme.internal", url: "https://skills.acme.internal/corev/index.json", type: "server", kind: "private", skills: 9, synced: "20 min ago", approved: true, addedBy: "Ops team", auth: "bearer token ····7d1f", pin: "sha256 5e0b…a91c", ca: "acme-root-ca.pem", scope: "instance", installed: 1, updates: 1, status: "ok" },
+  { name: "lena-k/review-skills", url: "https://github.com/lena-k/review-skills", type: "git", kind: "public", skills: 3, synced: "2 h ago", approved: true, addedBy: "Arjun Mehta", ref: "v1.4.0", subfolder: "skills", pin: "9b2e7f1", scope: "org", installed: 2, status: "moved", statusNote: "Tag v1.4.0 moved from 9b2e7f1 to 4c81a0d" },
+  { name: "skillhub-community", url: "https://git.skillhub.dev/community/index.git", type: "git", kind: "public", skills: 412, synced: "never", approved: false, addedBy: "Arjun Mehta", ref: "main", pin: "—", scope: "org", installed: 0, status: "offline", statusNote: "Couldn't reach git.skillhub.dev · tried 20 min ago" },
 ];
 
-/** "Approved registries only": an org lock in Enterprise, a plain workspace setting in Personal. */
+/** skills.sources: where skills can come from. An org lock in Enterprise, a workspace setting in Personal. */
+export type SourcesPolicy = "any" | "approved" | "marketplace";
+export const sourcesPolicy = {
+  enterprise: { value: "approved" as SourcesPolicy, locked: true, layer: "org Acme Inc.", by: "Maya Chen" },
+  personal: { value: "any" as SourcesPolicy, locked: false, layer: "workspace", by: "you" },
+};
+
+/** skills.require_approval: an admin turns each new or updated skill on. Enterprise only: Personal has no admins. */
+export const requireApproval = { value: true, locked: false, layer: "org Acme Inc.", by: "Maya Chen" };
+
+/** Kept for the site's publish page. */
 export const registryLock = {
   enterprise: { locked: true, layer: "org Acme Inc.", by: "Maya Chen" },
   personal: { locked: false, layer: "workspace", by: "you" },
 };
+
+/** What "Test" finds for a new source. */
+export const newSourceProbe = {
+  git: { skills: 6, commit: "a41c9e2", layout: "skills/*/SKILL.md" },
+  server: { skills: 9, zips: 9, sha256: "sha256 c07a…19fe" },
+  /** An ssh URL's host key, shown before corev trusts the host. */
+  hostKey: { host: "github.acme.dev", type: "ED25519", fingerprint: "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM" },
+  connectedAccounts: [
+    { id: "gh-acme", label: "acme-bot on GitHub", host: "github" },
+    { id: "gl-maya", label: "maya on GitLab", host: "gitlab" },
+  ],
+};
+
+/** The update review for an installed skill: what moved, and the diff to read before taking it. */
+export const skillUpdateReview = {
+  skill: "webhook-delivery",
+  from: "1.2.0",
+  to: "1.3.0",
+  fromPin: "3127047",
+  toPin: "8a1f3c9",
+};
+
+/** A tag that moved after install: the review shows both commits. */
+export const movedTagReview = { skill: "pr-size-limits", tag: "v1.4.0", was: "9b2e7f1", now: "4c81a0d" };
 
 // --- Import ---
 
@@ -2148,12 +2231,15 @@ export const importGit = {
 export const importUpload = {
   fileName: "team-skills.zip",
   size: "48 kB",
+  sha256: "sha256 3f9c…0d2e",
   entries: [
     { path: "payments-retries/SKILL.md", ok: true },
     { path: "payments-retries/references/backoff.md", ok: true },
     { path: "payments-retries/scripts/check.sh", ok: false, note: "Script: kept as reference, never run" },
     { path: "copy-style/SKILL.md", ok: true },
     { path: "__MACOSX/._SKILL.md", ok: false, note: "Ignored" },
+    { path: "copy-style/references/style.md", ok: false, note: "Refused: symbolic link" },
+    { path: "../../.ssh/config", ok: false, note: "Refused: path leaves the zip" },
   ],
 };
 

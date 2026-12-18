@@ -13,6 +13,7 @@ import {
   CircleMinus,
   CirclePlus,
   ClipboardPaste,
+  Download,
   FileArchive,
   FileCode,
   FileText,
@@ -22,6 +23,7 @@ import {
   GitBranch,
   Info,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Upload,
@@ -40,7 +42,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -51,7 +53,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { agents, convertSample, type ConvertSourceId, convertSources, importGit, importPaste, importSkillDocs, importUpload, registrySkills } from "../data";
 import { Code } from "../kit";
 import { InstallReviewDialog } from "./skill-install-review";
-import { GitHostIcon, LanguageIcon } from "./skill-market";
+import { LanguageIcon } from "./skill-market";
+import { CloneNote, GitHostIcon, type GitAuth, GitSignIn, SecretNote, urlHost, urlProblem } from "./skill-sources";
 
 export type ImportTab = "git" | "upload" | "paste" | "convert";
 type Step = "source" | "preview";
@@ -248,6 +251,11 @@ function ImportBody({
   const [ref, setRef] = useState(importGit.ref);
   const [scan, setScan] = useState<"idle" | "scanning" | "done">(preview0 && initialTab === "git" ? "done" : "idle");
   const [picked, setPicked] = useState<string[]>(() => importGit.found.filter((f) => f.valid).map((f) => f.path));
+  const [gitAuth, setGitAuth] = useState<GitAuth>("none");
+  const [account, setAccount] = useState("gh-acme");
+  const [secret, setSecret] = useState("");
+  // Keep following adds the repo as a source that's checked daily; import once copies these files and stops.
+  const [follow, setFollow] = useState<"follow" | "once">("follow");
 
   // Upload
   const [fileName, setFileName] = useState<string | null>(initialTab === "upload" ? (droppedName ?? (preview0 ? importUpload.fileName : null)) : null);
@@ -275,7 +283,7 @@ function ImportBody({
   };
 
   const canNext = {
-    git: scan === "done" && picked.length > 0,
+    git: scan === "done" && picked.length > 0 && !urlProblem(url, "git"),
     upload: fileName !== null,
     paste: pasteCheck.errors.length === 0,
     convert: rules.trim().length > 0,
@@ -288,13 +296,14 @@ function ImportBody({
   const doImport = () => {
     const names = tab === "convert" ? [fm.name] : planned.map((p) => p.name);
     const unverified = names.find((n) => !registrySkills.some((r) => r.name === n && r.verified));
-    if (names.length > 1) toast.success(`Imported ${names.length} skills`, { description: "Each stays off until you enable it." });
+    if (tab === "git" && follow === "follow") toast.info(`Following ${url.replace(/^https?:\/\/(www\.)?[^/]+\//, "")}`, { description: "Added under Marketplace → Sources. corev checks it daily and tells you about updates." });
+    if (names.length > 1) toast.success(`Imported ${names.length} skills`, { description: "Each is saved off until you turn it on." });
     onImport(unverified ?? names[0]);
   };
 
   const sourceLabel = {
-    git: `${url.replace(/^https?:\/\/(www\.)?/, "")} @ ${ref}`,
-    upload: fileName ?? importUpload.fileName,
+    git: `${url.replace(/^https?:\/\/(www\.)?/, "")} @ ${ref} · commit ${importGit.commit}${follow === "follow" ? " · following" : " · once"}`,
+    upload: `${fileName ?? importUpload.fileName} · ${importUpload.sha256}`,
     paste: "pasted text",
     convert: rulesName,
   }[tab];
@@ -335,7 +344,34 @@ function ImportBody({
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <TabsContent value="git">
             {step === "source" ? (
-              <GitSource url={url} setUrl={changeUrl} gitRef={ref} setRef={setRef} scan={scan} onScan={runScan} picked={picked} setPicked={setPicked} />
+              <GitSource
+                url={url}
+                setUrl={changeUrl}
+                gitRef={ref}
+                setRef={setRef}
+                scan={scan}
+                onScan={runScan}
+                picked={picked}
+                setPicked={setPicked}
+                signIn={
+                  <GitSignIn
+                    idPrefix="imp"
+                    auth={gitAuth}
+                    setAuth={(a) => {
+                      setGitAuth(a);
+                      setSecret("");
+                      setScan("idle");
+                    }}
+                    account={account}
+                    setAccount={setAccount}
+                    secret={secret}
+                    setSecret={setSecret}
+                  />
+                }
+                hasSecret={gitAuth === "token" || gitAuth === "deploy-key"}
+                follow={follow}
+                setFollow={setFollow}
+              />
             ) : (
               <Preview planned={planned} sourceLabel={sourceLabel} sourceIcon={sourceIcon} />
             )}
@@ -449,6 +485,10 @@ function GitSource({
   onScan,
   picked,
   setPicked,
+  signIn,
+  hasSecret,
+  follow,
+  setFollow,
 }: {
   url: string;
   setUrl: (v: string) => void;
@@ -458,19 +498,25 @@ function GitSource({
   onScan: () => void;
   picked: string[];
   setPicked: (fn: (p: string[]) => string[]) => void;
+  signIn: ReactNode;
+  hasSecret: boolean;
+  follow: "follow" | "once";
+  setFollow: (v: "follow" | "once") => void;
 }) {
   const valid = importGit.found.filter((f) => f.valid);
+  const problem = urlProblem(url, "git");
   return (
     <div className="space-y-5">
       <FieldGroup className="gap-4">
-        <Field>
+        <Field data-invalid={!!problem || undefined}>
           <FieldLabel htmlFor="imp-git-url">Repository or SKILL.md URL</FieldLabel>
           <InputGroup>
             <InputGroupAddon>
               <GitHostIcon url={url} />
             </InputGroupAddon>
-            <InputGroupInput id="imp-git-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/acme/review-skills" className="font-mono text-xs" />
+            <InputGroupInput id="imp-git-url" value={url} aria-invalid={!!problem} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/acme/review-skills" className="font-mono text-xs" />
           </InputGroup>
+          {problem && <FieldError>{problem}</FieldError>}
         </Field>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <Field className="sm:w-48">
@@ -482,14 +528,17 @@ function GitSource({
               <InputGroupInput id="imp-git-ref" value={gitRef} onChange={(e) => setRef(e.target.value)} className="font-mono text-xs" />
             </InputGroup>
           </Field>
-          <Button variant="secondary" onClick={onScan} disabled={!url.trim() || scan === "scanning"}>
+          <Button variant="secondary" onClick={onScan} disabled={!url.trim() || !!problem || scan === "scanning"}>
             {scan === "scanning" ? <Spinner /> : <Search />} Scan
           </Button>
         </div>
         <FieldDescription className="text-xs">
-          Finds any folder with a SKILL.md, including <Code>.claude/skills/**</Code> and <Code>.corev/skills/**</Code>. A raw URL to one SKILL.md works too. Private repos use your git
-          connectors.
+          Finds <Code>skills/*/SKILL.md</Code>, <Code>.claude/skills</Code>, <Code>.corev/skills</Code>, a root <Code>SKILL.md</Code> and <Code>.claude-plugin/marketplace.json</Code>. A raw URL to one
+          SKILL.md works too.
         </FieldDescription>
+        {signIn}
+        <SecretNote host={urlHost(url) || "the repo's host"} show={hasSecret} />
+        <CloneNote />
       </FieldGroup>
 
       {scan === "done" && (
@@ -555,6 +604,41 @@ function GitSource({
               );
             })}
           </div>
+          <FieldDescription className="text-xs">
+            Pinned to commit <Code>{importGit.commit}</Code>. Each skill is copied into corev; reviews never fetch from the repo.
+          </FieldDescription>
+        </FieldSet>
+      )}
+
+      {scan === "done" && (
+        <FieldSet>
+          <FieldLegend variant="label">After this import</FieldLegend>
+          <RadioGroup value={follow} onValueChange={(v) => setFollow(v as "follow" | "once")} className="gap-2">
+            <FieldLabel htmlFor="imp-follow">
+              <Field orientation="horizontal">
+                <RadioGroupItem value="follow" id="imp-follow" />
+                <FieldContent>
+                  <FieldTitle>
+                    <RefreshCw className="size-4 text-muted-foreground" /> Keep following for updates
+                  </FieldTitle>
+                  <FieldDescription className="text-xs">
+                    Adds the repo under Marketplace → Sources. corev checks <span className="font-mono">{gitRef}</span> daily and shows updates with a diff. Nothing updates by itself.
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            </FieldLabel>
+            <FieldLabel htmlFor="imp-once">
+              <Field orientation="horizontal">
+                <RadioGroupItem value="once" id="imp-once" />
+                <FieldContent>
+                  <FieldTitle>
+                    <Download className="size-4 text-muted-foreground" /> Import once
+                  </FieldTitle>
+                  <FieldDescription className="text-xs">Copies these skills and forgets the repo. No updates.</FieldDescription>
+                </FieldContent>
+              </Field>
+            </FieldLabel>
+          </RadioGroup>
         </FieldSet>
       )}
     </div>
@@ -595,7 +679,7 @@ function UploadSource({ fileName, setFileName }: { fileName: string | null; setF
           <Upload className="size-5 text-muted-foreground" />
         </span>
         <p className="font-medium">Drop a .zip, a folder or .md files</p>
-        <p className="text-xs text-muted-foreground">Up to 5 MB. Every folder with a SKILL.md becomes a skill.</p>
+        <p className="text-xs text-muted-foreground">Up to 5 MB. Every folder with a SKILL.md becomes a skill. Links and paths outside the zip are refused.</p>
         <div className="mt-1 flex flex-wrap justify-center gap-2">
           <Button variant="outline" size="sm" onClick={() => filesRef.current?.click()}>
             <FileUp /> Choose files
@@ -633,11 +717,12 @@ function UploadSource({ fileName, setFileName }: { fileName: string | null; setF
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <FileArchive className="size-4 text-muted-foreground" />
             <span className="min-w-0 truncate font-mono text-sm font-medium">{fileName}</span>
-            <span className="text-xs text-muted-foreground">{single ? "1.1 kB · 1 skill found" : `${importUpload.size} · 2 skills found`}</span>
+            <span className="text-xs text-muted-foreground">{single ? "1.1 kB · 1 skill found" : `${importUpload.size} · 2 skills found · ${importUpload.sha256}`}</span>
           </div>
           <ul className="divide-y rounded-lg border">
             {entries.map((e) => {
               const script = !e.ok && e.note?.toLowerCase().startsWith("script");
+              const refused = !e.ok && e.note?.startsWith("Refused");
               return (
                 <li key={e.path} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
                   {e.ok ? (
@@ -651,8 +736,8 @@ function UploadSource({ fileName, setFileName }: { fileName: string | null; setF
                   {e.ok ? (
                     <span className="text-xs text-muted-foreground">ok</span>
                   ) : (
-                    <Badge className={script ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" : undefined} variant={script ? "default" : "secondary"}>
-                      {e.note}
+                    <Badge className={script ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" : undefined} variant={script ? "default" : refused ? "destructive" : "secondary"}>
+                      {refused && <Ban />} {e.note}
                     </Badge>
                   )}
                 </li>

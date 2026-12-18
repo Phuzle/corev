@@ -39,8 +39,8 @@ import { useNav } from "../lib/nav";
 import { SiteFooter, SiteHeader } from "./site-chrome";
 import { CategoryIcon, LanguageIcon } from "./skill-market";
 
-/** acme/corev-skills is a private registry; it never shows on the public site. */
-const publicSkills = registrySkills.filter((s) => s.registry !== "acme/corev-skills");
+/** The site shows the official registry only; other sources are added in corev and never show here. */
+const publicSkills = registrySkills.filter((s) => s.registry === "phuzle/corev-skills");
 
 const languageLabels: Record<string, string> = {
   typescript: "TypeScript",

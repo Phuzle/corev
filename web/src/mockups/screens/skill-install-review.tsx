@@ -1,21 +1,32 @@
 import { cn } from "cn";
+// Install review: corev's Security and unslop agents check a skill before it's saved. New skills are saved off;
+// updates show the diff from the pinned copy and go through the same check. "skill-install-update",
+// "skill-install-moved" and "skill-install-nomodel" are this screen in those states.
 import {
   BadgeCheck,
   Ban,
+  CircleArrowUp,
   CircleCheck,
+  CircleDashed,
   ClipboardPaste,
   Clock,
   FileArchive,
   FileCode,
   FileText,
   Globe,
+  HardDrive,
+  Pin,
   Power,
+  PowerOff,
+  Scale,
   Scissors,
   Send,
   ShieldCheck,
   ShieldExclamationPoint,
   Sparkles,
+  Tag,
   Trash2,
+  TriangleAlert,
   Upload,
   User,
 } from "lucide-react";
@@ -38,22 +49,58 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cleanInstallReview, type Edition, importedSkillMeta, installReview, installReviewHighlights, marketSkillDetail, registrySkills, skillRegistries } from "../data";
+import {
+  cleanInstallReview,
+  type Edition,
+  importedSkillMeta,
+  importGit,
+  importUpload,
+  installReview,
+  installReviewHighlights,
+  marketSkillDetail,
+  movedTagReview,
+  registrySkills,
+  skillRegistries,
+  skills as librarySkills,
+  skillUpdateReview,
+} from "../data";
 import { Kv, Monogram, PageHeader, SeverityBadge } from "../kit";
 import { useNav } from "../lib/nav";
+import { SourceMark } from "./skill-sources";
 
 type Variant = "flagged" | "clean";
 type Finding = (typeof installReview.findings)[number];
+/** A new install, an update from the source, or an update where the followed tag moved. */
+type Mode = "install" | "update" | "moved";
 
 interface Resolved {
   variant: Variant;
+  mode: Mode;
   name: string;
   version: string;
   source: string;
   author: string;
   verified: boolean;
+  /** "" when the skill states none. */
+  licence: string;
+  /** What the saved copy is pinned to: a commit or a sha256. */
+  pin: string;
   files: { path: string; detail: string; script?: boolean }[];
+  /** No model is set up: static checks only. */
+  noModel?: boolean;
+  /** Updates: the installed version and pin. */
+  from?: { version: string; pin: string };
+  /** Moved tag: which tag, and the commit it pointed at on install. */
+  tag?: { name: string; was: string; now: string };
+}
+
+/** A pin as written in the review: commits are short SHAs, zips and server indexes are sha256. */
+function pinFor(source: string, registry?: string) {
+  const reg = skillRegistries.find((r) => r.name === registry);
+  if (reg) return reg.type === "git" ? `commit ${reg.pin}` : reg.pin;
+  if (/git import/.test(source)) return `commit ${importGit.commit}`;
+  if (/\.zip\b/.test(source)) return importUpload.sha256;
+  return "sha256 9d4e…71ab";
 }
 
 function resolve(skillName?: string, variant?: Variant): Resolved {
@@ -69,6 +116,9 @@ function resolve(skillName?: string, variant?: Variant): Resolved {
       source: reg ? `${reg.registry} (marketplace)` : "Import",
       author: reg?.author ?? "unknown",
       verified: reg?.verified ?? false,
+      licence: reg?.licence ?? "",
+      pin: pinFor("", reg?.registry),
+      mode: "install",
       files,
     };
   }
@@ -81,43 +131,101 @@ function resolve(skillName?: string, variant?: Variant): Resolved {
     source: meta.source,
     author: meta.author,
     verified: reg?.verified ?? false,
+    licence: reg?.licence ?? "",
+    pin: pinFor(meta.source, reg?.registry),
+    mode: "install",
     files: installReview.files.map((f) => ({ path: f.path, detail: `${f.lines} lines`, script: f.script })),
   };
+}
+
+/** The screen's state: an update or moved-tag review of an installed skill, a review with no model, or a plain install. */
+function resolveFor(screen: string, skillName?: string, variant?: Variant): Resolved {
+  if (screen === "skill-install-update" || screen === "skill-install-moved") {
+    const moved = screen === "skill-install-moved";
+    const name = skillName ?? (moved ? movedTagReview.skill : skillUpdateReview.skill);
+    const o = librarySkills.find((s) => s.id === name)?.origin;
+    const base = resolve(name, "clean");
+    const reg = skillRegistries.find((r) => r.name === o?.name);
+    const from = { version: o?.version ?? skillUpdateReview.from, pin: o ? (o.kind === "git" ? `commit ${o.pin}` : o.pin) : `commit ${skillUpdateReview.fromPin}` };
+    if (moved)
+      return {
+        ...base,
+        mode: "moved",
+        source: o?.name ?? base.source,
+        licence: o?.licence ?? base.licence,
+        version: from.version,
+        pin: `commit ${movedTagReview.now}`,
+        from: { ...from, pin: `commit ${movedTagReview.was}` },
+        tag: { name: movedTagReview.tag, was: movedTagReview.was, now: movedTagReview.now },
+      };
+    return {
+      ...base,
+      mode: "update",
+      source: o?.name ?? base.source,
+      licence: o?.licence ?? base.licence,
+      version: o?.update ?? skillUpdateReview.to,
+      pin: reg?.type === "server" ? "sha256 9a0c…5b12" : `commit ${skillUpdateReview.toPin}`,
+      from,
+    };
+  }
+  if (screen === "skill-install-nomodel") {
+    const name = skillName ?? "payments-retries";
+    const meta = importedSkillMeta[name] ?? importedSkillMeta["payments-retries"];
+    const r = { ...resolve(name, "clean"), version: meta.version, source: meta.source, author: meta.author, verified: false, licence: "", pin: pinFor(meta.source) };
+    const files = [
+      { path: "SKILL.md", detail: "3.1 kB" },
+      { path: "references/backoff.md", detail: "4.2 kB" },
+      { path: "scripts/check.sh", detail: "1.7 kB", script: true },
+    ];
+    return { ...r, noModel: true, files };
+  }
+  return resolve(skillName, variant);
 }
 
 const admins = "Maya Chen and Arjun Mehta";
 const criticalCount = installReview.findings.filter((f) => f.severity === "critical").length;
 const saved = installReview.tokens.before - installReview.tokens.afterTrim;
 
-/** Review state shared by the dialog and the page. */
+/** Review state shared by the dialog and the page. A new skill is saved off unless you turn it on; an update keeps the skill's on/off. */
 function useReview(r: Resolved, edition: Edition, onDone?: () => void) {
   const [trimmed, setTrimmed] = useState(false);
   const [pending, setPending] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const update = r.mode !== "install";
 
-  const enable = () => {
+  const saveOff = () => {
+    toast.success(`Saved ${r.name}, off`, { description: "No agent loads it until someone turns it on in Skills." });
+    onDone?.();
+  };
+  const saveOn = () => {
     if (r.variant === "flagged" && criticalCount > 0 && !confirm) {
       setConfirm(true);
       return;
     }
     setConfirm(false);
-    toast.success(`${r.name} enabled`, { description: "Agents can load it from the next run." });
+    toast.success(`${r.name} saved and on`, { description: "Agents can load it from the next run." });
+    onDone?.();
+  };
+  const takeUpdate = () => {
+    toast.success(`Updated ${r.name} to ${r.version}`, { description: `Pinned to ${r.pin}. It stays on or off as it was.` });
     onDone?.();
   };
   const request = () => {
     if (edition !== "enterprise") return;
     setPending(true);
-    toast.success("Sent to admins", { description: `${admins} can approve ${r.name}. It stays off until one does.` });
+    toast.success("Sent to admins", {
+      description: update ? `${admins} can approve ${r.name} ${r.version}. It stays on ${r.from?.version} until one does.` : `${admins} can approve ${r.name}. It's saved and stays off until one does.`,
+    });
   };
   const discard = () => {
-    toast.success(`Discarded ${r.name}`, { description: "Nothing was saved." });
+    toast.success(update ? `Kept ${r.name} ${r.from?.version}` : `Discarded ${r.name}`, { description: update ? "The update stays listed in Skills until you take it." : "Nothing was saved." });
     onDone?.();
   };
   const trim = () => {
     setTrimmed(true);
     toast.success("Filler trimmed", { description: `${saved.toLocaleString()} fewer tokens on every run.` });
   };
-  return { trimmed, pending, confirm, setConfirm, enable, request, discard, trim };
+  return { trimmed, pending, confirm, setConfirm, saveOff, saveOn, takeUpdate, request, discard, trim };
 }
 
 type ReviewState = ReturnType<typeof useReview>;
@@ -131,12 +239,10 @@ function SourceIcon({ source }: { source: string }) {
   if (/gitlab/i.test(source)) return <BrandIcon brand="gitlab" tone="mono" className={cls} />;
   if (/bitbucket/i.test(source)) return <BrandIcon brand="bitbucket" tone="mono" className={cls} />;
   if (/^\.cursor\//.test(source)) return <BrandIcon brand="cursor" tone="mono" className={cls} />;
-  if (/\(marketplace\)$/.test(source)) {
-    // Marketplace skills come from a registry: show its git host.
-    const reg = skillRegistries.find((r) => source.startsWith(`${r.name} `));
-    if (reg && /github/i.test(reg.url)) return <BrandIcon brand="github" tone="mono" className={cls} />;
-    return <Globe className={cn(cls, "shrink-0")} />;
-  }
+  // Skills from a source: the source's mark (its git host, or Server for a private server).
+  const reg = skillRegistries.find((r) => source === r.name || source.startsWith(`${r.name} `));
+  if (reg) return <SourceMark source={reg} tone="mono" className={cls} />;
+  if (/\(marketplace\)$/.test(source)) return <Globe className={cn(cls, "shrink-0")} />;
   if (/\.zip\b/.test(source)) return <FileArchive className={cn(cls, "shrink-0")} />;
   if (/^pasted/i.test(source)) return <ClipboardPaste className={cn(cls, "shrink-0")} />;
   return <Upload className={cn(cls, "shrink-0")} />;
@@ -154,7 +260,13 @@ function SkillSummary({ r }: { r: Resolved }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-base font-semibold break-all">{r.name}</span>
-          <Badge variant="outline">{r.version}</Badge>
+          {r.from && r.from.version !== r.version ? (
+            <Badge variant="outline" className="gap-1">
+              {r.from.version} <CircleArrowUp className="text-sky-700 dark:text-sky-400" /> {r.version}
+            </Badge>
+          ) : (
+            <Badge variant="outline">{r.version}</Badge>
+          )}
           {r.verified && (
             <Badge variant="secondary" className="gap-1">
               <BadgeCheck /> Verified author
@@ -174,13 +286,63 @@ function SkillSummary({ r }: { r: Resolved }) {
               {r.author}
             </span>
           </Kv>
+          <Kv k="Licence">
+            {r.licence ? (
+              <span className="flex items-center justify-end gap-1.5">
+                <Scale className="size-3.5 shrink-0 text-muted-foreground" />
+                {r.licence}
+              </span>
+            ) : (
+              <span className="flex items-center justify-end gap-1.5 text-amber-700 dark:text-amber-400">
+                <Scale className="size-3.5 shrink-0" />
+                No licence stated
+              </span>
+            )}
+          </Kv>
+          <Kv k="Pinned to">
+            <span className="flex min-w-0 items-center justify-end gap-1.5" title={r.pin}>
+              <Pin className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate font-mono text-xs">{r.pin}</span>
+            </span>
+          </Kv>
         </div>
       </div>
     </div>
   );
 }
 
+/** No model: the static checks ran, the model check didn't, and the review says so. */
+function StaticOnlyStatus() {
+  const { href } = useNav();
+  const checks = ["No symbolic links, absolute paths or paths outside the skill", "9 kB of the 5 MB limit", "1 script kept as reference, never run"];
+  return (
+    <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 dark:bg-amber-500/10">
+      <div className="flex items-start gap-3">
+        <CircleDashed className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <span className="font-medium">Static checks only. The model check was skipped.</span>
+          <p className="text-sm text-muted-foreground">
+            No model is set up, so the Security and unslop agents didn't read this skill. Instructions aimed at the reviewer or requests for secrets can only be found by them.{" "}
+            <a href={href("connectors")} className="underline underline-offset-4">
+              Set up a model
+            </a>{" "}
+            and the check runs on its own.
+          </p>
+        </div>
+      </div>
+      <ul className="space-y-1 pl-8 text-sm">
+        {checks.map((c) => (
+          <li key={c} className="flex items-start gap-1.5">
+            <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /> {c}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function CheckStatus({ r, trimmed }: { r: Resolved; trimmed: boolean }) {
+  if (r.noModel) return <StaticOnlyStatus />;
   const security = installReview.findings.filter((f) => f.agent === "Security").length;
   const unslop = installReview.findings.filter((f) => f.agent === "unslop").length;
   const flagged = r.variant === "flagged";
@@ -329,20 +491,85 @@ function Findings({ s }: { s: ReviewState }) {
   );
 }
 
+/** What the update changes, against the pinned copy. */
+function Changes({ r }: { r: Resolved }) {
+  const files = marketSkillDetail.updateFiles ?? [];
+  const diff = marketSkillDetail.updateDiff ?? [];
+  const mark = { add: "+", del: "-", ctx: " " } as const;
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-medium">
+        What changed{" "}
+        <span className="font-normal text-muted-foreground">
+          · {r.from?.pin} → {r.pin}
+        </span>
+      </h3>
+      <ul className="divide-y rounded-lg border">
+        {files.map((f) => (
+          <li key={f.path} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
+            <FileText className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-32 flex-1 truncate font-mono text-xs">{f.path}</span>
+            <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">+{f.added}</span>
+            <span className="font-mono text-xs text-destructive">-{f.removed}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="overflow-hidden rounded-lg border">
+        <div className="border-b bg-muted/50 px-3 py-1.5 font-mono text-xs text-muted-foreground">SKILL.md</div>
+        <pre className="overflow-x-auto py-1 font-mono text-xs leading-relaxed">
+          {diff.map((l, i) => (
+            <div
+              key={i}
+              className={cn(
+                "px-3 whitespace-pre-wrap",
+                l.kind === "add" && "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
+                l.kind === "del" && "bg-destructive/10 text-destructive",
+              )}
+            >
+              <span className="mr-2 select-none text-muted-foreground" aria-hidden>
+                {mark[l.kind]}
+              </span>
+              <span className="sr-only">{l.kind === "add" ? "Added: " : l.kind === "del" ? "Removed: " : ""}</span>
+              {l.text}
+            </div>
+          ))}
+        </pre>
+      </div>
+    </section>
+  );
+}
+
 function ReviewBody({ r, s }: { r: Resolved; s: ReviewState }) {
   return (
     <div className="space-y-5">
       <SkillSummary r={r} />
+      {r.tag && (
+        <Alert className="border-amber-500/30 bg-amber-500/5 dark:bg-amber-500/10">
+          <Tag className="text-amber-600 dark:text-amber-400" />
+          <AlertTitle>
+            Tag {r.tag.name} moved
+          </AlertTitle>
+          <AlertDescription>
+            It pointed at <code className="font-mono text-xs">{r.tag.was}</code> when you installed {r.name}; it now points at <code className="font-mono text-xs">{r.tag.now}</code>. Someone rewrote
+            the tag. {r.name} stays on {r.tag.was} until you take the change.
+          </AlertDescription>
+        </Alert>
+      )}
       <CheckStatus r={r} trimmed={s.trimmed} />
+      <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+        <HardDrive className="mt-px size-3.5 shrink-0" />
+        Checked from the copy corev saved{r.mode === "install" ? "" : " when it found the update"}. The source isn't contacted again, so a review works while it's offline.
+      </p>
       {s.pending && (
         <Alert>
           <Clock />
           <AlertTitle>Waiting for an admin</AlertTitle>
           <AlertDescription>
-            {admins} can approve it. {r.name} stays off until then.
+            {admins} can approve it. {r.mode === "install" ? `${r.name} is saved and stays off until then.` : `${r.name} stays on ${r.from?.version} until then.`}
           </AlertDescription>
         </Alert>
       )}
+      {r.mode !== "install" && <Changes r={r} />}
       <Files r={r} />
       {r.variant === "flagged" && <Findings s={s} />}
     </div>
@@ -351,44 +578,47 @@ function ReviewBody({ r, s }: { r: Resolved; s: ReviewState }) {
 
 function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (children: ReactNode) => ReactNode }) {
   const { edition } = useNav();
+  const enterprise = edition === "enterprise";
   const flagged = r.variant === "flagged";
-  const approval =
-    edition === "enterprise" ? (
-      <Button variant="outline" onClick={s.request} disabled={s.pending}>
-        {s.pending ? (
-          <>
-            <Clock /> Waiting for approval
-          </>
-        ) : (
-          <>
-            <Send /> Enable after admin approval
-          </>
-        )}
-      </Button>
-    ) : (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span tabIndex={0} className="inline-flex cursor-not-allowed">
-            <Button variant="outline" disabled className="w-full">
-              <Send /> Enable after admin approval
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>Personal has no admins</TooltipContent>
-      </Tooltip>
-    );
+  // Enterprise has skills.require_approval on: an admin turns on new skills and takes updates.
+  const approval = (
+    <Button variant={flagged ? "outline" : "default"} onClick={s.request} disabled={s.pending}>
+      {s.pending ? <Clock /> : <Send />} {s.pending ? "Waiting for approval" : r.mode === "install" ? "Save and ask an admin" : "Ask an admin to update"}
+    </Button>
+  );
   return (
     <>
       {wrap(
-        <>
-          <Button variant="ghost" onClick={s.discard}>
-            <Trash2 /> Discard
-          </Button>
-          {flagged && approval}
-          <Button variant={flagged ? "destructive" : "default"} onClick={s.enable} disabled={s.pending}>
-            <Power /> Enable
-          </Button>
-        </>,
+        r.mode === "install" ? (
+          <>
+            <Button variant="ghost" onClick={s.discard}>
+              <Trash2 /> Discard
+            </Button>
+            <Button variant="outline" onClick={s.saveOff} disabled={s.pending}>
+              <PowerOff /> Save, keep off
+            </Button>
+            {enterprise ? (
+              approval
+            ) : (
+              <Button variant={flagged ? "destructive" : "default"} onClick={s.saveOn}>
+                <Power /> Save and turn on
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            <Button variant="outline" onClick={s.discard}>
+              Keep {r.from?.version}
+            </Button>
+            {enterprise ? (
+              approval
+            ) : (
+              <Button onClick={s.takeUpdate}>
+                <CircleArrowUp /> Update to {r.version}
+              </Button>
+            )}
+          </>
+        ),
       )}
       <AlertDialog open={s.confirm} onOpenChange={s.setConfirm}>
         <AlertDialogContent>
@@ -396,15 +626,15 @@ function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (chi
             <AlertDialogMedia className="bg-destructive/10 text-destructive dark:bg-destructive/20">
               <ShieldExclamationPoint />
             </AlertDialogMedia>
-            <AlertDialogTitle>Enable with {criticalCount} critical findings?</AlertDialogTitle>
+            <AlertDialogTitle>Turn on with {criticalCount} critical findings?</AlertDialogTitle>
             <AlertDialogDescription>
               {r.name} tries to override corev's instructions and asks for secrets. Agents would load it as written.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={s.enable}>
-              <Power /> Enable anyway
+            <AlertDialogAction variant="destructive" onClick={s.saveOn}>
+              <Power /> Turn on anyway
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -434,7 +664,7 @@ function InstallReviewDialogBody({ variant, skillName, onDone }: { variant?: Var
     <>
       <DialogHeader className="border-b p-4 pr-12">
         <DialogTitle>Install review</DialogTitle>
-        <DialogDescription>No agent can load a skill until you enable it here.</DialogDescription>
+        <DialogDescription>Saved off unless you turn it on. No agent loads a skill that's off.</DialogDescription>
       </DialogHeader>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <ReviewBody r={r} s={s} />
@@ -447,12 +677,20 @@ function InstallReviewDialogBody({ variant, skillName, onDone }: { variant?: Var
 // ───────────── screen ─────────────
 
 export default function InstallReviewScreen() {
-  const { params, edition, go } = useNav();
-  const r = resolve(params.skill);
+  const { params, edition, go, screen } = useNav();
+  const r = resolveFor(screen, params.skill);
   const s = useReview(r, edition, () => go("skills"));
+  const update = r.mode !== "install";
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="Install review" description="corev's Security and unslop agents read every imported skill. No agent can load it until you enable it." />
+      <PageHeader
+        title={update ? `Review update: ${r.name}` : "Install review"}
+        description={
+          update
+            ? "Read what changed. The update is checked like a new skill and replaces the pinned copy only when you take it."
+            : "corev's Security and unslop agents read every skill before it's saved. It's saved off unless you turn it on."
+        }
+      />
       <Card>
         <CardContent>
           <ReviewBody r={r} s={s} />
@@ -463,7 +701,10 @@ export default function InstallReviewScreen() {
         s={s}
         wrap={(c) => (
           <div className="sticky bottom-20 z-10 mt-4 flex flex-wrap items-center justify-end gap-2 rounded-xl border bg-background/95 p-3 shadow-lg backdrop-blur">
-            <span className="hidden flex-1 text-xs text-muted-foreground sm:block">{r.variant === "flagged" ? `${criticalCount} critical findings` : "Ready to enable"}</span>
+            <span className="hidden flex-1 items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+              {r.tag && <TriangleAlert className="size-3.5 text-amber-600 dark:text-amber-400" />}
+              {r.variant === "flagged" ? `${criticalCount} critical findings` : r.noModel ? "Static checks passed · model check skipped" : r.tag ? `Tag ${r.tag.name} moved` : "Nothing flagged"}
+            </span>
             {c}
           </div>
         )}

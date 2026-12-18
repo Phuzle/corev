@@ -1,27 +1,34 @@
-// Skills: the library (built-in, library and repo skills) as cards or a table, with multi-select filters
-// in the address (?source=, ?kind=, ?agent=, ?state=) and bulk actions; the Marketplace tab is in skill-market.tsx.
+// Skills: the library (built-in, library, repo skills and skills installed from sources) as cards or a table,
+// with multi-select filters in the address (?source=, ?kind=, ?agent=, ?state=) and bulk actions;
+// the Marketplace tab is in skill-market.tsx, its Sources view in skill-sources.tsx.
 import { cn } from "cn";
 import {
   Bot,
+  CircleArrowUp,
   Copy,
   Download,
   Ellipsis,
+  FileArchive,
   FileText,
   FilterX,
   FlaskConical,
   FolderGit2,
   GitBranch,
   GitFork,
+  Globe,
   Languages,
   Layers,
   Library,
   ListChecks,
   Package,
   Pencil,
+  Pin,
   Plus,
   Power,
   PowerOff,
+  Scale,
   Search,
+  Server,
   ShieldCheck,
   Store,
   Trash2,
@@ -44,12 +51,13 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { repos, type Skill, skills } from "../data";
+import { repos, type Skill, type SkillOrigin, skills } from "../data";
 import { Code, HostIcon, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
 import { SkillDropZone } from "./skill-drop";
 import { SkillImportDialog } from "./skill-import-dialog";
 import { Marketplace } from "./skill-market";
+import { type AddKind, GitHostIcon } from "./skill-sources";
 import { CopyToWorkspaceDialog, ExportSkillsDialog } from "./skill-transfer";
 
 type Tab = "library" | "market";
@@ -62,11 +70,17 @@ const SOURCES: { id: Source; label: string; icon: typeof Package }[] = [
   { id: "repo", label: "Repo", icon: FolderGit2 },
 ];
 const kindOf = (s: Skill): Kind => (s.id.startsWith("lang-") ? "language" : "review");
+/** The Source filter's key: built-in, library or repo, or the name of the source a skill was installed from. */
+const sourceKey = (s: Skill) => s.origin?.name ?? s.source;
+/** On or off, plus "update" when a newer version waits for review. */
+const statesOf = (s: Skill, on: boolean) => [on ? "on" : "off", ...(s.origin?.update ? ["update"] : [])];
+const MARKET_SCREENS = ["skill-market", "skill-registries", "skill-source-add", "skill-source-ssh", "skill-source-server"];
+const ADD_KIND: Record<string, AddKind> = { "skill-source-add": "git", "skill-source-ssh": "ssh", "skill-source-server": "server" };
 const FILTERS = ["source", "kind", "agent", "state"];
 
 export default function SkillsScreen() {
   const { go, screen, params, edition } = useNav();
-  const market = screen === "skill-market" || screen === "skill-registries";
+  const market = MARKET_SCREENS.includes(screen);
   const [tab, setTab] = useState<Tab>(market ? "market" : "library");
   const [query, setQuery] = useState("");
   const [enabled, setEnabled] = useState<Record<string, boolean>>(() => Object.fromEntries(skills.map((s) => [s.id, s.enabled])));
@@ -82,15 +96,17 @@ export default function SkillsScreen() {
 
   const set = (k: string, v: string[]) => go(screen, { ...params, [k]: joinParam(v) });
   const f = Object.fromEntries(FILTERS.map((k) => [k, listParam(params, k)]));
+  // The "Updates to review" mockup opens with the update filter on.
+  if (screen === "skill-updates" && params.state === undefined) f.state = ["update"];
   const all = useMemo(() => skills.filter((s) => !deleted.includes(s.id)), [deleted]);
-  const stateOf = (s: Skill) => (enabled[s.id] ? "on" : "off");
+  const stateOf = (s: Skill) => statesOf(s, enabled[s.id]);
   const q = query.trim().toLowerCase();
   const rows = all.filter(
     (s) =>
-      (!f.source.length || f.source.includes(s.source)) &&
+      (!f.source.length || f.source.includes(sourceKey(s))) &&
       (!f.kind.length || f.kind.includes(kindOf(s))) &&
       (!f.agent.length || s.agents.some((a) => f.agent.includes(a))) &&
-      (!f.state.length || f.state.includes(stateOf(s))) &&
+      (!f.state.length || stateOf(s).some((x) => f.state.includes(x))) &&
       (!q || s.id.includes(q) || s.description.toLowerCase().includes(q) || s.autoAttach.toLowerCase().includes(q)),
   );
   const filtered = !!(q || FILTERS.some((k) => f[k].length));
@@ -99,11 +115,15 @@ export default function SkillsScreen() {
     go(screen, Object.fromEntries(Object.entries(params).filter(([k]) => !FILTERS.includes(k))));
   };
 
-  const sourceN = countBy(all, (s) => s.source);
+  const sourceN = countBy(all, sourceKey);
   const kindN = countBy(all, kindOf);
   const agentN = countBy(all, (s) => s.agents);
   const stateN = countBy(all, stateOf);
-  const sourceOpts: FilterOption[] = SOURCES.map((o) => ({ value: o.id, label: o.label, icon: <o.icon />, count: sourceN.get(o.id) ?? 0 }));
+  const origins = [...new Map(all.filter((s) => s.origin).map((s) => [s.origin!.name, s.origin!])).values()];
+  const sourceOpts: FilterOption[] = [
+    ...SOURCES.map((o) => ({ value: o.id, label: o.label, icon: <o.icon />, count: sourceN.get(o.id) ?? 0 })),
+    ...origins.map((o) => ({ value: o.name, label: o.name, icon: <OriginIcon origin={o} />, count: sourceN.get(o.name) ?? 0 })),
+  ];
   const kindOpts: FilterOption[] = [
     { value: "review", label: "Review", icon: <ListChecks />, count: kindN.get("review") ?? 0 },
     { value: "language", label: "Language pack", icon: <Languages />, count: kindN.get("language") ?? 0 },
@@ -112,6 +132,7 @@ export default function SkillsScreen() {
   const stateOpts: FilterOption[] = [
     { value: "on", label: "On", icon: <Power />, count: stateN.get("on") ?? 0 },
     { value: "off", label: "Off", icon: <PowerOff />, count: stateN.get("off") ?? 0 },
+    { value: "update", label: "Update available", icon: <CircleArrowUp />, count: stateN.get("update") ?? 0 },
   ];
 
   const shownIds = new Set(rows.map((s) => s.id));
@@ -129,6 +150,7 @@ export default function SkillsScreen() {
   // Repo skills live on the base branch, so they can't be exported, copied or deleted here; built-ins can't be deleted.
   const movable = picked.filter((s) => s.source !== "repo");
   const deletable = picked.filter((s) => s.source === "library");
+  const updatable = picked.filter((s) => s.origin?.update);
   const plural = (n: number) => `${n} ${n === 1 ? "skill" : "skills"}`;
 
   const setOn = (s: Skill, on: boolean) => {
@@ -168,12 +190,15 @@ export default function SkillsScreen() {
       className: "w-full max-w-0",
       cell: (s) => (
         <div className="min-w-0">
-          <div className="truncate font-mono text-sm font-medium">{s.id}</div>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-mono text-sm font-medium">{s.id}</span>
+            {s.origin?.update && <UpdateBadge skill={s} />}
+          </div>
           <div className="truncate text-xs text-muted-foreground">{s.description}</div>
         </div>
       ),
     },
-    { id: "source", header: "Source", hideBelow: "@3xl", sortValue: (s) => s.source, cell: (s) => <SourceBadge skill={s} /> },
+    { id: "source", header: "Source", hideBelow: "@3xl", sortValue: sourceKey, cell: (s) => <SourceBadge skill={s} /> },
     { id: "kind", header: "Kind", hideBelow: "@5xl", sortValue: kindOf, className: "text-muted-foreground", cell: (s) => (kindOf(s) === "language" ? "Language pack" : "Review") },
     { id: "agents", header: "Agents", hideBelow: "@4xl", sortValue: (s) => s.agents[0] ?? null, className: "text-muted-foreground", cell: (s) => (s.agents.length > 1 ? `${s.agents[0]} +${s.agents.length - 1}` : s.agents[0]) },
     {
@@ -280,6 +305,11 @@ export default function SkillsScreen() {
           )}
 
           <BulkBar count={picked.length} onClear={clear}>
+            {updatable.length > 0 && (
+              <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => go("skill-install-update", { skill: updatable[0].id })}>
+                <CircleArrowUp /> Review {updatable.length === 1 ? "update" : `${updatable.length} updates`}
+              </Button>
+            )}
             <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toTurnOn.length} onClick={() => setMany(toTurnOn, true)}>
               <Power /> Turn on{toTurnOn.length < picked.length ? ` (${toTurnOn.length})` : ""}
             </Button>
@@ -304,7 +334,7 @@ export default function SkillsScreen() {
         </TabsContent>
 
         <TabsContent value="market">
-          <Marketplace key={edition} initialView={screen === "skill-registries" ? "registries" : "browse"} />
+          <Marketplace key={edition} initialView={screen === "skill-market" ? "browse" : "registries"} initialAdd={ADD_KIND[screen]} />
         </TabsContent>
       </Tabs>
 
@@ -322,7 +352,41 @@ function hitRate(found: string) {
   return b ? a / b : 0;
 }
 
+function OriginIcon({ origin: o }: { origin: SkillOrigin }) {
+  if (o.kind === "server") return <Server />;
+  if (o.kind === "zip") return <FileArchive />;
+  return <GitHostIcon url={o.url ?? ""} tone="mono" fallback={o.url && /^[\w.-]+@/.test(o.url) ? Server : Globe} />;
+}
+
+/** A newer version found by the daily check. Opens the update review; nothing installs by itself. */
+function UpdateBadge({ skill: s }: { skill: Skill }) {
+  const { href } = useNav();
+  return (
+    <Badge asChild className="relative z-10 shrink-0 gap-1 bg-sky-500/15 text-sky-700 hover:bg-sky-500/25 dark:text-sky-400">
+      <a href={href("skill-install-update", { skill: s.id })} onClick={(e) => e.stopPropagation()}>
+        <CircleArrowUp /> {s.origin!.update}
+      </a>
+    </Badge>
+  );
+}
+
 function SourceBadge({ skill: s }: { skill: Skill }) {
+  if (s.origin) {
+    const o = s.origin;
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Badge variant="secondary" className="max-w-48 gap-1" tabIndex={0}>
+            <OriginIcon origin={o} />
+            <span className="truncate font-mono text-xs font-normal">{o.name}</span>
+          </Badge>
+        </TooltipTrigger>
+        <TooltipContent>
+          {o.kind === "zip" ? "Imported once from a zip" : o.kind === "server" ? "Private server" : "Git repo"} · {o.version} · pinned to {o.kind === "git" ? `commit ${o.pin}` : o.pin}
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
   if (s.source === "built-in")
     return (
       <Badge variant="outline" className="gap-1">
@@ -359,6 +423,8 @@ function SkillCard({ skill: s, on, checked, onCheck, actions }: { skill: Skill; 
         <CardDescription className="flex flex-wrap items-center gap-1.5">
           <SourceBadge skill={s} />
           {s.source === "built-in" && <Badge variant="outline">{s.updated}</Badge>}
+          {s.origin && <Badge variant="outline">{s.origin.version}</Badge>}
+          {s.origin?.update && <UpdateBadge skill={s} />}
           {kindOf(s) === "language" && (
             <Badge variant="outline" className="gap-1">
               <Languages /> Language pack
@@ -392,6 +458,16 @@ function SkillCard({ skill: s, on, checked, onCheck, actions }: { skill: Skill; 
             <span className="flex min-w-0 items-center gap-1">
               <HostIcon host={repoHost} className="size-3.5" />
               <span className="min-w-0 truncate font-mono">{s.repo}</span>
+            </span>
+          )}
+          {s.origin && (
+            <span className="flex items-center gap-1" title={`Pinned to ${s.origin.pin}`}>
+              <Pin className="size-3.5" /> <span className="font-mono">{s.origin.pin}</span>
+            </span>
+          )}
+          {s.origin && (
+            <span className="flex items-center gap-1">
+              <Scale className="size-3.5" /> {s.origin.licence || "No licence stated"}
             </span>
           )}
           {s.source !== "built-in" && <span>{s.updated}</span>}
@@ -428,8 +504,18 @@ function SkillActions({ skill: s, on, onToggle, onExport, onDelete }: { skill: S
           <TooltipContent>Actions</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => go("skill-editor", editParams)}>
-            <Pencil /> Edit
+          {s.origin?.update && (
+            <DropdownMenuItem onSelect={() => go("skill-install-update", { skill: s.id })}>
+              <CircleArrowUp /> Review update to {s.origin.update}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onSelect={() => {
+              if (s.origin) toast.info(`Editing makes ${s.id} a fork`, { description: `It stops getting updates from ${s.origin.name}.` });
+              go("skill-editor", editParams);
+            }}
+          >
+            <Pencil /> {s.origin ? "Edit as a fork" : "Edit"}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => toast.info(`Forked ${s.id} to your library`)}>
             <GitFork /> Fork
@@ -439,7 +525,7 @@ function SkillActions({ skill: s, on, onToggle, onExport, onDelete }: { skill: S
               <Download /> Export
             </DropdownMenuItem>
           )}
-          {library && (
+          {library && !s.origin && (
             <DropdownMenuItem onSelect={() => go("skill-publish", { skill: s.id })}>
               <Store /> Publish to marketplace
             </DropdownMenuItem>
@@ -450,7 +536,7 @@ function SkillActions({ skill: s, on, onToggle, onExport, onDelete }: { skill: S
           </DropdownMenuItem>
           {library && (
             <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-              <Trash2 /> Delete
+              <Trash2 /> {s.origin ? "Uninstall" : "Delete"}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
