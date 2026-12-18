@@ -13,6 +13,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { builtinSkillFiles } from "../skills/builtin.gen";
+import { DEFAULT_PUBLISHER, skillRef } from "../skills/market";
 import { detectLanguage, isLanguageId, LANGUAGES, languagesOf, type FileRef, type LanguageId } from "./languages";
 
 export const SKILL_KINDS = ["review", "language"] as const;
@@ -61,6 +62,14 @@ export interface SkillMeta {
 
 export interface Skill extends SkillMeta {
   source: SkillSource;
+  /** Who published it in the marketplace (`phuzle` for built-ins); null for the workspace's own and repo skills. */
+  publisher: string | null;
+  /**
+   * The library name, unique in a merged list and the key for merging, routing, read_skill and
+   * per-workspace state: `name` for Phuzle's, the workspace's own and repo skills,
+   * `publisher/name` for any other publisher's (src/skills/market.ts, skillRef).
+   */
+  ref: string;
   /** Where it came from: `builtin:<name>`, a repo path such as `.corev/skills/x/SKILL.md`, or what the caller passed. */
   origin: string;
   /** The markdown after the frontmatter. */
@@ -88,6 +97,8 @@ export interface ParseOptions {
   source?: SkillSource;
   /** Other files of the skill folder (relative path → text). */
   files?: Record<string, string>;
+  /** The marketplace publisher, if any. */
+  publisher?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +240,8 @@ export function parseSkill(text: string, opts: ParseOptions = {}): Skill {
     version,
     extra,
     source: opts.source ?? "tenant",
+    publisher: opts.publisher ?? null,
+    ref: skillRef(opts.publisher, name),
     origin,
     body,
     files: opts.files ?? {},
@@ -300,6 +313,8 @@ export interface LoadResult {
 
 export interface LoadOptions {
   source: SkillSource;
+  /** The marketplace publisher of every skill in the map. */
+  publisher?: string | null;
   /** Prefix for origins; defaults to `builtin:` for built-ins and the file path otherwise. */
   originOf?: (folderPath: string, name: string) => string;
 }
@@ -353,14 +368,14 @@ export function loadSkillsFromFiles(files: Record<string, string>, opts: LoadOpt
       }
     }
     try {
-      const skill = parseSkill(text, { origin: pathOrigin, folder, source: opts.source, files: rest });
+      const skill = parseSkill(text, { origin: pathOrigin, folder, source: opts.source, files: rest, publisher: opts.publisher });
       if (opts.originOf) skill.origin = opts.originOf(dir, skill.name);
-      const dup = byName.get(skill.name);
+      const dup = byName.get(skill.ref);
       if (dup) {
         errors.push({ origin: skill.origin, message: `another skill named "${skill.name}" is already loaded from ${dup.origin}; this one is ignored` });
         continue;
       }
-      byName.set(skill.name, skill);
+      byName.set(skill.ref, skill);
       skills.push(skill);
     } catch (e) {
       if (e instanceof SkillError) errors.push({ origin: e.origin, message: e.problems.join("; ") });
@@ -441,7 +456,7 @@ let builtinCache: Skill[] | null = null;
 /** The skills shipped in the binary (see scripts/embed-skills.ts). Throws if one is invalid. */
 export function builtinSkills(): Skill[] {
   if (builtinCache) return builtinCache;
-  const r = loadSkillsFromFiles(builtinSkillFiles, { source: "builtin" });
+  const r = loadSkillsFromFiles(builtinSkillFiles, { source: "builtin", publisher: DEFAULT_PUBLISHER });
   if (r.errors.length) throw new Error(`invalid built-in skills: ${r.errors.map((e) => `${e.origin}: ${e.message}`).join("\n")}`);
   builtinCache = r.skills;
   return builtinCache;
@@ -454,7 +469,7 @@ export interface MergeResult {
 }
 
 /**
- * Merges skill lists by name, later lists first: pass `[builtin, tenant, repo]`.
+ * Merges skill lists by library name (`ref`), later lists first: pass `[builtin, tenant, repo]`.
  * A tenant skill replaces a built-in of the same name (a fork). A repo skill
  * never replaces a built-in or tenant skill, so a repo can't weaken the
  * org's review; give it another name instead.
@@ -464,13 +479,13 @@ export function mergeSkills(...lists: Skill[][]): MergeResult {
   const shadowed: MergeResult["shadowed"] = [];
   for (const list of lists) {
     for (const s of list) {
-      const prev = byName.get(s.name);
+      const prev = byName.get(s.ref);
       if (prev && s.source === "repo" && prev.source !== "repo") {
         shadowed.push({ skill: s, by: prev });
         continue;
       }
       if (prev) shadowed.push({ skill: prev, by: s });
-      byName.set(s.name, s);
+      byName.set(s.ref, s);
     }
   }
   return { skills: [...byName.values()], shadowed };
@@ -640,9 +655,9 @@ export function routeSkills(skills: Skill[], input: RouteInput): RoutedSkill[] {
 
   const out: RoutedSkill[] = [];
   for (const skill of skills) {
-    if (exclude.has(skill.name)) continue;
+    if (exclude.has(skill.ref)) continue;
     if (input.agentId !== undefined && !agentMatches(skill, input.agentId)) continue;
-    if (include.has(skill.name)) {
+    if (include.has(skill.ref)) {
       out.push({ skill, reason: "picked", files: paths });
       continue;
     }
@@ -665,7 +680,7 @@ export function routeSkills(skills: Skill[], input: RouteInput): RoutedSkill[] {
       out.push({ skill, reason: "language", files: paths.filter((p) => skill.languages.includes(langOf.get(p) as LanguageId)) });
     }
   }
-  return out.sort((a, b) => REASON_ORDER.indexOf(a.reason) - REASON_ORDER.indexOf(b.reason) || a.skill.name.localeCompare(b.skill.name));
+  return out.sort((a, b) => REASON_ORDER.indexOf(a.reason) - REASON_ORDER.indexOf(b.reason) || a.skill.ref.localeCompare(b.skill.ref));
 }
 
 // ---------------------------------------------------------------------------
@@ -698,18 +713,18 @@ export function skillIndex(skills: (Skill | RoutedSkill)[], opts: { budgetTokens
   const budget = (opts.budgetTokens ?? DEFAULT_INDEX_BUDGET) * CHARS_PER_TOKEN;
   const list = skills.map(asSkill);
   if (list.length === 0) return "";
-  const render = (descMax: number) => list.map((s) => `- ${s.name}: ${clip(s.description, descMax)}`).join("\n");
+  const render = (descMax: number) => list.map((s) => `- ${s.ref}: ${clip(s.description, descMax)}`).join("\n");
   for (const max of [Infinity, 160, 80]) {
     const text = render(max);
     if (text.length <= budget) return text;
   }
   // Describe as many as fit while still naming every other skill.
-  const short = list.map((s) => `- ${s.name}: ${clip(s.description, 80)}`);
+  const short = list.map((s) => `- ${s.ref}: ${clip(s.description, 80)}`);
   for (let k = list.length - 1; k >= 0; k--) {
-    const text = [...short.slice(0, k), `- more skills, by name only: ${list.slice(k).map((s) => s.name).join(", ")}`].join("\n");
+    const text = [...short.slice(0, k), `- more skills, by name only: ${list.slice(k).map((s) => s.ref).join(", ")}`].join("\n");
     if (text.length <= budget) return text;
   }
-  return clip(`- skills, by name only: ${list.map((s) => s.name).join(", ")}`, budget);
+  return clip(`- skills, by name only: ${list.map((s) => s.ref).join(", ")}`, budget);
 }
 
 /** The files of a skill an agent may ask for with read_skill, sorted. */
@@ -729,11 +744,11 @@ function budgeted(text: string, budgetTokens: number, what: string): string {
 /** The full instructions of one skill for read_skill, with its file list, within `budgetTokens`. */
 export function skillBody(skill: Skill, opts: { budgetTokens?: number } = {}): string {
   const files = skillFiles(skill);
-  const head = `# Skill: ${skill.name}\n\n`;
-  const tail = files.length ? `\n\nFiles you can read with read_skill(name: "${skill.name}", path): ${files.join(", ")}` : "";
+  const head = `# Skill: ${skill.ref}\n\n`;
+  const tail = files.length ? `\n\nFiles you can read with read_skill(name: "${skill.ref}", path): ${files.join(", ")}` : "";
   const budget = opts.budgetTokens ?? DEFAULT_BODY_BUDGET;
   const room = Math.max(64, budget - estimateTokens(head + tail));
-  return head + budgeted(skill.body.trimEnd(), room, `skill ${skill.name}`) + tail;
+  return head + budgeted(skill.body.trimEnd(), room, `skill ${skill.ref}`) + tail;
 }
 
 /** JSON schema for the read-only `read_skill` tool. */
@@ -760,8 +775,8 @@ export function readSkill(
   opts: { budgetTokens?: number } = {},
 ): { ok: boolean; text: string } {
   const list = skills.map(asSkill);
-  const skill = list.find((s) => s.name === name);
-  if (!skill) return { ok: false, text: `No skill named "${name}". Available: ${list.map((s) => s.name).join(", ") || "none"}.` };
+  const skill = list.find((s) => s.ref === name);
+  if (!skill) return { ok: false, text: `No skill named "${name}". Available: ${list.map((s) => s.ref).join(", ") || "none"}.` };
   if (!path) return { ok: true, text: skillBody(skill, opts) };
   const key = path.replace(/\\/g, "/").replace(/^\.\//, "");
   const text = skill.files[key];
@@ -784,21 +799,21 @@ export function packSkills(
   const INDEX_HEAD = "# Other skills (not loaded)\n\n";
   // Room kept for a compact index of the skills not inlined.
   const reserve = (rest: Skill[]) =>
-    rest.length ? estimateTokens(INDEX_HEAD + rest.map((s) => `- ${s.name}: ${clip(s.description, 80)}`).join("\n")) + 1 : 0;
+    rest.length ? estimateTokens(INDEX_HEAD + rest.map((s) => `- ${s.ref}: ${clip(s.description, 80)}`).join("\n")) + 1 : 0;
   const inlined: Skill[] = [];
   let used = 0;
   let i = 0;
   for (; i < list.length; i++) {
-    const cost = estimateTokens(`# Skill: ${list[i].name}\n\n${list[i].body.trimEnd()}`) + 1;
+    const cost = estimateTokens(`# Skill: ${list[i].ref}\n\n${list[i].body.trimEnd()}`) + 1;
     if (used + cost + reserve(list.slice(i + 1)) > opts.budgetTokens) break;
     inlined.push(list[i]);
     used += cost;
   }
   const rest = list.slice(i);
-  const parts = inlined.map((s) => `# Skill: ${s.name}\n\n${s.body.trimEnd()}`);
+  const parts = inlined.map((s) => `# Skill: ${s.ref}\n\n${s.body.trimEnd()}`);
   if (rest.length) {
     const index = skillIndex(rest, { budgetTokens: Math.max(16, opts.budgetTokens - used - estimateTokens(INDEX_HEAD) - 1) });
     if (index) parts.push(INDEX_HEAD + index);
   }
-  return { text: parts.join("\n\n"), inlined: inlined.map((s) => s.name), indexed: rest.map((s) => s.name) };
+  return { text: parts.join("\n\n"), inlined: inlined.map((s) => s.ref), indexed: rest.map((s) => s.ref) };
 }

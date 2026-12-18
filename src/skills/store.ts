@@ -2,20 +2,43 @@ import { asc, eq } from "drizzle-orm";
 import { builtinSkills, mergeSkills, parseSkill, type Skill, SKILL_LIMITS, SkillError, splitFrontmatter } from "../engine/skills";
 import type { SkillOrigin } from "../shared/engine";
 import type { Orm, TenantTables } from "../store/orm";
+import { builtinIndex } from "./builtin.gen";
+import { type EnabledBecause, type MarketEntry, type MarketPublisher, resolveEnabled } from "./market";
 
-// The tenant's skill library: SKILL.md texts written or imported in the UI.
-// A tenant skill with a built-in's name replaces that built-in for this
-// tenant. Disabled skills (built-in or tenant) are names in the kv key
-// `skills.disabled`, which runs already pass to the router as `exclude`.
+// The tenant's skill library: SKILL.md texts written or imported in the UI, and this
+// workspace's state for every skill (skill_state). The marketplace's own state (status,
+// default_on…) comes from index.json, embedded for the preinstalled skills (builtinIndex).
+//
+// A tenant skill can replace a built-in only on purpose: saving under a built-in's name needs
+// `fork`, which marks the state row forked. A tenant skill that clashes with a built-in without
+// being a fork (a built-in added later under a name the workspace already used) never replaces
+// it: reviews keep the built-in and the list flags the clash.
 // Skill text is data for the model to read: nothing in it is ever run.
-
-export const DISABLED_KEY = "skills.disabled";
 
 export interface StoredSkill {
   name: string;
   text: string;
   origin: SkillOrigin;
   created_at: number;
+  updated_at: number;
+  updated_by: string | null;
+}
+
+/** Where a skill in this workspace came from. T-18 adds more (git, server). */
+export type SkillSourceKind = "builtin" | "tenant";
+
+/** This workspace's state for one skill, keyed by library name. */
+export interface SkillState {
+  ref: string;
+  source: string;
+  installed: boolean;
+  /** Null until the workspace chooses. */
+  enabled: boolean | null;
+  pinned_version: number | null;
+  /** A tenant skill that replaces the built-in of the same name, on purpose. */
+  forked: boolean;
+  /** An admin turned this revoked skill back on. */
+  allow_revoked: boolean;
   updated_at: number;
   updated_by: string | null;
 }
@@ -50,6 +73,14 @@ export function parseTenantSkill(text: string, name?: string): Skill {
   }
 }
 
+/** The marketplace's state of each preinstalled skill, by library name. */
+export function builtinMarket(): Map<string, MarketEntry & { verified: boolean; publisher_name: string }> {
+  const pubs = builtinIndex.publishers as Record<string, MarketPublisher>;
+  return new Map((builtinIndex.skills as MarketEntry[]).map((e) => [e.name, { ...e, verified: pubs[e.publisher]?.verified ?? false, publisher_name: pubs[e.publisher]?.name ?? e.publisher }]));
+}
+
+const bool = (v: unknown) => v === 1 || v === true;
+
 export class SkillStore {
   constructor(private host: SkillHost) {}
 
@@ -68,12 +99,20 @@ export class SkillStore {
     return (r as StoredSkill | undefined) ?? null;
   }
 
-  /** Saves a SKILL.md under `name` (its frontmatter name must match). `create` refuses to replace a tenant skill. */
-  async save(name: string, text: string, opts: { origin?: SkillOrigin; by?: string; create?: boolean } = {}): Promise<Skill> {
+  /**
+   * Saves a SKILL.md under `name` (its frontmatter name must match). `create` refuses to replace a
+   * tenant skill; a built-in's name needs `fork`, so nothing replaces a built-in by accident.
+   */
+  async save(name: string, text: string, opts: { origin?: SkillOrigin; by?: string; create?: boolean; fork?: boolean } = {}): Promise<Skill> {
     const skill = parseTenantSkill(text, name);
     if (skill.name !== name) throw new SkillStoreError(400, `the frontmatter name "${skill.name}" must be "${name}"`);
     const prev = await this.get(name);
     if (opts.create && prev) throw new SkillStoreError(409, `a skill named "${name}" already exists in this workspace`);
+    const isBuiltin = builtinSkills().some((b) => b.ref === name);
+    const state = isBuiltin ? (await this.states()).get(name) : undefined;
+    if (isBuiltin && !state?.forked && !opts.fork) {
+      throw new SkillStoreError(409, `"${name}" is a built-in skill: save it as a fork to replace it in this workspace (fork: true), or pick another name`);
+    }
     if (!prev && (await this.list()).length >= SKILL_LIMITS.skillsPerSource) throw new SkillStoreError(400, `a workspace can have up to ${SKILL_LIMITS.skillsPerSource} skills`);
     const now = Date.now();
     const { db, t } = this.o;
@@ -82,12 +121,19 @@ export class SkillStore {
       .insert(t.skills)
       .values(row)
       .onConflictDoUpdate({ target: t.skills.name, set: { text: row.text, origin: row.origin, updated_at: row.updated_at, updated_by: row.updated_by } });
+    if (isBuiltin && !state?.forked) await this.setState(name, { source: "tenant", forked: true }, opts.by);
     return skill;
   }
 
-  async delete(name: string): Promise<boolean> {
+  async delete(name: string, by?: string): Promise<boolean> {
     const { db, t } = this.o;
-    return (await db.delete(t.skills).where(eq(t.skills.name, name)).returning({ name: t.skills.name })).length > 0;
+    const gone = (await db.delete(t.skills).where(eq(t.skills.name, name)).returning({ name: t.skills.name })).length > 0;
+    if (gone) {
+      // A fork's built-in comes back; the workspace's on/off choice for that name stays.
+      if (builtinSkills().some((b) => b.ref === name)) await this.setState(name, { source: "builtin", forked: false }, by);
+      else await db.delete(t.skill_state).where(eq(t.skill_state.ref, name));
+    }
+    return gone;
   }
 
   /** Tenant skills, parsed. A row that no longer parses (the format got stricter) is left out. */
@@ -101,23 +147,105 @@ export class SkillStore {
     return out;
   }
 
-  async disabled(): Promise<string[]> {
-    return (await this.host.get<string[]>(DISABLED_KEY)) ?? [];
+  /** This workspace's state for every skill that has any, by library name. */
+  async states(): Promise<Map<string, SkillState>> {
+    const { db, t } = this.o;
+    const rows = await db.select().from(t.skill_state);
+    return new Map(
+      rows.map((r) => [
+        r.ref,
+        {
+          ref: r.ref,
+          source: r.source,
+          installed: bool(r.installed),
+          enabled: r.enabled === null ? null : bool(r.enabled),
+          pinned_version: r.pinned_version ?? null,
+          forked: bool(r.forked),
+          allow_revoked: bool(r.allow_revoked),
+          updated_at: r.updated_at,
+          updated_by: r.updated_by ?? null,
+        },
+      ]),
+    );
   }
 
-  async setEnabled(name: string, enabled: boolean) {
-    const set = new Set(await this.disabled());
-    if (enabled) set.delete(name);
-    else set.add(name);
-    await this.host.set(DISABLED_KEY, [...set].sort());
+  /** Changes part of a skill's state, creating the row when needed. */
+  async setState(ref: string, patch: Partial<Omit<SkillState, "ref" | "updated_at" | "updated_by">>, by?: string): Promise<void> {
+    const prev = (await this.states()).get(ref);
+    const isBuiltin = builtinSkills().some((b) => b.ref === ref);
+    const next = {
+      source: patch.source ?? prev?.source ?? (isBuiltin ? "builtin" : "tenant"),
+      installed: patch.installed ?? prev?.installed ?? true,
+      enabled: patch.enabled !== undefined ? patch.enabled : (prev?.enabled ?? null),
+      pinned_version: patch.pinned_version !== undefined ? patch.pinned_version : (prev?.pinned_version ?? null),
+      forked: patch.forked ?? prev?.forked ?? false,
+      allow_revoked: patch.allow_revoked ?? prev?.allow_revoked ?? false,
+    };
+    const row = {
+      ref,
+      source: next.source,
+      installed: next.installed ? 1 : 0,
+      enabled: next.enabled === null ? null : next.enabled ? 1 : 0,
+      pinned_version: next.pinned_version,
+      forked: next.forked ? 1 : 0,
+      allow_revoked: next.allow_revoked ? 1 : 0,
+      updated_at: Date.now(),
+      updated_by: by ?? null,
+    };
+    const { db, t } = this.o;
+    const { ref: _ref, ...set } = row;
+    await db.insert(t.skill_state).values(row).onConflictDoUpdate({ target: t.skill_state.ref, set });
+  }
+
+  async setEnabled(ref: string, enabled: boolean, by?: string) {
+    await this.setState(ref, { enabled }, by);
   }
 }
 
-/** Built-in skills merged with the tenant's library (a tenant skill replaces a built-in of its name), without disabled ones. */
-export async function librarySkills(host: SkillHost): Promise<Skill[]> {
+/** One skill as this workspace sees it: the skill reviews use, and why it is on or off. */
+export interface LibraryEntry {
+  skill: Skill;
+  row: StoredSkill | null;
+  state: SkillState | null;
+  /** The marketplace's state, for a built-in that isn't forked. */
+  market: (MarketEntry & { verified: boolean; publisher_name: string }) | null;
+  enabled: boolean;
+  because: EnabledBecause;
+  /** A tenant skill that replaces the built-in of its name, on purpose. */
+  forked: boolean;
+}
+
+export interface LibraryView {
+  entries: LibraryEntry[];
+  /** Tenant skills that share a built-in's name without being forks; reviews keep the built-in. */
+  clashes: { skill: Skill; row: StoredSkill | null }[];
+}
+
+/** The workspace's library: built-ins, deliberate forks of them, and its own skills, each with its state. */
+export async function libraryView(host: SkillHost): Promise<LibraryView> {
   const store = new SkillStore(host);
-  const off = new Set(await store.disabled());
-  return mergeSkills(builtinSkills(), await store.skills()).skills.filter((s) => !off.has(s.name));
+  const builtins = builtinSkills();
+  const builtinRefs = new Set(builtins.map((b) => b.ref));
+  const market = builtinMarket();
+  const states = await store.states();
+  const rows = new Map((await store.list()).map((r) => [r.name, r]));
+  const tenant = await store.skills();
+  const clashes = tenant.filter((s) => builtinRefs.has(s.ref) && !states.get(s.ref)?.forked).map((skill) => ({ skill, row: rows.get(skill.name) ?? null }));
+  const kept = tenant.filter((s) => !builtinRefs.has(s.ref) || states.get(s.ref)?.forked);
+  const entries = mergeSkills(builtins, kept).skills.map((skill): LibraryEntry => {
+    const state = states.get(skill.ref) ?? null;
+    const forked = skill.source !== "builtin" && builtinRefs.has(skill.ref);
+    const m = skill.source === "builtin" ? (market.get(skill.ref) ?? null) : null;
+    // No policy locks single skills yet; a lockable one passes its choice as `locked`.
+    const r = resolveEnabled({ market: m, enabled: state?.enabled ?? null, allowRevoked: state?.allow_revoked });
+    return { skill, row: rows.get(skill.name) ?? null, state, market: m, enabled: r.enabled, because: r.because, forked };
+  });
+  return { entries, clashes };
+}
+
+/** The skills reviews in this workspace can use: the library without the ones that are off. */
+export async function librarySkills(host: SkillHost): Promise<Skill[]> {
+  return (await libraryView(host)).entries.filter((e) => e.enabled).map((e) => e.skill);
 }
 
 // ---------------------------------------------------------------- import

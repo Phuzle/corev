@@ -50,6 +50,8 @@ function skill(name: string, front: Partial<Skill> = {}): Skill {
     version: 1,
     extra: {},
     source: "builtin",
+    publisher: null,
+    ref: front.name ?? name,
     origin: `builtin:${name}`,
     body: `## What to look for\n- ${name}\n`,
     files: {},

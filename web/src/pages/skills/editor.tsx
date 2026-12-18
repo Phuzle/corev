@@ -88,7 +88,7 @@ export function SkillEditor({ ws, mode, detail }: { ws: string; mode: Mode; deta
 
   const save = useMutation({
     mutationFn: () =>
-      api<SkillDetail>(wsPath(ws, skillPath(d.name)), { method: "PUT", body: { text: toSkillMd(d, extra), origin: mode === "edit" ? undefined : "editor", create: mode === "new" || undefined } }),
+      api<SkillDetail>(wsPath(ws, skillPath(d.name)), { method: "PUT", body: { text: toSkillMd(d, extra), origin: mode === "edit" ? undefined : "editor", create: mode === "new" || undefined, fork: mode === "customize" || undefined } }),
     onSuccess: (saved) => {
       skip.current = true;
       setProblems(null);

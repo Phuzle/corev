@@ -37,6 +37,20 @@ export interface AgentStatsResponse {
 export type SkillKindId = "review" | "language";
 export type SkillDefaultMode = "on" | "off" | "auto";
 
+/** A skill's state in the marketplace (corev-skills index.json). */
+export interface SkillMarketState {
+  publisher_name: string;
+  verified: boolean;
+  author: string;
+  licence: string;
+  checksum: string;
+  preinstalled: boolean;
+  default_on: boolean;
+  status: "active" | "deprecated" | "revoked";
+  /** Why it is deprecated or revoked. */
+  reason: string | null;
+}
+
 export interface SkillItem {
   name: string;
   description: string;
@@ -48,10 +62,22 @@ export interface SkillItem {
   version: number;
   /** "tenant" when this workspace wrote or imported it (including an edited copy of a built-in). */
   source: "builtin" | "tenant";
-  /** A tenant skill with a built-in's name: it replaces that built-in; deleting it restores the built-in. */
+  /** The library name: `name` for Phuzle's and the workspace's own skills, `publisher/name` for others. */
+  ref: string;
+  /** The marketplace publisher (`phuzle` for built-ins); null for the workspace's own. */
+  publisher: string | null;
+  /** The marketplace's state, the same for everyone; null for the workspace's own skills and forks. */
+  market: SkillMarketState | null;
+  /** A tenant skill saved on purpose as a fork of the built-in of its name: it replaces that built-in; deleting it restores the built-in. */
   forks_builtin: boolean;
+  /** A tenant skill with a built-in's name that isn't a fork: reviews keep the built-in until it is renamed or saved as a fork. */
+  clashes_builtin: boolean;
   /** Off means reviews in this workspace never attach it. */
   enabled: boolean;
+  /** What decided `enabled`: a revoked skill, a locked policy, the workspace's choice, or the default. */
+  enabled_because: "revoked" | "locked" | "workspace" | "default";
+  /** The version this workspace pinned, if any. */
+  pinned_version: number | null;
   /** Other files of the skill (built-ins only), e.g. references/owasp.md. */
   files: string[];
   /** Where a tenant skill came from: written here, or the format it was imported from. */

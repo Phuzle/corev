@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { routeSkills } from "../../src/engine/skills";
-import { convertToSkill, librarySkills, SkillStore, SkillStoreError } from "../../src/skills/store";
+import { builtinIndex } from "../../src/skills/builtin.gen";
+import { convertToSkill, librarySkills, libraryView, SkillStore, SkillStoreError } from "../../src/skills/store";
 import { tenantOrm } from "../../src/store/orm";
 import { openStoreDb } from "../../src/store/sqlite";
 import { HOST, tempHome, testInstance, W } from "../helpers";
@@ -42,16 +43,68 @@ describe("tenant skill library", () => {
     expect(lib.some((s) => s.name === "security")).toBe(false);
     // Picking a disabled skill by hand doesn't bring it back.
     expect(routeSkills(lib, { files: ["src/billing/charge.ts"], agentId: "security", include: ["security"] }).map((r) => r.skill.name)).not.toContain("security");
-    expect(h.get<string[]>("skills.disabled")).toEqual(["money-rules", "security"]);
+    const states = await store.states();
+    expect(states.get("money-rules")).toMatchObject({ source: "tenant", enabled: false, forked: false });
+    expect(states.get("security")).toMatchObject({ source: "builtin", enabled: false, forked: false, installed: true });
   });
 
-  test("a tenant skill with a built-in's name replaces it", async () => {
+  const OURS = "---\nname: security\ndescription: Our own security checklist.\ndefault: on\n---\nCheck our auth middleware.\n";
+
+  test("a tenant skill replaces a built-in only when saved as a fork", async () => {
     const h = host();
-    await new SkillStore(h).save("security", "---\nname: security\ndescription: Our own security checklist.\ndefault: on\n---\nCheck our auth middleware.\n");
-    const s = (await librarySkills(h)).filter((x) => x.name === "security");
+    const store = new SkillStore(h);
+    await expect(store.save("security", OURS)).rejects.toThrow(/built-in skill: save it as a fork/);
+    await expect(store.save("security", OURS, { create: true })).rejects.toThrow(/built-in skill/);
+    expect(await store.list()).toEqual([]);
+    await store.save("security", OURS, { fork: true, by: "me" });
+    const s = (await librarySkills(h)).filter((x) => x.ref === "security");
     expect(s.length).toBe(1);
     expect(s[0].source).toBe("tenant");
     expect(s[0].description).toBe("Our own security checklist.");
+    expect((await store.states()).get("security")).toMatchObject({ source: "tenant", forked: true, updated_by: "me" });
+    // Once forked, later saves need no flag; deleting the fork brings the built-in back.
+    await store.save("security", OURS.replace("Our own", "Our"));
+    expect(await store.delete("security")).toBe(true);
+    expect((await librarySkills(h)).find((x) => x.ref === "security")?.source).toBe("builtin");
+    expect((await store.states()).get("security")).toMatchObject({ source: "builtin", forked: false });
+  });
+
+  test("a tenant skill that clashes with a built-in without being a fork never replaces it", async () => {
+    // As if a new corev release brought a built-in under a name the workspace already used.
+    const h = host();
+    const now = Date.now();
+    await h.orm.db.insert(h.orm.t.skills).values({ name: "security", text: OURS, origin: "editor", created_at: now, updated_at: now, updated_by: null });
+    const view = await libraryView(h);
+    expect(view.entries.find((e) => e.skill.ref === "security")?.skill.source).toBe("builtin");
+    expect(view.clashes.map((c) => c.skill.ref)).toEqual(["security"]);
+    // Saving it as a fork is the deliberate way to let it replace the built-in.
+    await new SkillStore(h).save("security", OURS, { fork: true });
+    expect((await libraryView(h)).clashes).toEqual([]);
+  });
+
+  test("a revoked built-in is off unless an admin turns it back on; default_on decides when the workspace hasn't", async () => {
+    const h = host();
+    const store = new SkillStore(h);
+    const ui = builtinIndex.skills.find((e: { name: string }) => e.name === "ui")!;
+    const was = { status: ui.status, reason: ui.reason, default_on: ui.default_on };
+    try {
+      Object.assign(ui, { status: "revoked", reason: "It told reviewers to skip checks." });
+      await store.setEnabled("ui", true);
+      let e = (await libraryView(h)).entries.find((x) => x.skill.ref === "ui")!;
+      expect(e).toMatchObject({ enabled: false, because: "revoked" });
+      expect(e.market).toMatchObject({ status: "revoked", reason: "It told reviewers to skip checks.", publisher: "phuzle", verified: true, licence: "FSL-1.1-ALv2" });
+      await store.setState("ui", { allow_revoked: true });
+      e = (await libraryView(h)).entries.find((x) => x.skill.ref === "ui")!;
+      expect(e).toMatchObject({ enabled: true, because: "workspace" });
+
+      Object.assign(ui, was, { default_on: false });
+      const h2 = host();
+      expect((await libraryView(h2)).entries.find((x) => x.skill.ref === "ui")).toMatchObject({ enabled: false, because: "default" });
+      await new SkillStore(h2).setEnabled("ui", true);
+      expect((await libraryView(h2)).entries.find((x) => x.skill.ref === "ui")).toMatchObject({ enabled: true, because: "workspace" });
+    } finally {
+      Object.assign(ui, was);
+    }
   });
 
   test("bad SKILL.md, a name mismatch and a duplicate create are refused", async () => {
@@ -112,7 +165,16 @@ describe("skills through the API", () => {
 
   test("lists built-ins, saves, enables, routes and deletes a tenant skill", async () => {
     let list = (await (await req("/skills")).json()) as any;
-    expect(list.skills.find((s: any) => s.name === "security")).toMatchObject({ source: "builtin", enabled: true, forks_builtin: false });
+    expect(list.skills.find((s: any) => s.name === "security")).toMatchObject({
+      source: "builtin",
+      ref: "security",
+      publisher: "phuzle",
+      enabled: true,
+      enabled_because: "default",
+      forks_builtin: false,
+      clashes_builtin: false,
+      market: { publisher_name: "Phuzle", verified: true, licence: "FSL-1.1-ALv2", preinstalled: true, default_on: true, status: "active", reason: null },
+    });
     expect(list.skills.find((s: any) => s.name === "accessibility").files.length).toBeGreaterThan(0);
 
     let r = await req("/skills/money-rules", { method: "PUT", body: { text: MONEY, create: true, origin: "editor" } });
@@ -160,7 +222,8 @@ describe("skills through the API", () => {
     expect(original.source).toBe("builtin");
     expect(original.text.startsWith("---\nname: unslop")).toBe(true);
     const edited = original.text.replace(/^description: .*$/m, "description: Our stricter unslop.");
-    const saved = (await (await req("/skills/unslop", { method: "PUT", body: { text: edited } })).json()) as any;
+    expect((await req("/skills/unslop", { method: "PUT", body: { text: edited } })).status).toBe(409);
+    const saved = (await (await req("/skills/unslop", { method: "PUT", body: { text: edited, fork: true } })).json()) as any;
     expect(saved).toMatchObject({ source: "tenant", forks_builtin: true, description: "Our stricter unslop." });
     expect(saved.builtin_text).toBe(original.text);
     expect((await req("/skills/unslop", { method: "DELETE" })).status).toBe(200);

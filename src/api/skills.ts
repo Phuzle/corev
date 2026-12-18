@@ -2,7 +2,7 @@ import { builtinSkills, parseSkill, routeSkills, type Skill } from "../engine/sk
 import { HttpError } from "../exec";
 import { builtinSkillFiles } from "../skills/builtin.gen";
 import type { SkillDetail, SkillImportPreview, SkillItem, SkillOrigin, SkillRouteResult } from "../shared/engine";
-import { convertToSkill, librarySkills, SkillStore, SkillStoreError, type StoredSkill } from "../skills/store";
+import { convertToSkill, type LibraryEntry, librarySkills, libraryView, type SkillState, SkillStore, SkillStoreError, type StoredSkill } from "../skills/store";
 import { tenant } from "../worker/context";
 import { actorOf, type ApiArea, str } from "./types";
 
@@ -32,7 +32,8 @@ async function wrap<T>(fn: () => T | Promise<T>): Promise<T> {
   }
 }
 
-function item(s: Skill, row: StoredSkill | null, builtinNames: Set<string>, disabled: Set<string>): SkillItem {
+function item(e: { skill: Skill; row: StoredSkill | null; state: SkillState | null; market: LibraryEntry["market"]; enabled: boolean; because: LibraryEntry["because"]; forked: boolean }, clash = false): SkillItem {
+  const { skill: s, row, market: m } = e;
   return {
     name: s.name,
     description: s.description,
@@ -43,8 +44,16 @@ function item(s: Skill, row: StoredSkill | null, builtinNames: Set<string>, disa
     default: s.default,
     version: s.version,
     source: s.source === "builtin" ? "builtin" : "tenant",
-    forks_builtin: s.source !== "builtin" && builtinNames.has(s.name),
-    enabled: !disabled.has(s.name),
+    ref: s.ref,
+    publisher: s.publisher,
+    market: m
+      ? { publisher_name: m.publisher_name, verified: m.verified, author: m.author, licence: m.licence, checksum: m.checksum, preinstalled: m.preinstalled, default_on: m.default_on, status: m.status, reason: m.reason }
+      : null,
+    forks_builtin: e.forked,
+    clashes_builtin: clash,
+    enabled: e.enabled,
+    enabled_because: e.because,
+    pinned_version: e.state?.pinned_version ?? null,
     files: Object.keys(s.files).sort(),
     origin: row?.origin ?? null,
     updated: row?.updated_at ?? null,
@@ -53,18 +62,11 @@ function item(s: Skill, row: StoredSkill | null, builtinNames: Set<string>, disa
 }
 
 async function listItems(): Promise<SkillItem[]> {
-  const st = store();
-  const builtins = builtinSkills();
-  const builtinNames = new Set(builtins.map((s) => s.name));
-  const rows = new Map((await st.list()).map((r) => [r.name, r]));
-  const disabled = new Set(await st.disabled());
-  const tenantSkills = new Map((await st.skills()).map((s) => [s.name, s]));
-  const out = builtins.map((b) => {
-    const t = tenantSkills.get(b.name);
-    return t ? item(t, rows.get(b.name) ?? null, builtinNames, disabled) : item(b, null, builtinNames, disabled);
-  });
-  for (const [name, t] of tenantSkills) if (!builtinNames.has(name)) out.push(item(t, rows.get(name) ?? null, builtinNames, disabled));
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  const view = await libraryView(tenant().store);
+  const out = view.entries.map((e) => item(e));
+  // A clashing tenant skill is listed too (off: reviews keep the built-in), so it can be renamed or forked.
+  for (const c of view.clashes) out.push(item({ skill: c.skill, row: c.row, state: null, market: null, enabled: false, because: "default", forked: false }, true));
+  return out.sort((a, b) => a.ref.localeCompare(b.ref) || Number(a.clashes_builtin) - Number(b.clashes_builtin));
 }
 
 /** A built-in's SKILL.md as shipped. */
@@ -73,18 +75,17 @@ function builtinText(name: string): string | null {
 }
 
 async function detail(name: string): Promise<SkillDetail> {
-  const st = store();
-  const row = await st.get(name);
-  const builtins = builtinSkills();
-  const builtinNames = new Set(builtins.map((s) => s.name));
-  const disabled = new Set(await st.disabled());
-  if (row) {
-    const s = parseSkill(row.text, { source: "tenant", origin: `tenant:${name}` });
-    return { ...item(s, row, builtinNames, disabled), text: row.text, body: s.body, extra: s.extra, builtin_text: builtinNames.has(name) ? builtinText(name) : null };
+  const view = await libraryView(tenant().store);
+  const isBuiltin = builtinSkills().some((s) => s.ref === name);
+  const clash = view.clashes.find((c) => c.skill.ref === name);
+  if (clash) {
+    const row = clash.row!;
+    return { ...item({ skill: clash.skill, row, state: null, market: null, enabled: false, because: "default", forked: false }, true), text: row.text, body: clash.skill.body, extra: clash.skill.extra, builtin_text: builtinText(name) };
   }
-  const b = builtins.find((s) => s.name === name);
-  if (!b) throw new HttpError(404, `no skill "${name}"`);
-  return { ...item(b, null, builtinNames, disabled), text: builtinText(name)!, body: b.body, extra: b.extra, builtin_text: null };
+  const e = view.entries.find((x) => x.skill.ref === name);
+  if (!e) throw new HttpError(404, `no skill "${name}"`);
+  if (e.row) return { ...item(e), text: e.row.text, body: e.skill.body, extra: e.skill.extra, builtin_text: isBuiltin ? builtinText(name) : null };
+  return { ...item(e), text: builtinText(name)!, body: e.skill.body, extra: e.skill.extra, builtin_text: null };
 }
 
 async function preview(text: string, opts: { filename?: string; name?: string; format?: SkillOrigin }): Promise<SkillImportPreview> {
@@ -100,7 +101,7 @@ async function preview(text: string, opts: { filename?: string; name?: string; f
       .split("; ");
   }
   const name = skill?.name;
-  const exists = !name ? null : (await store().get(name)) ? "tenant" : builtinSkills().some((s) => s.name === name) ? "builtin" : null;
+  const exists = !name ? null : (await store().get(name)) ? "tenant" : builtinSkills().some((s) => s.ref === name) ? "builtin" : null;
   return { format: c.format, text: c.text, skill, problems, notes: c.notes, exists };
 }
 
@@ -112,7 +113,7 @@ export const skills: ApiArea = {
     app.get("/api/w/:ws/skills/:name", async (c) => c.json(await call(c, "skills.get", { name: c.req.param("name") })));
     app.put("/api/w/:ws/skills/:name", async (c) => {
       const b = await c.req.json<any>();
-      return c.json(await call(c, "skills.save", { name: c.req.param("name"), text: b.text, origin: b.origin, create: b.create }));
+      return c.json(await call(c, "skills.save", { name: c.req.param("name"), text: b.text, origin: b.origin, create: b.create, fork: b.fork }));
     });
     app.put("/api/w/:ws/skills/:name/enabled", async (c) => c.json(await call(c, "skills.enable", { name: c.req.param("name"), enabled: (await c.req.json<any>()).enabled })));
     app.delete("/api/w/:ws/skills/:name", async (c) => c.json(await call(c, "skills.delete", { name: c.req.param("name") })));
@@ -125,22 +126,22 @@ export const skills: ApiArea = {
       const name = checkName(str(p.name));
       if (typeof p.text !== "string") throw new HttpError(400, "send the SKILL.md as text");
       const origin = ORIGINS.includes(p.origin) ? (p.origin as SkillOrigin) : undefined;
-      await wrap(() => store().save(name, p.text, { origin, by: actorOf(p), create: p.create === true }));
+      await wrap(() => store().save(name, p.text, { origin, by: actorOf(p), create: p.create === true, fork: p.fork === true }));
       // The audit keeps the name and origin, never the text.
-      await tenant().store.audit({ actor: actorOf(p), action: "skill.save", target: name, detail: { origin: origin ?? null, create: p.create === true } });
+      await tenant().store.audit({ actor: actorOf(p), action: "skill.save", target: name, detail: { origin: origin ?? null, create: p.create === true, fork: p.fork === true } });
       return detail(name);
     },
     "skills.delete": async (p) => {
       const name = checkName(str(p.name));
-      if (!(await store().delete(name))) throw new HttpError(404, builtinSkills().some((s) => s.name === name) ? `"${name}" is a built-in skill: turn it off instead` : `no skill "${name}"`);
+      if (!(await store().delete(name, actorOf(p)))) throw new HttpError(404, builtinSkills().some((s) => s.ref === name) ? `"${name}" is a built-in skill: turn it off instead` : `no skill "${name}"`);
       await tenant().store.audit({ actor: actorOf(p), action: "skill.delete", target: name });
       return { ok: true };
     },
     "skills.enable": async (p) => {
       const name = checkName(str(p.name));
       if (typeof p.enabled !== "boolean") throw new HttpError(400, "send enabled: true or false");
-      if (!(await store().get(name)) && !builtinSkills().some((s) => s.name === name)) throw new HttpError(404, `no skill "${name}"`);
-      await store().setEnabled(name, p.enabled);
+      if (!(await store().get(name)) && !builtinSkills().some((s) => s.ref === name)) throw new HttpError(404, `no skill "${name}"`);
+      await store().setEnabled(name, p.enabled, actorOf(p));
       await tenant().store.audit({ actor: actorOf(p), action: p.enabled ? "skill.enable" : "skill.disable", target: name });
       return { ok: true, enabled: p.enabled };
     },
@@ -155,7 +156,7 @@ export const skills: ApiArea = {
     "skills.route": async (p): Promise<SkillRouteResult> => {
       const paths = Array.isArray(p.paths) ? p.paths.map(String).filter(Boolean).slice(0, 500) : [];
       const routed = routeSkills(await librarySkills(tenant().store), { files: paths, agentId: p.agent ? str(p.agent) : undefined, include: Array.isArray(p.include) ? p.include.map(String) : [] });
-      return { skills: routed.map((r) => ({ name: r.skill.name, reason: r.reason, files: r.files })) };
+      return { skills: routed.map((r) => ({ name: r.skill.ref, reason: r.reason, files: r.files })) };
     },
   }),
 };

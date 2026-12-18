@@ -224,6 +224,11 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     expect(await skills.list()).toMatchObject([{ name: "money-rules", origin: "skill", updated_by: null }]);
     await skills.setEnabled("security", false);
     expect((await librarySkills(host)).some((s) => s.name === "security")).toBe(false);
+    expect((await skills.states()).get("security")).toMatchObject({ source: "builtin", installed: true, enabled: false, forked: false, allow_revoked: false, pinned_version: null });
+    await skills.save("security", "---\nname: security\ndescription: Ours.\n---\nCheck.\n", { fork: true });
+    expect((await skills.states()).get("security")).toMatchObject({ source: "tenant", forked: true, enabled: false });
+    expect(await skills.delete("security")).toBe(true);
+    expect((await skills.states()).get("security")).toMatchObject({ source: "builtin", forked: false });
     expect(await skills.delete("money-rules")).toBe(true);
     expect(await skills.delete("money-rules")).toBe(false);
   });

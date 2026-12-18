@@ -74,7 +74,7 @@ function ImportBody({ ws, onClose }: { ws: string; onClose: () => void }) {
 
   const save = useMutation({
     mutationFn: (pv: SkillImportPreview) =>
-      api<SkillDetail>(wsPath(ws, skillPath(pv.skill!.name)), { method: "PUT", body: { text: pv.text, origin: pv.format, create: pv.exists !== "tenant" } }),
+      api<SkillDetail>(wsPath(ws, skillPath(pv.skill!.name)), { method: "PUT", body: { text: pv.text, origin: pv.format, create: pv.exists !== "tenant", fork: pv.exists === "builtin" || undefined } }),
     onSuccess: (d) => {
       qc.setQueryData(qk(ws, "skills", d.name), d);
       void qc.invalidateQueries({ queryKey: qk(ws, "skills") });

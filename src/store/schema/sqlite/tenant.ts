@@ -169,6 +169,22 @@ export const skills = table("skills", {
   updated_by: text(),
 });
 
+// 4b: this workspace's state for each skill, by library name (T-09): Phuzle's skills and the
+// workspace's own by bare name, others as publisher/name. The marketplace's state (status,
+// default_on…) comes from index.json and is never stored here. Booleans are 0/1; enabled is
+// null until the workspace chooses.
+export const skill_state = table("skill_state", {
+  ref: text().primaryKey(),
+  source: text().notNull(),
+  installed: integer().notNull().default(1),
+  enabled: integer(),
+  pinned_version: integer(),
+  forked: integer().notNull().default(0),
+  allow_revoked: integer().notNull().default(0),
+  updated_at: integer().notNull(),
+  updated_by: text(),
+});
+
 // 5: alerts (M4).
 export const alert_channels = table(
   "alert_channels",
