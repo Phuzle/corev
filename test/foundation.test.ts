@@ -102,7 +102,7 @@ describe("vault", () => {
     expect(existsSync(paths.masterKey)).toBe(false);
     const again = await Vault.open(control);
     expect(again.locked).toBe(true);
-    expect(async () => await again.tenantKey(id)).toThrow(/locked/);
+    await expect(again.tenantKey(id)).rejects.toThrow(/locked/);
     expect(again.unlock("wrong passphrase!")).toBe(false);
     expect(again.unlock("a long passphrase")).toBe(true);
     expect((await again.tenantKey(id)).equals(dek)).toBe(true);
