@@ -146,25 +146,33 @@ export function EnabledSwitch({ ws, skill, id }: { ws: string; skill: Pick<Skill
 /** Deletes a tenant skill; for an edited built-in that brings the shipped version back. */
 export function DeleteSkillDialog({
   ws,
-  skill,
+  skill: given,
+  installed: givenInstalled,
   open,
   onOpenChange,
   onDone,
 }: {
   ws: string;
   skill: Pick<SkillItem, "name" | "ref" | "forks_builtin"> | null;
+  /** A third-party install: removed with skill-installs/uninstall, which takes its source/skill ref. */
+  installed?: boolean;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onDone?: () => void;
 }) {
   const qc = useQueryClient();
+  // The caller clears the skill on close; keep the last one so the closing frame still names it.
+  const [shown, setShown] = useState({ skill: given, installed: givenInstalled });
+  if (given && (given !== shown.skill || givenInstalled !== shown.installed)) setShown({ skill: given, installed: givenInstalled });
+  const { skill, installed } = given ? { skill: given, installed: givenInstalled } : shown;
   const reset = !!skill?.forks_builtin;
-  const m = useWsMutation(ws, (name: string) => api(wsPath(ws, skillPath(name)), { method: "DELETE" }), {
-    success: (_, name) => (reset ? `${name} is back to the built-in` : `Deleted ${name}`),
+  const m = useWsMutation(ws, (name: string) => (installed ? api(wsPath(ws, "/skill-installs/uninstall"), { body: { ref: name } }) : api(wsPath(ws, skillPath(name)), { method: "DELETE" })), {
+    success: (_, name) => (reset ? `${name} is back to the built-in` : installed ? `Uninstalled ${name}` : `Deleted ${name}`),
     onSuccess: (_, name) => {
       // A deleted skill's detail would 404 on refetch; a reset one refetches as the built-in.
       if (!reset) qc.removeQueries({ queryKey: qk(ws, "skills", name) });
       void qc.invalidateQueries({ queryKey: qk(ws, "skills") });
+      if (installed) for (const k of ["skill-installs", "skill-updates", "skill-sources"]) void qc.invalidateQueries({ queryKey: qk(ws, k) });
       onOpenChange(false);
       onDone?.();
     },
@@ -174,11 +182,13 @@ export function DeleteSkillDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogMedia className={reset ? undefined : "bg-destructive/10 text-destructive"}>{reset ? <RotateCcw /> : <Trash2 />}</AlertDialogMedia>
-          <AlertDialogTitle>{reset ? `Reset ${skill?.ref} to the built-in?` : `Delete ${skill?.ref}?`}</AlertDialogTitle>
+          <AlertDialogTitle>{reset ? `Reset ${skill?.ref} to the built-in?` : installed ? `Uninstall ${skill?.ref}?` : `Delete ${skill?.ref}?`}</AlertDialogTitle>
           <AlertDialogDescription>
             {reset
               ? "Your edits are deleted and reviews in this workspace use the shipped version again. Export first to keep a copy."
-              : "Reviews in this workspace stop using it. This can't be undone; export first to keep a copy."}
+              : installed
+                ? "Reviews in this workspace stop using it. Install it again from Marketplace to get it back."
+                : "Reviews in this workspace stop using it. This can't be undone; export first to keep a copy."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -192,7 +202,7 @@ export function DeleteSkillDialog({
             }}
           >
             {m.isPending ? <Loader2 className="animate-spin" /> : reset ? <RotateCcw /> : <Trash2 />}
-            {reset ? "Reset to built-in" : "Delete skill"}
+            {reset ? "Reset to built-in" : installed ? "Uninstall" : "Delete skill"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

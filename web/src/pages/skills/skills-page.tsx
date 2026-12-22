@@ -147,7 +147,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
     const install = instOf.get(s.ref);
     if (!install) return null;
     const src = install.source_id ? srcOf.get(install.source_id) : undefined;
-    return { install, update: updOf.get(s.ref), label: install.source ?? install.kind, type: src ? src.type : install.source_id ? "git" : "zip", url: src?.url, needsApproval: pol.enterprise && pol.requireApproval && !install.approved };
+    return { install, update: updOf.get(s.ref), label: install.source ?? `${install.kind} import`, type: src ? src.type : install.source_id || install.kind === "git" ? "git" : "zip", url: src?.url, needsApproval: pol.enterprise && pol.requireApproval && !install.approved };
   };
   const keyOf = (s: SkillItem) => {
     const o = originOf(s);
@@ -196,7 +196,11 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
   const deleteAll = () => {
     setConfirmDelete(false);
     void bulk
-      .run(deletable, (s) => api(wsPath(ws, skillPath(s.ref)), { method: "DELETE" }), { done: (n) => `Deleted ${countOf(n, "skill")}`, invalidate: [["skills"]], name: (s) => s.ref })
+      .run(
+        deletable,
+        (s) => (instOf.has(s.ref) ? api(wsPath(ws, "/skill-installs/uninstall"), { body: { ref: s.ref } }) : api(wsPath(ws, skillPath(s.ref)), { method: "DELETE" })),
+        { done: (n) => `Deleted ${countOf(n, "skill")}`, invalidate: SOURCE_AREAS, name: (s) => s.ref },
+      )
       .then(clear);
   };
 
@@ -373,7 +377,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
         Reviews in this workspace stop using {deletable.length === 1 ? "it" : "them"}. This can't be undone; export first to keep a copy. Built-ins and edited built-ins in the selection aren't affected.
       </ConfirmBulk>
 
-      <DeleteSkillDialog ws={ws} skill={deleting} open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)} />
+      <DeleteSkillDialog ws={ws} skill={deleting} installed={!!deleting && instOf.has(deleting.ref)} open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)} />
       <PublishDialog name={publishing ?? ""} open={publishing !== null} onOpenChange={(o) => !o && setPublishing(null)} onExport={() => publishing && void exp.run(publishing)} />
     </div>
   );
@@ -520,14 +524,22 @@ function SkillActions({
   const open = (customize?: boolean) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.ref }, search: { customize: customize || undefined } });
   return (
     <div className="flex shrink-0 items-center justify-end gap-1">
-      <Switch checked={on} disabled={en.pending} onCheckedChange={en.set} aria-label={`Use ${s.ref} in reviews`} className="mx-1" />
+      {/* Waiting for an admin: only an admin can turn it on, by approving it first. */}
+      <Switch
+        checked={on}
+        disabled={en.pending || (!on && !!o?.needsApproval && !canApprove)}
+        onCheckedChange={en.set}
+        aria-label={o?.needsApproval && !canApprove ? `${s.ref} waits for an admin to approve it` : `Use ${s.ref} in reviews`}
+        title={o?.needsApproval && !canApprove ? "An admin has to approve this version first" : undefined}
+        className="mx-1"
+      />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.ref}`}>
             <Ellipsis />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="min-w-48">
           <DropdownMenuItem onSelect={() => open()}>
             {builtin ? <Eye /> : <Pencil />} {builtin ? "Open" : "Edit"}
           </DropdownMenuItem>

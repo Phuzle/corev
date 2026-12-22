@@ -506,7 +506,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
           )}
 
           <SecretNote host={host} show={hasSecret} enterprise={enterprise} instance={scope === "instance"} />
-          {scope === "workspace" && enterprise && pol.policy === "approved" && (
+          {scope === "workspace" && enterprise && pol.policy === "approved" && !pol.canManage && (
             <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
               <ShieldCheck className="mt-px size-3.5 shrink-0" /> New sources start unapproved. Their skills stay hidden until an admin approves the source.
             </p>

@@ -465,15 +465,16 @@ function InstallReviewBody({ ws, request, onDone, onCancel }: { ws: string; requ
         const res = await api<{ installed: string[] }>(wsPath(ws, "/skill-imports/save"), { body: { ...request.input, names: request.names, pin: request.pin, replace: request.replace } });
         refs = res.installed;
       }
+      const it = refs.length === 1 ? "it" : "them";
       if (how === "on") {
         for (const ref of refs) {
           if (needsAdmin) await api(wsPath(ws, "/skill-installs/approve"), { body: { ref } });
           await api(wsPath(ws, `${skillPath(ref)}/enabled`), { method: "PUT", body: { enabled: true } });
         }
-        toast.success(`${label} saved and on`, { description: "Agents can load it from the next run." });
+        toast.success(`${label} saved and on`, { description: `Agents can load ${it} from the next run.` });
       } else {
         toast.success(`Saved ${label}, off`, {
-          description: needsAdmin && !pol.canManage ? "An admin turns it on from Skills: corev doesn't notify them, so let them know." : "No agent loads it until someone turns it on in Skills.",
+          description: needsAdmin && !pol.canManage ? `An admin turns ${it} on from Skills: corev doesn't notify admins, so let them know.` : `No agent loads ${it} until someone turns ${it} on in Skills.`,
         });
       }
       for (const k of SOURCE_AREAS) void qc.invalidateQueries({ queryKey: qk(ws, ...k) });
@@ -540,13 +541,15 @@ function InstallReviewBody({ ws, request, onDone, onCancel }: { ws: string; requ
         <Button variant="ghost" onClick={onCancel} disabled={busy}>
           <Trash2 /> Discard
         </Button>
-        {q.data && careful && turnOn(false)}
-        {q.data && (
-          <Button variant={careful || !canTurnOn ? "default" : "outline"} onClick={() => void run("off")} disabled={busy}>
+        {/* A member under require_approval saves off either way: one button, which says who turns it on. */}
+        {q.data && !canTurnOn && turnOn(true)}
+        {q.data && canTurnOn && careful && turnOn(false)}
+        {q.data && canTurnOn && (
+          <Button variant={careful ? "default" : "outline"} onClick={() => void run("off")} disabled={busy}>
             {busy && save.how === "off" ? <Spinner /> : <PowerOff />} Save, keep off
           </Button>
         )}
-        {q.data && !careful && canTurnOn && turnOn(true)}
+        {q.data && canTurnOn && !careful && turnOn(true)}
       </DialogFooter>
       <ConfirmTurnOn open={save.s === "confirm"} onOpenChange={(o) => !o && setSave({ s: "idle" })} name={label} count={critical} onConfirm={() => void run("on")} />
     </>
