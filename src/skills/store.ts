@@ -131,6 +131,9 @@ export class SkillStore {
     const gone = (await db.delete(t.skills).where(eq(t.skills.name, name)).returning({ name: t.skills.name })).length > 0;
     if (gone) {
       await db.delete(t.skill_files).where(eq(t.skill_files.skill, name));
+      // An imported skill's origin and waiting update go with it (T-18).
+      await db.delete(t.skill_installs).where(eq(t.skill_installs.ref, name));
+      await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, name));
       // A fork's built-in comes back; the workspace's on/off choice for that name stays.
       if (builtinSkills().some((b) => b.ref === name)) await this.setState(name, { source: "builtin", forked: false }, by);
       else await db.delete(t.skill_state).where(eq(t.skill_state.ref, name));

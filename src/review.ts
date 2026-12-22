@@ -14,6 +14,7 @@ import { proposeFromRejections, selectMemory } from "./memory";
 import { librarySkills, runSkills } from "./skills/store";
 import type { AgentRun, Finding, RunEvent, RunOptions } from "./engine/types";
 import { HttpError } from "./exec";
+import { modelReviewer, type Reviewer, type ReviewModel } from "./skills/sources/review";
 import { checkPost, orgInstruction } from "./policy/guardrails";
 import { addUsage } from "./connectors";
 import { resolveAll } from "./policy/resolve";
@@ -235,6 +236,35 @@ export async function detectRepo(ws: string, c: Change, force = false): Promise<
     catalog: catalog(await agentStore.agentMap(), (await agentStore.groups()).map((g) => g.id), await tenantSkills()),
     locked: await lockedSetupKeys(c.repo),
     force,
+  });
+}
+
+/**
+ * The install review's model check for third-party skills (T-18): the workspace's default
+ * model under the model policies, with the same redaction and never-send paths as a run.
+ * Null when no model is set up, so the review says it was skipped.
+ */
+export function skillReviewer(): Reviewer {
+  return modelReviewer({
+    choose: async (): Promise<ReviewModel | null> => {
+      const w = await getWorkspace(tenant().id);
+      const values = await policyValues();
+      let m;
+      try {
+        m = (await picker(w, values))([(values["models.default"] as string) ?? ""]);
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 400) return null;
+        throw e;
+      }
+      return {
+        cfg: m.cfg,
+        model: m.model,
+        ref: m.ref,
+        redact: { secrets: values["guardrails.redact_secrets"] !== false, emails: values["guardrails.redact_emails"] === true, custom: (values["guardrails.redact_patterns"] as string[] | undefined) ?? [] },
+        neverSend: (values["guardrails.never_send_paths"] as string[] | undefined) ?? [],
+        opts: { fetch: outboundFetch(values) },
+      };
+    },
   });
 }
 

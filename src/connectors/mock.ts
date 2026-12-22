@@ -12,6 +12,7 @@
 
 import { ciDoctorReply } from "./mock-ci";
 import { describeReply } from "./mock-describe";
+import { skillReviewReply } from "./mock-skill-review";
 import { defaultCapabilities, presetFor } from "./presets";
 import {
   ConnectorError,
@@ -321,6 +322,11 @@ async function chat(cfg: ConnectorConfig, req: ChatRequest, opts: ChatOptions): 
   if (described !== null) {
     emitText(described, opts);
     return result(req, described, [], "end", model);
+  }
+  const skillReview = skillReviewReply(req);
+  if (skillReview !== null) {
+    emitText(skillReview, opts);
+    return result(req, skillReview, [], "end", model);
   }
 
   const tools = new Map((req.tools ?? []).map((t): [string, ToolDef] => [t.name, t]));

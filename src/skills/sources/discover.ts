@@ -125,7 +125,7 @@ export function guessLicence(text: string): string | null {
  * Finds the skills in `files` (paths relative to the repo or archive root), under `subfolder`
  * when one is given. `publisher` is the source's name: every skill is named publisher/name.
  */
-export function discoverSkills(all: Record<string, string>, opts: { publisher: string; subfolder?: string | null }): Discovered {
+export function discoverSkills(all: Record<string, string>, opts: { publisher: string; subfolder?: string | null; topLevel?: boolean }): Discovered {
   const errors: LoadProblem[] = [];
   let files = all;
   const sub = opts.subfolder ? normPath(opts.subfolder) : "";
@@ -137,7 +137,8 @@ export function discoverSkills(all: Record<string, string>, opts: { publisher: s
   const rootLicenceFile = Object.entries(all).find(([p]) => /^(LICEN[CS]E|COPYING)(\.[a-z]+)?$/i.test(p));
   const repoLicence = rootLicenceFile ? (guessLicence(rootLicenceFile[1]) ?? "see the repo's LICENSE") : null;
 
-  const roots = [...ROOTS, ...pluginRoots(files, errors)];
+  // topLevel (imports): a folder whose own subfolders are skills, <name>/SKILL.md.
+  const roots = [...ROOTS, ...pluginRoots(files, errors), ...(opts.topLevel ? [""] : [])];
   const found: Found[] = [];
   const seen = new Map<string, string>();
   const take = (folderMap: Record<string, string>, base: string) => {

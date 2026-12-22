@@ -14,7 +14,8 @@ import { SkillStore } from "../store";
 import { discoverSkills, type Found } from "./discover";
 import { checkHeaderName, checkSourceUrl, type Fetch, SourceError } from "./fetch";
 import { checkRef, type GitAuth, gitSnapshot, type GitUrl, newDeployKey, parseGitUrl, parseKeyscan, type RefKind, scanHostKeys } from "./git";
-import { staticReview, type StaticReview } from "./review";
+import { type ImportInput, type ImportKind, readImport } from "./import";
+import { type Finding, type InstallReview, type Reviewer, reviewSkill, staticFindings } from "./review";
 import { fetchServerSkill, readServerIndex, type ServerAuth } from "./server";
 
 // Third-party skill sources (T-18): git repos and private servers a workspace follows.
@@ -98,8 +99,24 @@ export interface Offered {
   checksum: string;
   version: number | null;
   installed: "no" | "same" | "different";
-  review: StaticReview | null;
+  /** The static checks; the model check runs on the saved copy, after install. */
+  findings: Finding[];
 }
+
+/** A skill in a one-time import, as its preview shows it. */
+export interface ImportOffer {
+  name: string;
+  path: string;
+  description: string;
+  licence: string | null;
+  author: string | null;
+  checksum: string;
+  /** builtin: refused; tenant: a skill of that name exists (replace to overwrite); same: already imported as is. */
+  exists: "no" | "builtin" | "tenant" | "same";
+  findings: Finding[];
+}
+
+const IMPORT_KINDS: ImportKind[] = ["zip", "folder", "url"];
 
 export interface SourceDeps {
   store: TenantStore;
@@ -107,6 +124,8 @@ export interface SourceDeps {
   run?: Parameters<typeof gitSnapshot>[3]["run"];
   outbound?: OutboundPolicy;
   policy?: { sources: SourcesPolicy; requireApproval: boolean };
+  /** The model check of the install review; without one it is skipped. */
+  reviewer?: Reviewer;
   now?: () => number;
 }
 
@@ -398,7 +417,7 @@ export class SkillSources {
           checksum: f.checksum,
           version: snap.versions.get(f.skill.ref) ?? null,
           installed: !i ? "no" : i.checksum === f.checksum ? "same" : "different",
-          review: staticReview(f),
+          findings: staticFindings(f),
         };
       }),
     };
@@ -413,7 +432,7 @@ export class SkillSources {
    * Installs skills from a source, by name, from a fresh fetch. Each is stored whole, pinned,
    * and saved off; under skills.require_approval it stays off until an admin approves it.
    */
-  async install(id: string, names: string[], actor: { name: string; admin: boolean }): Promise<{ installed: string[]; pin: string }> {
+  async install(id: string, names: string[], actor: { name: string; admin: boolean }): Promise<{ installed: string[]; pin: string; reviews: Record<string, InstallReview> }> {
     const r = await this.row(id);
     await this.assertAllowed(r);
     const want = new Set(names.map(String));
@@ -425,19 +444,23 @@ export class SkillSources {
     const policy = await sourcesPolicy(this.deps);
     const builtins = new Set(builtinSkills().map((b) => b.ref));
     const installed: string[] = [];
+    const reviews: Record<string, InstallReview> = {};
+    // A source's skills are named source/skill: they can't take a built-in's bare name.
+    const clash = picked.find((f) => builtins.has(f.skill.ref));
+    if (clash) throw new SourceError(409, `"${clash.skill.ref}" would replace a built-in skill`);
     for (const f of picked) {
-      // A source's skills are named source/skill: they can't take a built-in's bare name.
-      if (builtins.has(f.skill.ref)) throw new SourceError(409, `"${f.skill.ref}" would replace a built-in skill`);
-      await this.write(f.skill.ref, f, { source_id: r.id, kind: r.type, pin: snap.pin, version: snap.versions.get(f.skill.ref) ?? f.skill.version ?? 1, approved: !policy.requireApproval || actor.admin, by: actor.name });
+      const review = await reviewSkill({ name: f.skill.ref, files: f.files }, this.deps.reviewer);
+      await this.write(f.skill.ref, f, { source_id: r.id, kind: r.type, pin: snap.pin, version: snap.versions.get(f.skill.ref) ?? f.skill.version ?? 1, approved: !policy.requireApproval || actor.admin, by: actor.name, review });
       installed.push(f.skill.ref);
+      reviews[f.skill.ref] = review;
     }
     await this.recordCheck(r.id, { pin: snap.pin, kind: snap.kind });
-    await this.deps.store.audit({ actor: actor.name, action: "skill.install", target: r.name, detail: { skills: installed, pin: snap.pin } });
-    return { installed, pin: snap.pin };
+    await this.deps.store.audit({ actor: actor.name, action: "skill.install", target: r.name, detail: { skills: installed, pin: snap.pin, model_check: Object.fromEntries(Object.entries(reviews).map(([k, v]) => [k, v.model.state])) } });
+    return { installed, pin: snap.pin, reviews };
   }
 
   /** Stores one skill's files, install row and state (off). Replaces an earlier copy of the same ref. */
-  private async write(ref: string, f: Pick<Found, "files" | "checksum" | "licence" | "author" | "path">, m: { source_id: string | null; kind: string; pin: string; version: number; approved: boolean; by: string; keepEnabled?: boolean }) {
+  private async write(ref: string, f: Pick<Found, "files" | "checksum" | "licence" | "author" | "path">, m: { source_id: string | null; kind: string; pin: string; version: number; approved: boolean; by: string; review: InstallReview; keepEnabled?: boolean }) {
     const skills = new SkillStore(this.deps.store);
     const prev = (await skills.states()).get(ref);
     const { t } = this.o;
@@ -454,7 +477,7 @@ export class SkillSources {
         .filter(([p]) => p !== "SKILL.md")
         .map(([path, text]) => ({ skill: ref, path, text }));
       if (rows.length) await db.insert(t.skill_files).values(rows);
-      const install = { ref, source_id: m.source_id, kind: m.kind, path: f.path, pin: m.pin, checksum: f.checksum, version: m.version, licence: f.licence, author: f.author, approved_pin: m.approved ? m.pin : null, review: JSON.stringify(staticReview(f as Found)), installed_at: now, installed_by: m.by };
+      const install = { ref, source_id: m.source_id, kind: m.kind, path: f.path, pin: m.pin, checksum: f.checksum, version: m.version, licence: f.licence, author: f.author, approved_pin: m.approved ? m.pin : null, review: JSON.stringify(m.review), installed_at: now, installed_by: m.by };
       const { ref: _r, ...set } = install;
       await db.insert(t.skill_installs).values(install).onConflictDoUpdate({ target: t.skill_installs.ref, set });
       await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, ref));
@@ -499,6 +522,7 @@ export class SkillSources {
         continue;
       }
       const { "SKILL.md": text, ...files } = f.files;
+      const review = await reviewSkill({ name: i.ref, files: f.files }, this.deps.reviewer);
       const u = {
         ref: i.ref,
         pin: snap.pin,
@@ -507,7 +531,7 @@ export class SkillSources {
         text,
         files: JSON.stringify({ files, path: f.path, licence: f.licence, author: f.author }),
         moved: moved ? JSON.stringify(moved) : null,
-        review: JSON.stringify(staticReview(f)),
+        review: JSON.stringify(review),
         found_at: this.now(),
       };
       const { ref: _r, ...set } = u;
@@ -561,7 +585,9 @@ export class SkillSources {
     if (i.source_id) await this.assertAllowed(await this.row(i.source_id));
     const extra = JSON.parse(u.files) as { files: Record<string, string>; path: string; licence: string | null; author: string | null };
     const policy = await sourcesPolicy(this.deps);
-    await this.write(ref, { files: { "SKILL.md": u.text, ...extra.files }, checksum: u.checksum, licence: extra.licence, author: extra.author, path: extra.path }, { source_id: i.source_id, kind: i.kind, pin: u.pin, version: u.version, approved: !policy.requireApproval || actor.admin, by: actor.name, keepEnabled: true });
+    const files = { "SKILL.md": u.text, ...extra.files };
+    const review = u.review ? (JSON.parse(u.review) as InstallReview) : await reviewSkill({ name: ref, files }, this.deps.reviewer);
+    await this.write(ref, { files, checksum: u.checksum, licence: extra.licence, author: extra.author, path: extra.path }, { source_id: i.source_id, kind: i.kind, pin: u.pin, version: u.version, approved: !policy.requireApproval || actor.admin, by: actor.name, review, keepEnabled: true });
     await this.deps.store.audit({ actor: actor.name, action: "skill.update", target: ref, detail: { from: i.pin, to: u.pin, moved: u.moved ? JSON.parse(u.moved) : null } });
   }
 
@@ -593,6 +619,10 @@ export class SkillSources {
     }
     const policy = await sourcesPolicy(this.deps);
     if (policy.requireApproval && i.approved_pin !== i.pin) return { ok: false, why: "an admin has to approve this version first (skills.require_approval)" };
+    if (!i.source_id && IMPORT_KINDS.includes(i.kind as ImportKind)) {
+      if (policy.sources === "marketplace") return { ok: false, why: "skills.sources allows the marketplace only" };
+      if (policy.sources === "approved" && i.approved_pin !== i.pin) return { ok: false, why: "imports need an admin's approval (skills.sources)" };
+    }
     return { ok: true };
   }
 
@@ -612,8 +642,87 @@ export class SkillSources {
       licence: i.licence ?? null,
       author: i.author ?? null,
       approved: !policy.requireApproval || i.approved_pin === i.pin,
-      review: i.review ? (JSON.parse(i.review) as StaticReview) : null,
+      review: i.review ? (JSON.parse(i.review) as InstallReview) : null,
     }));
+  }
+
+  /** Runs the install review again on the saved copy (after a model was set up, say), or on a waiting update. */
+  async rereview(ref: string, opts: { update?: boolean } = {}): Promise<InstallReview> {
+    const { db, t } = this.o;
+    if (opts.update) {
+      const [u] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, ref));
+      if (!u) throw new SourceError(404, `no update for "${ref}"`);
+      const review = await reviewSkill({ name: ref, files: { "SKILL.md": u.text, ...(JSON.parse(u.files).files as Record<string, string>) } }, this.deps.reviewer);
+      await db.update(t.skill_updates).set({ review: JSON.stringify(review) }).where(eq(t.skill_updates.ref, ref));
+      return review;
+    }
+    const [i] = await db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
+    if (!i) throw new SourceError(404, `"${ref}" isn't an installed third-party skill`);
+    const review = await reviewSkill({ name: ref, files: await new SkillStore(this.deps.store).files(ref) }, this.deps.reviewer);
+    await db.update(t.skill_installs).set({ review: JSON.stringify(review) }).where(eq(t.skill_installs.ref, ref));
+    return review;
+  }
+
+  // ---------------------------------------------------------------- one-time imports
+
+  private async assertImportAllowed() {
+    const policy = await sourcesPolicy(this.deps);
+    if (policy.sources === "marketplace") throw new SourceError(403, "skills.sources allows the marketplace only: imports are off");
+    return policy;
+  }
+
+  /** What a zip, folder or SKILL.md URL holds, checked statically. Stores nothing. */
+  async importPreview(input: ImportInput): Promise<{ label: string; pin: string; skills: ImportOffer[]; errors: string[] }> {
+    await this.assertImportAllowed();
+    const read = await readImport(input, this.deps.fetch);
+    const skills = new SkillStore(this.deps.store);
+    const builtins = new Set(builtinSkills().map((b) => b.ref));
+    const installs = await this.installs();
+    const offers: ImportOffer[] = [];
+    for (const f of read.found) {
+      const row = await skills.get(f.skill.ref);
+      const exists: ImportOffer["exists"] = builtins.has(f.skill.ref) ? "builtin" : !row ? "no" : installs.get(f.skill.ref)?.checksum === f.checksum ? "same" : "tenant";
+      offers.push({ name: f.skill.name, path: f.path, description: f.skill.description, licence: f.licence, author: f.author, checksum: f.checksum, exists, findings: staticFindings(f) });
+    }
+    return { label: read.label, pin: read.pin, skills: offers, errors: read.errors };
+  }
+
+  /**
+   * Saves the picked skills from an import, off, under their own names. `pin` must be the
+   * preview's, so what's saved is what was shown. A built-in's name is refused (fork it in the
+   * editor instead); an existing skill is replaced only when named in `replace`.
+   */
+  async importSave(input: ImportInput, names: string[], opts: { pin: string; replace?: string[] }, actor: { name: string; admin: boolean }): Promise<{ installed: string[]; pin: string; reviews: Record<string, InstallReview> }> {
+    const policy = await this.assertImportAllowed();
+    const read = await readImport(input, this.deps.fetch);
+    if (read.pin !== opts.pin) throw new SourceError(409, "the import changed since the preview: preview it again");
+    const want = new Set(names.map(String));
+    const picked = read.found.filter((f) => want.has(f.skill.name));
+    const missing = [...want].filter((n) => !picked.some((f) => f.skill.name === n));
+    if (!want.size) throw new SourceError(400, "pick the skills to import");
+    if (missing.length) throw new SourceError(404, `not in ${read.label}: ${missing.join(", ")}`);
+    const skills = new SkillStore(this.deps.store);
+    const builtins = new Set(builtinSkills().map((b) => b.ref));
+    const replace = new Set(opts.replace ?? []);
+    for (const f of picked) {
+      if (builtins.has(f.skill.ref)) throw new SourceError(409, `"${f.skill.ref}" is a built-in skill: rename it, or fork the built-in in the editor`);
+      if ((await skills.get(f.skill.ref)) && !replace.has(f.skill.ref)) throw new SourceError(409, `a skill named "${f.skill.ref}" already exists: pass it in replace to overwrite it`);
+    }
+    const ownCount = (await skills.list()).filter((r) => !r.name.includes("/")).length;
+    const added = (await Promise.all(picked.map(async (f) => !(await skills.get(f.skill.ref))))).filter(Boolean).length;
+    if (ownCount + added > SKILL_LIMITS.skillsPerSource) throw new SourceError(400, `a workspace can have up to ${SKILL_LIMITS.skillsPerSource} skills`);
+    // Under "approved sources", an import waits for an admin like a source does.
+    const approved = actor.admin || (!policy.requireApproval && policy.sources !== "approved");
+    const installed: string[] = [];
+    const reviews: Record<string, InstallReview> = {};
+    for (const f of picked) {
+      const review = await reviewSkill({ name: f.skill.ref, files: f.files }, this.deps.reviewer);
+      await this.write(f.skill.ref, { ...f, path: f.path ? `${read.label}/${f.path}` : read.label }, { source_id: null, kind: input.kind, pin: read.pin, version: f.skill.version ?? 1, approved, by: actor.name, review });
+      installed.push(f.skill.ref);
+      reviews[f.skill.ref] = review;
+    }
+    await this.deps.store.audit({ actor: actor.name, action: "skill.import", target: read.label, detail: { kind: input.kind, skills: installed, pin: read.pin, replaced: installed.filter((n) => replace.has(n)), model_check: Object.fromEntries(Object.entries(reviews).map(([k, v]) => [k, v.model.state])) } });
+    return { installed, pin: read.pin, reviews };
   }
 
   /** Uninstalls a third-party skill: its text, files, install row, update and state. */
@@ -638,7 +747,7 @@ export interface UpdateView {
   to: { pin: string; version: number; checksum: string };
   moved: { tag: string; was: string; now: string } | null;
   changes: FileChange[];
-  review: StaticReview | null;
+  review: InstallReview | null;
   found_at: number;
 }
 
