@@ -58,6 +58,8 @@ export async function sourceFetch(url: string, req: SourceRequest): Promise<{ by
   const max = req.maxRedirects ?? 5;
   let u = checkSourceUrl(url);
   const home = req.host.toLowerCase();
+  const secs = Math.round((req.timeoutMs ?? 60_000) / 1000);
+  const timedOut = (e: unknown) => e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
   for (let hop = 0; ; hop++) {
     const onHome = u.host.toLowerCase() === home;
     const headers: Record<string, string> = { "user-agent": "corev", ...req.headers, ...(onHome ? req.auth : {}) };
@@ -71,6 +73,7 @@ export async function sourceFetch(url: string, req: SourceRequest): Promise<{ by
       } as RequestInit);
     } catch (e) {
       if (e instanceof HttpError) throw e;
+      if (timedOut(e)) throw new SourceError(504, `${u.host} didn't answer within ${secs} s`);
       throw new SourceError(502, `${u.host}: ${(e as Error).message}`);
     }
     const location = res.headers.get("location");
@@ -86,7 +89,12 @@ export async function sourceFetch(url: string, req: SourceRequest): Promise<{ by
       const hint = res.status === 401 || res.status === 403 ? " (check the sign-in)" : res.status === 404 ? " (not found, or private without sign-in)" : "";
       throw new SourceError(res.status === 404 ? 404 : 502, `${u.host} answered ${res.status}${hint}`);
     }
-    return { bytes: await readCapped(res, req.maxBytes, u.host), url: u.href, contentType: res.headers.get("content-type") };
+    try {
+      return { bytes: await readCapped(res, req.maxBytes, u.host), url: u.href, contentType: res.headers.get("content-type") };
+    } catch (e) {
+      if (timedOut(e)) throw new SourceError(504, `${u.host} didn't finish sending within ${secs} s: the download is slow or too large`);
+      throw e;
+    }
   }
 }
 

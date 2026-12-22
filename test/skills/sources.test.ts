@@ -364,9 +364,9 @@ describe("review before saving, Test and Browse", () => {
     expect(t.skills.sort()).toEqual(["acme/k8s-baseline", "acme/pii-fields"]);
     expect(await s.list()).toEqual([]);
 
+    // Add fetches once, so Browse lists the skills at once.
     const { source } = await s.add(input, ME);
-    expect((await s.offers())[0].offers).toEqual([]);
-    await s.preview(source.id);
+    expect(source.status.state).toBe("ok");
     const [browse] = await s.offers();
     expect(browse.offers.map((o) => [o.ref, o.installed, o.files.map((f) => f.path)])).toEqual([
       ["acme/k8s-baseline", "no", ["SKILL.md", "references/limits.md"]],
@@ -511,7 +511,8 @@ describe("a git source signed in with a connected account", () => {
     expect(source).toMatchObject({ auth: "account", auth_user: "github", has_secret: false });
     expect(await store.hasSecret(`skill-source:${source.id}`)).toBe(false);
     await s.install(source.id, ["pr-size-limits"], ME);
-    expect(acc.asked).toEqual(["github lena-k/review-skills"]);
+    // Once when it was added, once to install.
+    expect(acc.asked).toEqual(["github lena-k/review-skills", "github lena-k/review-skills"]);
     for (const req of net.seen) expect<string | null>(req.headers.authorization ?? null).toBe(new URL(req.url).host === "api.github.com" ? `Bearer ${token}` : null);
   });
 
@@ -533,6 +534,7 @@ describe("a git source signed in with a connected account", () => {
     const s = new SkillSources({ store: newStore(), fetch: net.fetch, outbound: OPEN, policy: { sources: "any", requireApproval: false }, accounts: acc });
     const { source } = await s.add({ name: "lena-k", type: "git", url: "https://github.com/lena-k/review-skills", ref: "v1.2.0", auth: "account", auth_user: "github" }, ME);
     list.length = 0;
+    net.seen.length = 0;
     expect((await s.check(source.id)).error).toMatch(/isn't connected any more/);
     expect(net.seen).toEqual([]);
   });

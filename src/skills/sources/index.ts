@@ -503,6 +503,16 @@ export class SkillSources {
     });
     // The audit names the source and its sign-in kind, never the secret.
     await this.deps.store.audit({ actor: actor.name, action: "skill_source.add", target: name, detail: { type, host: hostOf(row), auth: row.auth, approved: !!row.approved } });
+    // Fetch once now, so Browse lists its skills. Not a source waiting for approval (nothing is
+    // fetched before an admin approves it), nor one whose deploy key was made just now.
+    if (!publicKey && allowedBy(policy.sources, !!row.approved)) {
+      try {
+        const snap = await this.snapshot(await this.row(id));
+        await this.recordCheck(id, { pin: snap.pin, kind: snap.kind });
+      } catch (e) {
+        await this.recordCheck(id, { error: (e as Error).message });
+      }
+    }
     return { source: await this.get(id), ...(publicKey ? { public_key: publicKey } : {}) };
   }
 
