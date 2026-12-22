@@ -1,6 +1,7 @@
 import { randomBytes, X509Certificate } from "node:crypto";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { builtinSkills, SKILL_LIMITS } from "../../engine/skills";
+import { EDITION } from "../../edition";
 import { HttpError } from "../../exec";
 import { type OutboundPolicy } from "../../policy/outbound";
 import { outboundPolicy } from "../../policy/outbound-fetch";
@@ -117,9 +118,16 @@ const bool = (v: unknown) => v === 1 || v === true;
 /** skills.sources and skills.require_approval for this workspace. */
 export async function sourcesPolicy(deps: Pick<SourceDeps, "policy"> = {}): Promise<{ sources: SourcesPolicy; requireApproval: boolean }> {
   if (deps.policy) return deps.policy;
-  if (!inWorker()) return { sources: SETTINGS["skills.sources"].default as SourcesPolicy, requireApproval: SETTINGS["skills.require_approval"].default === true };
-  const layers = await policyLayers();
-  return { sources: resolve<SourcesPolicy>(layers, "skills.sources").value, requireApproval: resolve<boolean>(layers, "skills.require_approval").value === true };
+  let sources = SETTINGS["skills.sources"].default as SourcesPolicy;
+  let requireApproval = SETTINGS["skills.require_approval"].default === true;
+  if (inWorker()) {
+    const layers = await policyLayers();
+    sources = resolve<SourcesPolicy>(layers, "skills.sources").value;
+    requireApproval = resolve<boolean>(layers, "skills.require_approval").value === true;
+  }
+  // Personal has no approver: nothing waits for one there.
+  if (EDITION === "personal") return { sources: sources === "approved" ? "any" : sources, requireApproval: false };
+  return { sources, requireApproval };
 }
 
 const allowedBy = (policy: SourcesPolicy, approved: boolean) => policy === "any" || (policy === "approved" && approved);
