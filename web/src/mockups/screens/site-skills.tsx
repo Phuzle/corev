@@ -6,7 +6,6 @@ import {
   Braces,
   Clock,
   Copy,
-  Download,
   FileJson,
   FileText,
   FilterX,
@@ -60,14 +59,13 @@ const languageLabel = (l: string) => languageLabels[l] ?? l.charAt(0).toUpperCas
 /** Languages to filter by. Skills tagged "any" match every language. */
 const languages = [...new Set(publicSkills.flatMap((s) => s.languages))].filter((l) => l !== "any").sort((a, b) => languageLabel(a).localeCompare(languageLabel(b)));
 
-type SortKey = "installs" | "updated" | "evals" | "name";
+type SortKey = "updated" | "evals" | "name";
 const sortLabels: Record<SortKey, string> = {
-  installs: "Most installed",
   updated: "Recently updated",
   evals: "Best eval results",
   name: "Name",
 };
-const sortIcons: Record<SortKey, LucideIcon> = { installs: Download, updated: Clock, evals: FlaskConical, name: ArrowDownAZ };
+const sortIcons: Record<SortKey, LucideIcon> = { updated: Clock, evals: FlaskConical, name: ArrowDownAZ };
 
 const unitDays: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
 /** "3 days ago" → 3, so "Recently updated" can sort. */
@@ -91,7 +89,7 @@ const indexSample = (() => {
   "skills": [
     {
       "name": "${s.name}",
-      "version": "${s.version}",
+      "version": ${s.version},
       "author": "${s.author}",
       "verified": ${s.verified},
       "licence": "${s.licence}",
@@ -112,7 +110,7 @@ export default function SiteSkills() {
   const [lang, setLang] = useState("all");
   const [category, setCategory] = useState("all");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
-  const [sort, setSort] = useState<SortKey>("installs");
+  const [sort, setSort] = useState<SortKey>("updated");
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -124,7 +122,6 @@ export default function SiteSkills() {
         (!verifiedOnly || s.verified),
     );
     return list.sort((a, b) => {
-      if (sort === "installs") return b.installs - a.installs;
       if (sort === "updated") return ageDays(a.updated) - ageDays(b.updated);
       if (sort === "evals") return evalScore(b) - evalScore(a);
       return a.name.localeCompare(b.name);
@@ -409,9 +406,6 @@ function SkillCard({ skill }: { skill: RegistrySkill }) {
             </span>
             <span className="inline-flex items-center gap-1">
               <Scale className="size-3.5" /> {skill.licence}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Download className="size-3.5" /> {skill.installs.toLocaleString("en")} installs
             </span>
           </div>
         </CardContent>

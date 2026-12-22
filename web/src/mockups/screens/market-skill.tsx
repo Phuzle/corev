@@ -67,7 +67,7 @@ interface Detail {
   agents: string[];
   paths: string[];
   files: { path: string; size: string }[];
-  versions: { version: string; date: string; notes: string; checksum: string }[];
+  versions: { version: number; date: string; notes: string; checksum: string }[];
   changelog: string;
   skillMd: string;
   fixtures?: EvalFixture[];
@@ -120,8 +120,8 @@ function splitSkillMd(text: string) {
 }
 
 /** The changelog section for one version, without its heading. */
-function changelogEntry(changelog: string, version: string) {
-  const hit = changelog.split(/^## /m).find((p) => p.startsWith(`${version} `));
+function changelogEntry(changelog: string, version: number) {
+  const hit = changelog.split(/^## /m).find((p) => p.startsWith(`v${version} `));
   return hit ? hit.split("\n").slice(1).join("\n").trim() : "";
 }
 
@@ -177,7 +177,7 @@ ${bullets}
       { path: "evals/README.md", size: "1.1 kB" },
     ],
     versions: [{ version: s.version, date: s.updated, notes: "Current release.", checksum }],
-    changelog: `## ${s.version} · ${s.updated}\n- Current release. Earlier versions are in the registry's git history.`,
+    changelog: `## v${s.version} · ${s.updated}\n- Current release. Earlier versions are in the registry's git history.`,
     skillMd,
   };
 }
@@ -229,20 +229,21 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
   const { pairs, body } = splitSkillMd(d.skillMd);
   const langs = s.languages.filter((l) => l !== "any");
 
-  const pin = (version: string) => {
-    if (version === "unpinned") {
+  const pin = (value: string) => {
+    if (value === "unpinned") {
       setInstalled((i) => i && { ...i, pinned: false });
       toast.success(`Unpinned ${s.name}`, { description: "New versions show up as updates. Nothing changes until you review one." });
       return;
     }
+    const version = Number(value);
     setInstalled({ version, pinned: true });
-    toast.success(`Pinned ${s.name} to ${version}`, { description: version === installed?.version ? "It stays on this version." : `Switched from ${installed?.version} and stays there.` });
+    toast.success(`Pinned ${s.name} to v${version}`, { description: version === installed?.version ? "It stays on this version." : `Switched from v${installed?.version} and stays there.` });
   };
 
   const update = (andPin: boolean) => {
     setInstalled({ version: latest, pinned: andPin });
     setUpdateOpen(false);
-    toast.success(`Updated ${s.name} to ${latest}`, { description: andPin ? "Pinned to this version." : "Agents load the new version from the next run." });
+    toast.success(`Updated ${s.name} to v${latest}`, { description: andPin ? "Pinned to this version." : "Agents load the new version from the next run." });
   };
 
   const uninstall = () => {
@@ -258,7 +259,7 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
             <span className="font-mono break-all">{s.name}</span>
             {s.verified && <VerifiedBadge />}
             <Badge variant="outline" className="font-mono">
-              {latest}
+              v{latest}
             </Badge>
           </span>
         }
@@ -271,10 +272,6 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
           </span>
           <span className="flex items-center gap-1">
             <Scale className="size-3.5" /> {s.licence || "No licence stated"}
-          </span>
-          <span className="flex items-center gap-1">
-            <Download className="size-3.5" />
-            <span className="font-medium text-foreground/80 tabular-nums">{s.installs.toLocaleString("en-US")}</span> installs
           </span>
           {isPrivate ? (
             <PrivateRegistryBadge registry={s.registry} />
@@ -293,14 +290,14 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
           {installed ? (
             <>
               <Badge className={cn("h-6 gap-1", installedClass)}>
-                <Check /> Installed {installed.version}
+                <Check /> Installed v{installed.version}
               </Badge>
               {installed.pinned && (
                 <Badge variant="secondary" className="h-6 gap-1">
                   <Pin /> Pinned
                 </Badge>
               )}
-              <Select value={installed.pinned ? installed.version : "unpinned"} onValueChange={pin}>
+              <Select value={installed.pinned ? String(installed.version) : "unpinned"} onValueChange={pin}>
                 <SelectTrigger className="w-36" aria-label="Pin a version">
                   <SelectValue />
                 </SelectTrigger>
@@ -310,15 +307,15 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                   </SelectItem>
                   <SelectSeparator />
                   {d.versions.map((v) => (
-                    <SelectItem key={v.version} value={v.version}>
-                      <Pin /> Pin {v.version}
+                    <SelectItem key={v.version} value={String(v.version)}>
+                      <Pin /> Pin v{v.version}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               {hasUpdate && (
                 <Button onClick={() => setUpdateOpen(true)}>
-                  <CircleArrowUp /> Update to {latest}
+                  <CircleArrowUp /> Update to v{latest}
                 </Button>
               )}
               <Button variant="outline" onClick={() => setUninstallOpen(true)}>
@@ -410,7 +407,7 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                       <TableRow key={v.version}>
                         <TableCell className="pl-4">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-medium">{v.version}</span>
+                            <span className="font-mono font-medium">v{v.version}</span>
                             {v.version === latest && <Badge variant="outline">Latest</Badge>}
                             {isInstalled && (
                               <Badge className={cn("gap-1", installedClass)}>
@@ -430,7 +427,7 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                               <Pin /> Pinned
                             </Badge>
                           ) : installed ? (
-                            <Button size="xs" variant="outline" onClick={() => pin(v.version)}>
+                            <Button size="xs" variant="outline" onClick={() => pin(String(v.version))}>
                               <Pin /> Pin this version
                             </Button>
                           ) : (
@@ -598,7 +595,7 @@ function EvalsPanel({ s, fixtures }: { s: RegistrySkill; fixtures?: EvalFixture[
       <Card size="sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <FlaskConical className="size-4 text-muted-foreground" /> Eval results for {s.version}
+            <FlaskConical className="size-4 text-muted-foreground" /> Eval results for v{s.version}
           </CardTitle>
           <CardDescription>
             Run by the registry's CI on every release: {e.seeded} seeded issues across PRs with known bugs, and {e.clean} clean PRs that should get no findings.
@@ -696,8 +693,8 @@ function UpdateDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
   name: string;
-  from: string;
-  to: string;
+  from: number;
+  to: number;
   detail: Detail;
   onUpdate: (andPin: boolean) => void;
 }) {
@@ -714,10 +711,10 @@ function UpdateDialog({
           </DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="font-mono">
-              {from}
+              v{from}
             </Badge>
             <ArrowRight className="size-3.5" />
-            <Badge className="font-mono">{to}</Badge>
+            <Badge className="font-mono">v{to}</Badge>
             {released && <span>Released {released}</span>}
           </DialogDescription>
         </DialogHeader>
@@ -769,7 +766,7 @@ function UpdateDialog({
 
           {entry && (
             <section className="space-y-2">
-              <h3 className="text-sm font-medium">What's new in {to}</h3>
+              <h3 className="text-sm font-medium">What's new in v{to}</h3>
               <div className="rounded-lg border px-3 py-2">
                 <Rendered>{entry}</Rendered>
               </div>

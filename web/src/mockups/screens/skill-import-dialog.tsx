@@ -186,7 +186,7 @@ function Rendered({ body }: { body: string }) {
 // ───────────── dialog ─────────────
 
 interface Planned extends Parsed {
-  /** "new", or an update label such as "update 1.2.0 → 1.3.0". */
+  /** "new", or an update label such as "update v3 → v4". */
   status: string;
   files: string;
 }

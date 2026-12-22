@@ -195,6 +195,9 @@ function PolicyCard({ policy, setPolicy }: { policy: SourcesPolicy; setPolicy: (
 }
 
 function PolicyToggle({ value, onChange, disabled }: { value: SourcesPolicy; onChange?: (p: SourcesPolicy) => void; disabled?: boolean }) {
+  const { edition } = useNav();
+  // "Approved sources" needs an admin to approve: Enterprise only.
+  const options = (Object.keys(policyMeta) as SourcesPolicy[]).filter((p) => edition === "enterprise" || p !== "approved");
   return (
     <ToggleGroup
       type="single"
@@ -206,7 +209,7 @@ function PolicyToggle({ value, onChange, disabled }: { value: SourcesPolicy; onC
       aria-labelledby="src-policy-label"
       className="w-full sm:w-fit"
     >
-      {(Object.keys(policyMeta) as SourcesPolicy[]).map((p) => {
+      {options.map((p) => {
         const M = policyMeta[p].icon;
         return (
           <ToggleGroupItem key={p} value={p} className="flex-1 px-3 sm:flex-none">
@@ -243,7 +246,7 @@ const statusRank = (r: SkillRegistry) => ["offline", "moved", "updates", "unappr
 
 /** The one line that says what needs doing about a source, if anything. */
 function StatusLine({ r, hidden }: { r: SkillRegistry; hidden: boolean }) {
-  const { href } = useNav();
+  const { href, edition } = useNav();
   const line = (icon: ReactNode, text: ReactNode, tone: string) => <p className={cn("flex items-start gap-1.5 text-xs", tone)}>{icon}<span className="min-w-0">{text}</span></p>;
   const warn = "text-amber-700 dark:text-amber-400";
   return (
@@ -263,7 +266,7 @@ function StatusLine({ r, hidden }: { r: SkillRegistry; hidden: boolean }) {
         )}
       {!!r.updates && line(<CircleArrowUp className="mt-px size-3.5 shrink-0" />, `${r.updates} installed ${r.updates === 1 ? "skill has an update" : "skills have updates"} to review`, "text-sky-700 dark:text-sky-400")}
       {!r.approved && line(hidden ? <EyeOff className="mt-px size-3.5 shrink-0" /> : <CircleDashed className="mt-px size-3.5 shrink-0" />, hidden ? "Not approved: its skills are hidden" : "Not approved", hidden ? warn : "text-muted-foreground")}
-      {statuses(r)[0] === "ok" && line(<CircleCheck className="mt-px size-3.5 shrink-0" />, r.approved && !r.official ? "Approved · up to date" : "Up to date", "text-emerald-700 dark:text-emerald-400")}
+      {statuses(r)[0] === "ok" && line(<CircleCheck className="mt-px size-3.5 shrink-0" />, edition === "enterprise" && r.approved && !r.official ? "Approved · up to date" : "Up to date", "text-emerald-700 dark:text-emerald-400")}
     </div>
   );
 }
@@ -398,7 +401,7 @@ export function Sources({
     { value: "private", label: "Private", icon: <Lock />, count: accessN.get("private") ?? 0 },
   ];
   const stateN = countBy(registries, statuses);
-  const stateOpts: FilterOption[] = (Object.keys(statusMeta) as Status[]).map((k) => {
+  const stateOpts: FilterOption[] = (Object.keys(statusMeta) as Status[]).filter((k) => enterprise || k !== "unapproved").map((k) => {
     const M = statusMeta[k].icon;
     return { value: k, label: statusMeta[k].label, icon: <M />, count: stateN.get(k) ?? 0 };
   });

@@ -79,7 +79,7 @@ interface SkillPage {
   agents: string[];
   paths: string[];
   files: { path: string; size: string }[];
-  versions: { version: string; date: string; notes: string; checksum: string }[];
+  versions: { version: number; date: string; notes: string; checksum: string }[];
   changelog?: string;
   frontmatter: [string, string][];
   body: string;
@@ -356,7 +356,6 @@ function SkillDetail({ page }: { page: SkillPage }) {
           </Meta>
           <Meta icon={<Scale />}>{skill.licence}</Meta>
           <LanguageList languages={skill.languages} />
-          <Meta icon={<Download />}>{skill.installs.toLocaleString("en")} installs</Meta>
           <Meta icon={<Clock />}>Updated {skill.updated}</Meta>
           <Meta icon={<Hash />}>
             <span className="font-mono text-xs">{page.checksum}</span>
@@ -432,7 +431,7 @@ function VersionList({ page }: { page: SkillPage }) {
       {page.versions.map((v, i) => (
         <div key={v.version} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:gap-4">
           <div className="flex items-center gap-2 sm:w-32 sm:shrink-0">
-            <span className="font-mono font-medium">{v.version}</span>
+            <span className="font-mono font-medium">v{v.version}</span>
             {i === 0 && <Badge variant="secondary">Latest</Badge>}
           </div>
           <div className="min-w-0 flex-1 space-y-0.5">

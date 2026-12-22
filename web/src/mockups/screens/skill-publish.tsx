@@ -77,7 +77,6 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { members, type Severity, severities, type Skill, type SkillCategory, skillCategories, skills } from "../data";
 import { Code, Kv, LockBadge, PageHeader, SeverityBadge } from "../kit";
@@ -85,7 +84,6 @@ import { useNav } from "../lib/nav";
 import { CategoryIcon, LanguageIcon } from "./skill-market";
 import { type CheckStatus as Status, type PublishExpected as Expected, type PublishFixture as Fixture, type PublishReviewFinding as ReviewFinding, type PublishTarget as Target, handFixture, syntheticFixtures, lastPublished, privatePublishLicence, publishChangelog, publishForkOwner, publishLanguageLabel, publishLicences, publishLintChecks, publishPolicy, publishReviewFindings, publishSkillLanguages, publishRegistries } from "../data";
 
-type Bump = "patch" | "minor" | "major";
 
 const steps = [
   { id: "checks", label: "Checks", icon: ListChecks },
@@ -98,15 +96,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 // ───────────── versions ─────────────
 
-const semver = (v: string) => {
-  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-};
-const bump = (v: string, b: Bump) => {
-  const [a, c, d] = semver(v)!;
-  return b === "major" ? `${a + 1}.0.0` : b === "minor" ? `${a}.${c + 1}.0` : `${a}.${c}.${d + 1}`;
-};
-const newer = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+/** A version is a whole number, as in index.json. */
+const wholeVersion = (v: string) => (/^[1-9]\d{0,5}$/.test(v.trim()) ? Number(v.trim()) : null);
 
 // ───────────── status ─────────────
 
@@ -269,7 +260,7 @@ function Flow({ target, skill }: { target: Target; skill: Skill }) {
   const [linkRemoved, setLinkRemoved] = useState(start > 0);
   const [trimmed, setTrimmed] = useState(false);
   // Details
-  const [version, setVersion] = useState(bump(lastPublished.version, "minor"));
+  const [version, setVersion] = useState(String(lastPublished.version + 1));
   const [licence, setLicence] = useState(target === "private" ? "Proprietary" : "MIT");
   const [category, setCategory] = useState<SkillCategory>("Payments");
   const [changelog, setChangelog] = useState(publishChangelog);
@@ -277,8 +268,8 @@ function Flow({ target, skill }: { target: Target; skill: Skill }) {
   const [list, setList] = useState<Fixture[]>(() => (start >= 3 ? [handFixture, { ...syntheticFixtures()[2], draft: false }] : [handFixture]));
 
   const securityFails = target === "public" && !linkRemoved;
-  const v = semver(version);
-  const versionError = !v ? "Use MAJOR.MINOR.PATCH, for example 1.2.0." : newer(v, semver(lastPublished.version)!) <= 0 ? `Must be higher than ${lastPublished.version}, the last published version.` : null;
+  const v = wholeVersion(version);
+  const versionError = v === null ? "Use a whole number, for example 3." : v <= lastPublished.version ? `Must be higher than ${lastPublished.version}, the last published version.` : null;
   const kept = list.filter((f) => !f.draft);
   const seeded = kept.filter((f) => f.kind === "seeded").length;
   const clean = kept.filter((f) => f.kind === "clean").length;
@@ -592,7 +583,6 @@ function DetailsStep({
   setCategory: (v: SkillCategory) => void;
   setChangelog: (v: string) => void;
 }) {
-  const current = (["patch", "minor", "major"] as Bump[]).find((b) => bump(lastPublished.version, b) === s.version.trim()) ?? "";
   const licences = s.target === "private" ? [...publishLicences, privatePublishLicence] : publishLicences;
 
   return (
@@ -605,21 +595,13 @@ function DetailsStep({
                 <Tag className="size-4 text-muted-foreground" /> Version
               </FieldLabel>
               <div className="flex flex-wrap items-center gap-2">
-                <Input id="pub-version" className="w-28 font-mono" value={s.version} onChange={(e) => setVersion(e.target.value)} aria-invalid={!!versionError} />
-                <ToggleGroup type="single" variant="outline" size="sm" value={current} onValueChange={(b) => b && setVersion(bump(lastPublished.version, b as Bump))} aria-label="Bump the last published version">
-                  {(["patch", "minor", "major"] as Bump[]).map((b) => (
-                    <ToggleGroupItem key={b} value={b} className="gap-1.5 px-2.5">
-                      <span className="capitalize">{b}</span>
-                      <span className="font-mono text-muted-foreground">{bump(lastPublished.version, b)}</span>
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
+                <Input id="pub-version" className="w-28 font-mono" inputMode="numeric" value={s.version} onChange={(e) => setVersion(e.target.value)} aria-invalid={!!versionError} />
               </div>
               {versionError ? (
                 <FieldError>{versionError}</FieldError>
               ) : (
                 <FieldDescription>
-                  Last published <span className="font-mono">{lastPublished.version}</span> to {s.reg.name} on {lastPublished.date}. Patch for wording, minor for new rules, major when it changes what it reports.
+                  Last published <span className="font-mono">v{lastPublished.version}</span> to {s.reg.name} on {lastPublished.date}. Each release takes the next whole number.
                 </FieldDescription>
               )}
             </Field>
@@ -697,7 +679,7 @@ function Listing({ s }: { s: PublishState }) {
             <BookOpen className="size-4 text-muted-foreground" />
             <span className="font-mono text-sm font-medium break-all">{s.skill.id}</span>
             <Badge variant="outline" className="font-mono">
-              {semver(s.version) ? s.version : "?"}
+              {wholeVersion(s.version) ? `v${s.version.trim()}` : "?"}
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground">{s.skill.description}</p>

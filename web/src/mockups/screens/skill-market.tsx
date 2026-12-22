@@ -62,7 +62,6 @@ const initials = (name: string) =>
     .map((p) => p[0]!.toUpperCase())
     .join("");
 
-const fmtInstalls = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n));
 
 const langLabel = (l: string) => registryLanguageLabels[l] ?? l;
 
@@ -168,7 +167,8 @@ export function Marketplace({ initialView = "browse", initialAdd }: { initialVie
   const { edition } = useNav();
   const enterprise = edition === "enterprise";
   const [view, setView] = useState<View>(initialView);
-  const [registries, setRegistries] = useState<SkillRegistry[]>(skillRegistries);
+  // Personal has no approver: every source counts as approved there.
+  const [registries, setRegistries] = useState<SkillRegistry[]>(() => (enterprise ? skillRegistries : skillRegistries.map((r) => ({ ...r, approved: true }))));
   const [policyPersonal, setPolicyPersonal] = useState<SourcesPolicy>(sourcesPolicy.personal.value);
   const policy = enterprise ? sourcesPolicy.enterprise.value : policyPersonal;
 
@@ -216,7 +216,7 @@ function Browse({ registries, policy }: { registries: SkillRegistry[]; policy: S
   const [states, setStates] = useState<string[]>([]);
   const [sources, setSources] = useState<string[]>([]);
   const [view, setView] = useViewMode("skill-market", "cards");
-  const [sort, setSort] = useState<SortState | null>({ id: "installs", dir: "asc" });
+  const [sort, setSort] = useState<SortState | null>({ id: "updated", dir: "asc" });
   const [installing, setInstalling] = useState<RegistrySkill | null>(null);
 
   const available = registrySkills.filter((s) => {
@@ -331,7 +331,6 @@ function Browse({ registries, policy }: { registries: SkillRegistry[]; policy: S
         </span>
       ),
     },
-    { id: "installs", header: "Installs", align: "right", hideBelow: "@xl", sortValue: (s) => -s.installs, className: "text-muted-foreground tabular-nums", cell: (s) => fmtInstalls(s.installs) },
     { id: "updated", header: "Updated", hideBelow: "@2xl", sortValue: (s) => ageDays(s.updated), className: "text-muted-foreground", cell: (s) => s.updated },
     {
       id: "status",
@@ -358,11 +357,11 @@ function Browse({ registries, policy }: { registries: SkillRegistry[]; policy: S
       );
     return s.installed!.pinned ? (
       <Badge variant="secondary" className="gap-1">
-        <Pin /> {s.installed!.version}
+        <Pin /> v{s.installed!.version}
       </Badge>
     ) : (
       <Badge className={cn("gap-1", installedClass)}>
-        <Check /> {s.installed!.version}
+        <Check /> v{s.installed!.version}
       </Badge>
     );
   };
@@ -457,7 +456,7 @@ function SkillCard({ s, registry, onInstall }: { s: RegistrySkill; registry?: Sk
         </CardTitle>
         <CardAction>
           <Badge variant="outline" className="font-mono">
-            {s.version}
+            v{s.version}
           </Badge>
         </CardAction>
       </CardHeader>
@@ -472,10 +471,6 @@ function SkillCard({ s, registry, onInstall }: { s: RegistrySkill; registry?: Sk
         </div>
         <LanguageChips languages={s.languages} />
         <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <Download className="size-3.5" />
-            <span className="font-medium text-foreground/80 tabular-nums">{fmtInstalls(s.installs)}</span> installs
-          </span>
           <EvalsLine evals={s.evals} />
         </div>
         {registry && !registry.official && (
@@ -493,17 +488,17 @@ function SkillCard({ s, registry, onInstall }: { s: RegistrySkill; registry?: Sk
           )}
           {inst && inst.pinned && (
             <Badge variant="secondary" className="gap-1">
-              <Pin /> Pinned {inst.version}
+              <Pin /> Pinned v{inst.version}
             </Badge>
           )}
           {inst && !inst.pinned && (
             <Badge className={cn("gap-1", installedClass)}>
-              <Check /> Installed {inst.version}
+              <Check /> Installed v{inst.version}
             </Badge>
           )}
           {canUpdate && (
             <Button size="sm" onClick={() => go("skill-update", { skill: s.name })}>
-              <CircleArrowUp /> Update to {s.version}
+              <CircleArrowUp /> Update to v{s.version}
             </Button>
           )}
         </div>

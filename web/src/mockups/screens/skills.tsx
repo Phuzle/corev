@@ -364,7 +364,7 @@ function UpdateBadge({ skill: s }: { skill: Skill }) {
   return (
     <Badge asChild className="relative z-10 shrink-0 gap-1 bg-sky-500/15 text-sky-700 hover:bg-sky-500/25 dark:text-sky-400">
       <a href={href("skill-install-update", { skill: s.id })} onClick={(e) => e.stopPropagation()}>
-        <CircleArrowUp /> {s.origin!.update}
+        <CircleArrowUp /> v{s.origin!.update}
       </a>
     </Badge>
   );
@@ -382,7 +382,7 @@ function SourceBadge({ skill: s }: { skill: Skill }) {
           </Badge>
         </TooltipTrigger>
         <TooltipContent>
-          {o.kind === "zip" ? "Imported once from a zip" : o.kind === "server" ? "Private server" : "Git repo"} · {o.version} · pinned to {o.kind === "git" ? `commit ${o.pin}` : o.pin}
+          {o.kind === "zip" ? "Imported once from a zip" : o.kind === "server" ? "Private server" : "Git repo"} · v{o.version} · pinned to {o.kind === "git" ? `commit ${o.pin}` : o.pin}
         </TooltipContent>
       </Tooltip>
     );
@@ -423,7 +423,7 @@ function SkillCard({ skill: s, on, checked, onCheck, actions }: { skill: Skill; 
         <CardDescription className="flex flex-wrap items-center gap-1.5">
           <SourceBadge skill={s} />
           {s.source === "built-in" && <Badge variant="outline">{s.updated}</Badge>}
-          {s.origin && <Badge variant="outline">{s.origin.version}</Badge>}
+          {s.origin && <Badge variant="outline">v{s.origin.version}</Badge>}
           {s.origin?.update && <UpdateBadge skill={s} />}
           {kindOf(s) === "language" && (
             <Badge variant="outline" className="gap-1">
@@ -506,7 +506,7 @@ function SkillActions({ skill: s, on, onToggle, onExport, onDelete }: { skill: S
         <DropdownMenuContent align="end">
           {s.origin?.update && (
             <DropdownMenuItem onSelect={() => go("skill-install-update", { skill: s.id })}>
-              <CircleArrowUp /> Review update to {s.origin.update}
+              <CircleArrowUp /> Review update to v{s.origin.update}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem

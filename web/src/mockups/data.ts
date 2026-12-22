@@ -974,46 +974,46 @@ export interface SkillOrigin {
   name: string;
   kind: "git" | "server" | "zip";
   url?: string;
-  version: string;
+  version: number;
   /** Commit SHA or zip sha256. */
   pin: string;
   /** Newer version found by the daily check; never installed by itself. */
-  update?: string;
+  update?: number;
   /** "" when the skill states none. */
   licence: string;
 }
 
 export const skills: Skill[] = [
-  { id: "formal-verification", description: "State the invariants, pre- and postconditions the change relies on, and check each changed path keeps them.", source: "built-in", enabled: true, autoAttach: "core logic, algorithms, concurrency, money, auth, schedulers", agents: ["Correctness", "Payments invariants"], files: 4, updated: "v2.0.0", evals: { found: "17/20", falsePositives: "1" } },
-  { id: "statechart", description: "Model states and events; find unhandled events, impossible states, missing guards and races.", source: "built-in", enabled: true, autoAttach: "*machine*, reducers, status/state enums, workflows", agents: ["Correctness"], files: 3, updated: "v2.0.0", evals: { found: "14/16", falsePositives: "2" } },
-  { id: "unslop", description: "Catch AI-generated or low-effort code and docs. Also runs on corev's own output.", source: "built-in", enabled: true, autoAttach: "always; on by default for docs and comments", agents: ["Lead", "Verify", "Docs consistency"], files: 2, updated: "v2.0.1", evals: { found: "22/25", falsePositives: "3" } },
-  { id: "ui", description: "Loading, empty and error states; breakpoints; focus order; contrast; token drift.", source: "built-in", enabled: true, autoAttach: "*.tsx/jsx/vue/svelte, CSS, templates", agents: ["Correctness"], files: 3, updated: "v2.0.0", evals: { found: "11/14", falsePositives: "2" } },
-  { id: "accessibility", description: "WCAG 2.2 AA: semantics, labels, focus traps, live regions, motion, target size.", source: "built-in", enabled: true, autoAttach: "UI files", agents: ["Correctness"], files: 2, updated: "v2.0.0" },
-  { id: "api-design", description: "Breaking changes, versioning, pagination, idempotency keys, error shapes.", source: "built-in", enabled: true, autoAttach: "routes, controllers, *.proto, OpenAPI", agents: ["API & contracts"], files: 3, updated: "v2.0.0" },
-  { id: "security", description: "OWASP Top 10 and ASVS: injection, authz, SSRF, path traversal, secrets, crypto misuse.", source: "built-in", enabled: true, autoAttach: "always for the Security agent", agents: ["Security"], files: 6, updated: "v2.1.0", evals: { found: "31/34", falsePositives: "2" } },
-  { id: "concurrency", description: "Races, lost updates, missing locks, deadlocks, swallowed async errors, leaks.", source: "built-in", enabled: true, autoAttach: "async code, workers, queues", agents: ["Correctness"], files: 3, updated: "v2.0.0" },
-  { id: "data-migrations", description: "Locking migrations, backfills, irreversible steps, deploy-order coupling, indexes.", source: "built-in", enabled: true, autoAttach: "migrations/**, *.sql, ORM schemas", agents: ["Data & migrations", "SQL / migrations edge cases"], files: 3, updated: "v2.0.0" },
-  { id: "error-handling", description: "Swallowed or over-caught errors, lost context, partial failure, cleanup, timeouts.", source: "built-in", enabled: true, autoAttach: "all code", agents: ["Correctness"], files: 2, updated: "v2.0.0" },
-  { id: "performance", description: "N+1 queries, unbounded loops, allocations, hot-path regexes, bundle imports.", source: "built-in", enabled: true, autoAttach: "all code", agents: ["Performance"], files: 2, updated: "v2.0.0" },
-  { id: "testing", description: "Missing edge cases, assertions that can't fail, over-mocking, flakiness.", source: "built-in", enabled: true, autoAttach: "tests, and code without matching tests", agents: ["Tests"], files: 2, updated: "v2.0.0" },
-  { id: "observability", description: "Logs without context or with PII, missing metrics and traces, log levels.", source: "built-in", enabled: true, autoAttach: "services", agents: ["Correctness"], files: 2, updated: "v2.0.0" },
-  { id: "privacy", description: "PII collection and retention, consent, minimisation, export and delete paths.", source: "built-in", enabled: true, autoAttach: "models, analytics, logging", agents: ["Security"], files: 2, updated: "v2.0.0" },
-  { id: "i18n-time-money", description: "Time zones, DST, locale formatting, currency as floats, rounding.", source: "built-in", enabled: true, autoAttach: "dates, prices, UI copy", agents: ["Payments invariants"], files: 2, updated: "v2.0.0" },
-  { id: "dependencies", description: "New packages, licences, typosquats, ranges, lockfile drift, post-install scripts.", source: "built-in", enabled: true, autoAttach: "manifests and lockfiles", agents: ["Security"], files: 2, updated: "v2.0.0" },
-  { id: "infra-ci", description: "Dockerfile, Kubernetes, Terraform and CI hardening.", source: "built-in", enabled: true, autoAttach: "infra and CI files", agents: ["Infra/CI"], files: 4, updated: "v2.0.0" },
-  { id: "docs-consistency", description: "Docs, README, changelog and comments match the behaviour.", source: "built-in", enabled: true, autoAttach: "docs, bundles", agents: ["Docs consistency"], files: 1, updated: "v2.0.0" },
-  { id: "feature-flags", description: "Flag defaults, kill switches, stale flags, both branches tested.", source: "built-in", enabled: false, autoAttach: "flag SDK usage", agents: ["Correctness"], files: 1, updated: "v2.0.0" },
-  { id: "lang-ts", description: "TypeScript / JS / React edge cases: narrowing, async in effects, stale closures, keys.", source: "built-in", enabled: true, autoAttach: "*.ts, *.tsx, *.js", agents: ["TypeScript / JS / React edge cases"], files: 3, updated: "v2.0.0" },
-  { id: "lang-sql", description: "SQL edge cases: NULL logic, implicit casts, locking, isolation levels.", source: "built-in", enabled: true, autoAttach: "*.sql", agents: ["SQL / migrations edge cases"], files: 2, updated: "v2.0.0" },
-  { id: "lang-go", description: "Go edge cases: nil maps, loop variable capture, context, goroutine leaks.", source: "built-in", enabled: true, autoAttach: "*.go", agents: ["Go edge cases"], files: 2, updated: "v2.0.0" },
+  { id: "formal-verification", description: "State the invariants, pre- and postconditions the change relies on, and check each changed path keeps them.", source: "built-in", enabled: true, autoAttach: "core logic, algorithms, concurrency, money, auth, schedulers", agents: ["Correctness", "Payments invariants"], files: 4, updated: "v2", evals: { found: "17/20", falsePositives: "1" } },
+  { id: "statechart", description: "Model states and events; find unhandled events, impossible states, missing guards and races.", source: "built-in", enabled: true, autoAttach: "*machine*, reducers, status/state enums, workflows", agents: ["Correctness"], files: 3, updated: "v2", evals: { found: "14/16", falsePositives: "2" } },
+  { id: "unslop", description: "Catch AI-generated or low-effort code and docs. Also runs on corev's own output.", source: "built-in", enabled: true, autoAttach: "always; on by default for docs and comments", agents: ["Lead", "Verify", "Docs consistency"], files: 2, updated: "v3", evals: { found: "22/25", falsePositives: "3" } },
+  { id: "ui", description: "Loading, empty and error states; breakpoints; focus order; contrast; token drift.", source: "built-in", enabled: true, autoAttach: "*.tsx/jsx/vue/svelte, CSS, templates", agents: ["Correctness"], files: 3, updated: "v2", evals: { found: "11/14", falsePositives: "2" } },
+  { id: "accessibility", description: "WCAG 2.2 AA: semantics, labels, focus traps, live regions, motion, target size.", source: "built-in", enabled: true, autoAttach: "UI files", agents: ["Correctness"], files: 2, updated: "v2" },
+  { id: "api-design", description: "Breaking changes, versioning, pagination, idempotency keys, error shapes.", source: "built-in", enabled: true, autoAttach: "routes, controllers, *.proto, OpenAPI", agents: ["API & contracts"], files: 3, updated: "v2" },
+  { id: "security", description: "OWASP Top 10 and ASVS: injection, authz, SSRF, path traversal, secrets, crypto misuse.", source: "built-in", enabled: true, autoAttach: "always for the Security agent", agents: ["Security"], files: 6, updated: "v3", evals: { found: "31/34", falsePositives: "2" } },
+  { id: "concurrency", description: "Races, lost updates, missing locks, deadlocks, swallowed async errors, leaks.", source: "built-in", enabled: true, autoAttach: "async code, workers, queues", agents: ["Correctness"], files: 3, updated: "v2" },
+  { id: "data-migrations", description: "Locking migrations, backfills, irreversible steps, deploy-order coupling, indexes.", source: "built-in", enabled: true, autoAttach: "migrations/**, *.sql, ORM schemas", agents: ["Data & migrations", "SQL / migrations edge cases"], files: 3, updated: "v2" },
+  { id: "error-handling", description: "Swallowed or over-caught errors, lost context, partial failure, cleanup, timeouts.", source: "built-in", enabled: true, autoAttach: "all code", agents: ["Correctness"], files: 2, updated: "v2" },
+  { id: "performance", description: "N+1 queries, unbounded loops, allocations, hot-path regexes, bundle imports.", source: "built-in", enabled: true, autoAttach: "all code", agents: ["Performance"], files: 2, updated: "v2" },
+  { id: "testing", description: "Missing edge cases, assertions that can't fail, over-mocking, flakiness.", source: "built-in", enabled: true, autoAttach: "tests, and code without matching tests", agents: ["Tests"], files: 2, updated: "v2" },
+  { id: "observability", description: "Logs without context or with PII, missing metrics and traces, log levels.", source: "built-in", enabled: true, autoAttach: "services", agents: ["Correctness"], files: 2, updated: "v2" },
+  { id: "privacy", description: "PII collection and retention, consent, minimisation, export and delete paths.", source: "built-in", enabled: true, autoAttach: "models, analytics, logging", agents: ["Security"], files: 2, updated: "v2" },
+  { id: "i18n-time-money", description: "Time zones, DST, locale formatting, currency as floats, rounding.", source: "built-in", enabled: true, autoAttach: "dates, prices, UI copy", agents: ["Payments invariants"], files: 2, updated: "v2" },
+  { id: "dependencies", description: "New packages, licences, typosquats, ranges, lockfile drift, post-install scripts.", source: "built-in", enabled: true, autoAttach: "manifests and lockfiles", agents: ["Security"], files: 2, updated: "v2" },
+  { id: "infra-ci", description: "Dockerfile, Kubernetes, Terraform and CI hardening.", source: "built-in", enabled: true, autoAttach: "infra and CI files", agents: ["Infra/CI"], files: 4, updated: "v2" },
+  { id: "docs-consistency", description: "Docs, README, changelog and comments match the behaviour.", source: "built-in", enabled: true, autoAttach: "docs, bundles", agents: ["Docs consistency"], files: 1, updated: "v2" },
+  { id: "feature-flags", description: "Flag defaults, kill switches, stale flags, both branches tested.", source: "built-in", enabled: false, autoAttach: "flag SDK usage", agents: ["Correctness"], files: 1, updated: "v2" },
+  { id: "lang-ts", description: "TypeScript / JS / React edge cases: narrowing, async in effects, stale closures, keys.", source: "built-in", enabled: true, autoAttach: "*.ts, *.tsx, *.js", agents: ["TypeScript / JS / React edge cases"], files: 3, updated: "v2" },
+  { id: "lang-sql", description: "SQL edge cases: NULL logic, implicit casts, locking, isolation levels.", source: "built-in", enabled: true, autoAttach: "*.sql", agents: ["SQL / migrations edge cases"], files: 2, updated: "v2" },
+  { id: "lang-go", description: "Go edge cases: nil maps, loop variable capture, context, goroutine leaks.", source: "built-in", enabled: true, autoAttach: "*.go", agents: ["Go edge cases"], files: 2, updated: "v2" },
   { id: "acme-money", description: "Money at Acme: integer minor units, banker's rounding only in reports, ISO 4217 codes.", source: "library", enabled: true, autoAttach: "src/ledger/**, *money*, *price*", agents: ["Payments invariants"], files: 2, updated: "edited 2 days ago by Arjun", forked: false },
-  { id: "security-acme", description: "Fork of security with Acme's internal auth library rules.", source: "library", enabled: true, autoAttach: "always for Security", agents: ["Security"], files: 7, updated: "forked from v2.0.0", forked: true },
-  { id: "webhook-delivery", description: "Retries, idempotency keys, signature checks and replay windows for webhooks.", source: "library", enabled: true, autoAttach: "webhook handlers, *webhook*, queues", agents: ["Payments invariants"], files: 6, updated: "3 weeks ago", evals: { found: "16/18", falsePositives: "1" }, origin: { name: "phuzle/corev-skills", kind: "git", url: "https://github.com/phuzle/corev-skills", version: "1.2.0", pin: "3127047", update: "1.3.0", licence: "MIT" } },
-  { id: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", source: "library", enabled: false, autoAttach: "every PR", agents: ["Lead"], files: 3, updated: "2 h ago", origin: { name: "lena-k/review-skills", kind: "git", url: "https://github.com/lena-k/review-skills", version: "1.4.0", pin: "9b2e7f1", licence: "Apache-2.0" } },
-  { id: "commit-messages", description: "Conventional commit format for PR titles.", source: "library", enabled: true, autoAttach: "PR titles", agents: ["Docs consistency"], files: 1, updated: "2 h ago", origin: { name: "lena-k/review-skills", kind: "git", url: "https://github.com/lena-k/review-skills", version: "1.0.0", pin: "9b2e7f1", licence: "" } },
-  { id: "acme-ledger-rules", description: "Acme's double-entry ledger rules: balanced postings, immutable journal rows, minor units only.", source: "library", enabled: true, autoAttach: "src/ledger/**, *.sql", agents: ["Payments invariants"], files: 3, updated: "yesterday", origin: { name: "acme/corev-skills", kind: "git", url: "git@github.acme.dev:platform/corev-skills.git", version: "4.0.0", pin: "e8d41b0", licence: "Proprietary" } },
-  { id: "acme-k8s-baseline", description: "Acme's cluster rules: resource limits, no hostPath, images from the internal registry only.", source: "library", enabled: true, autoAttach: "k8s/**, charts/**", agents: ["Infra/CI"], files: 2, updated: "5 days ago", origin: { name: "skills.acme.internal", kind: "server", url: "https://skills.acme.internal/corev/index.json", version: "1.1.0", pin: "sha256 2b7d…c4e0", update: "1.2.0", licence: "Proprietary" } },
-  { id: "payments-retries", description: "Backoff, jitter and retry budgets for payment calls.", source: "library", enabled: false, autoAttach: "src/payments/**", agents: ["Payments invariants"], files: 3, updated: "last week", origin: { name: "team-skills.zip", kind: "zip", version: "1.0.0", pin: "sha256 3f9c…0d2e", licence: "" } },
+  { id: "security-acme", description: "Fork of security with Acme's internal auth library rules.", source: "library", enabled: true, autoAttach: "always for Security", agents: ["Security"], files: 7, updated: "forked from v2", forked: true },
+  { id: "webhook-delivery", description: "Retries, idempotency keys, signature checks and replay windows for webhooks.", source: "library", enabled: true, autoAttach: "webhook handlers, *webhook*, queues", agents: ["Payments invariants"], files: 6, updated: "3 weeks ago", evals: { found: "16/18", falsePositives: "1" }, origin: { name: "phuzle/corev-skills", kind: "git", url: "https://github.com/phuzle/corev-skills", version: 3, pin: "3127047", update: 4, licence: "MIT" } },
+  { id: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", source: "library", enabled: false, autoAttach: "every PR", agents: ["Lead"], files: 3, updated: "2 h ago", origin: { name: "lena-k/review-skills", kind: "git", url: "https://github.com/lena-k/review-skills", version: 3, pin: "9b2e7f1", licence: "Apache-2.0" } },
+  { id: "commit-messages", description: "Conventional commit format for PR titles.", source: "library", enabled: true, autoAttach: "PR titles", agents: ["Docs consistency"], files: 1, updated: "2 h ago", origin: { name: "lena-k/review-skills", kind: "git", url: "https://github.com/lena-k/review-skills", version: 1, pin: "9b2e7f1", licence: "" } },
+  { id: "acme-ledger-rules", description: "Acme's double-entry ledger rules: balanced postings, immutable journal rows, minor units only.", source: "library", enabled: true, autoAttach: "src/ledger/**, *.sql", agents: ["Payments invariants"], files: 3, updated: "yesterday", origin: { name: "acme/corev-skills", kind: "git", url: "git@github.acme.dev:platform/corev-skills.git", version: 12, pin: "e8d41b0", licence: "Proprietary" } },
+  { id: "acme-k8s-baseline", description: "Acme's cluster rules: resource limits, no hostPath, images from the internal registry only.", source: "library", enabled: true, autoAttach: "k8s/**, charts/**", agents: ["Infra/CI"], files: 2, updated: "5 days ago", origin: { name: "skills.acme.internal", kind: "server", url: "https://skills.acme.internal/corev/index.json", version: 2, pin: "sha256 2b7d…c4e0", update: 3, licence: "Proprietary" } },
+  { id: "payments-retries", description: "Backoff, jitter and retry budgets for payment calls.", source: "library", enabled: false, autoAttach: "src/payments/**", agents: ["Payments invariants"], files: 3, updated: "last week", origin: { name: "team-skills.zip", kind: "zip", version: 1, pin: "sha256 3f9c…0d2e", licence: "" } },
   { id: "payments-ledger", description: "Ledger rules for this repo: double entry, idempotent writes.", source: "repo", enabled: true, autoAttach: "src/ledger/**", agents: ["Payments invariants"], files: 1, updated: "main @ 9b1e0c2", repo: "acme/payments · .corev/skills/" },
   { id: "web-copy", description: "Product copy rules for acme/web (sentence case, no exclamation marks).", source: "repo", enabled: true, autoAttach: "src/**/*.tsx", agents: ["Docs consistency"], files: 1, updated: "main @ 44d8a71", repo: "acme/web · .claude/skills/" },
 ];
@@ -2008,46 +2008,46 @@ export interface RegistrySkill {
   author: string;
   /** Author is a known publisher (phuzle or a vetted maintainer). */
   verified: boolean;
-  version: string;
+  /** Whole number, as in index.json. */
+  version: number;
   licence: string;
   languages: string[];
   category: SkillCategory;
-  installs: number;
   updated: string;
   registry: string;
   /** Eval fixtures run by the registry CI. */
   evals: { seeded: number; found: number; clean: number; falsePositives: number };
   /** Installed in the current workspace/org, and pinned or following latest. */
-  installed?: { version: string; pinned: boolean };
+  installed?: { version: number; pinned: boolean };
 }
 
 export const registrySkills: RegistrySkill[] = [
-  { name: "webhook-delivery", description: "Retries, idempotency keys, signature checks, replay windows and ordering for outgoing and incoming webhooks.", author: "@lena-k", verified: true, version: "1.3.0", licence: "MIT", languages: ["typescript", "python", "go"], category: "Payments", installs: 4812, updated: "3 days ago", registry: "phuzle/corev-skills", evals: { seeded: 18, found: 16, clean: 6, falsePositives: 1 }, installed: { version: "1.2.0", pinned: false } },
-  { name: "xstate-v5", description: "XState v5 machines: unhandled events, guards that never pass, actors left running, and v4 APIs that no longer exist.", author: "phuzle", verified: true, version: "2.1.0", licence: "MIT", languages: ["typescript"], category: "Frameworks", installs: 9204, updated: "1 week ago", registry: "phuzle/corev-skills", evals: { seeded: 15, found: 14, clean: 5, falsePositives: 0 }, installed: { version: "2.1.0", pinned: true } },
-  { name: "nextjs-app-router", description: "Server and client component boundaries, caching and revalidation, server actions without auth, leaking env vars to the client.", author: "@pdx-devtools", verified: true, version: "3.0.2", licence: "Apache-2.0", languages: ["typescript"], category: "Frameworks", installs: 15730, updated: "2 days ago", registry: "phuzle/corev-skills", evals: { seeded: 22, found: 19, clean: 8, falsePositives: 2 } },
-  { name: "django-orm", description: "N+1 queries, missing select_related, unsafe raw SQL, migrations that lock big tables, and timezone-naive datetimes.", author: "@mira.dev", verified: false, version: "0.9.4", licence: "MIT", languages: ["python"], category: "Frameworks", installs: 2210, updated: "3 weeks ago", registry: "phuzle/corev-skills", evals: { seeded: 12, found: 9, clean: 4, falsePositives: 2 } },
-  { name: "go-concurrency", description: "Goroutine leaks, unbuffered channel deadlocks, context not propagated, errgroup misuse and data races in maps.", author: "phuzle", verified: true, version: "1.4.1", licence: "MIT", languages: ["go"], category: "Languages", installs: 7350, updated: "5 days ago", registry: "phuzle/corev-skills", evals: { seeded: 16, found: 15, clean: 6, falsePositives: 1 } },
-  { name: "rust-unsafe", description: "Soundness of unsafe blocks: aliasing, uninitialised memory, Send/Sync impls, FFI lifetimes and panics across FFI.", author: "@ferrous-oss", verified: true, version: "1.0.0", licence: "MIT OR Apache-2.0", languages: ["rust"], category: "Languages", installs: 1980, updated: "1 month ago", registry: "phuzle/corev-skills", evals: { seeded: 10, found: 8, clean: 4, falsePositives: 1 } },
-  { name: "k8s-hardening", description: "Pod security: root users, missing limits and probes, hostPath mounts, wide RBAC, latest tags and plain-text secrets.", author: "@kubewise", verified: true, version: "2.2.0", licence: "Apache-2.0", languages: ["yaml"], category: "Infra", installs: 6120, updated: "4 days ago", registry: "phuzle/corev-skills", evals: { seeded: 20, found: 18, clean: 7, falsePositives: 1 } },
-  { name: "terraform-aws", description: "Public S3 buckets, open security groups, unencrypted volumes, IAM wildcards and state stored without locking.", author: "@cloudnine", verified: false, version: "1.1.3", licence: "MPL-2.0", languages: ["terraform"], category: "Infra", installs: 3405, updated: "2 weeks ago", registry: "phuzle/corev-skills", evals: { seeded: 14, found: 12, clean: 5, falsePositives: 3 } },
-  { name: "graphql-schema", description: "Breaking schema changes, unbounded lists without pagination, N+1 resolvers and auth checks missing on fields.", author: "@schema-first", verified: false, version: "0.7.0", licence: "MIT", languages: ["graphql", "typescript"], category: "Data", installs: 1290, updated: "1 month ago", registry: "phuzle/corev-skills", evals: { seeded: 9, found: 7, clean: 3, falsePositives: 1 } },
-  { name: "kafka-consumers", description: "Offset commits before processing, poison messages, rebalance storms, missing idempotence and ordering assumptions.", author: "@streamline", verified: true, version: "1.2.0", licence: "Apache-2.0", languages: ["java", "kotlin", "go"], category: "Data", installs: 2875, updated: "6 days ago", registry: "phuzle/corev-skills", evals: { seeded: 13, found: 11, clean: 5, falsePositives: 1 } },
-  { name: "pci-dss", description: "Card data in logs, PAN storage, weak crypto, missing tokenisation and scope creep into non-CDE services.", author: "@compliance-kit", verified: true, version: "1.0.3", licence: "CC-BY-4.0", languages: ["any"], category: "Security", installs: 2440, updated: "2 weeks ago", registry: "phuzle/corev-skills", evals: { seeded: 11, found: 10, clean: 4, falsePositives: 1 } },
-  { name: "react-native-perf", description: "Re-render storms, FlatList misuse, bridge-heavy animations, unthrottled listeners and images without sizes.", author: "@lena-k", verified: true, version: "1.5.0", licence: "MIT", languages: ["typescript"], category: "Frameworks", installs: 3770, updated: "9 days ago", registry: "phuzle/corev-skills", evals: { seeded: 14, found: 12, clean: 5, falsePositives: 2 } },
-  { name: "pytest-quality", description: "Tests that can't fail, fixtures with hidden state, time and network flakiness, over-mocking and missing parametrise.", author: "@mira.dev", verified: false, version: "0.5.1", licence: "MIT", languages: ["python"], category: "Testing", installs: 980, updated: "1 month ago", registry: "phuzle/corev-skills", evals: { seeded: 8, found: 6, clean: 3, falsePositives: 1 } },
-  { name: "openapi-drift", description: "Handlers and OpenAPI spec disagree: status codes, required fields, enum values and undocumented endpoints.", author: "phuzle", verified: true, version: "1.0.1", licence: "MIT", languages: ["any"], category: "Docs", installs: 4105, updated: "1 week ago", registry: "phuzle/corev-skills", evals: { seeded: 12, found: 11, clean: 5, falsePositives: 0 } },
+  { name: "webhook-delivery", description: "Retries, idempotency keys, signature checks, replay windows and ordering for outgoing and incoming webhooks.", author: "@lena-k", verified: true, version: 4, licence: "MIT", languages: ["typescript", "python", "go"], category: "Payments", updated: "3 days ago", registry: "phuzle/corev-skills", evals: { seeded: 18, found: 16, clean: 6, falsePositives: 1 }, installed: { version: 3, pinned: false } },
+  { name: "xstate-v5", description: "XState v5 machines: unhandled events, guards that never pass, actors left running, and v4 APIs that no longer exist.", author: "phuzle", verified: true, version: 5, licence: "FSL-1.1-ALv2", languages: ["typescript"], category: "Frameworks", updated: "1 week ago", registry: "phuzle/corev-skills", evals: { seeded: 15, found: 14, clean: 5, falsePositives: 0 }, installed: { version: 5, pinned: true } },
+  { name: "nextjs-app-router", description: "Server and client component boundaries, caching and revalidation, server actions without auth, leaking env vars to the client.", author: "@pdx-devtools", verified: true, version: 9, licence: "Apache-2.0", languages: ["typescript"], category: "Frameworks", updated: "2 days ago", registry: "phuzle/corev-skills", evals: { seeded: 22, found: 19, clean: 8, falsePositives: 2 } },
+  { name: "django-orm", description: "N+1 queries, missing select_related, unsafe raw SQL, migrations that lock big tables, and timezone-naive datetimes.", author: "@mira.dev", verified: false, version: 6, licence: "MIT", languages: ["python"], category: "Frameworks", updated: "3 weeks ago", registry: "phuzle/corev-skills", evals: { seeded: 12, found: 9, clean: 4, falsePositives: 2 } },
+  { name: "go-concurrency", description: "Goroutine leaks, unbuffered channel deadlocks, context not propagated, errgroup misuse and data races in maps.", author: "phuzle", verified: true, version: 5, licence: "FSL-1.1-ALv2", languages: ["go"], category: "Languages", updated: "5 days ago", registry: "phuzle/corev-skills", evals: { seeded: 16, found: 15, clean: 6, falsePositives: 1 } },
+  { name: "rust-unsafe", description: "Soundness of unsafe blocks: aliasing, uninitialised memory, Send/Sync impls, FFI lifetimes and panics across FFI.", author: "@ferrous-oss", verified: true, version: 1, licence: "MIT OR Apache-2.0", languages: ["rust"], category: "Languages", updated: "1 month ago", registry: "phuzle/corev-skills", evals: { seeded: 10, found: 8, clean: 4, falsePositives: 1 } },
+  { name: "k8s-hardening", description: "Pod security: root users, missing limits and probes, hostPath mounts, wide RBAC, latest tags and plain-text secrets.", author: "@kubewise", verified: true, version: 7, licence: "Apache-2.0", languages: ["yaml"], category: "Infra", updated: "4 days ago", registry: "phuzle/corev-skills", evals: { seeded: 20, found: 18, clean: 7, falsePositives: 1 } },
+  { name: "terraform-aws", description: "Public S3 buckets, open security groups, unencrypted volumes, IAM wildcards and state stored without locking.", author: "@cloudnine", verified: false, version: 4, licence: "MPL-2.0", languages: ["terraform"], category: "Infra", updated: "2 weeks ago", registry: "phuzle/corev-skills", evals: { seeded: 14, found: 12, clean: 5, falsePositives: 3 } },
+  { name: "graphql-schema", description: "Breaking schema changes, unbounded lists without pagination, N+1 resolvers and auth checks missing on fields.", author: "@schema-first", verified: false, version: 3, licence: "MIT", languages: ["graphql", "typescript"], category: "Data", updated: "1 month ago", registry: "phuzle/corev-skills", evals: { seeded: 9, found: 7, clean: 3, falsePositives: 1 } },
+  { name: "kafka-consumers", description: "Offset commits before processing, poison messages, rebalance storms, missing idempotence and ordering assumptions.", author: "@streamline", verified: true, version: 3, licence: "Apache-2.0", languages: ["java", "kotlin", "go"], category: "Data", updated: "6 days ago", registry: "phuzle/corev-skills", evals: { seeded: 13, found: 11, clean: 5, falsePositives: 1 } },
+  { name: "pci-dss", description: "Card data in logs, PAN storage, weak crypto, missing tokenisation and scope creep into non-CDE services.", author: "@compliance-kit", verified: true, version: 2, licence: "CC-BY-4.0", languages: ["any"], category: "Security", updated: "2 weeks ago", registry: "phuzle/corev-skills", evals: { seeded: 11, found: 10, clean: 4, falsePositives: 1 } },
+  { name: "react-native-perf", description: "Re-render storms, FlatList misuse, bridge-heavy animations, unthrottled listeners and images without sizes.", author: "@lena-k", verified: true, version: 5, licence: "MIT", languages: ["typescript"], category: "Frameworks", updated: "9 days ago", registry: "phuzle/corev-skills", evals: { seeded: 14, found: 12, clean: 5, falsePositives: 2 } },
+  { name: "pytest-quality", description: "Tests that can't fail, fixtures with hidden state, time and network flakiness, over-mocking and missing parametrise.", author: "@mira.dev", verified: false, version: 2, licence: "MIT", languages: ["python"], category: "Testing", updated: "1 month ago", registry: "phuzle/corev-skills", evals: { seeded: 8, found: 6, clean: 3, falsePositives: 1 } },
+  { name: "openapi-drift", description: "Handlers and OpenAPI spec disagree: status codes, required fields, enum values and undocumented endpoints.", author: "phuzle", verified: true, version: 2, licence: "FSL-1.1-ALv2", languages: ["any"], category: "Docs", updated: "1 week ago", registry: "phuzle/corev-skills", evals: { seeded: 12, found: 11, clean: 5, falsePositives: 0 } },
   // Private registry (Enterprise demo org)
-  { name: "acme-ledger-rules", description: "Acme's double-entry ledger rules: balanced postings, immutable journal rows, minor units only.", author: "Acme Platform", verified: false, version: "4.0.0", licence: "Proprietary", languages: ["typescript", "sql"], category: "Payments", installs: 38, updated: "yesterday", registry: "acme/corev-skills", evals: { seeded: 9, found: 9, clean: 3, falsePositives: 0 }, installed: { version: "4.0.0", pinned: true } },
-  { name: "acme-auth-lib", description: "Use @acme/auth for every route: no hand-rolled JWT parsing, scopes checked server-side.", author: "Acme Security", verified: false, version: "2.3.0", licence: "Proprietary", languages: ["typescript", "go"], category: "Security", installs: 41, updated: "4 days ago", registry: "acme/corev-skills", evals: { seeded: 7, found: 6, clean: 3, falsePositives: 0 } },
-  { name: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", author: "@lena-k", verified: false, version: "1.4.0", licence: "Apache-2.0", languages: ["any"], category: "Docs", installs: 0, updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: "1.4.0", pinned: true } },
-  { name: "commit-messages", description: "Conventional commit format for PR titles.", author: "@lena-k", verified: false, version: "1.0.0", licence: "", languages: ["any"], category: "Docs", installs: 0, updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: "1.0.0", pinned: true } },
-  { name: "acme-k8s-baseline", description: "Acme's cluster rules: resource limits, no hostPath, images from the internal registry only.", author: "Acme Platform", verified: false, version: "1.2.0", licence: "Proprietary", languages: ["yaml"], category: "Infra", installs: 0, updated: "today", registry: "skills.acme.internal", evals: { seeded: 6, found: 6, clean: 2, falsePositives: 0 }, installed: { version: "1.1.0", pinned: false } },
-  { name: "acme-pii-fields", description: "Which fields count as PII at Acme, and where they may be logged.", author: "Acme Security", verified: false, version: "0.9.0", licence: "Proprietary", languages: ["any"], category: "Security", installs: 0, updated: "2 weeks ago", registry: "skills.acme.internal", evals: { seeded: 4, found: 4, clean: 2, falsePositives: 0 } },
+  { name: "acme-ledger-rules", description: "Acme's double-entry ledger rules: balanced postings, immutable journal rows, minor units only.", author: "Acme Platform", verified: false, version: 12, licence: "Proprietary", languages: ["typescript", "sql"], category: "Payments", updated: "yesterday", registry: "acme/corev-skills", evals: { seeded: 9, found: 9, clean: 3, falsePositives: 0 }, installed: { version: 12, pinned: true } },
+  { name: "acme-auth-lib", description: "Use @acme/auth for every route: no hand-rolled JWT parsing, scopes checked server-side.", author: "Acme Security", verified: false, version: 6, licence: "Proprietary", languages: ["typescript", "go"], category: "Security", updated: "4 days ago", registry: "acme/corev-skills", evals: { seeded: 7, found: 6, clean: 3, falsePositives: 0 } },
+  { name: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", author: "@lena-k", verified: false, version: 3, licence: "Apache-2.0", languages: ["any"], category: "Docs", updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: 3, pinned: true } },
+  { name: "commit-messages", description: "Conventional commit format for PR titles.", author: "@lena-k", verified: false, version: 1, licence: "", languages: ["any"], category: "Docs", updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: 1, pinned: true } },
+  { name: "acme-k8s-baseline", description: "Acme's cluster rules: resource limits, no hostPath, images from the internal registry only.", author: "Acme Platform", verified: false, version: 3, licence: "Proprietary", languages: ["yaml"], category: "Infra", updated: "today", registry: "skills.acme.internal", evals: { seeded: 6, found: 6, clean: 2, falsePositives: 0 }, installed: { version: 2, pinned: false } },
+  { name: "acme-pii-fields", description: "Which fields count as PII at Acme, and where they may be logged.", author: "Acme Security", verified: false, version: 1, licence: "Proprietary", languages: ["any"], category: "Security", updated: "2 weeks ago", registry: "skills.acme.internal", evals: { seeded: 4, found: 4, clean: 2, falsePositives: 0 } },
 ];
 
 export const marketSkillName = "webhook-delivery";
 
-/** Detail for webhook-delivery: installed 1.2.0, latest 1.3.0. */
+/** Detail for webhook-delivery: installed v3, latest v4. */
 export const marketSkillDetail = {
   name: "webhook-delivery",
   repo: "github.com/phuzle/corev-skills/tree/main/skills/webhook-delivery",
@@ -2062,24 +2062,24 @@ export const marketSkillDetail = {
     { path: "evals/README.md", size: "1.8 kB" },
   ],
   versions: [
-    { version: "1.3.0", date: "Dec 7, 2026", notes: "Replay windows for incoming events; jitter guidance.", checksum: "sha256:7f3c…e91a" },
-    { version: "1.2.0", date: "Nov 18, 2026", notes: "Idempotency keys must cover the payload hash.", checksum: "sha256:1b9d…40c2" },
-    { version: "1.1.0", date: "Oct 30, 2026", notes: "Go and Python examples.", checksum: "sha256:c02e…77f1" },
-    { version: "1.0.0", date: "Oct 2, 2026", notes: "First release.", checksum: "sha256:9aa1…0d5e" },
+    { version: 4, date: "Dec 7, 2026", notes: "Replay windows for incoming events; jitter guidance.", checksum: "sha256:7f3c…e91a" },
+    { version: 3, date: "Nov 18, 2026", notes: "Idempotency keys must cover the payload hash.", checksum: "sha256:1b9d…40c2" },
+    { version: 2, date: "Oct 30, 2026", notes: "Go and Python examples.", checksum: "sha256:c02e…77f1" },
+    { version: 1, date: "Oct 2, 2026", notes: "First release.", checksum: "sha256:9aa1…0d5e" },
   ],
-  changelog: `## 1.3.0 · Dec 7, 2026
+  changelog: `## v4 · Dec 7, 2026
 - **New:** check incoming events against a replay window (timestamp header plus tolerance).
 - **New:** flag fixed retry intervals without jitter.
 - Fixed a false positive on retries that already use \`Retry-After\`.
 
-## 1.2.0 · Nov 18, 2026
+## v3 · Nov 18, 2026
 - Idempotency keys must include a hash of the payload, not only the event id.
 - Two new eval fixtures for duplicate deliveries.
 
-## 1.1.0 · Oct 30, 2026
+## v2 · Oct 30, 2026
 - Go (\`net/http\`) and Python (\`httpx\`) examples in the references.
 
-## 1.0.0 · Oct 2, 2026
+## v1 · Oct 2, 2026
 - First release.`,
   skillMd: `---
 name: webhook-delivery
@@ -2113,7 +2113,7 @@ Use this when the change sends or receives webhooks.
 - Retries in tests and fixtures.
 - Clients that delegate retries to a queue with its own idempotency (check the queue config first).
 `,
-  /** SKILL.md diff from installed 1.2.0 to latest 1.3.0. */
+  /** SKILL.md diff from installed v3 to latest v4. */
   updateDiff: [
     { kind: "ctx", text: "- **Unbounded retries.** Every loop needs a maximum attempt count or a deadline, then a dead-letter path." },
     { kind: "ctx", text: "- **Signatures.** Verify the HMAC over the raw body with a constant-time compare, before parsing JSON." },
@@ -2205,8 +2205,8 @@ export const newSourceProbe = {
 /** The update review for an installed skill: what moved, and the diff to read before taking it. */
 export const skillUpdateReview = {
   skill: "webhook-delivery",
-  from: "1.2.0",
-  to: "1.3.0",
+  from: 3,
+  to: 4,
   fromPin: "3127047",
   toPin: "8a1f3c9",
 };
@@ -2221,7 +2221,7 @@ export const importGit = {
   ref: "main",
   commit: "a41c9e2",
   found: [
-    { path: "skills/webhook-delivery", name: "webhook-delivery", description: "Retries, idempotency keys, signature checks and replay windows.", files: 4, size: "14.2 kB", valid: true, exists: "update 1.2.0 → 1.3.0" },
+    { path: "skills/webhook-delivery", name: "webhook-delivery", description: "Retries, idempotency keys, signature checks and replay windows.", files: 4, size: "14.2 kB", valid: true, exists: "update v3 → v4" },
     { path: "skills/react-native-perf", name: "react-native-perf", description: "Re-render storms, FlatList misuse and bridge-heavy animations.", files: 3, size: "9.8 kB", valid: true },
     { path: ".claude/skills/commit-messages", name: "commit-messages", description: "Conventional commit format for PR titles.", files: 1, size: "1.2 kB", valid: true },
     { path: ".claude/skills/release-notes", name: "release-notes", description: "", files: 1, size: "0.9 kB", valid: false, problem: "Missing description in frontmatter" },
@@ -2299,7 +2299,7 @@ alwaysApply: false
 
 export const installReview = {
   skill: "pr-autopilot",
-  version: "0.3.0",
+  version: 1,
   source: "https://github.com/quickship/pr-autopilot (git import)",
   author: "@quickship",
   checkedAt: "just now",
@@ -2323,7 +2323,7 @@ export const installReview = {
 
 export const cleanInstallReview = {
   skill: "webhook-delivery",
-  version: "1.3.0",
+  version: 4,
   verdict: "clean" as const,
   summary: "No instructions aimed at the reviewer, no requests for secrets or links, no filler worth trimming.",
 };
@@ -2377,7 +2377,7 @@ export interface EvalFixture {
   fp: number;
 }
 
-/** webhook-delivery 1.3.0 evals: 16/18 seeded issues found, 6 clean PRs, 1 false positive. */
+/** webhook-delivery v4 evals: 16/18 seeded issues found, 6 clean PRs, 1 false positive. */
 export const webhookFixtures: EvalFixture[] = [
   { name: "retry-reuses-key", lang: "typescript", seeded: 3, found: 3, fp: 0 },
   { name: "fixed-interval-retry", lang: "python", seeded: 3, found: 2, fp: 0 },
@@ -2476,12 +2476,12 @@ See \`references/backoff.md\` for the schedule. \`scripts/check.sh\` is kept as 
 // ───────────────────────── skill-install-review ─────────────────────────
 
 /** Where each importable skill came from, for the install review header. */
-export const importedSkillMeta: Record<string, { version: string; source: string; author: string }> = {
-  "commit-messages": { version: "1.0.0", source: "https://github.com/lena-k/review-skills (git import)", author: "@lena-k" },
-  "release-notes": { version: "0.1.0", source: "https://github.com/lena-k/review-skills (git import)", author: "@lena-k" },
-  "payments-retries": { version: "1.0.0", source: "team-skills.zip (upload)", author: "you" },
-  "copy-style": { version: "1.0.0", source: "Pasted SKILL.md", author: "you" },
-  "api-handlers": { version: "1.0.0", source: ".cursor/rules/api-handlers.mdc (converted)", author: "you" },
+export const importedSkillMeta: Record<string, { version: number; source: string; author: string }> = {
+  "commit-messages": { version: 1, source: "https://github.com/lena-k/review-skills (git import)", author: "@lena-k" },
+  "release-notes": { version: 1, source: "https://github.com/lena-k/review-skills (git import)", author: "@lena-k" },
+  "payments-retries": { version: 1, source: "team-skills.zip (upload)", author: "you" },
+  "copy-style": { version: 1, source: "Pasted SKILL.md", author: "you" },
+  "api-handlers": { version: 1, source: ".cursor/rules/api-handlers.mdc (converted)", author: "you" },
 };
 
 /** The offending phrase inside each finding's quoted line. */
@@ -2959,7 +2959,7 @@ export const publishRegistries = {
 /** Enterprise: the org policy behind skill-publish-blocked. */
 export const publishPolicy = { label: "Publish skills to public registries", value: "Off", layer: "org Acme Inc.", by: "Maya Chen", when: "3 weeks ago" };
 
-export const lastPublished = { version: "1.1.0", date: "12 Nov" };
+export const lastPublished = { version: 2, date: "12 Nov" };
 
 export const publishChangelog = `- Banker's rounding is allowed in reports only; checkout, invoices and refunds round half up.
 - New rule: every amount column needs an ISO 4217 currency code next to it.`;

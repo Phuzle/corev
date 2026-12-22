@@ -77,7 +77,8 @@ interface Resolved {
   variant: Variant;
   mode: Mode;
   name: string;
-  version: string;
+  /** Whole number, as in index.json. */
+  version: number;
   source: string;
   author: string;
   verified: boolean;
@@ -89,7 +90,7 @@ interface Resolved {
   /** No model is set up: static checks only. */
   noModel?: boolean;
   /** Updates: the installed version and pin. */
-  from?: { version: string; pin: string };
+  from?: { version: number; pin: string };
   /** Moved tag: which tag, and the commit it pointed at on install. */
   tag?: { name: string; was: string; now: string };
 }
@@ -207,18 +208,18 @@ function useReview(r: Resolved, edition: Edition, onDone?: () => void) {
     onDone?.();
   };
   const takeUpdate = () => {
-    toast.success(`Updated ${r.name} to ${r.version}`, { description: `Pinned to ${r.pin}. It stays on or off as it was.` });
+    toast.success(`Updated ${r.name} to v${r.version}`, { description: `Pinned to ${r.pin}. It stays on or off as it was.` });
     onDone?.();
   };
   const request = () => {
     if (edition !== "enterprise") return;
     setPending(true);
     toast.success("Sent to admins", {
-      description: update ? `${admins} can approve ${r.name} ${r.version}. It stays on ${r.from?.version} until one does.` : `${admins} can approve ${r.name}. It's saved and stays off until one does.`,
+      description: update ? `${admins} can approve ${r.name} v${r.version}. It stays on v${r.from?.version} until one does.` : `${admins} can approve ${r.name}. It's saved and stays off until one does.`,
     });
   };
   const discard = () => {
-    toast.success(update ? `Kept ${r.name} ${r.from?.version}` : `Discarded ${r.name}`, { description: update ? "The update stays listed in Skills until you take it." : "Nothing was saved." });
+    toast.success(update ? `Kept ${r.name} v${r.from?.version}` : `Discarded ${r.name}`, { description: update ? "The update stays listed in Skills until you take it." : "Nothing was saved." });
     onDone?.();
   };
   const trim = () => {
@@ -262,10 +263,10 @@ function SkillSummary({ r }: { r: Resolved }) {
           <span className="font-mono text-base font-semibold break-all">{r.name}</span>
           {r.from && r.from.version !== r.version ? (
             <Badge variant="outline" className="gap-1">
-              {r.from.version} <CircleArrowUp className="text-sky-700 dark:text-sky-400" /> {r.version}
+              v{r.from.version} <CircleArrowUp className="text-sky-700 dark:text-sky-400" /> v{r.version}
             </Badge>
           ) : (
-            <Badge variant="outline">{r.version}</Badge>
+            <Badge variant="outline">v{r.version}</Badge>
           )}
           {r.verified && (
             <Badge variant="secondary" className="gap-1">
@@ -565,7 +566,7 @@ function ReviewBody({ r, s }: { r: Resolved; s: ReviewState }) {
           <Clock />
           <AlertTitle>Waiting for an admin</AlertTitle>
           <AlertDescription>
-            {admins} can approve it. {r.mode === "install" ? `${r.name} is saved and stays off until then.` : `${r.name} stays on ${r.from?.version} until then.`}
+            {admins} can approve it. {r.mode === "install" ? `${r.name} is saved and stays off until then.` : `${r.name} stays on v${r.from?.version} until then.`}
           </AlertDescription>
         </Alert>
       )}
@@ -576,13 +577,31 @@ function ReviewBody({ r, s }: { r: Resolved; s: ReviewState }) {
   );
 }
 
+function TurnOn({ primary, flagged, onClick }: { primary: boolean; flagged: boolean; onClick: () => void }) {
+  return (
+    <Button variant={primary ? "default" : "outline"} className={flagged ? "text-destructive" : undefined} onClick={onClick}>
+      <Power /> Save and turn on
+    </Button>
+  );
+}
+
+function TakeUpdate({ version, cautious, onClick }: { version: number; cautious: boolean; onClick: () => void }) {
+  return (
+    <Button variant={cautious ? "outline" : "default"} onClick={onClick}>
+      <CircleArrowUp /> Update to v{version}
+    </Button>
+  );
+}
+
 function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (children: ReactNode) => ReactNode }) {
   const { edition } = useNav();
   const enterprise = edition === "enterprise";
   const flagged = r.variant === "flagged";
+  // Keeping it off is the main action when the model check flagged something or didn't run.
+  const cautious = flagged || !!r.noModel;
   // Enterprise has skills.require_approval on: an admin turns on new skills and takes updates.
   const approval = (
-    <Button variant={flagged ? "outline" : "default"} onClick={s.request} disabled={s.pending}>
+    <Button variant={cautious ? "outline" : "default"} onClick={s.request} disabled={s.pending}>
       {s.pending ? <Clock /> : <Send />} {s.pending ? "Waiting for approval" : r.mode === "install" ? "Save and ask an admin" : "Ask an admin to update"}
     </Button>
   );
@@ -594,29 +613,19 @@ function ReviewActions({ r, s, wrap }: { r: Resolved; s: ReviewState; wrap: (chi
             <Button variant="ghost" onClick={s.discard}>
               <Trash2 /> Discard
             </Button>
-            <Button variant="outline" onClick={s.saveOff} disabled={s.pending}>
+            {cautious && (enterprise ? approval : <TurnOn primary={false} flagged={flagged} onClick={s.saveOn} />)}
+            <Button variant={cautious ? "default" : "outline"} onClick={s.saveOff} disabled={s.pending}>
               <PowerOff /> Save, keep off
             </Button>
-            {enterprise ? (
-              approval
-            ) : (
-              <Button variant={flagged ? "destructive" : "default"} onClick={s.saveOn}>
-                <Power /> Save and turn on
-              </Button>
-            )}
+            {!cautious && (enterprise ? approval : <TurnOn primary flagged={false} onClick={s.saveOn} />)}
           </>
         ) : (
           <>
-            <Button variant="outline" onClick={s.discard}>
-              Keep {r.from?.version}
+            {cautious && (enterprise ? approval : <TakeUpdate version={r.version} cautious onClick={s.takeUpdate} />)}
+            <Button variant={cautious ? "default" : "outline"} onClick={s.discard}>
+              Keep v{r.from?.version}
             </Button>
-            {enterprise ? (
-              approval
-            ) : (
-              <Button onClick={s.takeUpdate}>
-                <CircleArrowUp /> Update to {r.version}
-              </Button>
-            )}
+            {!cautious && (enterprise ? approval : <TakeUpdate version={r.version} cautious={false} onClick={s.takeUpdate} />)}
           </>
         ),
       )}
