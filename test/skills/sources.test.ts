@@ -195,6 +195,14 @@ describe("discovery", () => {
     expect(d.skills[0].licence).toBe("MIT");
     expect(d.errors.map((e) => e.message).join()).toContain("isn't a folder in this repo");
 
+    // Plugins that point at a folder already read: it's read once, so nothing is reported twice.
+    const shared = discoverSkills(
+      { "skills/a/SKILL.md": skillMd("a"), "skills/big/SKILL.md": skillMd("big", "x".repeat(70 * 1024)), ".claude-plugin/marketplace.json": JSON.stringify({ plugins: [{ name: "p", source: "./" }, { name: "q", source: "./", skills: ["./skills/a"] }] }) },
+      { publisher: "acme" },
+    );
+    expect(shared.skills.map((f) => f.skill.ref)).toEqual(["acme/a"]);
+    expect(shared.errors).toEqual([{ origin: "skills/big/SKILL.md", message: expect.stringContaining("larger than 64 KB") }]);
+
     const one = discoverSkills({ "SKILL.md": skillMd("solo"), "README.md": "x", "references/r.md": "r" }, { publisher: "lena" });
     expect(one.skills.map((f) => [f.skill.ref, Object.keys(f.files).sort()])).toEqual([["lena/solo", ["SKILL.md", "references/r.md"]]]);
     expect(discoverSkills({ "tools/skills/e/SKILL.md": skillMd("e") }, { publisher: "acme", subfolder: "tools" }).skills.map((f) => f.skill.ref)).toEqual(["acme/e"]);
@@ -445,7 +453,8 @@ function githubNet(token: string | null, state: { tagSha: string; files: Record<
   const authOk = (h: Record<string, string>) => !token || h.authorization === `Bearer ${token}`;
   const guard = (r: () => Response) => (req: Seen) => (authOk(req.headers) ? r() : new Response("no", { status: 404 }));
   return fakeNet({
-    [`${api}/commits/v1.2.0`]: guard(() => json({ sha: state.tagSha })),
+    // As GitHub does it: the id alone when asked, else the commit with its whole diff, here a big one.
+    [`${api}/commits/v1.2.0`]: (req) => guard(() => (req.headers.accept === "application/vnd.github.sha" ? new Response(state.tagSha) : json({ sha: state.tagSha, files: [{ patch: "x".repeat(1100 * 1024) }] })))(req),
     [`${api}/git/ref/tags/v1.2.0`]: guard(() => json({ ref: "refs/tags/v1.2.0" })),
     [`${api}/zipball/${SHA1}`]: guard(() => redirect(`https://codeload.github.com/lena-k/review-skills/legacy.zip/${SHA1}`)),
     [`${api}/zipball/${SHA2}`]: guard(() => redirect(`https://codeload.github.com/lena-k/review-skills/legacy.zip/${SHA2}`)),

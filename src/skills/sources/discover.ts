@@ -138,7 +138,7 @@ export function discoverSkills(all: Record<string, string>, opts: { publisher: s
   const repoLicence = rootLicenceFile ? (guessLicence(rootLicenceFile[1]) ?? "see the repo's LICENSE") : null;
 
   // topLevel (imports): a folder whose own subfolders are skills, <name>/SKILL.md.
-  const roots = [...ROOTS, ...pluginRoots(files, errors), ...(opts.topLevel ? [""] : [])];
+  const roots = new Set([...ROOTS, ...pluginRoots(files, errors), ...(opts.topLevel ? [""] : [])]);
   const found: Found[] = [];
   const seen = new Map<string, string>();
   const take = (folderMap: Record<string, string>, base: string) => {

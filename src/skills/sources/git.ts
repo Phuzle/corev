@@ -141,7 +141,10 @@ async function archiveSnapshot(api: "github" | "gitlab", g: GitUrl, ref: string,
   let zipUrl: string;
   if (api === "github") {
     const base = `https://api.github.com/repos/${g.path.split("/").map(encodeURIComponent).join("/")}`;
-    commit = String((await json(`${base}/commits/${encodeURIComponent(ref)}`)).sha ?? "");
+    // Only the id: the JSON answer carries the commit's whole diff, which passes the size cap when
+    // the newest commit is large.
+    const { bytes: sha } = await sourceFetch(`${base}/commits/${encodeURIComponent(ref)}`, { ...req, maxBytes: 1024, headers: { accept: "application/vnd.github.sha" } });
+    commit = new TextDecoder().decode(sha).trim();
     kind = SHA_RE.test(ref) ? "commit" : (await exists(`${base}/git/ref/tags/${encodeURIComponent(ref)}`)) ? "tag" : (await exists(`${base}/git/ref/heads/${encodeURIComponent(ref)}`)) ? "branch" : "commit";
     // Redirects to codeload.github.com: the token stays behind (sourceFetch drops it off-host).
     zipUrl = `${base}/zipball/${commit}`;
