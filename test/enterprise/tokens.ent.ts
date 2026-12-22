@@ -130,6 +130,21 @@ describe("API tokens", () => {
     expect(reasons).toContain("revoked");
   });
 
+  test("a token sees and revokes only itself, unless it has members.manage", async () => {
+    const one = (await make(rev, { name: "one", scopes: ["review.view"] })).body;
+    const two = (await make(rev, { name: "two", scopes: ["review.view"] })).body;
+    const list = async (bearer: string) => ((await e.req("GET", `/api/w/${ws}/tokens`, { bearer })).body as any[]).map((t) => t.id);
+    expect(await list(one.token)).toEqual([one.id]);
+    expect((await e.req("DELETE", `/api/w/${ws}/tokens/${two.id}`, { bearer: one.token })).status).toBe(403);
+    expect(await list(two.token)).toEqual([two.id]);
+    const mgr = (await make(admin, { name: "keys bot", scopes: ["members.manage"] })).body;
+    expect(await list(mgr.token)).toEqual(expect.arrayContaining([one.id, two.id, mgr.id]));
+    expect((await e.req("DELETE", `/api/w/${ws}/tokens/${two.id}`, { bearer: mgr.token })).status).toBe(200);
+    // A leaked token can still be shut off with itself.
+    expect((await e.req("DELETE", `/api/w/${ws}/tokens/${one.id}`, { bearer: one.token })).status).toBe(200);
+    expect((await e.req("GET", `/api/w/${ws}/members`, { bearer: one.token })).status).toBe(401);
+  });
+
   test("creation, revocation and failures are in the audit log", async () => {
     const actions = (await e.audit(ws)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(["token.created", "token.revoked", "token.rejected"]));

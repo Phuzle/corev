@@ -125,18 +125,16 @@ export function tokenRoutes(app: Hono, d: EnterpriseDeps) {
     revoked_at: r.revoked_at,
     status: tokenStatus(r),
   });
-  /** The person behind the caller: a user, or a token's creator. */
-  const ownerOf = async (a: Actor): Promise<string | null> =>
-    a.kind === "user" ? a.id : a.kind === "token" ? ((await db.select({ user_id: k.user_id }).from(k).where(eq(k.id, a.id)))[0]?.user_id ?? null) : null;
+  /** People own the tokens they made. A token owns only itself, so a leaked one can't reach its creator's others. */
+  const owns = (a: Actor, r: TokenRow) => (a.kind === "user" ? r.user_id === a.id : a.kind === "token" && r.id === a.id);
 
-  /** Everyone sees their own tokens; members.manage sees the whole org's. */
+  /** Everyone sees their own tokens, a token only itself; members.manage sees the whole org's. */
   app.get("/api/w/:ws/tokens", async (c) => {
     const ws = c.req.param("ws");
     const a = tenantActor(c)!;
     const all = a.perms.includes("members.manage");
-    const mine = await ownerOf(a);
     const rows = ((await db.select().from(k).where(eq(k.tenant, ws)).orderBy(desc(k.created_at), desc(k.id)).limit(1000)) as TokenRow[]).filter(
-      (r) => all || (mine && r.user_id === mine),
+      (r) => all || owns(a, r),
     );
     const users = await people(rows);
     return c.json(rows.map((r) => view(r, users)));
@@ -174,8 +172,7 @@ export function tokenRoutes(app: Hono, d: EnterpriseDeps) {
     const a = tenantActor(c)!;
     const [r] = (await db.select().from(k).where(and(eq(k.id, c.req.param("id")), eq(k.tenant, ws)))) as TokenRow[];
     if (!r) throw new HttpError(404, "no such token");
-    const own = r.user_id !== null && r.user_id === (await ownerOf(a));
-    if (!own && !a.perms.includes("members.manage")) throw new HttpError(403, "you need the members.manage permission to revoke someone else's token");
+    if (!owns(a, r) && !a.perms.includes("members.manage")) throw new HttpError(403, "you need the members.manage permission to revoke someone else's token");
     if (!r.revoked_at) {
       await db.update(k).set({ revoked_at: Date.now() }).where(eq(k.id, r.id));
       audit(c, "token.revoked", tokenPrefix(r.id), { name: r.name }, ws);
