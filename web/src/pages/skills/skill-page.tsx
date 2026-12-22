@@ -97,11 +97,11 @@ function BuiltinView({ ws, d }: { ws: string; d: SkillDetail }) {
         description={d.description}
         actions={
           <>
-            <Button variant="outline" onClick={() => void exp.run(d.name, d.text)}>
+            <Button variant="outline" onClick={() => void exp.run(d.ref, d.text)}>
               <Download /> Export
             </Button>
             <Button asChild>
-              <Link to="/w/$ws/skills/$name" params={{ ws, name: d.name }} search={{ customize: true }}>
+              <Link to="/w/$ws/skills/$name" params={{ ws, name: d.ref }} search={{ customize: true }}>
                 <GitFork /> Customize
               </Link>
             </Button>

@@ -172,7 +172,7 @@ export async function exportSkill(ws: string, name: string, text?: string) {
   const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${name}.md`;
+  a.download = `${name.split("/").at(-1)}.md`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

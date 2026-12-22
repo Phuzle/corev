@@ -1,57 +1,61 @@
-// The marketplace tab. There's no registry yet (and no install API), so it says so and points at what works today.
-// The search and category filter are shown disabled, as a preview of the browse toolbar.
-import { Link } from "@tanstack/react-router";
-import { BookText, Container, CreditCard, Database, Languages, Layers, type LucideIcon, Plus, Search, Shield, Store, Tags, TestTubeDiagonal, Upload } from "lucide-react";
-import { MultiSelectFilter } from "@/components/data/multi-select-filter";
-import { Button } from "@/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+// The Marketplace tab: Browse (skills from every allowed source) and Sources. Built from the mockup's skill-market.tsx.
+import { LayoutGrid, Server } from "lucide-react";
+import { useState } from "react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useCan } from "@/lib/can";
+import { useOffers, useInstalls, useSourcePolicy, useSources, useUpdates } from "./sources/api";
+import { Browse } from "./sources/browse";
+import { type SourceRow, SourcesView } from "./sources/sources-view";
 
-const categories: { id: string; icon: LucideIcon }[] = [
-  { id: "Frameworks", icon: Layers },
-  { id: "Languages", icon: Languages },
-  { id: "Security", icon: Shield },
-  { id: "Infra", icon: Container },
-  { id: "Data", icon: Database },
-  { id: "Payments", icon: CreditCard },
-  { id: "Testing", icon: TestTubeDiagonal },
-  { id: "Docs", icon: BookText },
-];
+type View = "browse" | "sources";
 
-export function Marketplace({ ws, onImport }: { ws: string; onImport: () => void }) {
+export function Marketplace({ ws, onUpdates }: { ws: string; onUpdates: () => void }) {
+  const [view, setView] = useState<View>("browse");
+  const can = useCan(ws);
+  const pol = useSourcePolicy(ws);
+  const sources = useSources(ws);
+  const offers = useOffers(ws);
+  const installs = useInstalls(ws);
+  const updates = useUpdates(ws);
+
+  const count = new Map((offers.data?.sources ?? []).map((o) => [o.source_id, o.offers.length]));
+  const sourceOf = new Map((installs.data?.installs ?? []).map((i) => [i.ref, i.source_id]));
+  const rows: SourceRow[] = (sources.data?.sources ?? []).map((s) => ({
+    ...s,
+    skills: count.get(s.id) ?? 0,
+    moved: (updates.data?.updates ?? []).find((u) => u.moved && sourceOf.get(u.ref) === s.id)?.moved ?? null,
+    private: s.has_secret || s.auth !== "none",
+  }));
+
   return (
     <div className="space-y-4">
-      <fieldset disabled className="flex flex-wrap items-center gap-2">
-        <legend className="sr-only">Browse the marketplace (not available yet)</legend>
-        <InputGroup className="h-8 w-full sm:w-64" data-disabled>
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput placeholder="Search the marketplace" aria-label="Search the marketplace" disabled />
-        </InputGroup>
-        <MultiSelectFilter label="Category" icon={Tags} options={categories.map((c) => ({ value: c.id, label: c.id, icon: <c.icon /> }))} value={[]} onChange={() => {}} />
-      </fieldset>
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <Store />
-          </EmptyMedia>
-          <EmptyTitle>The skills marketplace is coming soon</EmptyTitle>
-          <EmptyDescription>
-            There's nothing to browse or install yet. Today you can write your own skills, or import a SKILL.md, a Cursor rule, AGENTS.md or CLAUDE.md you already use. To share a skill, export it as a file.
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent className="flex-row flex-wrap justify-center">
-          <Button asChild>
-            <Link to="/w/$ws/skills/new" params={{ ws }}>
-              <Plus /> New skill
-            </Link>
-          </Button>
-          <Button variant="outline" onClick={onImport}>
-            <Upload /> Import
-          </Button>
-        </EmptyContent>
-      </Empty>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ToggleGroup type="single" variant="outline" spacing={0} value={view} onValueChange={(v) => v && setView(v as View)} aria-label="Marketplace view">
+          <ToggleGroupItem value="browse" className="px-3">
+            <LayoutGrid /> Browse
+          </ToggleGroupItem>
+          <ToggleGroupItem value="sources" className="px-3">
+            <Server /> Sources
+            {sources.data && <span className="text-xs text-muted-foreground tabular-nums">{rows.length}</span>}
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <p className="text-xs text-muted-foreground">{pol.enterprise ? `Installs apply to everyone in ${pol.orgName}.` : "Installs apply to this workspace."}</p>
+      </div>
+
+      {view === "browse" ? (
+        <Browse
+          ws={ws}
+          offers={offers.data?.sources ?? []}
+          sources={rows}
+          updates={updates.data?.updates ?? []}
+          loading={offers.isLoading || sources.isLoading}
+          error={offers.error ?? sources.error}
+          canManage={can("skills.manage")}
+          onSources={() => setView("sources")}
+        />
+      ) : (
+        <SourcesView ws={ws} rows={rows} loading={sources.isLoading} error={sources.error} canManage={can("skills.manage")} onUpdates={onUpdates} />
+      )}
     </div>
   );
 }

@@ -1,9 +1,39 @@
 // The skill library: built-in skills plus this workspace's own, each on or off, as cards or a table.
 // Built from the mockup's screens/skills.tsx; the marketplace tab is an honest empty state.
 import type { SkillItem, SkillsResponse } from "@shared/engine";
+import type { InstallInfo, UpdateView } from "@shared/skill-sources";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { BookOpen, Bot, Download, Ellipsis, Eye, FileText, FilterX, GitFork, Languages, Layers, Library, ListChecks, Pencil, Plus, Power, PowerOff, RotateCcw, Search, Store, Trash2, Upload, Zap } from "lucide-react";
+import {
+  BookOpen,
+  Bot,
+  Check,
+  CircleArrowUp,
+  Download,
+  Ellipsis,
+  Eye,
+  FileArchive,
+  FileText,
+  FilterX,
+  GitFork,
+  Languages,
+  Layers,
+  Library,
+  ListChecks,
+  Pencil,
+  Pin,
+  Plus,
+  Power,
+  PowerOff,
+  RotateCcw,
+  Scale,
+  Search,
+  Store,
+  Trash2,
+  Upload,
+  UserCheck,
+  Zap,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
 import { type Column, DataTable, type SortState } from "@/components/data/data-table";
@@ -25,13 +55,15 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/lib/can";
 import { Need } from "@/lib/can-gate";
-import { ago, api, useWsQuery, wsPath } from "@/lib/client";
+import { ago, api, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { useEnable, useExport } from "./hooks";
 import { FormatIcon, ImportSkillDialog } from "./import-dialog";
 import { DEFAULTS, KINDS, languageName, ORIGINS, plural, skillPath, SOURCES, sourceOf, triggerText, useWs } from "./lib";
 import { Marketplace } from "./market";
 import { DeleteSkillDialog, Facets, LangIcon, PublishDialog, SourceBadge } from "./parts";
 import { skillsRoute, type SkillsTab } from "./routes";
+import { shortPin, SOURCE_AREAS, useInstalls, useSourcePolicy, useSources, useUpdates } from "./sources/api";
+import { SourceChip, SourceMark } from "./sources/marks";
 
 export default function SkillsPage() {
   const ws = useWs();
@@ -73,7 +105,7 @@ export default function SkillsPage() {
           <LibraryTab ws={ws} onImport={() => setImportOpen(true)} />
         </TabsContent>
         <TabsContent value="market">
-          <Marketplace ws={ws} onImport={() => setImportOpen(true)} />
+          <Marketplace ws={ws} onUpdates={() => void navigate({ search: (s) => ({ ...s, tab: undefined, state: "update" }), replace: true })} />
         </TabsContent>
       </Tabs>
       <ImportSkillDialog ws={ws} open={importOpen} onOpenChange={setImportOpen} />
@@ -102,18 +134,38 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const exp = useExport(ws);
 
+  const installs = useInstalls(ws);
+  const updates = useUpdates(ws);
+  const srcs = useSources(ws);
+  const pol = useSourcePolicy(ws);
   const skills = q.data?.skills ?? [];
   const needle = query.trim().toLowerCase();
-  const stateOf = (s: SkillItem) => (s.enabled ? "on" : "off");
+  const instOf = new Map((installs.data?.installs ?? []).map((i) => [i.ref, i]));
+  const updOf = new Map((updates.data?.updates ?? []).map((u) => [u.ref, u]));
+  const srcOf = new Map((srcs.data?.sources ?? []).map((x) => [x.id, x]));
+  const originOf = (s: SkillItem): Origin | null => {
+    const install = instOf.get(s.ref);
+    if (!install) return null;
+    const src = install.source_id ? srcOf.get(install.source_id) : undefined;
+    return { install, update: updOf.get(s.ref), label: install.source ?? install.kind, type: src ? src.type : install.source_id ? "git" : "zip", url: src?.url, needsApproval: pol.enterprise && pol.requireApproval && !install.approved };
+  };
+  const keyOf = (s: SkillItem) => {
+    const o = originOf(s);
+    return o ? `src:${o.label}` : sourceOf(s);
+  };
+  const stateOf = (s: SkillItem) => {
+    const o = originOf(s);
+    return [s.enabled ? "on" : "off", ...(o?.update ? ["update"] : []), ...(o?.needsApproval ? ["approval"] : [])];
+  };
   const rows = skills.filter(
     (s) =>
-      (!sources.length || sources.includes(sourceOf(s))) &&
+      (!sources.length || sources.includes(keyOf(s))) &&
       (!kinds.length || kinds.includes(s.kind)) &&
       (!langs.length || s.languages.some((l) => langs.includes(l))) &&
       (!agents.length || s.agents.some((a) => agents.includes(a))) &&
-      (!states.length || states.includes(stateOf(s))) &&
+      (!states.length || stateOf(s).some((x) => states.includes(x))) &&
       (!needle ||
-        s.name.includes(needle) ||
+        s.ref.includes(needle) ||
         s.description.toLowerCase().includes(needle) ||
         s.agents.some((a) => a.includes(needle)) ||
         s.languages.some((l) => l.includes(needle) || languageName(l).toLowerCase().includes(needle)) ||
@@ -126,29 +178,34 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
     clearUrl(FILTER_KEYS);
   };
 
-  const { selected, setSelected, toggle, clear } = useSelection(rows.map((s) => s.name));
-  const picked = rows.filter((s) => selected.has(s.name));
+  const { selected, setSelected, toggle, clear } = useSelection(rows.map((s) => s.ref));
+  const picked = rows.filter((s) => selected.has(s.ref));
   const toTurnOn = picked.filter((s) => !s.enabled);
   const toTurnOff = picked.filter((s) => s.enabled);
   // Built-ins can't be deleted, and deleting an edited built-in resets it: that stays a one-skill action.
   const deletable = picked.filter((s) => s.source === "tenant" && !s.forks_builtin);
+  const updatable = picked.filter((s) => originOf(s)?.update);
   const setEnabled = (items: SkillItem[], enabled: boolean) =>
     void bulk
-      .run(items, (s) => api(wsPath(ws, `${skillPath(s.name)}/enabled`), { method: "PUT", body: { enabled } }), {
+      .run(items, (s) => api(wsPath(ws, `${skillPath(s.ref)}/enabled`), { method: "PUT", body: { enabled } }), {
         done: (n) => `Turned ${enabled ? "on" : "off"} ${countOf(n, "skill")}`,
         invalidate: [["skills"]],
-        name: (s) => s.name,
+        name: (s) => s.ref,
       })
       .then(clear);
   const deleteAll = () => {
     setConfirmDelete(false);
     void bulk
-      .run(deletable, (s) => api(wsPath(ws, skillPath(s.name)), { method: "DELETE" }), { done: (n) => `Deleted ${countOf(n, "skill")}`, invalidate: [["skills"]], name: (s) => s.name })
+      .run(deletable, (s) => api(wsPath(ws, skillPath(s.ref)), { method: "DELETE" }), { done: (n) => `Deleted ${countOf(n, "skill")}`, invalidate: [["skills"]], name: (s) => s.ref })
       .then(clear);
   };
 
-  const sourceCount = countBy(skills, sourceOf);
-  const sourceOpts: FilterOption[] = SOURCES.map((o) => ({ value: o.id, label: o.label, icon: <o.icon />, count: sourceCount.get(o.id) ?? 0 }));
+  const sourceCount = countBy(skills, keyOf);
+  const origins = [...new Map(skills.flatMap((s) => (originOf(s) ? [originOf(s)!] : [])).map((o) => [o.label, o])).values()];
+  const sourceOpts: FilterOption[] = [
+    ...SOURCES.map((o) => ({ value: o.id, label: o.label, icon: <o.icon />, count: sourceCount.get(o.id) ?? 0 })),
+    ...origins.map((o) => ({ value: `src:${o.label}`, label: o.label, icon: <OriginIcon o={o} />, count: sourceCount.get(`src:${o.label}`) ?? 0 })),
+  ];
   const kindCount = countBy(skills, (s) => s.kind);
   const kindOpts: FilterOption[] = KINDS.map((k) => ({ value: k.id, label: k.label, icon: k.id === "language" ? <Languages /> : <ListChecks />, count: kindCount.get(k.id) ?? 0 }));
   const langCount = countBy(skills, (s) => s.languages);
@@ -161,27 +218,29 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
   const stateOpts: FilterOption[] = [
     { value: "on", label: "On", icon: <Power />, count: stateCount.get("on") ?? 0 },
     { value: "off", label: "Off", icon: <PowerOff />, count: stateCount.get("off") ?? 0 },
+    { value: "update", label: "Update available", icon: <CircleArrowUp />, count: stateCount.get("update") ?? 0 },
+    ...(pol.enterprise && pol.requireApproval ? [{ value: "approval", label: "Needs approval", icon: <UserCheck />, count: stateCount.get("approval") ?? 0 }] : []),
   ];
 
-  const open = (s: SkillItem) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.name } });
+  const open = (s: SkillItem) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.ref } });
   const actions = (s: SkillItem) => (
-    <SkillActions ws={ws} s={s} onDelete={() => setDeleting(s)} onExport={() => void exp.run(s.name)} onPublish={() => setPublishing(s.name)} exporting={exp.busy === s.name} />
+    <SkillActions ws={ws} s={s} origin={originOf(s)} canApprove={pol.canManage} onDelete={() => setDeleting(s)} onExport={() => void exp.run(s.ref)} onPublish={() => setPublishing(s.ref)} exporting={exp.busy === s.ref} />
   );
 
   const columns: Column<SkillItem>[] = [
     {
       id: "name",
       header: "Skill",
-      sortValue: (s) => s.name,
+      sortValue: (s) => s.ref,
       className: "w-full max-w-0",
       cell: (s) => (
         <div className="min-w-0">
-          <div className="truncate font-mono text-sm font-medium">{s.name}</div>
+          <div className="truncate font-mono text-sm font-medium">{s.ref}</div>
           <div className="truncate text-xs text-muted-foreground">{s.description}</div>
         </div>
       ),
     },
-    { id: "source", header: "Source", hideBelow: "@3xl", sortValue: (s) => sourceOf(s), cell: (s) => <SourceBadge skill={s} /> },
+    { id: "source", header: "Source", hideBelow: "@3xl", sortValue: keyOf, cell: (s) => <OriginBadge s={s} o={originOf(s)} /> },
     { id: "kind", header: "Kind", hideBelow: "@5xl", sortValue: (s) => s.kind, className: "text-muted-foreground", cell: (s) => KINDS.find((k) => k.id === s.kind)?.label },
     { id: "languages", header: "Languages", hideBelow: "@4xl", sortValue: (s) => (s.languages[0] ? languageName(s.languages[0]) : null), cell: (s) => <LangIcons languages={s.languages} /> },
     { id: "attaches", header: "Attaches", hideBelow: "@4xl", sortValue: (s) => DEFAULTS.findIndex((d) => d.id === s.default), className: "text-muted-foreground", cell: (s) => DEFAULTS.find((d) => d.id === s.default)?.label },
@@ -272,8 +331,8 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
               label="Skills"
               rows={rows}
               columns={columns}
-              rowId={(s) => s.name}
-              rowLabel={(s) => s.name}
+              rowId={(s) => s.ref}
+              rowLabel={(s) => s.ref}
               selected={selected}
               onSelectedChange={setSelected}
               sort={sort}
@@ -284,7 +343,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
         ) : (
           <CardGrid>
             {sortRows(rows, columns, sort).map((s) => (
-              <SkillCard key={s.name} ws={ws} s={s} selected={selected.has(s.name)} onSelect={(v) => toggle(s.name, v)} actions={actions(s)} />
+              <SkillCard key={s.ref} ws={ws} s={s} origin={originOf(s)} selected={selected.has(s.ref)} onSelect={(v) => toggle(s.ref, v)} actions={actions(s)} />
             ))}
           </CardGrid>
         ))
@@ -293,6 +352,11 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
       <BulkBar count={picked.length} onClear={clear}>
         {can("skills.manage") && (
           <>
+            {updatable.length > 0 && (
+              <Button size="sm" variant="outline" className="h-7 rounded-full" onClick={() => void navigate({ to: "/w/$ws/skills/$name/update", params: { ws, name: updatable[0]!.ref } })}>
+                <CircleArrowUp /> Review {updatable.length === 1 ? "update" : `${updatable.length} updates`}
+              </Button>
+            )}
             <Button size="sm" variant="outline" className="h-7 rounded-full" disabled={!toTurnOn.length || bulk.pending} onClick={() => setEnabled(toTurnOn, true)}>
               {bulk.pending ? <Spinner /> : <Power />} Turn on{toTurnOn.length < picked.length ? ` (${toTurnOn.length})` : ""}
             </Button>
@@ -330,18 +394,53 @@ function LangIcons({ languages, max = 3 }: { languages: string[]; max?: number }
   );
 }
 
-function SkillCard({ ws, s, selected, onSelect, actions }: { ws: string; s: SkillItem; selected: boolean; onSelect: (v: boolean) => void; actions: ReactNode }) {
+/** Where an installed third-party skill came from, and what waits on it. */
+interface Origin {
+  install: InstallInfo;
+  update: UpdateView | undefined;
+  label: string;
+  type: "git" | "server" | "zip";
+  url?: string;
+  needsApproval: boolean;
+}
+
+function OriginIcon({ o }: { o: Origin }) {
+  return o.type === "zip" ? <FileArchive /> : <SourceMark source={{ url: o.url ?? "", type: o.type }} tone="mono" />;
+}
+
+function OriginBadge({ s, o }: { s: SkillItem; o: Origin | null }) {
+  return o ? <SourceChip name={o.label} kind={o.type} url={o.url} className="max-w-44" /> : <SourceBadge skill={s} />;
+}
+
+/** A newer version found by the daily check. Opens the update review; nothing installs by itself. */
+function UpdateBadge({ ws, s, u }: { ws: string; s: SkillItem; u: UpdateView }) {
+  return (
+    <Badge asChild className="gap-1 bg-sky-500/15 text-sky-700 hover:bg-sky-500/25 dark:text-sky-400">
+      <Link to="/w/$ws/skills/$name/update" params={{ ws, name: s.ref }}>
+        <CircleArrowUp /> {u.to.version !== u.from.version ? `v${u.to.version}` : u.moved ? "Tag moved" : "Update"}
+      </Link>
+    </Badge>
+  );
+}
+
+function SkillCard({ ws, s, origin: o, selected, onSelect, actions }: { ws: string; s: SkillItem; origin: Origin | null; selected: boolean; onSelect: (v: boolean) => void; actions: ReactNode }) {
   return (
     <Card size="sm" className={cn("transition-colors", selected && "border-primary ring-1 ring-primary/30", !s.enabled && "bg-muted/30")}>
       <CardHeader>
         <CardTitle className="flex min-w-0 items-center gap-2.5">
-          <CardCheck checked={selected} onChange={onSelect} label={s.name} />
-          <Link to="/w/$ws/skills/$name" params={{ ws, name: s.name }} className="min-w-0 truncate font-mono text-sm hover:underline">
-            {s.name}
+          <CardCheck checked={selected} onChange={onSelect} label={s.ref} />
+          <Link to="/w/$ws/skills/$name" params={{ ws, name: s.ref }} className="min-w-0 truncate font-mono text-sm hover:underline">
+            {s.ref}
           </Link>
         </CardTitle>
         <CardDescription className="flex flex-wrap items-center gap-1.5">
-          <SourceBadge skill={s} />
+          <OriginBadge s={s} o={o} />
+          {o?.update && <UpdateBadge ws={ws} s={s} u={o.update} />}
+          {o?.needsApproval && (
+            <Badge variant="outline" className="gap-1 text-amber-700 dark:text-amber-400">
+              <UserCheck /> Needs approval
+            </Badge>
+          )}
           {s.kind === "language" && (
             <Badge variant="outline" className="gap-1">
               <Languages /> Language pack
@@ -370,9 +469,19 @@ function SkillCard({ ws, s, selected, onSelect, actions }: { ws: string; s: Skil
               <FileText className="size-3.5" /> {plural(s.files.length + 1, "file")}
             </span>
           )}
-          {s.origin && s.origin !== "editor" && (
+          {!o && s.origin && s.origin !== "editor" && (
             <span className="flex items-center gap-1">
               <FormatIcon format={s.origin} className="size-3.5" /> From {ORIGINS[s.origin].label}
+            </span>
+          )}
+          {o && (
+            <span className="flex items-center gap-1" title={`Pinned to ${o.install.pin}`}>
+              <Pin className="size-3.5" /> <span className="font-mono">{shortPin(o.install.pin)}</span>
+            </span>
+          )}
+          {o && (
+            <span className="flex items-center gap-1">
+              <Scale className="size-3.5" /> {o.install.licence || "No licence stated"}
             </span>
           )}
           {s.updated && <span>Saved {ago(s.updated)}</span>}
@@ -384,18 +493,37 @@ function SkillCard({ ws, s, selected, onSelect, actions }: { ws: string; s: Skil
 }
 
 /** The on/off switch and the actions menu, the same in a card and a table row. */
-function SkillActions({ ws, s, onDelete, onExport, onPublish, exporting }: { ws: string; s: SkillItem; onDelete: () => void; onExport: () => void; onPublish: () => void; exporting: boolean }) {
+function SkillActions({
+  ws,
+  s,
+  origin: o,
+  canApprove,
+  onDelete,
+  onExport,
+  onPublish,
+  exporting,
+}: {
+  ws: string;
+  s: SkillItem;
+  origin: Origin | null;
+  canApprove: boolean;
+  onDelete: () => void;
+  onExport: () => void;
+  onPublish: () => void;
+  exporting: boolean;
+}) {
   const navigate = useNavigate();
   const en = useEnable(ws, s);
+  const approve = useWsMutation(ws, () => api(wsPath(ws, "/skill-installs/approve"), { body: { ref: s.ref } }), { invalidate: SOURCE_AREAS, success: `Approved ${s.ref}: it can be turned on` });
   const on = en.on;
   const builtin = s.source === "builtin";
-  const open = (customize?: boolean) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.name }, search: { customize: customize || undefined } });
+  const open = (customize?: boolean) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.ref }, search: { customize: customize || undefined } });
   return (
     <div className="flex shrink-0 items-center justify-end gap-1">
-      <Switch checked={on} disabled={en.pending} onCheckedChange={en.set} aria-label={`Use ${s.name} in reviews`} className="mx-1" />
+      <Switch checked={on} disabled={en.pending} onCheckedChange={en.set} aria-label={`Use ${s.ref} in reviews`} className="mx-1" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.name}`}>
+          <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.ref}`}>
             <Ellipsis />
           </Button>
         </DropdownMenuTrigger>
@@ -403,6 +531,16 @@ function SkillActions({ ws, s, onDelete, onExport, onPublish, exporting }: { ws:
           <DropdownMenuItem onSelect={() => open()}>
             {builtin ? <Eye /> : <Pencil />} {builtin ? "Open" : "Edit"}
           </DropdownMenuItem>
+          {o?.update && (
+            <DropdownMenuItem onSelect={() => void navigate({ to: "/w/$ws/skills/$name/update", params: { ws, name: s.ref } })}>
+              <CircleArrowUp /> Review update
+            </DropdownMenuItem>
+          )}
+          {o?.needsApproval && canApprove && (
+            <DropdownMenuItem onSelect={() => approve.mutate()} disabled={approve.isPending}>
+              <Check /> Approve this version
+            </DropdownMenuItem>
+          )}
           {builtin && (
             <DropdownMenuItem onSelect={() => open(true)}>
               <GitFork /> Customize
@@ -422,7 +560,7 @@ function SkillActions({ ws, s, onDelete, onExport, onPublish, exporting }: { ws:
           </DropdownMenuItem>
           {!builtin && (
             <DropdownMenuItem variant={s.forks_builtin ? "default" : "destructive"} onSelect={onDelete}>
-              {s.forks_builtin ? <RotateCcw /> : <Trash2 />} {s.forks_builtin ? "Reset to built-in" : "Delete"}
+              {s.forks_builtin ? <RotateCcw /> : <Trash2 />} {s.forks_builtin ? "Reset to built-in" : o ? "Uninstall" : "Delete"}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>

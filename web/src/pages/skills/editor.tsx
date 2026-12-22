@@ -88,16 +88,16 @@ export function SkillEditor({ ws, mode, detail }: { ws: string; mode: Mode; deta
 
   const save = useMutation({
     mutationFn: () =>
-      api<SkillDetail>(wsPath(ws, skillPath(d.name)), { method: "PUT", body: { text: toSkillMd(d, extra), origin: mode === "edit" ? undefined : "editor", create: mode === "new" || undefined, fork: mode === "customize" || undefined } }),
+      api<SkillDetail>(wsPath(ws, skillPath(mode === "edit" && detail ? detail.ref : d.name)), { method: "PUT", body: { text: toSkillMd(d, extra), origin: mode === "edit" ? undefined : "editor", create: mode === "new" || undefined, fork: mode === "customize" || undefined } }),
     onSuccess: (saved) => {
       skip.current = true;
       setProblems(null);
-      qc.setQueryData(qk(ws, "skills", saved.name), saved);
+      qc.setQueryData(qk(ws, "skills", saved.ref), saved);
       void qc.invalidateQueries({ queryKey: qk(ws, "skills") });
       toast.success(mode === "edit" ? `Saved ${saved.name}` : mode === "customize" ? `Saved your copy of ${saved.name}` : `Created ${saved.name}`, {
         description: mode === "customize" ? "Reviews in this workspace use it instead of the built-in." : "Reviews use it from the next run.",
       });
-      if (mode !== "edit") void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: saved.name }, search: {}, replace: true });
+      if (mode !== "edit") void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: saved.ref }, search: {}, replace: true });
     },
     onError: (e) => {
       const list = problemsOf(e);
@@ -143,7 +143,7 @@ export function SkillEditor({ ws, mode, detail }: { ws: string; mode: Mode; deta
         actions={
           <>
             {mode !== "new" && (
-              <Button variant="outline" onClick={() => void exp.run(d.name, toSkillMd(d, extra))} disabled={exp.busy !== null}>
+              <Button variant="outline" onClick={() => void exp.run(detail?.ref ?? d.name, toSkillMd(d, extra))} disabled={exp.busy !== null}>
                 <Download /> Export
               </Button>
             )}
@@ -419,7 +419,7 @@ export function SkillEditor({ ws, mode, detail }: { ws: string; mode: Mode; deta
               if (!live.forks_builtin) void navigate({ to: "/w/$ws/skills", params: { ws }, search: {} });
             }}
           />
-          <PublishDialog name={live.name} open={publishing} onOpenChange={setPublishing} onExport={() => void exp.run(live.name)} />
+          <PublishDialog name={live.name} open={publishing} onOpenChange={setPublishing} onExport={() => void exp.run(live.ref)} />
         </>
       )}
 

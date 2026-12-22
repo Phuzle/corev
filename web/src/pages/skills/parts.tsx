@@ -136,9 +136,9 @@ export function Facets({ skill, max }: { skill: Pick<SkillItem, "languages" | "p
 // ── Enable switch ──
 
 /** Labelled by `id`'s label when given, otherwise by its own aria-label. */
-export function EnabledSwitch({ ws, skill, id }: { ws: string; skill: Pick<SkillItem, "name" | "enabled">; id?: string }) {
+export function EnabledSwitch({ ws, skill, id }: { ws: string; skill: Pick<SkillItem, "ref" | "enabled">; id?: string }) {
   const en = useEnable(ws, skill);
-  return <Switch id={id} checked={en.on} disabled={en.pending} onCheckedChange={en.set} aria-label={id ? undefined : `Use ${skill.name} in reviews`} />;
+  return <Switch id={id} checked={en.on} disabled={en.pending} onCheckedChange={en.set} aria-label={id ? undefined : `Use ${skill.ref} in reviews`} />;
 }
 
 // ── Delete or reset ──
@@ -152,7 +152,7 @@ export function DeleteSkillDialog({
   onDone,
 }: {
   ws: string;
-  skill: Pick<SkillItem, "name" | "forks_builtin"> | null;
+  skill: Pick<SkillItem, "name" | "ref" | "forks_builtin"> | null;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onDone?: () => void;
@@ -174,7 +174,7 @@ export function DeleteSkillDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogMedia className={reset ? undefined : "bg-destructive/10 text-destructive"}>{reset ? <RotateCcw /> : <Trash2 />}</AlertDialogMedia>
-          <AlertDialogTitle>{reset ? `Reset ${skill?.name} to the built-in?` : `Delete ${skill?.name}?`}</AlertDialogTitle>
+          <AlertDialogTitle>{reset ? `Reset ${skill?.ref} to the built-in?` : `Delete ${skill?.ref}?`}</AlertDialogTitle>
           <AlertDialogDescription>
             {reset
               ? "Your edits are deleted and reviews in this workspace use the shipped version again. Export first to keep a copy."
@@ -188,7 +188,7 @@ export function DeleteSkillDialog({
             disabled={m.isPending}
             onClick={(e) => {
               e.preventDefault();
-              if (skill) m.mutate(skill.name);
+              if (skill) m.mutate(skill.ref);
             }}
           >
             {m.isPending ? <Loader2 className="animate-spin" /> : reset ? <RotateCcw /> : <Trash2 />}

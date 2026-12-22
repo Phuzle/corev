@@ -6,10 +6,10 @@ import { api, useWsMutation, wsPath } from "@/lib/client";
 import { exportSkill, skillPath } from "./lib";
 
 /** Turns a skill on or off for this workspace. `on` is the requested state while the request runs. */
-export function useEnable(ws: string, skill: Pick<SkillItem, "name" | "enabled">) {
-  const m = useWsMutation(ws, (enabled: boolean) => api(wsPath(ws, `${skillPath(skill.name)}/enabled`), { method: "PUT", body: { enabled } }), {
+export function useEnable(ws: string, skill: Pick<SkillItem, "ref" | "enabled">) {
+  const m = useWsMutation(ws, (enabled: boolean) => api(wsPath(ws, `${skillPath(skill.ref)}/enabled`), { method: "PUT", body: { enabled } }), {
     invalidate: [["skills"]],
-    success: (_, on) => (on ? `${skill.name} is on` : `${skill.name} is off: reviews won't attach it`),
+    success: (_, on) => (on ? `${skill.ref} is on` : `${skill.ref} is off: reviews won't attach it`),
   });
   return { on: m.isPending ? m.variables : skill.enabled, pending: m.isPending, set: (v: boolean) => m.mutate(v) };
 }
