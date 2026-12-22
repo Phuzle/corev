@@ -10,11 +10,11 @@ The pipeline runs `corev review <PR link>` against your own corev server. corev 
 
 | Exit code | |
 | --- | --- |
-| `0` | no findings at or over `--fail-on` (`critical` by default) |
-| `1` | findings at or over `--fail-on` |
+| `0` | no findings at or over `--fail-on` (`critical` by default), or failing jobs is off |
+| `1` | findings at or over `--fail-on`, when failing jobs is on |
 | `2` | an error: server unreachable, token refused, review failed, posting refused, or timed out |
 
-An organization can turn off failing jobs with the **Let CI fail jobs on findings** policy (`ci.fail_jobs`): the review still runs and prints its findings, and the job passes.
+Findings don't fail a job until you allow it: turn on **Let CI fail jobs on findings** (`ci.fail_jobs`) under **Policies**. While it's off, the review still runs and prints its findings, the job passes, and the log says that failing jobs is off, whatever `--fail-on` says. Errors exit `2` either way.
 
 ## What you need
 

@@ -5,7 +5,6 @@ import { allowed, currentWho } from "../auth/worker";
 import { EDITION } from "../edition";
 import { repoKey } from "../engine/setup";
 import { HttpError } from "../exec";
-import { SETTINGS } from "../policy/registry";
 import { getJob } from "../review";
 import { policy, tenant } from "../worker/context";
 import { type CiCheck, type CiGate, FAIL_POLICY_KEY, failLevel } from "./format";
@@ -37,15 +36,14 @@ export const ciCliArea: ApiArea = {
       const asked = failLevel(str(p.fail_on) || "critical");
       if (asked === undefined) throw new HttpError(400, "fail_on takes critical, major (high), minor (medium), nit (low) or none");
       const job = await getJob(tenant().id, str(p.id));
-      // Until the registry has the key (see the M7 CI hand-over), failing jobs is allowed.
-      const known = !!SETTINGS[FAIL_POLICY_KEY];
       const repos = [...new Set(job.changes.filter((c) => c.repo).map((c) => repoKey(c)))];
+      // Off unless the org or workspace turned it on, for every repo in the review.
       let allowedToFail = true;
-      if (known) for (const r of repos.length ? repos : [undefined]) if ((await policy<boolean>(FAIL_POLICY_KEY, r)) === false) allowedToFail = false;
+      for (const r of repos.length ? repos : [undefined]) if ((await policy<boolean>(FAIL_POLICY_KEY, r)) !== true) allowedToFail = false;
       return {
         fail_on: allowedToFail ? asked : "none",
         allowed: allowedToFail,
-        reason: allowedToFail ? null : `this ${EDITION === "enterprise" ? "organization" : "workspace"} doesn't let CI fail jobs on findings (policy ${FAIL_POLICY_KEY})`,
+        reason: allowedToFail ? null : `failing jobs is off in this ${EDITION === "enterprise" ? "organization" : "workspace"}. Turn on "Let CI fail jobs on findings" in Policies (${FAIL_POLICY_KEY})`,
       };
     },
   }),

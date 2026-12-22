@@ -700,9 +700,9 @@ function CiConfig() {
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-0.5">
           <Label htmlFor="ci-fail">Let jobs fail on critical findings</Label>
-          <p className="text-xs text-muted-foreground">When off, <Code>fail-on</Code> is ignored and jobs always pass. {edition === "enterprise" ? "Org setting." : "Workspace setting."}</p>
+          <p className="text-xs text-muted-foreground">Off by default: findings are printed and the job passes. {edition === "enterprise" ? "Org setting." : "Workspace setting."}</p>
         </div>
-        <Switch id="ci-fail" defaultChecked />
+        <Switch id="ci-fail" />
       </div>
       <Alert>
         <KeyRound />

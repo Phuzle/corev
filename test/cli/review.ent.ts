@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { EXIT, runReviewCli } from "../../src/cli/review";
 import { tempHome } from "../helpers";
 import { capture, dirtyRepo, served } from "./helpers";
@@ -38,6 +39,9 @@ describe("corev review on corev Enterprise", () => {
     return { code, ...c };
   };
 
+  const failJobs = async (body: { layer: string; scope?: string; value: boolean | null; locked?: boolean }) =>
+    expect((await as(ownerCookie, "PUT", `/api/w/${ws}/policy`, { key: "ci.fail_jobs", ...body })).status).toBe(200);
+
   beforeAll(async () => {
     home = tempHome();
     s = await served();
@@ -56,6 +60,8 @@ describe("corev review on corev Enterprise", () => {
     ref = `local:${repo}::uncommitted`;
     full = (await as(owner.cookie, "POST", `/api/w/${ws}/tokens`, { name: "GitHub Actions", scopes: ["review.view", "review.run", "review.post"] })).body.token;
     viewOnly = (await as(owner.cookie, "POST", `/api/w/${ws}/tokens`, { name: "Viewer", scopes: ["review.view"] })).body.token;
+    // Off by default; most tests here are about an org that turned it on.
+    await failJobs({ layer: "tenant", value: true });
     expect(full).toStartWith("corev_");
     expect(viewOnly).toStartWith("corev_");
   });
@@ -120,9 +126,24 @@ describe("corev review on corev Enterprise", () => {
     expect(r.all()).not.toContain(viewOnly);
   });
 
-  test("the fail gate allows failing until the org's policy says otherwise", async () => {
-    const r = await run([ref, "--group", "quick", "--fail-on", "major"], { COREV_TOKEN: full });
+  test("failing jobs is opt-in: off by default, on for one repo, and an org's locked off wins over the repo", async () => {
+    const review = () => run([ref, "--group", "quick", "--fail-on", "major"], { COREV_TOKEN: full });
+    const off = 'corev: not failing the job: failing jobs is off in this organization. Turn on "Let CI fail jobs on findings" in Policies (ci.fail_jobs)';
+
+    await failJobs({ layer: "tenant", value: null });
+    let r = await review();
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.err).toContain(off);
+
+    const repo = ref.slice("local:".length, -"::uncommitted".length);
+    await failJobs({ layer: "repo", scope: `local:${realpathSync.native(repo)}`, value: true });
+    r = await review();
     expect(r.code).toBe(EXIT.findings);
     expect(r.err.at(-1)).toBe("corev: failing: 2 findings at or over major");
+
+    await failJobs({ layer: "tenant", value: false, locked: true });
+    r = await review();
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.err).toContain(off);
   }, 90_000);
 });

@@ -33,7 +33,7 @@ corev review --check          # checks the server, the token and what it may do
 | `--server`, `--token`, `--workspace` | or `COREV_SERVER`, `COREV_TOKEN`, `COREV_WORKSPACE`. Without a server: the corev on this computer. |
 | `--group`, `--effort` | which agents run and how hard; the org's policy applies |
 | `--post` | post the review to the pull request; needs `review.post`, posting policy applies |
-| `--fail-on` | `critical` (default), `major`/`high`, `minor`/`medium`, `nit`/`low`, `none` |
+| `--fail-on` | `critical` (default), `major`/`high`, `minor`/`medium`, `nit`/`low`, `none`; works only when failing jobs is on (below) |
 | `--format`, `--output` | `text`, `json`, `markdown`, `sarif` (GitHub code scanning), `codequality` (GitLab) |
 | `--timeout` | `30m` by default; the review keeps running on the server after it |
 | `--wait-ci` | wait for the head commit's other checks first; don't use it from a check the review would wait for |
@@ -41,8 +41,9 @@ corev review --check          # checks the server, the token and what it may do
 Progress goes to stderr; the chosen format goes to stdout (or `--output`, with the text summary on stdout).
 On GitHub Actions it also sets step outputs (`review-id`, `review-url`, `findings`, `critical`, `major`, `minor`, `nit`, `failed`) and a job summary.
 
-**Exit codes**: `0` nothing at or over `--fail-on`; `1` findings at or over it; `2` an error
+**Exit codes**: `0` nothing at or over `--fail-on`, or failing jobs is off; `1` findings at or over it; `2` an error
 (server unreachable, token refused, review failed, posting refused, timed out).
 
-An organization can stop CI failing jobs on findings with the `ci.fail_jobs` policy: the
-review still runs and prints its findings, and the job passes.
+Findings don't fail a job until you allow it: turn on **Let CI fail jobs on findings**
+(`ci.fail_jobs`) under **Policies** in corev. While it's off, the review still runs and prints
+its findings, the job passes, and the log says that failing jobs is off.

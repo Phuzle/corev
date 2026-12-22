@@ -31,11 +31,27 @@ describe("corev review on corev Personal", () => {
     const repo = await dirtyRepo(home.dir);
     expect((await s.req("POST", `/api/w/${ws}/local`, { path: repo })).status).toBe(200);
     ref = `local:${repo}::uncommitted`;
+    // Off by default; the tests below are about a workspace that turned it on.
+    await failJobs(true);
   });
   afterAll(async () => {
     await s.close();
     home.done();
   });
+
+  const failJobs = async (value: boolean | null) => expect((await s.req("PUT", `/api/w/${ws}/policy`, { layer: "tenant", key: "ci.fail_jobs", value })).status).toBe(200);
+
+  test("findings don't fail a job until the workspace turns that on, and the log says so", async () => {
+    await failJobs(null);
+    try {
+      const r = await run([ref, "--group", "quick", "--fail-on", "critical"]);
+      expect(r.code).toBe(EXIT.ok);
+      expect(r.out.join("\n")).toContain("3 findings (1 critical, 1 major, 1 minor)");
+      expect(r.err.filter((l) => l.includes("failing"))).toEqual(['corev: not failing the job: failing jobs is off in this workspace. Turn on "Let CI fail jobs on findings" in Policies (ci.fail_jobs)']);
+    } finally {
+      await failJobs(true);
+    }
+  }, 60_000);
 
   test("without --server it uses the corev on this computer; critical findings exit 1", async () => {
     const r = await run([ref, "--group", "quick"]);

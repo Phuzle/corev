@@ -31,7 +31,8 @@ Options:
   --effort <level>      low, medium, high, xhigh or max
   --post                post the review to the pull request (needs review.post; policy applies)
   --fail-on <level>     exit 1 on findings at or over: critical (default), major|high,
-                        minor|medium, nit|low, or none. The org's policy may turn this off.
+                        minor|medium, nit|low, or none. Works only when "Let CI fail
+                        jobs on findings" is on in Policies (off by default).
   --format <f>          text (default), json, markdown, sarif or codequality (GitLab)
   --output <file>       write --format to this file; the log still gets the text summary
   --timeout <t>         give up waiting after this long: 90s, 30m (default), 2h
@@ -39,7 +40,8 @@ Options:
                         the review itself must wait for)
   -h, --help            this help
 
-Exit codes: 0 no findings at or over --fail-on, 1 findings at or over it, 2 an error.`;
+Exit codes: 0 no findings at or over --fail-on, or failing jobs is off, 1 findings at or
+over it, 2 an error.`;
 
 const FORMATS = ["text", "json", "markdown", "sarif", "codequality"] as const;
 type Format = (typeof FORMATS)[number];
@@ -417,15 +419,16 @@ export async function runReviewCli(argv: string[], deps: RunDeps = {}): Promise<
     let r = await follow(conn, started.id, a.timeoutMs, io, deps.pollMs ?? 2000);
     if (r.state !== "done") throw new CliError(`the review ${r.state === "cancelled" ? "was cancelled" : `failed: ${r.error ?? "unknown error"}`} (${url})`);
 
-    // The org decides whether CI may fail a job on findings (policy ci.fail_jobs).
+    // CI fails a job on findings only when the org turned that on (policy ci.fail_jobs), so
+    // not knowing the policy counts as off.
     let failOn = a.failOn;
     if (failOn !== "none") {
       const gate = await conn.client.json<CiGate>("GET", `${conn.wsPath}/ci/gate/${encodeURIComponent(r.id)}?fail_on=${failOn}`).catch((e) => {
-        io.err(`corev: couldn't read the fail policy (${(e as Error).message}); using --fail-on ${failOn}`);
+        io.err(`corev: couldn't read whether findings may fail this job (${(e as Error).message}), so they won't`);
         return null;
       });
       if (gate && !gate.allowed) io.err(`corev: not failing the job: ${gate.reason}`);
-      if (gate) failOn = gate.fail_on;
+      failOn = gate?.fail_on ?? "none";
     }
 
     let postError = "";

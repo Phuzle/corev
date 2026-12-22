@@ -36,7 +36,7 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: Fail the job on findings at or over critical, major (high), minor (medium) or nit (low); none never fails. The org's policy may turn failing off.
+    description: Fail the job on findings at or over critical, major (high), minor (medium) or nit (low); none never fails. Works only when "Let CI fail jobs on findings" is on in corev's Policies; it's off by default, and then the findings are printed and the job passes.
     required: false
     default: critical
   post:

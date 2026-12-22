@@ -19,8 +19,9 @@
 # scopes to reviews only, since anyone who can push a branch can read it.
 #
 # The job reviews the merge request on your corev server, prints the findings, and adds them
-# to the merge request's Code Quality widget. It fails on findings at or over COREV_FAIL_ON
-# (exit 1) if your organization's policy allows that, and on errors (exit 2).
+# to the merge request's Code Quality widget. It fails on errors (exit 2), and on findings at
+# or over COREV_FAIL_ON (exit 1) only when "Let CI fail jobs on findings" is on in corev's
+# Policies, which is off by default.
 # corev isn't released yet: until it is, set COREV_VERSION to a release you published, or
 # COREV_BIN to a corev binary in your own image.
 

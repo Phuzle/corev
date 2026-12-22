@@ -281,8 +281,8 @@ export default function Page() {
               <Table>
                 <TableBody>
                   {[
-                    { code: 0, icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400", text: "No findings at or over --fail-on." },
-                    { code: 1, icon: TriangleAlert, tone: "text-amber-600 dark:text-amber-400", text: "Findings at or over --fail-on (critical by default)." },
+                    { code: 0, icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400", text: "No findings at or over --fail-on, or failing jobs is off." },
+                    { code: 1, icon: TriangleAlert, tone: "text-amber-600 dark:text-amber-400", text: "Findings at or over --fail-on (critical by default), when failing jobs is on." },
                     { code: 2, icon: CircleX, tone: "text-destructive", text: "An error: server unreachable, token refused, review failed, posting refused, or timed out." },
                   ].map((r) => (
                     <TableRow key={r.code}>
@@ -312,19 +312,16 @@ export default function Page() {
               {fail ? (
                 <>
                   <div className="flex items-center gap-2">
-                    {fail.value === false ? <CircleX className="size-4 text-destructive" /> : <CircleCheck className="size-4 text-emerald-600 dark:text-emerald-400" />}
-                    <span className="font-medium">{fail.value === false ? `This ${word} doesn't let CI fail jobs` : `This ${word} lets CI fail jobs`}</span>
+                    {fail.value === true ? <CircleCheck className="size-4 text-emerald-600 dark:text-emerald-400" /> : <CircleX className="size-4 text-muted-foreground" />}
+                    <span className="font-medium">{fail.value === true ? `This ${word} lets CI fail jobs` : `Failing jobs is off in this ${word}`}</span>
                     {fail.locked_by ? <Lock className="size-3.5 text-muted-foreground" aria-label="Locked" /> : null}
                   </div>
                   <p className="text-muted-foreground">
-                    Policy <Code>{FAIL_POLICY}</Code>, set {fail.source === "default" ? "by default" : `at the ${fail.source} level`}. When it's off, the review still runs and prints its findings, and the job passes.
+                    Policy <Code>{FAIL_POLICY}</Code>, set {fail.source === "default" ? "by default" : `at the ${fail.source} level`}. {fail.value === true ? "Findings at or over --fail-on fail the job." : "The review still runs and prints its findings, and the job passes. To let findings fail it, turn on “Let CI fail jobs on findings” in Policies."}
                   </p>
                 </>
               ) : (
-                <div className="flex items-center gap-2">
-                  <CircleCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>CI may fail jobs on findings at or over <Code>--fail-on</Code>.</span>
-                </div>
+                <p className="text-muted-foreground">Findings fail a job only when “Let CI fail jobs on findings” is on in Policies. It's off by default.</p>
               )}
             </CardContent>
             {fail && (
