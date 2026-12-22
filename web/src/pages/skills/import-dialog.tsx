@@ -1,10 +1,12 @@
-// Import a SKILL.md, a Cursor rule, AGENTS.md, CLAUDE.md or another rules file.
-// The server converts and checks it (skills/import/preview); nothing is saved until Save.
+// Import skills. Git URL and Zip or folder read many skills and hand them to the install review
+// (sources/import-source.tsx). Paste and Upload a file take one SKILL.md, Cursor rule, AGENTS.md,
+// CLAUDE.md or other rules file: the server converts and checks it (skills/import/preview);
+// nothing is saved until Save.
 import type { SkillDetail, SkillImportPreview, SkillOrigin } from "@shared/engine";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, ClipboardPaste, FileText, FileUp, Info, Loader2, Pencil, Save, ShieldCheck, TriangleAlert, WandSparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, ClipboardPaste, FileArchive, FileText, FileUp, GitBranch, Info, Loader2, Pencil, Save, ShieldCheck, TriangleAlert, WandSparkles } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BrandIcon } from "@/components/brand-icon";
@@ -16,11 +18,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api, qk, wsPath } from "@/lib/client";
 import { DEFAULTS, NAME_RE, ORIGINS, skillPath } from "./lib";
 import { Facets, SkillMarkdown } from "./parts";
+import { SourceImport } from "./sources/import-source";
+import { InstallReviewDialog, type ReviewRequest } from "./sources/review";
 
 const MAX_BYTES = 256 * 1024;
 const FORMATS = Object.keys(ORIGINS).filter((f) => f !== "editor") as SkillOrigin[];
@@ -31,25 +35,82 @@ export function FormatIcon({ format, className }: { format: SkillOrigin; classNa
 
 const bodyOf = (text: string) => text.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/)?.[1] ?? text;
 
+export type ImportTab = "git" | "zip" | "paste" | "upload";
+
+const TABS: { id: ImportTab; label: string; short: string; icon: ReactNode }[] = [
+  { id: "git", label: "Git URL", short: "Git", icon: <GitBranch /> },
+  { id: "zip", label: "Zip or folder", short: "Zip", icon: <FileArchive /> },
+  { id: "paste", label: "Paste", short: "Paste", icon: <ClipboardPaste /> },
+  { id: "upload", label: "Upload a file", short: "File", icon: <FileUp /> },
+];
+
 export function ImportSkillDialog({ ws, open, onOpenChange }: { ws: string; open: boolean; onOpenChange: (v: boolean) => void }) {
+  // The install review opens after this dialog closes, so it outlives it.
+  const [review, setReview] = useState<ReviewRequest | null>(null);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[calc(100svh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl">
-        {/* Inside the content, so it resets on every open. */}
-        <ImportBody ws={ws} onClose={() => onOpenChange(false)} />
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="flex max-h-[calc(100svh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl">
+          {/* Inside the content, so it resets on every open. */}
+          <ImportTabs
+            ws={ws}
+            onClose={() => onOpenChange(false)}
+            onReview={(r) => {
+              onOpenChange(false);
+              setReview(r);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+      <InstallReviewDialog ws={ws} request={review} onOpenChange={(v) => !v && setReview(null)} />
+    </>
+  );
+}
+
+function ImportTabs({ ws, onClose, onReview }: { ws: string; onClose: () => void; onReview: (r: ReviewRequest) => void }) {
+  const [tab, setTab] = useState<ImportTab>("git");
+  const tabs = (
+    <Tabs value={tab} onValueChange={(v) => setTab(v as ImportTab)}>
+      <TabsList className="w-full">
+        {TABS.map((t) => (
+          <TabsTrigger key={t.id} value={t.id}>
+            {t.icon}
+            <span className="sm:hidden">{t.short}</span>
+            <span className="hidden sm:inline">{t.label}</span>
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
+  );
+  const many = tab === "git" || tab === "zip";
+  return (
+    <>
+      <DialogHeader className="border-b p-4 pr-12">
+        <DialogTitle>Import skills</DialogTitle>
+        <DialogDescription>
+          {many
+            ? "From a repo, a zip or a folder. Every skill is checked before anything is saved."
+            : "A SKILL.md, a Cursor rule, AGENTS.md, CLAUDE.md or another rules file. Nothing is saved until you press Save."}
+        </DialogDescription>
+      </DialogHeader>
+      {many ? (
+        <>
+          <SourceImport key={tab} ws={ws} kind={tab} tabs={tabs} onCancel={onClose} onReview={onReview} stepper={(step) => <Stepper step={step} />} />
+        </>
+      ) : (
+        <ImportBody key={tab} ws={ws} tab={tab} tabs={tabs} onClose={onClose} />
+      )}
+    </>
   );
 }
 
 type Step = "source" | "preview";
 
-function ImportBody({ ws, onClose }: { ws: string; onClose: () => void }) {
+function ImportBody({ ws, tab, tabs, onClose }: { ws: string; tab: "paste" | "upload"; tabs: ReactNode; onClose: () => void }) {
   const ids = useId();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>("source");
-  const [tab, setTab] = useState<"paste" | "upload">("paste");
   const [text, setText] = useState("");
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
   const [format, setFormat] = useState<SkillOrigin | "detect">("detect");
@@ -102,24 +163,11 @@ function ImportBody({ ws, onClose }: { ws: string; onClose: () => void }) {
 
   return (
     <>
-      <DialogHeader className="border-b p-4 pr-12">
-        <DialogTitle>Import a skill</DialogTitle>
-        <DialogDescription>A SKILL.md, a Cursor rule, AGENTS.md, CLAUDE.md or another rules file. Nothing is saved until you press Save.</DialogDescription>
-      </DialogHeader>
-
+      {step === "source" && <div className="border-b px-4 py-3">{tabs}</div>}
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {step === "source" ? (
           <div className="space-y-4">
-            <Tabs value={tab} onValueChange={(v) => setTab(v as "paste" | "upload")} className="gap-4">
-              <TabsList className="w-full">
-                <TabsTrigger value="paste">
-                  <ClipboardPaste /> Paste
-                </TabsTrigger>
-                <TabsTrigger value="upload">
-                  <FileUp /> Upload a file
-                </TabsTrigger>
-              </TabsList>
-              <TabsContent value="paste">
+            {tab === "paste" ? (
                 <Field>
                   <FieldLabel htmlFor={`${ids}-text`}>File contents</FieldLabel>
                   <Textarea
@@ -131,11 +179,9 @@ function ImportBody({ ws, onClose }: { ws: string; onClose: () => void }) {
                     className="max-h-80 min-h-48 font-mono text-xs md:text-xs"
                   />
                 </Field>
-              </TabsContent>
-              <TabsContent value="upload">
-                <FileDrop file={file} error={fileError} onFile={readFile} inputId={`${ids}-file`} />
-              </TabsContent>
-            </Tabs>
+            ) : (
+              <FileDrop file={file} error={fileError} onFile={readFile} inputId={`${ids}-file`} />
+            )}
             <Field className="sm:max-w-xs">
               <FieldLabel htmlFor={`${ids}-format`}>Read it as</FieldLabel>
               <Select value={format} onValueChange={(v) => setFormat(v as SkillOrigin | "detect")}>
