@@ -19,6 +19,11 @@ import { actorOf, type ApiArea, str } from "./types";
 const sources = () => new SkillSources({ store: tenant().store, reviewer: skillReviewer(), accounts: gitAccounts, instance: EDITION === "enterprise" ? instanceSources : undefined });
 
 /** Who is calling, whether they may approve, and whether they may lend a git account. Personal's single user always may. */
+// How long each route that runs model checks waits for the worker, and the deadline the checks get:
+// 30 s less, so the writes after them land before the route gives up.
+const LIMIT = { check: 180_000, review: 300_000, install: 300_000, save: 180_000, rereview: 180_000, apply: 180_000 };
+const deadline = (route: keyof typeof LIMIT) => Date.now() + LIMIT[route] - 30_000;
+
 function actor(p: any): { name: string; admin: boolean; connectors: boolean } {
   const who = p?.who as Actor | undefined;
   return { name: actorOf(p), admin: who ? can(who, "policy.manage") : true, connectors: who ? can(who, "connectors.manage") : true };
@@ -124,22 +129,22 @@ export const skillSources: ApiArea = {
     app.post("/api/w/:ws/skill-sources/host-keys", async (c) => c.json(await call(c, "skills.sources.hostkeys", await c.req.json<any>(), 30_000)));
     app.delete("/api/w/:ws/skill-sources/:id", async (c) => c.json(await call(c, "skills.sources.remove", { id: c.req.param("id") })));
     app.post("/api/w/:ws/skill-sources/:id/approve", async (c) => c.json(await call(c, "skills.sources.approve", { id: c.req.param("id") })));
-    app.post("/api/w/:ws/skill-sources/:id/check", async (c) => c.json(await call(c, "skills.sources.check", { id: c.req.param("id") }, 180_000)));
+    app.post("/api/w/:ws/skill-sources/:id/check", async (c) => c.json(await call(c, "skills.sources.check", { id: c.req.param("id") }, LIMIT.check)));
     app.post("/api/w/:ws/skill-sources/:id/preview", async (c) => c.json(await call(c, "skills.sources.preview", { id: c.req.param("id") }, 180_000)));
-    app.post("/api/w/:ws/skill-sources/:id/review", async (c) => c.json(await call(c, "skills.sources.review", { id: c.req.param("id"), names: (await c.req.json<any>()).names }, 300_000)));
+    app.post("/api/w/:ws/skill-sources/:id/review", async (c) => c.json(await call(c, "skills.sources.review", { id: c.req.param("id"), names: (await c.req.json<any>()).names }, LIMIT.review)));
     app.post("/api/w/:ws/skill-sources/:id/install", async (c) => {
       const b = await c.req.json<any>();
-      return c.json(await call(c, "skills.sources.install", { id: c.req.param("id"), names: b.names, pin: b.pin }, 300_000));
+      return c.json(await call(c, "skills.sources.install", { id: c.req.param("id"), names: b.names, pin: b.pin }, LIMIT.install));
     });
     app.get("/api/w/:ws/skill-installs", async (c) => c.json(await call(c, "skills.installs.list")));
     app.post("/api/w/:ws/skill-installs/approve", async (c) => c.json(await call(c, "skills.installs.approve", await c.req.json<any>())));
     app.post("/api/w/:ws/skill-installs/uninstall", async (c) => c.json(await call(c, "skills.installs.uninstall", await c.req.json<any>())));
-    app.post("/api/w/:ws/skill-installs/review", async (c) => c.json(await call(c, "skills.installs.review", await c.req.json<any>(), 180_000)));
+    app.post("/api/w/:ws/skill-installs/review", async (c) => c.json(await call(c, "skills.installs.review", await c.req.json<any>(), LIMIT.rereview)));
     app.post("/api/w/:ws/skill-imports/preview", async (c) => c.json(await call(c, "skills.imports.preview", await c.req.json<any>(), 60_000)));
-    app.post("/api/w/:ws/skill-imports/review", async (c) => c.json(await call(c, "skills.imports.review", await c.req.json<any>(), 300_000)));
-    app.post("/api/w/:ws/skill-imports/save", async (c) => c.json(await call(c, "skills.imports.save", await c.req.json<any>(), 180_000)));
+    app.post("/api/w/:ws/skill-imports/review", async (c) => c.json(await call(c, "skills.imports.review", await c.req.json<any>(), LIMIT.review)));
+    app.post("/api/w/:ws/skill-imports/save", async (c) => c.json(await call(c, "skills.imports.save", await c.req.json<any>(), LIMIT.save)));
     app.get("/api/w/:ws/skill-updates", async (c) => c.json(await call(c, "skills.updates.list")));
-    app.post("/api/w/:ws/skill-updates/apply", async (c) => c.json(await call(c, "skills.updates.apply", await c.req.json<any>())));
+    app.post("/api/w/:ws/skill-updates/apply", async (c) => c.json(await call(c, "skills.updates.apply", await c.req.json<any>(), LIMIT.apply)));
     app.post("/api/w/:ws/skill-updates/dismiss", async (c) => c.json(await call(c, "skills.updates.dismiss", await c.req.json<any>())));
   },
 
@@ -156,7 +161,7 @@ const handlersOf = (): Record<string, Handler> => ({
   "skills.sources.offers": async () => ({ sources: await sources().offers() }),
   "skills.sources.test": (p) => sources().test(input(p), actor(p)),
   "skills.sources.deploykey": () => sources().newDeployKey(),
-  "skills.sources.review": (p) => sources().review(str(p.id), names(p.names)),
+  "skills.sources.review": (p) => sources().review(str(p.id), names(p.names), { deadline: deadline("review") }),
   "skills.sources.hostkeys": async (p) => ({ keys: await sources().hostKeys(str(p.url)) }),
   "skills.sources.add": (p) => sources().add(input(p), actor(p)),
   "skills.sources.remove": async (p) => {
@@ -164,9 +169,9 @@ const handlersOf = (): Record<string, Handler> => ({
     return { ok: true };
   },
   "skills.sources.approve": (p) => sources().approve(str(p.id), actorOf(p)),
-  "skills.sources.check": (p) => sources().check(str(p.id), actorOf(p)),
+  "skills.sources.check": (p) => sources().check(str(p.id), actorOf(p), { deadline: deadline("check") }),
   "skills.sources.preview": (p) => sources().preview(str(p.id)),
-  "skills.sources.install": (p) => sources().install(str(p.id), names(p.names), actor(p), { pin: typeof p.pin === "string" ? p.pin : undefined }),
+  "skills.sources.install": (p) => sources().install(str(p.id), names(p.names), actor(p), { pin: typeof p.pin === "string" ? p.pin : undefined, deadline: deadline("install") }),
   "skills.installs.list": async () => ({ installs: await sources().installInfo() }),
   "skills.installs.approve": async (p) => {
     await sources().approveSkill(ref(p.ref), actorOf(p));
@@ -176,17 +181,17 @@ const handlersOf = (): Record<string, Handler> => ({
     await sources().uninstall(ref(p.ref), actorOf(p));
     return { ok: true };
   },
-  "skills.installs.review": async (p) => ({ review: await sources().rereview(ref(p.ref), { update: p.update === true }) }),
+  "skills.installs.review": async (p) => ({ review: await sources().rereview(ref(p.ref), { update: p.update === true, deadline: deadline("rereview") }) }),
   "skills.imports.preview": (p) => sources().importPreview(importInput(p)),
-  "skills.imports.review": (p) => sources().importReview(importInput(p), names(p.names), { pin: str(p.pin) }),
+  "skills.imports.review": (p) => sources().importReview(importInput(p), names(p.names), { pin: str(p.pin), deadline: deadline("review") }),
   "skills.imports.save": (p) => {
     const names = Array.isArray(p.names) ? p.names.map(String).slice(0, 200) : [];
     const replace = Array.isArray(p.replace) ? p.replace.map(String).slice(0, 200) : [];
-    return sources().importSave(importInput(p), names, { pin: str(p.pin), replace }, actor(p));
+    return sources().importSave(importInput(p), names, { pin: str(p.pin), replace, deadline: deadline("save") }, actor(p));
   },
   "skills.updates.list": async () => ({ updates: await sources().updates() }),
   "skills.updates.apply": async (p) => {
-    await sources().applyUpdate(ref(p.ref), actor(p));
+    await sources().applyUpdate(ref(p.ref), actor(p), { deadline: deadline("apply") });
     return { ok: true };
   },
   "skills.updates.dismiss": async (p) => {

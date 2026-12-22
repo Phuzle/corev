@@ -1,7 +1,7 @@
 // Install review: the static checks and the model check of skills picked from a source or an import,
 // before anything is saved. New skills are saved off unless you turn them on. Built from the mockup's
 // skill-install-review.tsx; the update review (update-page.tsx) reuses the parts here.
-import type { FileChange, Finding, FindingLevel, InstallReview, InstallReviewResponse, ReviewedOffer, SourceType } from "@shared/skill-sources";
+import { type FileChange, type Finding, type FindingLevel, type InstallReview, type InstallReviewResponse, partlyChecked, type ReviewedOffer, reviewFlags, type SourceType } from "@shared/skill-sources";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
@@ -11,6 +11,7 @@ import {
   CircleArrowUp,
   CircleCheck,
   CircleDashed,
+  EyeOff,
   FileArchive,
   FileCode,
   FileText,
@@ -66,8 +67,8 @@ const levelSeverity: Record<FindingLevel, Severity> = { block: "critical", warn:
 
 /** Findings that should make you think before turning a skill on. */
 export const blockers = (r: InstallReview) => [...r.findings, ...(r.model.state === "done" ? r.model.findings : [])].filter((f) => f.level === "block");
-/** Keeping it off is the main action when anything was flagged or the model check didn't run. */
-export const cautious = (r: InstallReview) => r.model.state !== "done" || r.model.findings.length > 0 || r.findings.some((f) => f.level !== "info");
+/** Keeping it off is the main action when anything was flagged, left unread, or the model check didn't run. */
+export const cautious = (r: InstallReview) => reviewFlags(r) || (r.model.state === "done" && r.model.findings.length > 0);
 
 // ───────────── parts ─────────────
 
@@ -188,7 +189,9 @@ export function CheckStatus({ ws, review, files }: { ws: string; review: Install
       </div>
     );
   }
-  const flagged = m.findings.length > 0 || review.findings.some((f) => f.level !== "info");
+  const unread = m.unchecked ?? [];
+  const partly = partlyChecked(m);
+  const flagged = m.findings.length > 0 || review.findings.some((f) => f.level !== "info") || partly;
   return (
     <div
       className={cn(
@@ -199,8 +202,7 @@ export function CheckStatus({ ws, review, files }: { ws: string; review: Install
       {flagged ? <ShieldExclamationPoint className="mt-0.5 size-5 shrink-0 text-destructive" /> : <ShieldCheck className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />}
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium">Checked by {m.model}</span>
-          {m.truncated && <span className="text-xs text-muted-foreground">Long files were cut to fit</span>}
+          <span className="font-medium">{partly ? `Partly checked by ${m.model}` : `Checked by ${m.model}`}</span>
         </div>
         {flagged ? (
           <div className="flex flex-wrap items-center gap-1.5 text-sm">
@@ -209,6 +211,7 @@ export function CheckStatus({ ws, review, files }: { ws: string; review: Install
             </Badge>
             <span className="text-muted-foreground">
               {m.findings.length} from the model · {review.findings.length} from the static checks
+              {partly && ` · ${unread.length ? `${unread.length} not read` : "some text not read"}`}
             </span>
           </div>
         ) : (
@@ -217,6 +220,24 @@ export function CheckStatus({ ws, review, files }: { ws: string; review: Install
           </Badge>
         )}
         {m.summary && <p className="text-sm text-muted-foreground">{m.summary}</p>}
+        {partly && (
+          <div className="space-y-1 pt-1 text-sm">
+            <p className="flex items-start gap-1.5 text-muted-foreground">
+              <EyeOff className="mt-0.5 size-3.5 shrink-0" />
+              The model didn't read {unread.length ? "these files" : "all of it"}, so nothing in them can be flagged. Read them yourself before turning it on.
+            </p>
+            {unread.length > 0 && (
+              <ul className="space-y-0.5 pl-5">
+                {unread.map((u) => (
+                  <li key={u.path} className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-mono text-xs break-all">{u.path}</span>
+                    <span className="text-xs text-muted-foreground">{u.why === "never-send" ? "a never-send path: it isn't sent to models" : "cut to fit the model's limit"}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

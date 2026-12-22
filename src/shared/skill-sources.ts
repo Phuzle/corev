@@ -91,14 +91,27 @@ export interface Finding {
 /** Where the model check stands. Its own states, so "not run" and "ran, found nothing" never look alike. */
 export type ModelCheck =
   | { state: "skipped"; why: string }
-  | { state: "done"; model: string; summary: string; findings: Finding[]; truncated: boolean }
+  /** unchecked: files the model didn't read, all or in part. Missing on reviews stored before it was added. */
+  | { state: "done"; model: string; summary: string; findings: Finding[]; truncated: boolean; unchecked?: Unchecked[] }
   | { state: "failed"; model: string; error: string };
+
+/** A file the model check didn't read: a never-send path, or cut to fit the prompt (it and every file after it). */
+export interface Unchecked {
+  path: string;
+  why: "never-send" | "cut";
+}
 
 export interface InstallReview {
   /** The static checks. */
   findings: Finding[];
   model: ModelCheck;
 }
+
+/** Whether the model check left part of the skill unread. An old review that was cut counts. */
+export const partlyChecked = (m: ModelCheck) => m.state === "done" && ((m.unchecked?.length ?? 0) > 0 || m.truncated);
+
+/** Whether a review needs a second look before the skill is turned on: anything flagged, unread or not checked by a model. */
+export const reviewFlags = (r: InstallReview | null) => !r || r.model.state !== "done" || partlyChecked(r.model) || [...r.findings, ...r.model.findings].some((f) => f.level !== "info");
 
 /** A skill a source offers. */
 export interface Offer {

@@ -275,19 +275,38 @@ function checkHostKey(g: GitUrl, lines: string | null | undefined): string | nul
 // before saving is the one saved, without asking the model twice. Failed model checks aren't kept.
 const REVIEW_TTL_MS = 60 * 60 * 1000;
 const reviewCache = new Map<string, { review: InstallReview; at: number }>();
+/** Model checks run this many at a time. */
+const REVIEW_CONCURRENCY = 4;
+
+/** When the request that runs the checks gives up (epoch ms). Checks get what's left, so writes land in time. */
+export type Deadline = number | undefined;
 
 export class SkillSources {
   constructor(private deps: SourceDeps) {}
 
-  private async cachedReview(ref: string, f: Pick<Found, "files" | "checksum">): Promise<InstallReview> {
+  private async cachedReview(ref: string, f: Pick<Found, "files" | "checksum">, deadline?: Deadline): Promise<InstallReview> {
     const key = `${this.deps.store.id}\u0000${ref}\u0000${f.checksum}\u0000${this.deps.reviewer ? "model" : "static"}`;
     const now = this.now();
     for (const [k, v] of reviewCache) if (now - v.at > REVIEW_TTL_MS) reviewCache.delete(k);
     const hit = reviewCache.get(key);
     if (hit) return hit.review;
-    const review = await reviewSkill({ name: ref, files: f.files }, this.deps.reviewer);
+    const review = await reviewSkill({ name: ref, files: f.files }, this.deps.reviewer, { timeoutMs: deadline === undefined ? undefined : deadline - Date.now() });
     if (review.model.state !== "failed") reviewCache.set(key, { review, at: now });
     return review;
+  }
+
+  /** Reviews skills REVIEW_CONCURRENCY at a time, in the order given. */
+  private async reviewMany(items: { ref: string; f: Pick<Found, "files" | "checksum"> }[], deadline?: Deadline): Promise<InstallReview[]> {
+    const out: InstallReview[] = new Array(items.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await this.cachedReview(items[i].ref, items[i].f, deadline);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(REVIEW_CONCURRENCY, items.length) }, worker));
+    return out;
   }
 
   /** Fetches a source that isn't saved yet, to show what it offers. Stores nothing. */
@@ -330,7 +349,7 @@ export class SkillSources {
    * The install review of skills picked from a source, before anything is saved: static checks
    * and the model check on a fresh fetch. Install with the same pin saves exactly this.
    */
-  async review(id: string, names: string[]): Promise<InstallReviewResponse> {
+  async review(id: string, names: string[], opts: { deadline?: Deadline } = {}): Promise<InstallReviewResponse> {
     const r = await this.row(id);
     await this.assertAllowed(r);
     const snap = await this.snapshot(r);
@@ -338,11 +357,11 @@ export class SkillSources {
     const builtins = new Set(builtinSkills().map((b) => b.ref));
     const clash = picked.find((f) => builtins.has(f.skill.ref));
     if (clash) throw new SourceError(409, `"${clash.skill.ref}" would replace a built-in skill`);
-    const skills: ReviewedOffer[] = [];
-    for (const f of picked) {
+    const reviews = await this.reviewMany(picked.map((f) => ({ ref: f.skill.ref, f })), opts.deadline);
+    const skills: ReviewedOffer[] = picked.map((f, n) => {
       const o = offerOf(f, snap.versions[f.skill.ref] ?? null);
-      skills.push({ name: o.name, ref: o.ref, path: o.path, version: o.version, licence: o.licence, author: o.author, checksum: o.checksum, files: o.files, review: await this.cachedReview(f.skill.ref, f) });
-    }
+      return { name: o.name, ref: o.ref, path: o.path, version: o.version, licence: o.licence, author: o.author, checksum: o.checksum, files: o.files, review: reviews[n] };
+    });
     return { pin: snap.pin, ref_kind: snap.kind, skills };
   }
 
@@ -604,7 +623,7 @@ export class SkillSources {
    * Installs skills from a source, by name, from a fresh fetch. Each is stored whole, pinned,
    * and saved off; under skills.require_approval it stays off until an admin approves it.
    */
-  async install(id: string, names: string[], actor: { name: string; admin: boolean }, opts: { pin?: string } = {}): Promise<{ installed: string[]; pin: string; reviews: Record<string, InstallReview> }> {
+  async install(id: string, names: string[], actor: { name: string; admin: boolean }, opts: { pin?: string; deadline?: Deadline } = {}): Promise<{ installed: string[]; pin: string; reviews: Record<string, InstallReview> }> {
     const r = await this.row(id);
     await this.assertAllowed(r);
     const snap = await this.snapshot(r);
@@ -617,8 +636,9 @@ export class SkillSources {
     // A source's skills are named source/skill: they can't take a built-in's bare name.
     const clash = picked.find((f) => builtins.has(f.skill.ref));
     if (clash) throw new SourceError(409, `"${clash.skill.ref}" would replace a built-in skill`);
-    for (const f of picked) {
-      const review = await this.cachedReview(f.skill.ref, f);
+    const checked = await this.reviewMany(picked.map((f) => ({ ref: f.skill.ref, f })), opts.deadline);
+    for (const [n, f] of picked.entries()) {
+      const review = checked[n];
       await this.write(f.skill.ref, f, { source_id: r.id, kind: r.type, pin: snap.pin, version: snap.versions[f.skill.ref] ?? f.skill.version ?? 1, approved: !policy.requireApproval || actor.admin, by: actor.name, review });
       installed.push(f.skill.ref);
       reviews[f.skill.ref] = review;
@@ -670,7 +690,7 @@ export class SkillSources {
    * its review and diff never fetch). Nothing is applied. A tag that now points at another
    * commit is flagged as moved. An offline source records the error and changes nothing else.
    */
-  async check(id: string, actor = "system"): Promise<{ pin: string | null; updates: string[]; moved: { tag: string; was: string; now: string } | null; error?: string }> {
+  async check(id: string, actor = "system", opts: { deadline?: Deadline } = {}): Promise<{ pin: string | null; updates: string[]; moved: { tag: string; was: string; now: string } | null; error?: string }> {
     const r = await this.row(id);
     await this.assertAllowed(r);
     let snap;
@@ -685,6 +705,8 @@ export class SkillSources {
     const { db, t } = this.o;
     const mine = (await db.select().from(t.skill_installs).where(eq(t.skill_installs.source_id, id))) as (typeof t.skill_installs.$inferSelect)[];
     const updates: string[] = [];
+    // First what changed and needs a review, then the reviews (a few at a time), then the writes.
+    const fresh: { i: (typeof mine)[number]; f: Found }[] = [];
     for (const i of mine) {
       const f = snap.found.find((x) => x.skill.ref === i.ref);
       if (!f || f.checksum === i.checksum) {
@@ -697,8 +719,12 @@ export class SkillSources {
         updates.push(i.ref);
         continue;
       }
+      fresh.push({ i, f });
+    }
+    const reviews = await this.reviewMany(fresh.map(({ i, f }) => ({ ref: i.ref, f })), opts.deadline);
+    for (const [n, { i, f }] of fresh.entries()) {
       const { "SKILL.md": text, ...files } = f.files;
-      const review = await this.cachedReview(i.ref, f);
+      const review = reviews[n];
       const u = {
         ref: i.ref,
         pin: snap.pin,
@@ -756,7 +782,7 @@ export class SkillSources {
   }
 
   /** Applies a saved update. Under skills.require_approval the skill goes off until an admin approves this version. */
-  async applyUpdate(ref: string, actor: { name: string; admin: boolean }): Promise<void> {
+  async applyUpdate(ref: string, actor: { name: string; admin: boolean }, opts: { deadline?: Deadline } = {}): Promise<void> {
     const { db, t } = this.o;
     const [u] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, ref));
     if (!u) throw new SourceError(404, `no update for "${ref}"`);
@@ -769,7 +795,7 @@ export class SkillSources {
     const extra = JSON.parse(u.files) as { files: Record<string, string>; path: string; licence: string | null; author: string | null };
     const policy = await sourcesPolicy(this.deps);
     const files = { "SKILL.md": u.text, ...extra.files };
-    const review = u.review ? (JSON.parse(u.review) as InstallReview) : await reviewSkill({ name: ref, files }, this.deps.reviewer);
+    const review = u.review ? (JSON.parse(u.review) as InstallReview) : await this.cachedReview(ref, { files, checksum: u.checksum }, opts.deadline);
     await this.write(ref, { files, checksum: u.checksum, licence: extra.licence, author: extra.author, path: extra.path }, { source_id: i.source_id, kind: i.kind, pin: u.pin, version: u.version, approved: !policy.requireApproval || actor.admin, by: actor.name, review, keepEnabled: true });
     await this.deps.store.audit({ actor: actor.name, action: "skill.update", target: ref, detail: { from: i.pin, to: u.pin, moved: u.moved ? JSON.parse(u.moved) : null } });
   }
@@ -833,19 +859,35 @@ export class SkillSources {
   }
 
   /** Runs the install review again on the saved copy (after a model was set up, say), or on a waiting update. */
-  async rereview(ref: string, opts: { update?: boolean } = {}): Promise<InstallReview> {
+  /**
+   * Reviews the saved copy (or its waiting update) again. The result is stored only on the copy
+   * that was read: if it was replaced while the model ran, nothing is stored and the caller is told.
+   */
+  async rereview(ref: string, opts: { update?: boolean; deadline?: Deadline } = {}): Promise<InstallReview> {
     const { db, t } = this.o;
+    const timeoutMs = opts.deadline === undefined ? undefined : opts.deadline - Date.now();
+    const changed = () => new SourceError(409, `"${ref}" changed while it was checked: review it again`);
     if (opts.update) {
       const [u] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, ref));
       if (!u) throw new SourceError(404, `no update for "${ref}"`);
-      const review = await reviewSkill({ name: ref, files: { "SKILL.md": u.text, ...(JSON.parse(u.files).files as Record<string, string>) } }, this.deps.reviewer);
-      await db.update(t.skill_updates).set({ review: JSON.stringify(review) }).where(eq(t.skill_updates.ref, ref));
+      const review = await reviewSkill({ name: ref, files: { "SKILL.md": u.text, ...(JSON.parse(u.files).files as Record<string, string>) } }, this.deps.reviewer, { timeoutMs });
+      const done = await db
+        .update(t.skill_updates)
+        .set({ review: JSON.stringify(review) })
+        .where(and(eq(t.skill_updates.ref, ref), eq(t.skill_updates.checksum, u.checksum), eq(t.skill_updates.pin, u.pin)))
+        .returning({ ref: t.skill_updates.ref });
+      if (!done.length) throw changed();
       return review;
     }
     const [i] = await db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
     if (!i) throw new SourceError(404, `"${ref}" isn't an installed third-party skill`);
-    const review = await reviewSkill({ name: ref, files: await new SkillStore(this.deps.store).files(ref) }, this.deps.reviewer);
-    await db.update(t.skill_installs).set({ review: JSON.stringify(review) }).where(eq(t.skill_installs.ref, ref));
+    const review = await reviewSkill({ name: ref, files: await new SkillStore(this.deps.store).files(ref) }, this.deps.reviewer, { timeoutMs });
+    const done = await db
+      .update(t.skill_installs)
+      .set({ review: JSON.stringify(review) })
+      .where(and(eq(t.skill_installs.ref, ref), eq(t.skill_installs.checksum, i.checksum), eq(t.skill_installs.pin, i.pin)))
+      .returning({ ref: t.skill_installs.ref });
+    if (!done.length) throw changed();
     return review;
   }
 
@@ -895,16 +937,16 @@ export class SkillSources {
   }
 
   /** The install review of skills picked from an import, before anything is saved. */
-  async importReview(input: ImportInput, names: string[], opts: { pin: string }): Promise<InstallReviewResponse> {
+  async importReview(input: ImportInput, names: string[], opts: { pin: string; deadline?: Deadline }): Promise<InstallReviewResponse> {
     await this.assertImportAllowed();
     const read = await this.readAny(input);
     if (read.pin !== opts.pin) throw new SourceError(409, "the import changed since the preview: preview it again");
     const picked = this.pick({ pin: read.pin, kind: null, found: read.found, errors: [], versions: {} }, read.label, names);
-    const skills: ReviewedOffer[] = [];
-    for (const f of picked) {
+    const reviews = await this.reviewMany(picked.map((f) => ({ ref: f.skill.ref, f })), opts.deadline);
+    const skills: ReviewedOffer[] = picked.map((f, n) => {
       const o = offerOf(f, null);
-      skills.push({ name: o.name, ref: o.ref, path: o.path, version: f.skill.version ?? 1, licence: o.licence, author: o.author, checksum: o.checksum, files: o.files, review: await this.cachedReview(f.skill.ref, f) });
-    }
+      return { name: o.name, ref: o.ref, path: o.path, version: f.skill.version ?? 1, licence: o.licence, author: o.author, checksum: o.checksum, files: o.files, review: reviews[n] };
+    });
     return { pin: read.pin, ref_kind: null, skills };
   }
 
@@ -913,7 +955,7 @@ export class SkillSources {
    * preview's, so what's saved is what was shown. A built-in's name is refused (fork it in the
    * editor instead); an existing skill is replaced only when named in `replace`.
    */
-  async importSave(input: ImportInput, names: string[], opts: { pin: string; replace?: string[] }, actor: { name: string; admin: boolean }): Promise<{ installed: string[]; pin: string; reviews: Record<string, InstallReview> }> {
+  async importSave(input: ImportInput, names: string[], opts: { pin: string; replace?: string[]; deadline?: Deadline }, actor: { name: string; admin: boolean }): Promise<{ installed: string[]; pin: string; reviews: Record<string, InstallReview> }> {
     const policy = await this.assertImportAllowed();
     const read = await this.readAny(input);
     if (read.pin !== opts.pin) throw new SourceError(409, "the import changed since the preview: preview it again");
@@ -936,8 +978,9 @@ export class SkillSources {
     const approved = actor.admin || (!policy.requireApproval && policy.sources !== "approved");
     const installed: string[] = [];
     const reviews: Record<string, InstallReview> = {};
-    for (const f of picked) {
-      const review = await this.cachedReview(f.skill.ref, f);
+    const checked = await this.reviewMany(picked.map((f) => ({ ref: f.skill.ref, f })), opts.deadline);
+    for (const [n, f] of picked.entries()) {
+      const review = checked[n];
       await this.write(f.skill.ref, { ...f, path: f.path ? `${read.label}/${f.path}` : read.label }, { source_id: null, kind: input.kind, pin: read.pin, version: f.skill.version ?? 1, approved, by: actor.name, review });
       installed.push(f.skill.ref);
       reviews[f.skill.ref] = review;
