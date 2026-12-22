@@ -24,7 +24,7 @@ export function ciDoctorReply(req: ChatRequest): string | null {
   if (req.output_name !== OUTPUT) return null;
   const text = userText(req);
   const changed = new Set([...text.matchAll(/^diff --git a\/\S+ b\/(\S+)$/gm)].map((m) => m[1]));
-  const checks = [...text.matchAll(/<ci_check change="\d+" name="([^"]*)" class="(new|known_failing|flaky)"[^>]*>\n<log_tail>\n([\s\S]*?)\n<\/log_tail>/g)].map((m) => {
+  const checks = [...text.matchAll(/<ci_check change="\d+" name="([^"]*)" class="(new|failing_on_base|known_failing|flaky)"[^>]*>\n<log_tail>\n([\s\S]*?)\n<\/log_tail>/g)].map((m) => {
     const [, name, cls, log] = m;
     const lines = log === "(no log available)" ? [] : log.split("\n");
     // Test runners' "(pass)" and "(skip)" lines can name a failure ("a failed login says why") without being one.
@@ -41,6 +41,8 @@ export function ciDoctorReply(req: ChatRequest): string | null {
     }
     if (cls === "known_failing")
       return { check: name, cause: `Already fails on the base branch${error ? `: \`${error}\`` : ""}. Not caused by this change.`, fix: "", path: null, line: null, confidence: "medium" };
+    if (cls === "failing_on_base")
+      return { check: name, cause: `Also fails on the base branch${error ? `: \`${error}\`` : ""}. This change may not be the cause.`, fix: "", path: null, line: null, confidence: "low" };
     if (cls === "flaky")
       return { check: name, cause: `Flaky: it passed and failed on the same commit${error ? `; this run stopped at \`${error}\`` : ""}.`, fix: "Make the test deterministic: await the event instead of sleeping, and fake the clock.", path, line, confidence: "low" };
     return {
@@ -52,10 +54,10 @@ export function ciDoctorReply(req: ChatRequest): string | null {
       confidence: path ? "high" : error ? "medium" : "low",
     };
   });
-  const broken = checks.filter((c) => !c.cause.startsWith("Already fails") && !c.cause.startsWith("Flaky"));
+  const broken = checks.filter((c) => !c.cause.startsWith("Already fails") && !c.cause.startsWith("Also fails") && !c.cause.startsWith("Flaky"));
   const others = checks.length - broken.length;
   const summary = broken.length
-    ? `${broken.length} check${broken.length === 1 ? "" : "s"} broke in this change: ${broken.map((c) => c.check).join(", ")}. Fix ${broken[0].path ? `\`${broken[0].path}\`` : broken[0].check} first.${others ? ` ${others} other failure${others === 1 ? " is" : "s are"} known failing or flaky and not this change's fault.` : ""}`
-    : "No check broke because of this change: the failures are known failing or flaky.";
+    ? `${broken.length} check${broken.length === 1 ? "" : "s"} broke in this change: ${broken.map((c) => c.check).join(", ")}. Fix ${broken[0].path ? `\`${broken[0].path}\`` : broken[0].check} first.${others ? ` ${others} other failure${others === 1 ? " is" : "s are"} also on the base branch or flaky, so not blamed on this change.` : ""}`
+    : "No check broke because of this change: the failures are on the base branch too, or flaky.";
   return JSON.stringify({ summary, checks });
 }

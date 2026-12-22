@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
@@ -937,7 +937,7 @@ export const azure: HostProvider = {
   async branchChecks(acc, repo, branch, commits, f) {
     const r = repoRef(acc, repo);
     const { coll, project, repoBase } = prParts(acc, r);
-    const n = Math.max(1, Math.min(commits, 20));
+    const n = Math.max(1, Math.min(commits, MAX_BRANCH_COMMITS));
     const what = `branch ${branch} of ${repo}`;
     const [log, info] = await Promise.all([
       call(acc, f, `${repoBase}/commits?searchCriteria.itemVersion.version=${enc(branch)}&searchCriteria.itemVersion.versionType=branch&searchCriteria.$top=${n}&${API}`, { scope: SCOPE.read, what }),

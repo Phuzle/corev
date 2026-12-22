@@ -2,7 +2,7 @@
 // CI doctor's suggestions, which are not findings and post as their own PR comment.
 // Also the "Waiting for CI" card shown while a review holds for the checks.
 import { cn } from "cn";
-import { CircleCheck, CircleDashed, CircleX, Clock, ExternalLink, FileCode2, GitCommitHorizontal, Hourglass, LoaderCircle, Lock, type LucideIcon, Repeat, Send, ShieldOff, Stethoscope, Shuffle, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleDashed, CircleX, Clock, ExternalLink, FileCode2, GitBranch, GitCommitHorizontal, Hourglass, LoaderCircle, Lock, type LucideIcon, Repeat, Send, ShieldOff, Stethoscope, Shuffle, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import type { CheckClass, CheckState, CiCheck, CiReport, CiSuggestion } from "@shared/ci";
 import type { ResolvedPolicy } from "@shared/reviews";
@@ -29,6 +29,7 @@ import { Need } from "@/lib/can-gate";
 
 const classMeta: Record<CheckClass, { label: string; icon: LucideIcon; className: string; hint: string }> = {
   new: { label: "Broken here", icon: CircleX, className: "bg-destructive/10 text-destructive dark:bg-destructive/20", hint: "This change broke it" },
+  failing_on_base: { label: "Also failing on base", icon: GitBranch, className: "bg-amber-500/15 text-amber-700 dark:text-amber-400", hint: "Its latest run on the base branch failed too, so this change may not be the cause" },
   known_failing: { label: "Known failing", icon: ShieldOff, className: "bg-amber-500/15 text-amber-700 dark:text-amber-400", hint: "Fails on the base branch too; not this change's fault" },
   flaky: { label: "Flaky", icon: Shuffle, className: "bg-violet-500/15 text-violet-700 dark:text-violet-300", hint: "Passed and failed on one commit" },
 };
@@ -304,7 +305,7 @@ function SuggestionItem({ s, check, openFile }: { s: CiSuggestion; check?: CiChe
       </div>
       {s.fix && (
         <div className="rounded-md bg-muted/60 p-2.5 text-sm">
-          <div className="mb-1 text-xs font-medium text-muted-foreground">{s.class === "known_failing" ? "Possible fix" : "Suggested fix"}</div>
+          <div className="mb-1 text-xs font-medium text-muted-foreground">{s.class === "known_failing" || s.class === "failing_on_base" ? "Possible fix" : "Suggested fix"}</div>
           <Markdown>{s.fix}</Markdown>
         </div>
       )}
@@ -325,7 +326,7 @@ function SuggestionItem({ s, check, openFile }: { s: CiSuggestion; check?: CiChe
 function Checks({ ci }: { ci: CiReport }) {
   const failed = ci.checks.filter((x) => x.state === "failed").length;
   const passed = ci.checks.filter((x) => x.state === "passed").length;
-  const order = (x: CiCheck) => (x.state === "failed" ? (x.class === "new" ? 0 : x.class === "flaky" ? 1 : 2) : x.state === "running" || x.state === "queued" ? 3 : x.state === "passed" ? 5 : 4);
+  const order = (x: CiCheck) => (x.state === "failed" ? (x.class === "new" ? 0 : x.class === "flaky" ? 1 : x.class === "failing_on_base" ? 2 : 3) : x.state === "running" || x.state === "queued" ? 4 : x.state === "passed" ? 6 : 5);
   const sorted = [...ci.checks].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
   return (
     <Card>

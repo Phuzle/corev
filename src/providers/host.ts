@@ -99,6 +99,9 @@ export async function readTail(res: Response, max: number): Promise<string> {
   return nl >= 0 && nl < 512 ? text.slice(nl + 1) : text;
 }
 
+/** Most base branch commits one branchChecks call reads the checks of. */
+export const MAX_BRANCH_COMMITS = 50;
+
 /** Runs `fn` over `items`, at most `n` at a time, keeping their order. */
 export async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);

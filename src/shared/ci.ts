@@ -7,9 +7,11 @@ export type CheckState = "queued" | "running" | "passed" | "failed" | "cancelled
  * Why a failed check failed, as far as history tells:
  * - new: this change broke it (it passes on the base branch, or there is no history);
  * - known_failing: it failed on the base branch's last runs too, so the change isn't blamed;
+ * - failing_on_base: its latest run on the base branch failed too, but there are too few failed
+ *   runs there to call it known failing; corev waits for it and still doesn't blame the change;
  * - flaky: it passed and failed on one commit.
  */
-export type CheckClass = "new" | "known_failing" | "flaky";
+export type CheckClass = "new" | "failing_on_base" | "known_failing" | "flaky";
 
 export interface CiCheck {
   /** The host's id, for its log. */

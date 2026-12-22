@@ -79,7 +79,7 @@ describe("the CI doctor", () => {
       { change: 0, check: "test", class: "new", cause: "Fails at `FAIL test/pay.test.ts`.", fix: "Check the change at `src/pay.ts:12`: the failing test exercises it. Update the code or the test so they agree.", path: "src/pay.ts", line: 12, confidence: "high" },
       { change: 0, check: "lint", class: "known_failing", cause: "Already fails on the base branch. Not caused by this change.", fix: "", path: null, line: null, confidence: "medium" },
     ]);
-    expect(r.summary).toBe("1 check broke in this change: test. Fix `src/pay.ts` first. 1 other failure is known failing or flaky and not this change's fault.");
+    expect(r.summary).toBe("1 check broke in this change: test. Fix `src/pay.ts` first. 1 other failure is also on the base branch or flaky, so not blamed on this change.");
     expect(r.usage.input_tokens).toBeGreaterThan(0);
   });
 

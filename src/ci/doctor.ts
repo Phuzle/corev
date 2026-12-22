@@ -1,5 +1,6 @@
 import { chatJson, type ChatOptions, type ConnectorConfig, type Effort, type JsonSchema, type Usage } from "../connectors";
 import type { CheckClass, CiCheck, CiSuggestion } from "../shared/ci";
+import { CLASS_ORDER } from "./classify";
 import { DATA_NOTE, DOCTOR_TAIL_CHARS, tail } from "./context";
 
 // The CI doctor (plan §4a, task `ci`): for each check the change broke, what is
@@ -21,6 +22,7 @@ Rules:
 - fix: the change that would make it pass, specific enough to act on (Markdown, a short code block when it helps). Empty when the log doesn't show the cause.
 - path and line: the file and new-side line (R<n> in the diff) to change, when the log or the diff points at one; otherwise null.
 - For a check marked known_failing (it fails on the base branch too), write cause as one line saying it already fails on the base branch and why if the log shows it; suggest a fix only if the log shows one. The change isn't to blame.
+- For a check marked failing_on_base (its latest run on the base branch failed too, but there are few runs to go by), start cause by saying it also fails on the base branch. Don't say the change broke it or count it as caused by the change; suggest a fix if the log shows one.
 - For a check marked flaky, say what looks nondeterministic (timing, ordering, network) when the log shows it.
 - summary: one short paragraph for the author: which failures this change caused and what to do first.
 - Don't invent failures, tests or files that aren't in the log or the diff.
@@ -83,10 +85,9 @@ export interface DoctorOptions extends ChatOptions {
 
 /** Failed checks worth a doctor's look, newest-in-this-change first. */
 export function doctorChecks(changes: { index: number; checks: CiCheck[]; logs: { check: string; text: string }[] }[]): DoctorCheck[] {
-  const order: Record<CheckClass, number> = { new: 0, flaky: 1, known_failing: 2 };
   return changes
     .flatMap((c) => c.checks.filter((x) => x.state === "failed").map((check) => ({ change: c.index, check, log: c.logs.find((l) => l.check === check.name)?.text ?? "" })))
-    .sort((a, b) => order[a.check.class ?? "new"] - order[b.check.class ?? "new"])
+    .sort((a, b) => CLASS_ORDER[a.check.class ?? "new"] - CLASS_ORDER[b.check.class ?? "new"])
     .slice(0, MAX_CHECKS);
 }
 
@@ -141,7 +142,7 @@ export async function runDoctor(cfg: ConnectorConfig, input: DoctorInput, opts: 
 
 // ---------------------------------------------------------------- the PR comment
 
-const CLASS_TEXT: Record<CheckClass, string> = { new: "broken by this change", known_failing: "already failing on the base branch", flaky: "flaky" };
+const CLASS_TEXT: Record<CheckClass, string> = { new: "broken by this change", failing_on_base: "also failing on the base branch", known_failing: "already failing on the base branch", flaky: "flaky" };
 
 /** The CI comment: its own thread on the PR, apart from the review, with the AI header. */
 export function ciComment(r: { summary: string; suggestions: CiSuggestion[]; checks: CiCheck[] }, by: string, model: string): string {

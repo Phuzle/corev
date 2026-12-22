@@ -1,11 +1,14 @@
 import type { CheckRun } from "../providers/types";
-import type { CheckState, CiCheck } from "../shared/ci";
+import type { CheckClass, CheckState, CiCheck } from "../shared/ci";
 import type { BaseRun, HistoryState } from "./history";
 
 // Which failures a change brought and which it inherited (plan §4a). Pure: the base
 // branch's recent runs and the head commit's recorded history come in as data.
 
 export const PENDING: ReadonlySet<CheckState> = new Set(["queued", "running"]);
+
+/** Failures the change most likely caused come first: in lists, and when only some logs are read. */
+export const CLASS_ORDER: Record<CheckClass, number> = { new: 0, flaky: 1, failing_on_base: 2, known_failing: 3 };
 
 export interface ClassifyOptions {
   /** The base branch's latest commits with results, newest first. */
@@ -44,6 +47,14 @@ export function knownFailing(base: BaseRun[], after: number): Map<string, string
   return out;
 }
 
+/** A check whose latest run on the base failed, short of known failing: the newest such commit and how many in a row failed. */
+function failingOnBase(base: BaseRun[], name: string): { sha: string; runs: number } | null {
+  const ran = base.filter((b) => b.checks.has(name));
+  const other = ran.findIndex((b) => b.checks.get(name) !== "failed");
+  const runs = other < 0 ? ran.length : other;
+  return runs ? { sha: ran[0].sha, runs } : null;
+}
+
 function flakyOnBase(base: BaseRun[], name: string): string | null {
   const hit = base.find((b) => b.checks.get(name) === "flaky");
   return hit ? `passed and failed on one base commit (${short(hit.sha)})` : null;
@@ -60,12 +71,16 @@ export function classify(runs: CheckRun[], o: ClassifyOptions): CiCheck[] {
     if (run.state !== "failed") return c;
     const k = known.get(run.name);
     const flaky = flipped || o.headHistory?.get(run.name) === "flaky" ? "passed and failed on this commit" : flakyOnBase(o.base, run.name);
+    const onBase = failingOnBase(o.base, run.name);
     if (k) {
       c.class = "known_failing";
       c.why = `failed on the last ${o.after} commit${o.after === 1 ? "" : "s"} of ${o.baseBranch} too`;
     } else if (flaky) {
       c.class = "flaky";
       c.why = flaky;
+    } else if (o.skipKnownFailing && onBase) {
+      c.class = "failing_on_base";
+      c.why = `failed on ${o.baseBranch} at ${short(onBase.sha)} too, ${onBase.runs} failed run${onBase.runs === 1 ? "" : "s"} seen there`;
     } else {
       c.class = "new";
       const last = o.base.find((b) => b.checks.has(run.name));

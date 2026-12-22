@@ -4,7 +4,7 @@ import type { RedactOptions } from "../policy/redact";
 import { branchChecks, changeChecks, checkLog, fetchChange } from "../providers";
 import type { CheckRun, ProviderId } from "../providers/types";
 import type { CiCheck, CiReport, CiWait } from "../shared/ci";
-import { classify, knownFailing } from "./classify";
+import { CLASS_ORDER, classify, knownFailing } from "./classify";
 import { agentBlock, type CheckLog, LOG_FETCH_BYTES, MAX_LOGS, safeLog, DOCTOR_TAIL_CHARS } from "./context";
 import { type DoctorCheck, doctorChecks } from "./doctor";
 import { type BaseRun, CiHistory } from "./history";
@@ -28,6 +28,8 @@ export interface CiSettings {
 
 /** Base commits read to judge known-failing and flaky checks. */
 const BASE_COMMITS = 10;
+/** Read back to here when too few of those have results: a push of many commits runs CI on its last one only. */
+const BASE_COMMITS_MAX = 50;
 
 /** ci.* policy values, plus whether this run waits. */
 export function ciSettings(values: Record<string, unknown>, run: { option?: boolean; triggered: boolean; locked: boolean }): CiSettings {
@@ -129,18 +131,30 @@ function wakeableSleep(): { sleep: WaitDeps["sleep"]; wake: () => void } {
 
 // ---------------------------------------------------------------- base branch
 
-/** The base branch's latest runs: read from the host and recorded, then read back from history (which also has older runs). */
-export async function baseRuns(host: CiHost, history: CiHistory, c: CiChange, commits = BASE_COMMITS): Promise<BaseRun[]> {
+/**
+ * The base branch's latest runs: read from the host and recorded, then read back from history
+ * (which also has older runs). Commits without results don't count: it reads further back, up to
+ * BASE_COMMITS_MAX, until `after` commits have some. A base with no checks at all isn't searched.
+ */
+export async function baseRuns(host: CiHost, history: CiHistory, c: CiChange, after: number): Promise<BaseRun[]> {
   if (!c.base_label) return [];
-  try {
+  const read = async (commits: number) => {
     const runs = await host.branch(c.provider, c.repo, c.base_label, commits);
     // The host lists newest first: give newer commits later times, so history keeps the branch's order.
     const now = Date.now();
     await Promise.all(runs.map((r, i) => history.record(historyKey(c), r.sha, r.checks, { branch: c.base_label, at: now - i })));
+    return runs;
+  };
+  const known = () => history.branch(historyKey(c), c.base_label, Math.max(BASE_COMMITS, after));
+  try {
+    const runs = await read(BASE_COMMITS);
+    const seen = await known();
+    if (seen.length >= after || runs.length < BASE_COMMITS || !runs.some((r) => r.checks.length)) return seen;
+    await read(BASE_COMMITS_MAX);
   } catch {
     // Not supported or not reachable: history alone tells what it can.
   }
-  return history.branch(historyKey(c), c.base_label, commits);
+  return known();
 }
 
 // ---------------------------------------------------------------- waiting
@@ -165,7 +179,7 @@ export async function waitForCi(changes: CiChange[], o: WaitOptions): Promise<{ 
   const waits = await Promise.all(
     changes.map(async (c, i) => {
       if (!isPr(c)) return undefined;
-      const skip = o.settings.skipKnownFailing ? new Set(knownFailing(await baseRuns(o.host, o.history, c), o.settings.after).keys()) : new Set<string>();
+      const skip = o.settings.skipKnownFailing ? new Set(knownFailing(await baseRuns(o.host, o.history, c, o.settings.after), o.settings.after).keys()) : new Set<string>();
       const s = wakeableSleep();
       let sha = c.head_sha;
       const entry = { ws: o.ws, ref: c.ref, sha: () => sha, wake: s.wake };
@@ -226,10 +240,9 @@ export async function gatherCi(changes: CiChange[], o: { host: CiHost; history: 
       }
       const key = historyKey(c);
       await o.history.record(key, c.head_sha, runs, { branch: c.head_label || null, ref: c.ref });
-      const base = await baseRuns(o.host, o.history, c);
+      const base = await baseRuns(o.host, o.history, c, o.settings.after);
       const checks = classify(runs, { base, baseBranch: c.base_label, after: o.settings.after, skipKnownFailing: o.settings.skipKnownFailing, headHistory: await o.history.commit(key, c.head_sha) });
-      const order = { new: 0, flaky: 1, known_failing: 2 } as const;
-      const failed = checks.filter((x) => x.state === "failed").sort((a, b) => order[a.class ?? "new"] - order[b.class ?? "new"]).slice(0, MAX_LOGS);
+      const failed = checks.filter((x) => x.state === "failed").sort((a, b) => CLASS_ORDER[a.class ?? "new"] - CLASS_ORDER[b.class ?? "new"]).slice(0, MAX_LOGS);
       await Promise.all(
         failed.map(async (f: CiCheck) => {
           try {

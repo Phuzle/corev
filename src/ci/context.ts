@@ -52,6 +52,7 @@ export function safeLog(raw: string, max: number, redact: RedactOptions): { text
 const LABEL: Record<CheckClass, string> = {
   new: "new in this change",
   known_failing: "known failing: it fails on the base branch too, not this change's fault",
+  failing_on_base: "also failing on the base branch: its latest run there failed too, so don't assume this change broke it",
   flaky: "flaky: it passed and failed on one commit",
 };
 
@@ -79,7 +80,7 @@ export function agentBlock(changes: { index: number; sha: string; checks: CiChec
   return [
     "CI results for the head commit.",
     DATA_NOTE,
-    "Use them as evidence: if a test fails, check whether the change covers it or causes it. Don't report a finding that only repeats a CI failure, and don't blame the change for known-failing checks.",
+    "Use them as evidence: if a test fails, check whether the change covers it or causes it. Don't report a finding that only repeats a CI failure, and don't blame the change for checks that fail on the base branch too.",
     ...parts,
   ].join("\n\n");
 }

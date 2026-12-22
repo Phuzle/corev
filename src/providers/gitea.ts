@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, repoIdOf, type WebhookEvent } from "./host";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, repoIdOf, type WebhookEvent } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
@@ -537,7 +537,7 @@ export const gitea: HostProvider = {
 
   async branchChecks(acc, repo, branch, commits, f) {
     const r = repoRef(acc, repo);
-    const n = Math.max(1, Math.min(commits, 20));
+    const n = Math.max(1, Math.min(commits, MAX_BRANCH_COMMITS));
     const rows: any[] = (await call(acc, f, `${repoApi(r)}/commits?sha=${enc(branch)}&limit=${n}&stat=false&verification=false&files=false`, { scope: SCOPE.read, what: `branch ${branch} of ${repo}` })) ?? [];
     const shas = rows.map((c) => String(c.sha ?? "")).filter(Boolean).slice(0, n);
     return pool(shas, 4, async (sha) => ({ sha, checks: await statuses(acc, f, r, sha) }));

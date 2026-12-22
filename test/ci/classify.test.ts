@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { classify, knownFailing, pendingChecks } from "../../src/ci/classify";
 import { type BaseRun, CiHistory, foldRuns } from "../../src/ci/history";
+import { baseRuns, type CiHost } from "../../src/ci";
 import type { CheckRun } from "../../src/providers/types";
 
 const run = (name: string, state: CheckRun["state"], extra: Partial<CheckRun> = {}): CheckRun => ({ id: `${name}-${state}`, name, state, url: `https://ci.example/${name}`, ...extra });
@@ -23,6 +24,17 @@ describe("classification", () => {
     expect(knownFailing(base({ lint: "failed" }, { lint: "passed" }, { lint: "failed" }, { lint: "failed" }), 3).size).toBe(0);
     // Commits that didn't run the check don't count either way.
     expect(knownFailing(base({ lint: "failed" }, { other: "passed" }, { lint: "failed" }, { lint: "failed" }), 3).has("lint")).toBe(true);
+  });
+
+  test("a check whose latest base run failed isn't blamed on the change, even with too few runs to be known failing", () => {
+    const why = (b: BaseRun[]) => classify([run("lint", "failed")], opts(b))[0];
+    expect(why(base({ lint: "failed" }))).toMatchObject({ class: "failing_on_base", why: "failed on main at base000 too, 1 failed run seen there" });
+    expect(why(base({ other: "passed" }, { lint: "failed" }, { lint: "failed" }, { lint: "passed" }))).toMatchObject({ class: "failing_on_base", why: "failed on main at base100 too, 2 failed runs seen there" });
+    // It passes on the base again: the change broke it.
+    expect(why(base({ lint: "passed" }, { lint: "failed" })).class).toBe("new");
+    expect(classify([run("lint", "failed")], opts(base({ lint: "failed" }), { skipKnownFailing: false }))[0].class).toBe("new");
+    // Not known failing, so a wait still holds for it.
+    expect(knownFailing(base({ lint: "failed" }), 3).size).toBe(0);
   });
 
   test("skip_known_failing off: a known-failing check is blamed like any failure", () => {
@@ -83,5 +95,47 @@ describe("ci_history", () => {
 
   test("same-named runs fold to one state", () => {
     expect([...foldRuns([run("a", "failed"), run("a", "passed"), run("b", "cancelled"), run("b", "failed")])]).toEqual([["a", "flaky"], ["b", "failed"]]);
+  });
+});
+
+describe("base branch lookback", () => {
+  const change = { ref: "github:acme/web#7", provider: "github" as const, repo: "acme/web", number: 7, head_sha: "h", head_label: "f", base_label: "main" };
+  const history = () => {
+    const d = new Database(":memory:");
+    d.exec(`CREATE TABLE ci_history (repo TEXT NOT NULL, check_name TEXT NOT NULL, sha TEXT NOT NULL, branch TEXT, ref TEXT, state TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repo, check_name, sha));`);
+    return new CiHistory(d);
+  };
+  /** A branch whose commits have the given checks, newest first; `asked` notes how far each read went. */
+  const branchOf = (commits: CheckRun[][]) => {
+    const asked: number[] = [];
+    const host = { branch: async (_p: unknown, _r: unknown, _b: unknown, n: number) => (asked.push(n), commits.slice(0, n).map((checks, i) => ({ sha: `c${i}`, checks }))) } as unknown as CiHost;
+    return { host, asked };
+  };
+  const none = (n: number): CheckRun[][] => Array.from({ length: n }, () => []);
+
+  test("ten commits from one push with one run: it reads further back until enough commits have results", async () => {
+    const { host, asked } = branchOf([[run("lint", "failed")], ...none(10), [run("lint", "failed")], ...none(3), [run("lint", "failed")], ...none(10)]);
+    const b = await baseRuns(host, history(), change, 3);
+    expect(b.map((x) => x.sha)).toEqual(["c0", "c11", "c15"]);
+    expect(asked).toEqual([10, 50]);
+    expect(classify([run("lint", "failed")], opts(b))[0].class).toBe("known_failing");
+  });
+
+  test("it stops at the cap, and doesn't search a base without checks or when it has enough", async () => {
+    const far = branchOf([[run("lint", "failed")], ...none(59), [run("lint", "failed")]]);
+    const b = await baseRuns(far.host, history(), change, 3);
+    expect(b.map((x) => x.sha)).toEqual(["c0"]);
+    expect(classify([run("lint", "failed")], opts(b))[0].class).toBe("failing_on_base");
+    const empty = branchOf(none(60));
+    expect(await baseRuns(empty.host, history(), change, 3)).toEqual([]);
+    expect(empty.asked).toEqual([10]);
+    const enough = branchOf(Array.from({ length: 60 }, () => [run("lint", "passed")]));
+    expect(await baseRuns(enough.host, history(), change, 3)).toHaveLength(10);
+    expect(enough.asked).toEqual([10]);
+  });
+
+  test("a threshold over ten commits is reachable", async () => {
+    const { host } = branchOf(Array.from({ length: 60 }, () => [run("lint", "failed")]));
+    expect(knownFailing(await baseRuns(host, history(), change, 15), 15).has("lint")).toBe(true);
   });
 });

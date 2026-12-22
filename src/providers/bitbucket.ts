@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
@@ -724,7 +724,7 @@ export const bitbucket: HostProvider = {
 
   async branchChecks(acc, repo, branch, commits, f) {
     const r = repoRef(acc, repo);
-    const n = Math.max(1, Math.min(commits, 20));
+    const n = Math.max(1, Math.min(commits, MAX_BRANCH_COMMITS));
     const what = `branch ${branch} of ${repo}`;
     const page = isDataCenter(acc)
       ? await call(acc, f, `${dcRepoPath(r.owner, r.repo)}/commits?until=${enc(branch)}&limit=${n}`, { scope: SCOPE.dc.src, what })

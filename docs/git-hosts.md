@@ -255,9 +255,10 @@ Manual runs wait only when **Wait for CI** is ticked in the run dialog. A lock o
 
 ### Known failing and flaky checks
 
-corev reads the results of the base branch's latest commits:
+corev reads the results of the base branch's latest commits. Commits with no CI results don't count: it looks back up to 50 commits to find enough that have some.
 
 - **Known failing**: the check failed on the base's last 3 commits that ran it (`ci.known_failing_after`). With **Skip known-failing checks** on (default), corev doesn't wait for it and doesn't blame the change.
+- **Also failing on base**: the check's latest run on the base failed too, but fewer than that many. corev waits for it and says so, without blaming the change.
 - **Flaky**: the check passed and failed on one commit.
 - **This change broke it**: everything else that failed.
 

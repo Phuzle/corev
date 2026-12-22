@@ -4,6 +4,7 @@ import { HttpError, run } from "../exec";
 import { instanceFetch } from "../policy/outbound-fetch";
 import { inWorker, tenant } from "../worker/context";
 import { githubPulls, githubPullsByRef } from "./github-pulls";
+import { MAX_BRANCH_COMMITS, pool } from "./host";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 
 /**
@@ -684,10 +685,10 @@ export const github: Provider = {
 
   async branchChecks(w, repoName, branch, commits) {
     const { ws, owner, repo, o } = forRepo(w, repoName);
-    const n = Math.max(1, Math.min(20, Math.floor(commits) || 1));
+    const n = Math.max(1, Math.min(MAX_BRANCH_COMMITS, Math.floor(commits) || 1));
     const list: any[] = await api(ws, "GET", `/repos/${owner}/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=${n}`, o);
     const required = await requiredChecks(ws, owner, repo, branch);
-    return Promise.all(list.slice(0, n).map(async (c) => ({ sha: c.sha as string, checks: await checksOn(ws, owner, repo, c.sha, required) })));
+    return pool(list.slice(0, n), 8, async (c) => ({ sha: c.sha as string, checks: await checksOn(ws, owner, repo, c.sha, required) }));
   },
 
   parseWebhook(headers, body, secret) {

@@ -3,6 +3,7 @@ import type { Workspace } from "../config";
 import { HttpError, run } from "../exec";
 import { instanceFetch } from "../policy/outbound-fetch";
 import { nextLink, tailText } from "./github";
+import { MAX_BRANCH_COMMITS, pool } from "./host";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 import { gitlabPulls, gitlabPullsByRef } from "./gitlab-pulls";
 
@@ -543,14 +544,12 @@ export const gitlab: Provider = {
 
   async branchChecks(w, repo, branch, commits) {
     const { ws, proj } = forProject(w, repo);
-    const n = Math.max(1, Math.min(20, Math.floor(commits) || 1));
+    const n = Math.max(1, Math.min(MAX_BRANCH_COMMITS, Math.floor(commits) || 1));
     const list: any[] = await api(ws, "GET", `${proj}/repository/commits?ref_name=${enc(branch)}&per_page=${n}`);
-    return Promise.all(
-      list.slice(0, n).map(async (c) => {
-        const pipelines: any[] = await api(ws, "GET", `${proj}/pipelines?sha=${c.id}&ref=${enc(branch)}&order_by=id&sort=desc&per_page=5`);
-        return { sha: c.id as string, checks: await jobsOf(ws, proj, c.id, pipelines.slice(0, 1)) };
-      }),
-    );
+    return pool(list.slice(0, n), 8, async (c) => {
+      const pipelines: any[] = await api(ws, "GET", `${proj}/pipelines?sha=${c.id}&ref=${enc(branch)}&order_by=id&sort=desc&per_page=5`);
+      return { sha: c.id as string, checks: await jobsOf(ws, proj, c.id, pipelines.slice(0, 1)) };
+    });
   },
 
   parseWebhook(headers, body, secret) {
