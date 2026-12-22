@@ -347,6 +347,68 @@ describe("a private server", () => {
   });
 });
 
+describe("review before saving, Test and Browse", () => {
+  test("Test fetches without saving; Browse lists the last fetch; the review is what install saves", async () => {
+    const token = fakeToken();
+    const fx = serverFixture({ "k8s-baseline": { "SKILL.md": skillMd("k8s-baseline"), "references/limits.md": "Set limits." }, "pii-fields": { "SKILL.md": skillMd("pii-fields") } });
+    const net = serverNet(fx, token);
+    const store = newStore();
+    let modelCalls = 0;
+    const reviewer = async () => {
+      modelCalls++;
+      return { state: "done" as const, model: "mock/mock", summary: "Fine.", findings: [], truncated: false };
+    };
+    const s = new SkillSources({ store, fetch: net.fetch, outbound: OPEN, policy: { sources: "any", requireApproval: false }, reviewer });
+    const input = { name: "acme", type: "server" as const, url: "https://skills.acme.test/v1/index.json", auth: "bearer" as const, secret: token };
+    const t = await s.test(input, ME);
+    expect(t.skills.sort()).toEqual(["acme/k8s-baseline", "acme/pii-fields"]);
+    expect(await s.list()).toEqual([]);
+
+    const { source } = await s.add(input, ME);
+    expect((await s.offers())[0].offers).toEqual([]);
+    await s.preview(source.id);
+    const [browse] = await s.offers();
+    expect(browse.offers.map((o) => [o.ref, o.installed, o.files.map((f) => f.path)])).toEqual([
+      ["acme/k8s-baseline", "no", ["SKILL.md", "references/limits.md"]],
+      ["acme/pii-fields", "no", ["SKILL.md"]],
+    ]);
+
+    const review = await s.review(source.id, ["k8s-baseline"]);
+    expect(review.skills.map((x) => [x.ref, x.review.model.state])).toEqual([["acme/k8s-baseline", "done"]]);
+    expect(modelCalls).toBe(1);
+    await expect(s.install(source.id, ["k8s-baseline"], ME, { pin: "sha256:" + "0".repeat(64) })).rejects.toThrow(/changed since the review/);
+    const done = await s.install(source.id, ["k8s-baseline"], ME, { pin: review.pin });
+    expect(done.reviews["acme/k8s-baseline"]).toEqual(review.skills[0].review);
+    // The model read it once, for the review; saving reused that.
+    expect(modelCalls).toBe(1);
+    expect((await s.offers())[0].offers.find((o) => o.ref === "acme/k8s-baseline")?.installed).toBe("same");
+  });
+
+  test("a deploy key made before the source exists is used by Add, then forgotten", async () => {
+    let made = 0;
+    const run = (async (cmd: string[]) => {
+      if (cmd[0] === "ssh-keygen") {
+        made++;
+        const file = cmd[cmd.indexOf("-f") + 1];
+        writeFileSync(file, `private-${made}`);
+        writeFileSync(`${file}.pub`, `ssh-ed25519 AAAA${made} corev-skills`);
+      }
+      return { ok: true, code: 0, stdout: "", stderr: "" };
+    }) as any;
+    const store = newStore();
+    const s = new SkillSources({ store, outbound: OPEN, policy: { sources: "any", requireApproval: false }, run });
+    const key = await s.newDeployKey();
+    expect(key.public_key).toBe("ssh-ed25519 AAAA1 corev-skills");
+    const hostKey = "github.acme.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    const input = { name: "acme", type: "git" as const, url: "git@github.acme.dev:platform/review-skills.git", auth: "deploy-key" as const, key_id: key.key_id, host_key: hostKey };
+    const { source, public_key } = await s.add(input, ME);
+    expect(public_key).toBeUndefined();
+    expect(made).toBe(1);
+    expect(await store.secret(`skill-source:${source.id}`)).toBe("private-1");
+    await expect(s.add({ ...input, name: "acme-2" }, ME)).rejects.toThrow(/expired/);
+  });
+});
+
 // ---------------------------------------------------------------- git hosts (archive API)
 
 const SHA1 = "a".repeat(40);

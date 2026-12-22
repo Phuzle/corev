@@ -99,27 +99,37 @@ function importInput(p: any): ImportInput {
   throw new HttpError(400, "kind is zip, folder or url");
 }
 
+const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).slice(0, 200) : []);
+
 function input(p: any): SourceInput {
   const s = (v: unknown) => (typeof v === "string" ? v : null);
-  return { name: str(p.name), type: p.type, url: str(p.url), ref: s(p.ref), subfolder: s(p.subfolder), auth: p.auth, auth_user: s(p.auth_user), secret: s(p.secret), ca: s(p.ca), host_key: s(p.host_key) };
+  return { name: str(p.name), type: p.type, url: str(p.url), ref: s(p.ref), subfolder: s(p.subfolder), auth: p.auth, auth_user: s(p.auth_user), secret: s(p.secret), ca: s(p.ca), host_key: s(p.host_key), key_id: s(p.key_id) };
 }
 
 export const skillSources: ApiArea = {
   routes(app, call) {
     app.get("/api/w/:ws/skill-sources", async (c) => c.json(await call(c, "skills.sources.list")));
     app.get("/api/w/:ws/skill-sources/accounts", async (c) => c.json(await call(c, "skills.sources.accounts")));
+    app.get("/api/w/:ws/skill-sources/offers", async (c) => c.json(await call(c, "skills.sources.offers")));
+    app.post("/api/w/:ws/skill-sources/test", async (c) => c.json(await call(c, "skills.sources.test", await c.req.json<any>(), 180_000)));
+    app.post("/api/w/:ws/skill-sources/deploy-key", async (c) => c.json(await call(c, "skills.sources.deploykey", {}, 30_000)));
     app.post("/api/w/:ws/skill-sources", async (c) => c.json(await call(c, "skills.sources.add", await c.req.json<any>(), 60_000)));
     app.post("/api/w/:ws/skill-sources/host-keys", async (c) => c.json(await call(c, "skills.sources.hostkeys", await c.req.json<any>(), 30_000)));
     app.delete("/api/w/:ws/skill-sources/:id", async (c) => c.json(await call(c, "skills.sources.remove", { id: c.req.param("id") })));
     app.post("/api/w/:ws/skill-sources/:id/approve", async (c) => c.json(await call(c, "skills.sources.approve", { id: c.req.param("id") })));
     app.post("/api/w/:ws/skill-sources/:id/check", async (c) => c.json(await call(c, "skills.sources.check", { id: c.req.param("id") }, 180_000)));
     app.post("/api/w/:ws/skill-sources/:id/preview", async (c) => c.json(await call(c, "skills.sources.preview", { id: c.req.param("id") }, 180_000)));
-    app.post("/api/w/:ws/skill-sources/:id/install", async (c) => c.json(await call(c, "skills.sources.install", { id: c.req.param("id"), names: (await c.req.json<any>()).names }, 180_000)));
+    app.post("/api/w/:ws/skill-sources/:id/review", async (c) => c.json(await call(c, "skills.sources.review", { id: c.req.param("id"), names: (await c.req.json<any>()).names }, 300_000)));
+    app.post("/api/w/:ws/skill-sources/:id/install", async (c) => {
+      const b = await c.req.json<any>();
+      return c.json(await call(c, "skills.sources.install", { id: c.req.param("id"), names: b.names, pin: b.pin }, 300_000));
+    });
     app.get("/api/w/:ws/skill-installs", async (c) => c.json(await call(c, "skills.installs.list")));
     app.post("/api/w/:ws/skill-installs/approve", async (c) => c.json(await call(c, "skills.installs.approve", await c.req.json<any>())));
     app.post("/api/w/:ws/skill-installs/uninstall", async (c) => c.json(await call(c, "skills.installs.uninstall", await c.req.json<any>())));
     app.post("/api/w/:ws/skill-installs/review", async (c) => c.json(await call(c, "skills.installs.review", await c.req.json<any>(), 180_000)));
     app.post("/api/w/:ws/skill-imports/preview", async (c) => c.json(await call(c, "skills.imports.preview", await c.req.json<any>(), 60_000)));
+    app.post("/api/w/:ws/skill-imports/review", async (c) => c.json(await call(c, "skills.imports.review", await c.req.json<any>(), 300_000)));
     app.post("/api/w/:ws/skill-imports/save", async (c) => c.json(await call(c, "skills.imports.save", await c.req.json<any>(), 180_000)));
     app.get("/api/w/:ws/skill-updates", async (c) => c.json(await call(c, "skills.updates.list")));
     app.post("/api/w/:ws/skill-updates/apply", async (c) => c.json(await call(c, "skills.updates.apply", await c.req.json<any>())));
@@ -136,6 +146,10 @@ export const skillSources: ApiArea = {
 const handlersOf = (): Record<string, Handler> => ({
   "skills.sources.list": async () => ({ sources: await sources().list() }),
   "skills.sources.accounts": async () => ({ accounts: await gitAccounts.list() }),
+  "skills.sources.offers": async () => ({ sources: await sources().offers() }),
+  "skills.sources.test": (p) => sources().test(input(p), actor(p)),
+  "skills.sources.deploykey": () => sources().newDeployKey(),
+  "skills.sources.review": (p) => sources().review(str(p.id), names(p.names)),
   "skills.sources.hostkeys": async (p) => ({ keys: await sources().hostKeys(str(p.url)) }),
   "skills.sources.add": (p) => sources().add(input(p), actor(p)),
   "skills.sources.remove": async (p) => {
@@ -145,10 +159,7 @@ const handlersOf = (): Record<string, Handler> => ({
   "skills.sources.approve": (p) => sources().approve(str(p.id), actorOf(p)),
   "skills.sources.check": (p) => sources().check(str(p.id), actorOf(p)),
   "skills.sources.preview": (p) => sources().preview(str(p.id)),
-  "skills.sources.install": (p) => {
-    const names = Array.isArray(p.names) ? p.names.map(String).slice(0, 200) : [];
-    return sources().install(str(p.id), names, actor(p));
-  },
+  "skills.sources.install": (p) => sources().install(str(p.id), names(p.names), actor(p), { pin: typeof p.pin === "string" ? p.pin : undefined }),
   "skills.installs.list": async () => ({ installs: await sources().installInfo() }),
   "skills.installs.approve": async (p) => {
     await sources().approveSkill(ref(p.ref), actorOf(p));
@@ -160,6 +171,7 @@ const handlersOf = (): Record<string, Handler> => ({
   },
   "skills.installs.review": async (p) => ({ review: await sources().rereview(ref(p.ref), { update: p.update === true }) }),
   "skills.imports.preview": (p) => sources().importPreview(importInput(p)),
+  "skills.imports.review": (p) => sources().importReview(importInput(p), names(p.names), { pin: str(p.pin) }),
   "skills.imports.save": (p) => {
     const names = Array.isArray(p.names) ? p.names.map(String).slice(0, 200) : [];
     const replace = Array.isArray(p.replace) ? p.replace.map(String).slice(0, 200) : [];

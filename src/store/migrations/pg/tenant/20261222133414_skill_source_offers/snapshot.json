@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "41e394ae-70bd-4a2b-ab2e-a6e3f6c76909",
+  "prevIds": [
+    "a16500a0-517c-4ad7-8cd8-7e48ef726757"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "skill_sources",
+        "offers"
+      ],
+      "writes": [
+        "s|col|public.skill_sources.offers",
+        "n|col|public.skill_sources.offers",
+        "e|col|public.skill_sources.offers"
+      ],
+      "reads": [
+        "n|tbl|public.skill_sources",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "skill_sources",
+        "name": "offers",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

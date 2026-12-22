@@ -89,7 +89,8 @@ describe("instance-wide skill sources", () => {
     const { control, vault } = await setup();
     const inst = new InstanceSkillSources({ control, vault, fetch: net.fetch, outbound: OPEN });
     const { source } = await inst.add({ name: "platform", type: "server", url: "https://skills.platform.test/index.json", auth: "bearer", secret: token }, "admin@corev.test");
-    expect(source).toMatchObject({ name: "platform", signed_in: true, skills: 1, status: { state: "ok" } });
+    expect(source).toMatchObject({ name: "platform", signed_in: true, status: { state: "ok" } });
+    expect(source.offers.map((o) => [o.ref, o.files.map((f) => f.path)])).toEqual([["platform/k8s-baseline", ["SKILL.md", "references/limits.md"]]]);
     expect(JSON.stringify(await inst.list())).not.toContain(token);
 
     const ipc = viaIpc(inst);

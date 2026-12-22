@@ -8,9 +8,11 @@ import { HttpError, run } from "../../exec";
 import { guardedFetch, type OutboundPolicy } from "../../policy/outbound";
 import { resolve, type Layer } from "../../policy/resolve";
 import { paths } from "../../paths";
-import { checkSourceInput, type FetchDeps, fetchSnapshot, type InstanceSourceInfo, type Snapshot, type SourceInput, type SourceStatus, type SourceType } from "../../skills/sources";
+import { checkSourceInput, type FetchDeps, fetchSnapshot, type InstanceSourceInfo, offerOf, type Snapshot, type SourceInput, type SourceStatus, type SourceType } from "../../skills/sources";
+import type { InstanceSourceView, SourceAuth, SourceTest } from "../../shared/skill-sources";
 import { parseGitUrl, parseKeyscan, type RefKind, scanHostKeys } from "../../skills/sources/git";
 import { SourceError } from "../../skills/sources/fetch";
+import { newPendingKey } from "../../skills/sources/keys";
 import type { ControlStore } from "../../store/control";
 import type { Vault } from "../../vault";
 import type { EnterpriseDeps } from "../routes";
@@ -27,18 +29,6 @@ type Row = typeof import("../../store/schema/sqlite/control").instance_skill_sou
 const MAX_SOURCES = 50;
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 const secretName = (id: string) => `skill-source:${id}`;
-
-export interface InstanceSourceView extends InstanceSourceInfo {
-  host: string;
-  auth: string;
-  /** basic: the user name; header: the header's name. Never the secret. */
-  auth_user: string | null;
-  ca: boolean;
-  host_keys: { type: string; fingerprint: string }[];
-  skills: number;
-  errors: string[];
-  created_by: string | null;
-}
 
 /** The instance policy layer's outbound settings: the same keys a worker reads, instance layer only. */
 async function instanceOutbound(control: ControlStore): Promise<OutboundPolicy> {
@@ -104,7 +94,13 @@ export class InstanceSkillSources {
 
   /** For workers: no sign-in details. */
   async info(): Promise<InstanceSourceInfo[]> {
+    const offers = (r: Row) => {
+      if (!r.snapshot) return [];
+      const snap = JSON.parse(r.snapshot) as Snapshot;
+      return snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null));
+    };
     return (await this.rows()).map((r) => ({
+      offers: offers(r),
       id: r.id,
       name: r.name,
       type: r.type as SourceType,
@@ -128,11 +124,10 @@ export class InstanceSkillSources {
       return {
         ...i,
         host: r.type === "git" ? parseGitUrl(r.url).host : new URL(r.url).host,
-        auth: r.auth,
+        auth: r.auth as SourceAuth,
         auth_user: r.auth_user ?? null,
         ca: !!r.ca,
         host_keys: parseKeyscan(r.host_key ?? "").map((k) => ({ type: k.type, fingerprint: k.fingerprint })),
-        skills: snap?.found.length ?? 0,
         errors: snap?.errors ?? [],
         created_by: r.created_by ?? null,
       };
@@ -153,10 +148,18 @@ export class InstanceSkillSources {
     return scanHostKeys(g, { outbound: d.outbound, run: d.run });
   }
 
+  /** Fetches a source that isn't saved yet, to show what it offers. Stores nothing. */
+  async test(input: SourceInput): Promise<SourceTest> {
+    if (input.auth === "deploy-key" && !input.secret && !input.key_id) throw new SourceError(400, "make a deploy key and add it to the repo, then test");
+    const { row, secret } = await checkSourceInput(input, { run: (await this.fetchDeps()).run });
+    const snap = await fetchSnapshot(row, { secret }, await this.fetchDeps());
+    return { pin: snap.pin, ref_kind: snap.kind, skills: snap.found.map((f) => f.skill.ref), errors: snap.errors };
+  }
+
   /** Adds a source and fetches it once, so orgs see its skills straight away. */
   async add(input: SourceInput, actor: string): Promise<{ source: InstanceSourceView; public_key?: string }> {
     // No connected accounts here: those belong to an org.
-    const { row: checked, secret, publicKey } = await checkSourceInput(input, { run: (await this.fetchDeps()).run });
+    const { row: checked, secret, publicKey } = await checkSourceInput(input, { run: (await this.fetchDeps()).run, takeKey: true });
     const rows = await this.rows();
     if (rows.length >= MAX_SOURCES) throw new SourceError(400, `an instance can offer up to ${MAX_SOURCES} sources`);
     if (rows.some((r) => r.name === checked.name)) throw new SourceError(409, `an instance source named "${checked.name}" already exists`);
@@ -242,10 +245,12 @@ export function registerInstanceSkillSources(app: Hono, deps: EnterpriseDeps) {
   const who = (c: Context) => requestActor(c)?.email ?? "unknown";
   const input = (b: Record<string, any>): SourceInput => {
     const str = (v: unknown) => (typeof v === "string" ? v : null);
-    return { name: String(b.name ?? ""), type: b.type, url: String(b.url ?? ""), ref: str(b.ref), subfolder: str(b.subfolder), auth: b.auth, auth_user: str(b.auth_user), secret: str(b.secret), ca: str(b.ca), host_key: str(b.host_key) };
+    return { name: String(b.name ?? ""), type: b.type, url: String(b.url ?? ""), ref: str(b.ref), subfolder: str(b.subfolder), auth: b.auth, auth_user: str(b.auth_user), secret: str(b.secret), ca: str(b.ca), host_key: str(b.host_key), key_id: str(b.key_id) };
   };
   app.get("/api/instance/skill-sources", async (c) => c.json({ sources: await s.list() }));
   app.post("/api/instance/skill-sources", async (c) => c.json(await s.add(input(await body(c)), who(c)), 201));
+  app.post("/api/instance/skill-sources/deploy-key", async (c) => c.json(await newPendingKey()));
+  app.post("/api/instance/skill-sources/test", async (c) => c.json(await s.test(input(await body(c)))));
   app.post("/api/instance/skill-sources/host-keys", async (c) => c.json({ keys: await s.hostKeys(String((await body(c)).url ?? "")) }));
   app.post("/api/instance/skill-sources/:id/check", async (c) => c.json(await s.check(c.req.param("id") ?? "")));
   app.delete("/api/instance/skill-sources/:id", async (c) => {

@@ -2,6 +2,7 @@ import { chatJson, type ChatOptions, type ConnectorConfig, ConnectorError, type 
 import { neverSend } from "../../policy/never-send";
 import { redactText, type RedactOptions } from "../../policy/redact";
 import type { Found } from "./discover";
+import type { Finding, InstallReview, ModelCheck } from "../../shared/skill-sources";
 
 // A third-party skill's install review, run on the copy corev saved, never on the source:
 //
@@ -12,25 +13,7 @@ import type { Found } from "./discover";
 //
 // Nothing here runs the skill: its files are only read as text.
 
-export type FindingLevel = "info" | "warn" | "block";
-
-export interface Finding {
-  level: FindingLevel;
-  path: string;
-  message: string;
-}
-
-/** Where the model check stands. Its own states, so "not run" and "ran, found nothing" never look alike. */
-export type ModelCheck =
-  | { state: "skipped"; why: string }
-  | { state: "done"; model: string; summary: string; findings: Finding[]; truncated: boolean }
-  | { state: "failed"; model: string; error: string };
-
-export interface InstallReview {
-  /** The static checks. */
-  findings: Finding[];
-  model: ModelCheck;
-}
+export type { Finding, FindingLevel, InstallReview, ModelCheck } from "../../shared/skill-sources";
 
 /** Runs the model check on a skill's files. */
 export type Reviewer = (skill: { name: string; files: Record<string, string> }) => Promise<ModelCheck>;

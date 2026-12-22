@@ -219,6 +219,8 @@ export const skill_sources = table("skill_sources", {
   ref_kind: text(),
   checked_at: int(),
   check_error: text(),
+  /** What it offered at its last fetch, without file text (JSON), for Browse. */
+  offers: text(),
   created_at: int().notNull(),
   created_by: text(),
   updated_at: int().notNull(),

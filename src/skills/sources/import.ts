@@ -10,7 +10,8 @@ import { sha256Hex } from "./server";
 // (they are the workspace's own now), so a built-in's name is refused. The pin is the sha256 of
 // what was read, so the save can check it is the same thing the preview showed.
 
-export type ImportKind = "zip" | "folder" | "url";
+export type { ImportKind } from "../../shared/skill-sources";
+import type { ImportKind } from "../../shared/skill-sources";
 
 export interface ImportInput {
   kind: ImportKind;

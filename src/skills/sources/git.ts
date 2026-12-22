@@ -16,7 +16,8 @@ import { type Fetch, SourceError, sourceFetch } from "./fetch";
 // boxed in: https and ssh only, one commit (depth 1), no tags, no submodules, no hooks, no LFS,
 // no redirects, no config from the tenant's home, and ssh only with a host key someone trusted.
 
-export type RefKind = "branch" | "tag" | "commit";
+export type { RefKind } from "../../shared/skill-sources";
+import type { RefKind } from "../../shared/skill-sources";
 
 export interface GitUrl {
   scheme: "https" | "ssh";
