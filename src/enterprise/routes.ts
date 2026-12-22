@@ -1,5 +1,6 @@
 import type { EnterpriseDeps, EnterpriseRoutes } from "../edition-ext";
 import { registerInstance } from "./instance/routes";
+import { registerInstanceSkillSources } from "./instance/skill-sources";
 import { registerOrgs } from "./org-routes";
 import { registerSignIn } from "./signin/routes";
 
@@ -10,4 +11,4 @@ import { registerSignIn } from "./signin/routes";
 
 export type { EnterpriseDeps, EnterpriseRoutes };
 
-export const ENTERPRISE_ROUTES: EnterpriseRoutes[] = [registerSignIn, registerInstance, registerOrgs];
+export const ENTERPRISE_ROUTES: EnterpriseRoutes[] = [registerSignIn, registerInstance, registerInstanceSkillSources, registerOrgs];

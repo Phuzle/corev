@@ -424,6 +424,58 @@ describe("a git repo on a host with an archive API", () => {
   });
 });
 
+// ---------------------------------------------------------------- connected accounts
+
+describe("a git source signed in with a connected account", () => {
+  const accounts = (token: string, list = [{ id: "github", label: "GitHub token on github.com", kind: "github" as const, host: "github.com" }, { id: "host:codeberg", label: "bot on codeberg.org", kind: "gitea" as const, host: "codeberg.org" }]) => {
+    const asked: string[] = [];
+    return {
+      asked,
+      list: async () => list,
+      token: async (id: string, repo: string) => {
+        asked.push(`${id} ${repo}`);
+        return { token, username: "x-access-token" };
+      },
+    };
+  };
+
+  test("reads the account's token at fetch time, for its own host only, and stores no secret", async () => {
+    const token = fakeToken();
+    const net = githubNet(token, { tagSha: SHA1, files: { [SHA1]: { "skills/pr-size-limits/SKILL.md": skillMd("pr-size-limits") } } });
+    const store = newStore();
+    const acc = accounts(token);
+    const s = new SkillSources({ store, fetch: net.fetch, outbound: OPEN, policy: { sources: "any", requireApproval: false }, accounts: acc });
+    const { source } = await s.add({ name: "lena-k", type: "git", url: "https://github.com/lena-k/review-skills", ref: "v1.2.0", auth: "account", auth_user: "github", secret: "ignored" }, ME);
+    expect(source).toMatchObject({ auth: "account", auth_user: "github", has_secret: false });
+    expect(await store.hasSecret(`skill-source:${source.id}`)).toBe(false);
+    await s.install(source.id, ["pr-size-limits"], ME);
+    expect(acc.asked).toEqual(["github lena-k/review-skills"]);
+    for (const req of net.seen) expect<string | null>(req.headers.authorization ?? null).toBe(new URL(req.url).host === "api.github.com" ? `Bearer ${token}` : null);
+  });
+
+  test("an account for another host, an unknown account, or someone who can't manage connectors is refused", async () => {
+    const s = (connectors = true, acc = accounts(fakeToken())) => ({ s: new SkillSources({ store: newStore(), fetch: fakeNet({}).fetch, outbound: OPEN, policy: { sources: "any", requireApproval: false }, accounts: acc }), actor: { ...ME, connectors } });
+    const a = s();
+    await expect(a.s.add({ name: "x", type: "git", url: "https://github.com/lena-k/review-skills", auth: "account", auth_user: "host:codeberg" }, a.actor)).rejects.toThrow(/only goes to its own host/);
+    await expect(a.s.add({ name: "x", type: "git", url: "https://github.com/lena-k/review-skills", auth: "account", auth_user: "gitlab" }, a.actor)).rejects.toThrow(/connected git accounts/);
+    const b = s(false);
+    await expect(b.s.add({ name: "x", type: "git", url: "https://github.com/lena-k/review-skills", auth: "account", auth_user: "github" }, b.actor)).rejects.toThrow(/manage git connectors/);
+    // Without an accounts lookup (main's instance sources), "account" isn't offered at all.
+    await expect(new SkillSources({ store: newStore(), outbound: OPEN, policy: { sources: "any", requireApproval: false } }).add({ name: "x", type: "git", url: "https://github.com/lena-k/review-skills", auth: "account", auth_user: "github" }, ME)).rejects.toThrow(/signs in with none, token, deploy-key/);
+  });
+
+  test("an account disconnected later makes the check fail, with no token sent", async () => {
+    const list = [{ id: "github", label: "GitHub token on github.com", kind: "github" as const, host: "github.com" }];
+    const acc = accounts(fakeToken(), list);
+    const net = githubNet(null, { tagSha: SHA1, files: { [SHA1]: { "skills/a/SKILL.md": skillMd("a") } } });
+    const s = new SkillSources({ store: newStore(), fetch: net.fetch, outbound: OPEN, policy: { sources: "any", requireApproval: false }, accounts: acc });
+    const { source } = await s.add({ name: "lena-k", type: "git", url: "https://github.com/lena-k/review-skills", ref: "v1.2.0", auth: "account", auth_user: "github" }, ME);
+    list.length = 0;
+    expect((await s.check(source.id)).error).toMatch(/isn't connected any more/);
+    expect(net.seen).toEqual([]);
+  });
+});
+
 // ---------------------------------------------------------------- the git program
 
 describe("a git repo cloned with the git program", () => {
@@ -528,3 +580,4 @@ describe("skills.sources and skills.require_approval", () => {
 
 // Private addresses refused, and the Enterprise defaults: sources.ent.ts, in an Enterprise process.
 runEnterprise("../skills/sources.ent.ts");
+runEnterprise("../skills/instance-sources.ent.ts");

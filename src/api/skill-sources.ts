@@ -1,7 +1,12 @@
 import { type Actor, can } from "../auth/rbac";
 import { HttpError } from "../exec";
 import { skillReviewer } from "../review";
-import { SkillSources, type SourceInput, startSourceChecks } from "../skills/sources";
+import { getWorkspace } from "../config";
+import { EDITION } from "../edition";
+import { hostAccount, listAccounts } from "../hosts/accounts";
+import { githubToken } from "../providers/github";
+import { token as gitlabToken } from "../providers/gitlab";
+import { type GitAccount, type GitAccounts, type InstanceSourceInfo, type InstanceSources, SkillSources, type Snapshot, type SourceInput, startSourceChecks } from "../skills/sources";
 import type { ImportInput } from "../skills/sources/import";
 import { tenant } from "../worker/context";
 import type { Handler } from "../worker/rpc";
@@ -11,13 +16,58 @@ import { actorOf, type ApiArea, str } from "./types";
 // updates and approvals. Adding, checking and installing need skills.manage; approving a source
 // or a skill version needs policy.manage (an admin). Secrets go in, never out.
 
-const sources = () => new SkillSources({ store: tenant().store, reviewer: skillReviewer() });
+const sources = () => new SkillSources({ store: tenant().store, reviewer: skillReviewer(), accounts: gitAccounts, instance: EDITION === "enterprise" ? instanceSources : undefined });
 
-/** Who is calling, and whether they may approve. Personal's single user always may. */
-function actor(p: any): { name: string; admin: boolean } {
+/** Who is calling, whether they may approve, and whether they may lend a git account. Personal's single user always may. */
+function actor(p: any): { name: string; admin: boolean; connectors: boolean } {
   const who = p?.who as Actor | undefined;
-  return { name: actorOf(p), admin: who ? can(who, "policy.manage") : true };
+  return { name: actorOf(p), admin: who ? can(who, "policy.manage") : true, connectors: who ? can(who, "connectors.manage") : true };
 }
+
+/**
+ * The workspace's git accounts: GitHub and GitLab as set up on Connectors, and each account on
+ * Git hosts. A gh or glab login is this computer's, so it's offered only where the workspace may
+ * use the computer's logins. Tokens are read when a fetch needs them.
+ */
+const gitAccounts: GitAccounts = {
+  async list() {
+    const t = tenant();
+    const w = await getWorkspace(t.id);
+    const out: GitAccount[] = [];
+    const gh = w.github;
+    if (gh.actor === "token" || gh.actor === "app" || (gh.actor === "gh" && t.hostCredentials)) {
+      const who = gh.actor === "app" ? `GitHub App ${gh.app?.name ?? ""}`.trim() : gh.actor === "gh" ? `gh login${gh.gh_user ? ` (${gh.gh_user})` : ""}` : "GitHub token";
+      out.push({ id: "github", label: `${who} on ${gh.host}`, kind: "github", host: gh.host });
+    }
+    const gl = w.gitlab;
+    if (gl.actor === "token" || (gl.actor === "glab" && t.hostCredentials)) out.push({ id: "gitlab", label: `${gl.actor === "glab" ? "glab login" : "GitLab token"} on ${gl.host}`, kind: "gitlab", host: gl.host });
+    for (const a of await listAccounts(t.store)) {
+      if (a.has_secret) out.push({ id: `host:${a.id}`, label: `${a.label || a.id} on ${a.host}`, kind: a.kind, host: a.host });
+    }
+    return out;
+  },
+  async token(id, repo) {
+    const t = tenant();
+    const w = await getWorkspace(t.id);
+    if (id === "github") {
+      const [owner, name] = repo.split("/");
+      return { token: await githubToken(w, owner, name), username: "x-access-token" };
+    }
+    if (id === "gitlab") return { token: await gitlabToken(w), username: "oauth2" };
+    if (id.startsWith("host:")) {
+      const a = await hostAccount(t.store, id.slice(5));
+      if (a.auth.type === "basic") return { token: a.auth.password, username: a.auth.username };
+      return { token: a.auth.token, username: a.kind === "bitbucket" ? "x-token-auth" : undefined };
+    }
+    throw new HttpError(404, `no git account "${id.slice(0, 64)}"`);
+  },
+};
+
+/** Enterprise: the instance admin's sources, from main. Main never sends their sign-in. */
+const instanceSources: InstanceSources = {
+  list: () => tenant().main.call<InstanceSourceInfo[]>("skills.instance.list", {}),
+  snapshot: (id) => tenant().main.call<Snapshot>("skills.instance.snapshot", { id }, 120_000),
+};
 
 // source/skill, or a bare name for a one-time import.
 const REF_RE = /^(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)?[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -57,6 +107,7 @@ function input(p: any): SourceInput {
 export const skillSources: ApiArea = {
   routes(app, call) {
     app.get("/api/w/:ws/skill-sources", async (c) => c.json(await call(c, "skills.sources.list")));
+    app.get("/api/w/:ws/skill-sources/accounts", async (c) => c.json(await call(c, "skills.sources.accounts")));
     app.post("/api/w/:ws/skill-sources", async (c) => c.json(await call(c, "skills.sources.add", await c.req.json<any>(), 60_000)));
     app.post("/api/w/:ws/skill-sources/host-keys", async (c) => c.json(await call(c, "skills.sources.hostkeys", await c.req.json<any>(), 30_000)));
     app.delete("/api/w/:ws/skill-sources/:id", async (c) => c.json(await call(c, "skills.sources.remove", { id: c.req.param("id") })));
@@ -77,13 +128,14 @@ export const skillSources: ApiArea = {
 
   handlers: () => {
     // Handlers are installed once the worker's tenant is set: start the daily update check then.
-    startSourceChecks(() => tenant().store);
+    startSourceChecks(sources);
     return handlersOf();
   },
 };
 
 const handlersOf = (): Record<string, Handler> => ({
   "skills.sources.list": async () => ({ sources: await sources().list() }),
+  "skills.sources.accounts": async () => ({ accounts: await gitAccounts.list() }),
   "skills.sources.hostkeys": async (p) => ({ keys: await sources().hostKeys(str(p.url)) }),
   "skills.sources.add": (p) => sources().add(input(p), actor(p)),
   "skills.sources.remove": async (p) => {

@@ -1,0 +1,20 @@
+CREATE TABLE "instance_skill_sources" (
+	"id" text PRIMARY KEY,
+	"name" text NOT NULL UNIQUE,
+	"type" text NOT NULL,
+	"url" text NOT NULL,
+	"ref" text,
+	"subfolder" text,
+	"auth" text NOT NULL,
+	"auth_user" text,
+	"ca" text,
+	"host_key" text,
+	"pin" text,
+	"ref_kind" text,
+	"snapshot" text,
+	"checked_at" bigint,
+	"check_error" text,
+	"created_at" bigint NOT NULL,
+	"created_by" text,
+	"updated_at" bigint NOT NULL
+);

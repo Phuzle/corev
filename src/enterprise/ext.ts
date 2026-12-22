@@ -1,6 +1,7 @@
 import type { Enterprise } from "../edition-ext";
 import { enterpriseAuth, userTenants } from "./auth";
 import { hostMembers } from "./host-members";
+import { instanceSourceHandlers } from "./instance/skill-sources";
 import { ENTERPRISE_ROUTES } from "./routes";
 import { signInAlerts } from "./signin/alerts-area";
 import { signInMeta } from "./signin/routes";
@@ -18,5 +19,6 @@ export const ENTERPRISE: Enterprise = {
   setupNotice,
   hostMembers,
   areas: [signInAlerts],
+  mainHandlers: (control, vault) => instanceSourceHandlers(control, vault),
   seed: async (control, vault, demo) => (await import("./signin/seed")).seedEnterprise(control, vault, demo),
 };

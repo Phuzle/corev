@@ -196,6 +196,29 @@ export const signin_codes = table("signin_codes", {
   data: text().notNull().default("{}"),
 });
 
+// T-18: skill sources an instance admin offers to every org (Enterprise). Main fetches them and
+// keeps what it found in `snapshot` (JSON); the sign-in is an instance secret, skill-source:<id>.
+export const instance_skill_sources = table("instance_skill_sources", {
+  id: text().primaryKey(),
+  name: text().notNull().unique(),
+  type: text().notNull(),
+  url: text().notNull(),
+  ref: text(),
+  subfolder: text(),
+  auth: text().notNull(),
+  auth_user: text(),
+  ca: text(),
+  host_key: text(),
+  pin: text(),
+  ref_kind: text(),
+  snapshot: text(),
+  checked_at: int(),
+  check_error: text(),
+  created_at: int().notNull(),
+  created_by: text(),
+  updated_at: int().notNull(),
+});
+
 export const instance_secrets = table("instance_secrets", {
   name: text().primaryKey(),
   sealed: text().notNull(),

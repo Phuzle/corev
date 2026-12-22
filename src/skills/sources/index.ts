@@ -29,14 +29,19 @@ import { fetchServerSkill, readServerIndex, type ServerAuth } from "./server";
 //
 // Sign-in secrets are sealed per tenant as skill-source:<id>, sent only to the source's own
 // host (sourceFetch drops them on a redirect elsewhere; git gets them scoped to its URL), and
-// never returned or logged.
+// never returned or logged. A git source can sign in with a git account the workspace already
+// connected instead: its token is read when needed, never copied, and only for that account's host.
+//
+// Enterprise: an instance admin can offer sources to every org. The main process fetches them
+// and keeps the copy (src/enterprise/instance/skill-sources.ts); a worker sees them as read-only
+// sources with ids starting "inst-", reads what they offer from main, and never sees the sign-in.
 
 export type SourceType = "git" | "server";
-/** git: none, token (https), deploy-key (ssh). server: none, bearer, basic, header. */
-export type SourceAuth = "none" | "token" | "deploy-key" | "bearer" | "basic" | "header";
+/** git: none, account (a connected git account), token (https), deploy-key (ssh). server: none, bearer, basic, header. */
+export type SourceAuth = "none" | "account" | "token" | "deploy-key" | "bearer" | "basic" | "header";
 export type SourcesPolicy = "any" | "approved" | "marketplace";
 
-const GIT_AUTH: SourceAuth[] = ["none", "token", "deploy-key"];
+const GIT_AUTH: SourceAuth[] = ["none", "account", "token", "deploy-key"];
 const SERVER_AUTH: SourceAuth[] = ["none", "bearer", "basic", "header"];
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SOURCES = 50;
@@ -48,6 +53,8 @@ export type SourceStatus = { state: "unchecked" } | { state: "ok"; at: number } 
 
 export interface SourceView {
   id: string;
+  /** workspace: the workspace's own; instance: offered by the instance admin (Enterprise), read-only here. */
+  scope: "workspace" | "instance";
   name: string;
   type: SourceType;
   url: string;
@@ -55,7 +62,7 @@ export interface SourceView {
   ref: string | null;
   subfolder: string | null;
   auth: SourceAuth;
-  /** basic: the user name; header: the header's name. Never the secret. */
+  /** basic: the user name; header: the header's name; account: the account's id. Never the secret. Null for an instance source. */
   auth_user: string | null;
   has_secret: boolean;
   ca: boolean;
@@ -118,8 +125,63 @@ export interface ImportOffer {
 
 const IMPORT_KINDS: ImportKind[] = ["zip", "folder", "url"];
 
+/** A git account the workspace connected (GitHub, GitLab, or one on Connectors → Git hosts). */
+export interface GitAccount {
+  /** github, gitlab, or host:<id>. */
+  id: string;
+  label: string;
+  kind: "github" | "gitlab" | "gitea" | "bitbucket" | "azure";
+  /** host[:port], where its token may go. */
+  host: string;
+}
+
+export interface GitAccounts {
+  list(): Promise<GitAccount[]>;
+  /** The account's token for one repo on its host (a GitHub App's token is per repo). */
+  token(id: string, repo: string): Promise<{ token: string; username?: string }>;
+}
+
+/** What a fetch found, pinned. Plain data, so main can hand it to a worker. */
+export interface Snapshot {
+  pin: string;
+  kind: RefKind | null;
+  found: Found[];
+  errors: string[];
+  /** A server's whole-number version per skill ref. */
+  versions: Record<string, number>;
+}
+
+/** An instance-wide source as a worker sees it: no secret, no sign-in details. */
+export interface InstanceSourceInfo {
+  id: string;
+  name: string;
+  type: SourceType;
+  url: string;
+  ref: string | null;
+  subfolder: string | null;
+  signed_in: boolean;
+  pin: string | null;
+  ref_kind: RefKind | null;
+  status: SourceStatus;
+  created_at: number;
+}
+
+/** Enterprise: the instance admin's sources, read from main. */
+export interface InstanceSources {
+  list(): Promise<InstanceSourceInfo[]>;
+  /** Main's stored copy of what the source offers. */
+  snapshot(id: string): Promise<Snapshot>;
+}
+
+export const INSTANCE_PREFIX = "inst-";
+const isInstance = (id: string) => id.startsWith(INSTANCE_PREFIX);
+
 export interface SourceDeps {
   store: TenantStore;
+  /** Connected git accounts a git source may sign in with. */
+  accounts?: GitAccounts;
+  /** Enterprise: sources the instance admin offers. */
+  instance?: InstanceSources;
   fetch?: Fetch;
   run?: Parameters<typeof gitSnapshot>[3]["run"];
   outbound?: OutboundPolicy;
@@ -130,6 +192,104 @@ export interface SourceDeps {
 }
 
 type Row = typeof import("../../store/schema/sqlite/tenant").skill_sources.$inferSelect;
+/** What fetching a source needs from its row. */
+export type SourceRow = Pick<Row, "name" | "type" | "url" | "ref" | "subfolder" | "auth" | "auth_user" | "ca" | "host_key">;
+
+export interface FetchDeps {
+  fetch?: Fetch;
+  outbound: OutboundPolicy;
+  run?: Parameters<typeof gitSnapshot>[3]["run"];
+}
+
+/** The account's host matches the repo's: its token goes nowhere else. */
+export function accountFits(a: Pick<GitAccount, "host">, g: GitUrl): boolean {
+  return a.host.split("/")[0].toLowerCase() === (g.port ? `${g.host}:${g.port}` : g.host).toLowerCase();
+}
+
+/**
+ * Fetches what a source offers now, pinned. `sign` is its secret, or a connected account's
+ * token. Stores nothing: both a workspace's sources and main's instance sources use it.
+ */
+export async function fetchSnapshot(r: SourceRow, sign: { secret?: string | null; account?: { token: string; username?: string } }, deps: FetchDeps): Promise<Snapshot> {
+  const secret = sign.secret ?? undefined;
+  if (r.type === "git") {
+    const g = parseGitUrl(r.url);
+    const auth: GitAuth =
+      r.auth === "account" && sign.account
+        ? { kind: "token", token: sign.account.token, username: sign.account.username }
+        : r.auth === "token" && secret
+          ? { kind: "token", token: secret, username: r.auth_user ?? undefined }
+          : r.auth === "deploy-key" && secret
+            ? { kind: "deploy-key", privateKey: secret, knownHosts: r.host_key ?? null }
+            : { kind: "none" };
+    const snap = await gitSnapshot(g, r.ref ?? "main", auth, { fetch: deps.fetch, outbound: deps.outbound, run: deps.run });
+    const d = discoverSkills(snap.files, { publisher: r.name, subfolder: r.subfolder });
+    const errors = [...d.errors.map((e) => `${e.origin}: ${e.message}`), ...snap.skipped.filter((s) => d.skills.some((f) => s.path.startsWith(`${f.path}/`))).map((s) => `${s.path}: ${s.why}`)];
+    return { pin: snap.commit, kind: snap.kind, found: d.skills, errors, versions: {} };
+  }
+  const auth = serverAuth(r, secret);
+  const idx = await readServerIndex(r.url, auth, deps.fetch);
+  const found: Found[] = [];
+  const errors: string[] = [];
+  const versions: Record<string, number> = {};
+  for (const e of idx.entries.slice(0, SKILL_LIMITS.skillsPerSource)) {
+    if (e.entry.status === "revoked") {
+      errors.push(`${e.entry.name}: revoked by the server${e.entry.reason ? `: ${e.entry.reason}` : ""}`);
+      continue;
+    }
+    try {
+      const f = await fetchServerSkill(e, r.url, auth, r.name, deps.fetch);
+      found.push(f);
+      versions[f.skill.ref] = f.version;
+    } catch (err) {
+      if (!(err instanceof SourceError)) throw err;
+      errors.push(`${e.entry.name}: ${err.message}`);
+    }
+  }
+  return { pin: idx.pin, kind: null, found, errors, versions };
+}
+
+/** Checks a new source's fields; shared with main's instance sources. Returns what to store. */
+export async function checkSourceInput(input: SourceInput, opts: { accounts?: GitAccount[]; run?: FetchDeps["run"] } = {}): Promise<{ row: SourceRow; secret: string | null; publicKey?: string }> {
+  const name = checkName(input.name);
+  const type = input.type;
+  if (type !== "git" && type !== "server") throw new SourceError(400, "type is git or server");
+  const auth = (input.auth ?? "none") as SourceAuth;
+  const allowed = (type === "git" ? GIT_AUTH : SERVER_AUTH).filter((a) => a !== "account" || opts.accounts);
+  if (!allowed.includes(auth)) throw new SourceError(400, `a ${type} source signs in with ${allowed.join(", ")}`);
+  let url: string;
+  let ref: string | null = null;
+  let hostKey: string | null = null;
+  let authUser: string | null = input.auth_user?.trim() || null;
+  if (type === "git") {
+    const g = parseGitUrl(input.url);
+    if (g.scheme === "ssh" && auth !== "deploy-key") throw new SourceError(400, "an ssh URL signs in with a deploy key");
+    if (g.scheme === "https" && auth === "deploy-key") throw new SourceError(400, "a deploy key needs the repo's ssh URL (git@host:owner/repo.git)");
+    url = g.url;
+    ref = checkRef(input.ref?.trim() || "main");
+    hostKey = checkHostKey(g, input.host_key);
+    if (auth === "account") {
+      const a = opts.accounts?.find((x) => x.id === authUser);
+      if (!a) throw new SourceError(400, "pick one of the workspace's connected git accounts");
+      if (!accountFits(a, g)) throw new SourceError(400, `${a.label} is for ${a.host}, not ${g.host}: its token only goes to its own host`);
+    } else if (authUser && !/^[A-Za-z0-9._@-]{1,100}$/.test(authUser)) throw new SourceError(400, "the user name isn't valid");
+    if (auth !== "token" && auth !== "account") authUser = null;
+  } else {
+    url = checkSourceUrl(input.url).href;
+    if (auth === "header") authUser = checkHeaderName(authUser ?? "");
+    if (auth === "basic" && (!authUser || authUser.includes(":") || authUser.length > 200)) throw new SourceError(400, "basic sign-in needs a user name without a colon");
+    if (auth !== "header" && auth !== "basic") authUser = null;
+  }
+  const ca = type === "server" ? checkCa(input.ca) : null;
+  let secret = input.secret ?? null;
+  if (secret && secret.length > MAX_SECRET) throw new SourceError(400, "the secret is too long");
+  let publicKey: string | undefined;
+  if (auth === "deploy-key" && !secret) ({ privateKey: secret, publicKey } = await newDeployKey({ run: opts.run }));
+  if (auth !== "none" && auth !== "account" && !secret) throw new SourceError(400, auth === "basic" ? "enter the password" : "enter the token");
+  if (auth === "none" || auth === "account") secret = null;
+  const row: SourceRow = { name, type, url, ref, subfolder: type === "git" ? checkSubfolder(input.subfolder) : null, auth, auth_user: authUser, ca, host_key: hostKey };
+  return { row, secret, ...(publicKey ? { publicKey } : {}) };
+}
 
 const secretName = (id: string) => `skill-source:${id}`;
 const bool = (v: unknown) => v === 1 || v === true;
@@ -210,6 +370,12 @@ export class SkillSources {
   }
 
   private async row(id: string): Promise<Row> {
+    if (isInstance(id)) {
+      const i = (await this.instanceList()).find((x) => x.id === id);
+      if (!i) throw new SourceError(404, `no skill source "${String(id).slice(0, 64)}"`);
+      // A row-shaped view: approved by the instance admin, with no sign-in here.
+      return { id: i.id, name: i.name, type: i.type, url: i.url, ref: i.ref, subfolder: i.subfolder, auth: "none", auth_user: null, ca: null, host_key: null, approved: 1, pin: i.pin, ref_kind: i.ref_kind, checked_at: null, check_error: null, created_at: i.created_at, created_by: null, updated_at: i.created_at } as Row;
+    }
     const { db, t } = this.o;
     const [r] = await db.select().from(t.skill_sources).where(eq(t.skill_sources.id, id));
     if (!r) throw new SourceError(404, `no skill source "${String(id).slice(0, 64)}"`);
@@ -222,11 +388,45 @@ export class SkillSources {
     const installs = await db.select({ ref: t.skill_installs.ref, source_id: t.skill_installs.source_id }).from(t.skill_installs);
     const updates = new Set((await db.select({ ref: t.skill_updates.ref }).from(t.skill_updates)).map((u) => u.ref));
     const out: SourceView[] = [];
-    for (const r of await this.rows()) {
-      const mine = installs.filter((i) => i.source_id === r.id);
-      out.push(this.view(r, policy.sources, await this.deps.store.hasSecret(secretName(r.id)), mine.length, mine.filter((i) => updates.has(i.ref)).length));
+    const count = (id: string) => {
+      const mine = installs.filter((i) => i.source_id === id);
+      return [mine.length, mine.filter((i) => updates.has(i.ref)).length] as const;
+    };
+    for (const r of await this.rows()) out.push(this.view(r, policy.sources, await this.deps.store.hasSecret(secretName(r.id)), ...count(r.id)));
+    for (const i of await this.instanceList()) {
+      const [n, u] = count(i.id);
+      out.push({
+        id: i.id,
+        scope: "instance",
+        name: i.name,
+        type: i.type,
+        url: i.url,
+        host: hostOf(i),
+        ref: i.ref,
+        subfolder: i.subfolder,
+        auth: "none",
+        auth_user: null,
+        has_secret: i.signed_in,
+        ca: false,
+        host_keys: [],
+        approved: true,
+        allowed: policy.sources !== "marketplace",
+        pin: i.pin,
+        ref_kind: i.ref_kind,
+        status: i.status,
+        installed: n,
+        updates: u,
+        created_at: i.created_at,
+        created_by: null,
+      });
     }
     return out;
+  }
+
+  /** The instance's sources; none outside Enterprise or when main can't say. */
+  private async instanceList(): Promise<InstanceSourceInfo[]> {
+    if (!this.deps.instance) return [];
+    return (await this.deps.instance.list()).map((i) => ({ ...i, id: i.id.startsWith(INSTANCE_PREFIX) ? i.id : INSTANCE_PREFIX + i.id }));
   }
 
   async get(id: string): Promise<SourceView> {
@@ -237,6 +437,7 @@ export class SkillSources {
     const status: SourceStatus = !r.checked_at ? { state: "unchecked" } : r.check_error ? { state: "error", at: r.checked_at, error: r.check_error } : { state: "ok", at: r.checked_at };
     return {
       id: r.id,
+      scope: "workspace",
       name: r.name,
       type: r.type as SourceType,
       url: r.url,
@@ -272,39 +473,15 @@ export class SkillSources {
    * "marketplace" none can be added. A deploy key is made here when none is given: its public
    * half comes back once, to add to the repo. Nothing is fetched until a check or a preview.
    */
-  async add(input: SourceInput, actor: { name: string; admin: boolean }): Promise<{ source: SourceView; public_key?: string }> {
+  async add(input: SourceInput, actor: { name: string; admin: boolean; connectors?: boolean }): Promise<{ source: SourceView; public_key?: string }> {
     const policy = await sourcesPolicy(this.deps);
     if (policy.sources === "marketplace") throw new SourceError(403, "skills.sources allows the marketplace only: an admin can change it in Policies");
-    const name = checkName(input.name);
-    const type = input.type;
-    if (type !== "git" && type !== "server") throw new SourceError(400, "type is git or server");
-    const auth = (input.auth ?? "none") as SourceAuth;
-    if (!(type === "git" ? GIT_AUTH : SERVER_AUTH).includes(auth)) throw new SourceError(400, `a ${type} source signs in with ${(type === "git" ? GIT_AUTH : SERVER_AUTH).join(", ")}`);
-    let url: string;
-    let ref: string | null = null;
-    let hostKey: string | null = null;
-    let authUser: string | null = input.auth_user?.trim() || null;
-    if (type === "git") {
-      const g = parseGitUrl(input.url);
-      if (g.scheme === "ssh" && auth !== "deploy-key") throw new SourceError(400, "an ssh URL signs in with a deploy key");
-      if (g.scheme === "https" && auth === "deploy-key") throw new SourceError(400, "a deploy key needs the repo's ssh URL (git@host:owner/repo.git)");
-      url = g.url;
-      ref = checkRef(input.ref?.trim() || "main");
-      hostKey = checkHostKey(g, input.host_key);
-      if (authUser && !/^[A-Za-z0-9._@-]{1,100}$/.test(authUser)) throw new SourceError(400, "the user name isn't valid");
-    } else {
-      url = checkSourceUrl(input.url).href;
-      if (auth === "header") authUser = checkHeaderName(authUser ?? "");
-      if (auth === "basic" && (!authUser || authUser.includes(":") || authUser.length > 200)) throw new SourceError(400, "basic sign-in needs a user name without a colon");
-      if (auth !== "header" && auth !== "basic") authUser = null;
-    }
-    const ca = type === "server" ? checkCa(input.ca) : null;
-    let secret = input.secret ?? null;
-    if (secret && secret.length > MAX_SECRET) throw new SourceError(400, "the secret is too long");
-    let publicKey: string | undefined;
-    if (auth === "deploy-key" && !secret) ({ privateKey: secret, publicKey } = await newDeployKey({ run: this.deps.run }));
-    if (auth !== "none" && !secret) throw new SourceError(400, auth === "basic" ? "enter the password" : "enter the token");
-    if (auth === "none") secret = null;
+    // Lending a connected account to a source is for whoever manages the git connectors.
+    if (input.auth === "account" && actor.connectors === false) throw new SourceError(403, "only people who manage git connectors can use a connected account for a source");
+    const accounts = this.deps.accounts ? await this.deps.accounts.list() : undefined;
+    const { row: checked, secret, publicKey } = await checkSourceInput(input, { accounts, run: this.deps.run });
+    const { name, type } = checked;
+    if ((await this.instanceList()).some((i) => i.name === name)) throw new SourceError(409, `"${name}" is an instance source's name: pick another`);
     const rows = await this.rows();
     if (rows.length >= MAX_SOURCES) throw new SourceError(400, `a workspace can follow up to ${MAX_SOURCES} sources`);
     if (rows.some((r) => r.name === name)) throw new SourceError(409, `a source named "${name}" already exists`);
@@ -312,15 +489,7 @@ export class SkillSources {
     const now = this.now();
     const row = {
       id,
-      name,
-      type,
-      url,
-      ref,
-      subfolder: type === "git" ? checkSubfolder(input.subfolder) : null,
-      auth,
-      auth_user: authUser,
-      ca,
-      host_key: hostKey,
+      ...checked,
       // An admin's own source needs no second approval.
       approved: policy.sources === "any" || actor.admin ? 1 : 0,
       created_at: now,
@@ -332,12 +501,13 @@ export class SkillSources {
       if (secret) await this.deps.store.setSecret(secretName(id), secret, db);
     });
     // The audit names the source and its sign-in kind, never the secret.
-    await this.deps.store.audit({ actor: actor.name, action: "skill_source.add", target: name, detail: { type, host: hostOf(row), auth, approved: !!row.approved } });
+    await this.deps.store.audit({ actor: actor.name, action: "skill_source.add", target: name, detail: { type, host: hostOf(row), auth: row.auth, approved: !!row.approved } });
     return { source: await this.get(id), ...(publicKey ? { public_key: publicKey } : {}) };
   }
 
   /** Removes a source and its secret. Skills installed from it stay, with no source to update from. */
   async remove(id: string, actor: string): Promise<void> {
+    if (isInstance(id)) throw new SourceError(403, "an instance source belongs to the instance admin: it can't be removed here");
     const r = await this.row(id);
     const { t } = this.o;
     await this.o.tx(async (db) => {
@@ -349,6 +519,7 @@ export class SkillSources {
   }
 
   async approve(id: string, actor: string): Promise<SourceView> {
+    if (isInstance(id)) throw new SourceError(400, "an instance source needs no approval");
     const r = await this.row(id);
     await this.o.db.update(this.o.t.skill_sources).set({ approved: 1, updated_at: this.now() }).where(eq(this.o.t.skill_sources.id, id));
     await this.deps.store.audit({ actor, action: "skill_source.approve", target: r.name });
@@ -362,37 +533,24 @@ export class SkillSources {
     }
   }
 
-  /** Fetches what the source offers now, pinned. Never stores anything. */
-  private async snapshot(r: Row): Promise<{ pin: string; kind: RefKind | null; found: Found[]; errors: string[]; versions: Map<string, number> }> {
-    const secret = await this.deps.store.secret(secretName(r.id));
-    if (r.type === "git") {
-      const g = parseGitUrl(r.url);
-      const auth: GitAuth = r.auth === "token" && secret ? { kind: "token", token: secret, username: r.auth_user ?? undefined } : r.auth === "deploy-key" && secret ? { kind: "deploy-key", privateKey: secret, knownHosts: r.host_key ?? null } : { kind: "none" };
-      const snap = await gitSnapshot(g, r.ref ?? "main", auth, { fetch: this.deps.fetch, outbound: await this.outbound(), run: this.deps.run });
-      const d = discoverSkills(snap.files, { publisher: r.name, subfolder: r.subfolder });
-      const errors = [...d.errors.map((e) => `${e.origin}: ${e.message}`), ...snap.skipped.filter((s) => d.skills.some((f) => s.path.startsWith(`${f.path}/`))).map((s) => `${s.path}: ${s.why}`)];
-      return { pin: snap.commit, kind: snap.kind, found: d.skills, errors, versions: new Map() };
+  /** What the source offers now, pinned. Never stores anything. An instance source's comes from main. */
+  private async snapshot(r: Row): Promise<Snapshot> {
+    if (isInstance(r.id)) {
+      if (!this.deps.instance) throw new SourceError(404, "instance sources are an Enterprise feature");
+      return this.deps.instance.snapshot(r.id.slice(INSTANCE_PREFIX.length));
     }
-    const auth = serverAuth(r, secret);
-    const idx = await readServerIndex(r.url, auth, this.deps.fetch);
-    const found: Found[] = [];
-    const errors: string[] = [];
-    const versions = new Map<string, number>();
-    for (const e of idx.entries.slice(0, SKILL_LIMITS.skillsPerSource)) {
-      if (e.entry.status === "revoked") {
-        errors.push(`${e.entry.name}: revoked by the server${e.entry.reason ? `: ${e.entry.reason}` : ""}`);
-        continue;
-      }
-      try {
-        const f = await fetchServerSkill(e, r.url, auth, r.name, this.deps.fetch);
-        found.push(f);
-        versions.set(f.skill.ref, f.version);
-      } catch (err) {
-        if (!(err instanceof SourceError)) throw err;
-        errors.push(`${e.entry.name}: ${err.message}`);
-      }
-    }
-    return { pin: idx.pin, kind: null, found, errors, versions };
+    const deps = { fetch: this.deps.fetch, outbound: await this.outbound(), run: this.deps.run };
+    if (r.auth === "account") return fetchSnapshot(r, { account: await this.accountToken(r) }, deps);
+    return fetchSnapshot(r, { secret: await this.deps.store.secret(secretName(r.id)) }, deps);
+  }
+
+  /** The connected account's token, after checking it still exists and is for the repo's host. */
+  private async accountToken(r: Row): Promise<{ token: string; username?: string }> {
+    const g = parseGitUrl(r.url);
+    const a = (this.deps.accounts ? await this.deps.accounts.list() : []).find((x) => x.id === r.auth_user);
+    if (!a) throw new SourceError(409, `the git account "${r.auth_user}" isn't connected any more: connect it again, or edit the source's sign-in`);
+    if (!accountFits(a, g)) throw new SourceError(409, `${a.label} is for ${a.host} now, not ${g.host}`);
+    return this.deps.accounts!.token(a.id, g.path);
   }
 
   /** What the source offers, each with how it compares to the installed copy. */
@@ -415,7 +573,7 @@ export class SkillSources {
           licence: f.licence,
           author: f.author,
           checksum: f.checksum,
-          version: snap.versions.get(f.skill.ref) ?? null,
+          version: snap.versions[f.skill.ref] ?? null,
           installed: !i ? "no" : i.checksum === f.checksum ? "same" : "different",
           findings: staticFindings(f),
         };
@@ -450,7 +608,7 @@ export class SkillSources {
     if (clash) throw new SourceError(409, `"${clash.skill.ref}" would replace a built-in skill`);
     for (const f of picked) {
       const review = await reviewSkill({ name: f.skill.ref, files: f.files }, this.deps.reviewer);
-      await this.write(f.skill.ref, f, { source_id: r.id, kind: r.type, pin: snap.pin, version: snap.versions.get(f.skill.ref) ?? f.skill.version ?? 1, approved: !policy.requireApproval || actor.admin, by: actor.name, review });
+      await this.write(f.skill.ref, f, { source_id: r.id, kind: r.type, pin: snap.pin, version: snap.versions[f.skill.ref] ?? f.skill.version ?? 1, approved: !policy.requireApproval || actor.admin, by: actor.name, review });
       installed.push(f.skill.ref);
       reviews[f.skill.ref] = review;
     }
@@ -487,6 +645,7 @@ export class SkillSources {
   }
 
   private async recordCheck(id: string, r: { pin?: string; kind?: RefKind | null; error?: string }) {
+    if (isInstance(id)) return; // main keeps an instance source's state
     const { db, t } = this.o;
     const now = this.now();
     await db
@@ -521,13 +680,19 @@ export class SkillSources {
         await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, i.ref));
         continue;
       }
+      // The same update found again keeps its review: a daily check doesn't ask the model twice.
+      const [known] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, i.ref));
+      if (known && known.checksum === f.checksum && known.pin === snap.pin) {
+        updates.push(i.ref);
+        continue;
+      }
       const { "SKILL.md": text, ...files } = f.files;
       const review = await reviewSkill({ name: i.ref, files: f.files }, this.deps.reviewer);
       const u = {
         ref: i.ref,
         pin: snap.pin,
         checksum: f.checksum,
-        version: snap.versions.get(f.skill.ref) ?? f.skill.version ?? i.version + 1,
+        version: snap.versions[f.skill.ref] ?? f.skill.version ?? i.version + 1,
         text,
         files: JSON.stringify({ files, path: f.path, licence: f.licence, author: f.author }),
         moved: moved ? JSON.stringify(moved) : null,
@@ -547,7 +712,10 @@ export class SkillSources {
   async due(): Promise<string[]> {
     const policy = await sourcesPolicy(this.deps);
     const now = this.now();
-    return (await this.rows()).filter((r) => allowedBy(policy.sources, bool(r.approved)) && (!r.checked_at || now - r.checked_at >= CHECK_EVERY_MS)).map((r) => r.id);
+    const own = (await this.rows()).filter((r) => allowedBy(policy.sources, bool(r.approved)) && (!r.checked_at || now - r.checked_at >= CHECK_EVERY_MS)).map((r) => r.id);
+    // An instance source is only read from main's copy: cheap, so it's checked every tick.
+    const instance = policy.sources === "marketplace" ? [] : (await this.instanceList()).map((i) => i.id);
+    return [...own, ...instance];
   }
 
   /** Pending updates, with what changed, read from the stored copies. */
@@ -582,7 +750,11 @@ export class SkillSources {
     const [u] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, ref));
     if (!u) throw new SourceError(404, `no update for "${ref}"`);
     const i = (await this.installs()).get(ref)!;
-    if (i.source_id) await this.assertAllowed(await this.row(i.source_id));
+    // A source that's gone (removed, or no longer offered by the instance) doesn't block its stored update.
+    if (i.source_id) {
+      const r = await this.row(i.source_id).catch((e) => (e instanceof SourceError && e.status === 404 ? null : Promise.reject(e)));
+      if (r) await this.assertAllowed(r);
+    }
     const extra = JSON.parse(u.files) as { files: Record<string, string>; path: string; licence: string | null; author: string | null };
     const policy = await sourcesPolicy(this.deps);
     const files = { "SKILL.md": u.text, ...extra.files };
@@ -612,7 +784,9 @@ export class SkillSources {
     const { db, t } = this.o;
     const [i] = await db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
     if (!i) return { ok: true };
-    if (i.source_id) {
+    if (i.source_id && isInstance(i.source_id)) {
+      if ((await sourcesPolicy(this.deps)).sources === "marketplace") return { ok: false, why: "skills.sources allows the marketplace only" };
+    } else if (i.source_id) {
       const [r] = await db.select().from(t.skill_sources).where(eq(t.skill_sources.id, i.source_id));
       const policy = await sourcesPolicy(this.deps);
       if (r && !allowedBy(policy.sources, bool(r.approved))) return { ok: false, why: `its source "${r.name}" isn't allowed by skills.sources` };
@@ -631,11 +805,12 @@ export class SkillSources {
     const { db, t } = this.o;
     const q = db.select().from(t.skill_installs);
     const rows = refs?.length ? await q.where(inArray(t.skill_installs.ref, refs)) : await q;
-    const names = new Map((await this.rows()).map((r) => [r.id, r.name]));
+    const names = new Map([...(await this.rows()), ...(await this.instanceList())].map((r) => [r.id, r.name]));
     const policy = await sourcesPolicy(this.deps);
     return rows.map((i) => ({
       ref: i.ref,
       source: i.source_id ? (names.get(i.source_id) ?? null) : null,
+      source_id: i.source_id && names.has(i.source_id) ? i.source_id : null,
       kind: i.kind,
       pin: i.pin,
       version: i.version,
@@ -766,7 +941,7 @@ export function diffFiles(a: Record<string, string>, b: Record<string, string>):
 
 const short = (pin: string) => (pin.startsWith("sha256:") ? pin.slice(7, 19) : pin.slice(0, 12));
 
-function serverAuth(r: Row, secret: string | undefined): ServerAuth {
+function serverAuth(r: Pick<Row, "auth" | "auth_user" | "ca">, secret: string | undefined): ServerAuth {
   const headers: Record<string, string> = {};
   if (secret) {
     if (r.auth === "bearer") headers.authorization = `Bearer ${secret}`;
@@ -782,7 +957,7 @@ let started = false;
  * Checks this worker's sources for updates: once soon after it starts, then hourly for any not
  * checked in a day. It never keeps the worker running by itself, and never applies an update.
  */
-export function startSourceChecks(store: () => TenantStore, tickMs = 60 * 60 * 1000) {
+export function startSourceChecks(make: () => SkillSources, tickMs = 60 * 60 * 1000) {
   if (started || !inWorker()) return;
   started = true;
   let busy = false;
@@ -790,7 +965,7 @@ export function startSourceChecks(store: () => TenantStore, tickMs = 60 * 60 * 1
     if (busy) return;
     busy = true;
     try {
-      const s = new SkillSources({ store: store() });
+      const s = make();
       for (const id of await s.due()) {
         try {
           await s.check(id);

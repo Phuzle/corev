@@ -1,4 +1,5 @@
 import { hostMembers } from "../auth/members";
+import { enterprise } from "../edition-ext";
 import { chatMainHandlers } from "../integrations/chat/main";
 import type { Subprocess } from "bun";
 import { EventEmitter } from "node:events";
@@ -360,6 +361,8 @@ export class Supervisor {
       "members.hosts": () => hostMembers(this.o.control, self().tenant),
       // M7: chat users → members, chat account links (src/integrations/chat/main.ts).
       ...chatMainHandlers(this.o.control, () => self().tenant),
+      // Enterprise: instance-wide skill sources (src/enterprise/instance/skill-sources.ts).
+      ...(enterprise()?.mainHandlers(this.o.control, this.o.vault) ?? {}),
     };
   }
 }
