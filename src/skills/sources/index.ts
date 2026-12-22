@@ -14,7 +14,7 @@ import { SkillStore } from "../store";
 import { discoverSkills, type Found } from "./discover";
 import { checkHeaderName, checkSourceUrl, type Fetch, SourceError } from "./fetch";
 import { checkRef, type GitAuth, gitSnapshot, type GitUrl, newDeployKey, parseGitUrl, parseKeyscan, scanHostKeys } from "./git";
-import { type ImportInput, readImport } from "./import";
+import { type ImportInput, type ImportRead, readImport } from "./import";
 import { newPendingKey, pendingKey } from "./keys";
 import { type Reviewer, reviewSkill, staticFindings } from "./review";
 import { fetchServerSkill, readServerIndex, type ServerAuth } from "./server";
@@ -47,7 +47,7 @@ const MAX_SOURCES = 50;
 const MAX_SECRET = 16 * 1024;
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
-const IMPORT_KINDS: ImportKind[] = ["zip", "folder", "url"];
+const IMPORT_KINDS: ImportKind[] = ["zip", "folder", "url", "git"];
 
 export interface GitAccounts {
   list(): Promise<GitAccount[]>;
@@ -858,9 +858,30 @@ export class SkillSources {
   }
 
   /** What a zip, folder or SKILL.md URL holds, checked statically. Stores nothing. */
+  /**
+   * Reads an import. A git repo is fetched like a source (same sandbox, outbound policy and
+   * sign-in), once, and its skills keep their bare names; the pin is the commit.
+   */
+  private async readAny(input: ImportInput): Promise<ImportRead> {
+    if (input.kind !== "git") return readImport(input, this.deps.fetch);
+    if (!["none", "token", "account"].includes(input.auth ?? "none")) throw new SourceError(400, "a git import signs in with a token or a connected account");
+    const accounts = this.deps.accounts ? await this.deps.accounts.list() : undefined;
+    const { row, secret } = await checkSourceInput(
+      { name: "one-time-import", type: "git", url: String(input.url ?? ""), ref: input.ref, subfolder: input.subfolder, auth: input.auth ?? "none", auth_user: input.auth_user, secret: input.secret },
+      { accounts, run: this.deps.run },
+    );
+    const sign = row.auth === "account" ? { account: await this.deps.accounts!.token(row.auth_user!, parseGitUrl(row.url).path) } : { secret };
+    // No publisher: the skills are the workspace's own, under their bare names.
+    const snap = await fetchSnapshot({ ...row, name: "" }, sign, { fetch: this.deps.fetch, outbound: await this.outbound(), run: this.deps.run });
+    const g = parseGitUrl(row.url);
+    const errors = [...snap.errors];
+    if (!snap.found.length && !errors.length) errors.push("no SKILL.md found at that ref");
+    return { label: `${g.host}/${g.path}`.slice(0, 200), pin: snap.pin, found: snap.found, errors };
+  }
+
   async importPreview(input: ImportInput): Promise<{ label: string; pin: string; skills: ImportOffer[]; errors: string[] }> {
     await this.assertImportAllowed();
-    const read = await readImport(input, this.deps.fetch);
+    const read = await this.readAny(input);
     const skills = new SkillStore(this.deps.store);
     const builtins = new Set(builtinSkills().map((b) => b.ref));
     const installs = await this.installs();
@@ -876,7 +897,7 @@ export class SkillSources {
   /** The install review of skills picked from an import, before anything is saved. */
   async importReview(input: ImportInput, names: string[], opts: { pin: string }): Promise<InstallReviewResponse> {
     await this.assertImportAllowed();
-    const read = await readImport(input, this.deps.fetch);
+    const read = await this.readAny(input);
     if (read.pin !== opts.pin) throw new SourceError(409, "the import changed since the preview: preview it again");
     const picked = this.pick({ pin: read.pin, kind: null, found: read.found, errors: [], versions: {} }, read.label, names);
     const skills: ReviewedOffer[] = [];
@@ -894,7 +915,7 @@ export class SkillSources {
    */
   async importSave(input: ImportInput, names: string[], opts: { pin: string; replace?: string[] }, actor: { name: string; admin: boolean }): Promise<{ installed: string[]; pin: string; reviews: Record<string, InstallReview> }> {
     const policy = await this.assertImportAllowed();
-    const read = await readImport(input, this.deps.fetch);
+    const read = await this.readAny(input);
     if (read.pin !== opts.pin) throw new SourceError(409, "the import changed since the preview: preview it again");
     const want = new Set(names.map(String));
     const picked = read.found.filter((f) => want.has(f.skill.name));

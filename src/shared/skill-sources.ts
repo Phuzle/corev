@@ -149,7 +149,7 @@ export interface InstallReviewResponse {
   skills: ReviewedOffer[];
 }
 
-export type ImportKind = "zip" | "folder" | "url";
+export type ImportKind = "zip" | "folder" | "url" | "git";
 
 /** A skill in a one-time import, as its preview shows it. */
 export interface ImportOffer {

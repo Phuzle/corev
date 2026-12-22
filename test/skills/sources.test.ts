@@ -347,6 +347,25 @@ describe("a private server", () => {
   });
 });
 
+describe("a one-time git import", () => {
+  test("reads the repo once, keeps bare names, pins the commit and follows nothing", async () => {
+    const net = githubNet(null, { tagSha: SHA1, files: { [SHA1]: { "skills/pr-size/SKILL.md": skillMd("pr-size"), "skills/pr-size/references/x.md": "More." } } });
+    const store = newStore();
+    const s = new SkillSources({ store, fetch: net.fetch, outbound: OPEN, policy: { sources: "any", requireApproval: false } });
+    const input = { kind: "git" as const, url: "https://github.com/lena-k/review-skills", ref: "v1.2.0" };
+    const p = await s.importPreview(input);
+    expect(p).toMatchObject({ label: "github.com/lena-k/review-skills", pin: SHA1, errors: [] });
+    expect(p.skills.map((x) => [x.name, x.exists])).toEqual([["pr-size", "no"]]);
+    const r = await s.importReview(input, ["pr-size"], { pin: p.pin });
+    expect(r.skills[0]).toMatchObject({ ref: "pr-size", files: [{ path: "SKILL.md" }, { path: "references/x.md" }] });
+    const saved = await s.importSave(input, ["pr-size"], { pin: p.pin }, ME);
+    expect(saved.installed).toEqual(["pr-size"]);
+    expect(await s.installInfo()).toMatchObject([{ ref: "pr-size", kind: "git", source_id: null, pin: SHA1 }]);
+    expect(await s.list()).toEqual([]);
+    await expect(s.importPreview({ ...input, auth: "deploy-key" as never })).rejects.toThrow(/token or a connected account/);
+  });
+});
+
 describe("review before saving, Test and Browse", () => {
   test("Test fetches without saving; Browse lists the last fetch; the review is what install saves", async () => {
     const token = fakeToken();

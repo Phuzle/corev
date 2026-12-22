@@ -82,6 +82,8 @@ const ZIP_BASE64_MAX = 23 * 1024 * 1024;
 /** A one-time import from the request: a zip as base64, a folder's text files, or a URL. */
 function importInput(p: any): ImportInput {
   const kind = p?.kind;
+  // Lending a connected account is for whoever manages the git connectors, as for a source.
+  if (kind === "git" && p.auth === "account" && !actor(p).connectors) throw new HttpError(403, "only people who manage git connectors can use a connected account");
   if (kind === "zip") {
     if (typeof p.data !== "string" || !p.data) throw new HttpError(400, "send the zip as base64 in data");
     if (p.data.length > ZIP_BASE64_MAX) throw new HttpError(413, "the zip is larger than 16 MB");
@@ -96,7 +98,12 @@ function importInput(p: any): ImportInput {
     return { kind, files, label: typeof p.label === "string" ? p.label : undefined };
   }
   if (kind === "url") return { kind, url: str(p.url) };
-  throw new HttpError(400, "kind is zip, folder or url");
+  if (kind === "git") {
+    const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+    const auth = p.auth === "token" || p.auth === "account" ? p.auth : "none";
+    return { kind, url: str(p.url), ref: s(p.ref), subfolder: s(p.subfolder), auth, auth_user: s(p.auth_user), secret: s(p.secret) };
+  }
+  throw new HttpError(400, "kind is zip, folder, url or git");
 }
 
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).slice(0, 200) : []);

@@ -21,8 +21,14 @@ export interface ImportInput {
   files?: { path: string; text: string }[];
   /** zip or folder: its name, as the origin of each skill. */
   label?: string;
-  /** url: an https URL of one SKILL.md (a GitHub file page works too). */
+  /** url: an https URL of one SKILL.md (a GitHub file page works too). git: the repo. */
   url?: string;
+  /** git: what to read, and how to sign in (none, token or a connected account; no deploy key). */
+  ref?: string | null;
+  subfolder?: string | null;
+  auth?: "none" | "token" | "account";
+  auth_user?: string | null;
+  secret?: string | null;
 }
 
 export interface ImportRead {
@@ -92,6 +98,7 @@ export async function readImport(input: ImportInput, fetch?: Fetch): Promise<Imp
     }
     return found({ "SKILL.md": text }, `${u.host}${u.pathname}`.slice(0, 200), `sha256:${sha256Hex(bytes)}`);
   }
+  if (input.kind === "git") throw new SourceError(500, "a git import is read by SkillSources");
   throw new SourceError(400, "import a zip, a folder or the URL of a SKILL.md");
 }
 
