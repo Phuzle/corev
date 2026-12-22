@@ -94,7 +94,7 @@ export default function UpdatePage() {
   const busy = act.s === "busy";
   const careful = !review || cautious(review);
   const fromV = u ? `v${u.from.version}` : "";
-  const files = u ? u.changes.map((c) => ({ path: c.path, bytes: c.change === "changed" ? new Blob([c.after]).size : 0 })) : [];
+  const files = u ? u.changes.map((c) => ({ path: c.path, bytes: c.change === "removed" ? 0 : new Blob([c.after]).size })) : [];
 
   return (
     <div className="mx-auto max-w-3xl">

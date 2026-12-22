@@ -335,10 +335,17 @@ export function lineDiff(before: string, after: string): { kind: "add" | "del" |
   return out;
 }
 
+/** A change as diff lines. A new or removed file shows its whole text, so nothing in an update goes unread. */
+function changeLines(c: FileChange): ReturnType<typeof lineDiff> {
+  if (c.change === "changed") return lineDiff(c.before, c.after);
+  const [kind, text] = c.change === "added" ? (["add", c.after] as const) : (["del", c.before] as const);
+  return text ? text.replace(/\n$/, "").split("\n").map((t) => ({ kind, text: t })) : [];
+}
+
 /** What an update changes, against the pinned copy. */
 export function Changes({ changes, from, to }: { changes: FileChange[]; from: string; to: string }) {
   const mark = { add: "+", del: "-", ctx: " " } as const;
-  const diffs = changes.map((c) => ({ c, lines: c.change === "changed" ? lineDiff(c.before, c.after) : [] }));
+  const diffs = changes.map((c) => ({ c, lines: changeLines(c) }));
   return (
     <section className="space-y-2">
       <h3 className="text-sm font-medium">

@@ -198,7 +198,7 @@ export interface InstallInfo {
   review: InstallReview | null;
 }
 
-export type FileChange = { path: string; change: "added" | "removed" } | { path: string; change: "changed"; before: string; after: string };
+export type FileChange = { path: string; change: "added"; after: string } | { path: string; change: "removed"; before: string } | { path: string; change: "changed"; before: string; after: string };
 
 export interface UpdateView {
   ref: string;

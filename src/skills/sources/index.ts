@@ -1007,12 +1007,12 @@ export class SkillSources {
   }
 }
 
-/** Which files an update adds, removes or changes. Changed files carry both texts for a diff. */
+/** Which files an update adds, removes or changes, each with its text: the review page shows all of it. */
 export function diffFiles(a: Record<string, string>, b: Record<string, string>): FileChange[] {
   const out: FileChange[] = [];
   for (const p of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
-    if (!(p in a)) out.push({ path: p, change: "added" });
-    else if (!(p in b)) out.push({ path: p, change: "removed" });
+    if (!(p in a)) out.push({ path: p, change: "added", after: b[p] });
+    else if (!(p in b)) out.push({ path: p, change: "removed", before: a[p] });
     else if (a[p] !== b[p]) out.push({ path: p, change: "changed", before: a[p], after: b[p] });
   }
   return out;
