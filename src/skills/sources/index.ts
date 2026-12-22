@@ -656,6 +656,10 @@ export class SkillSources {
     const now = this.now();
     const text = f.files["SKILL.md"];
     if (typeof text !== "string") throw new SourceError(422, `${ref}: no SKILL.md`);
+    // New installs are off. An update keeps the workspace's choice only when no approval is needed.
+    const enabled = m.keepEnabled && m.approved ? (prev?.enabled ?? false) : false;
+    // Off before the new text is in: a review starting now, or corev stopping halfway, must not run it.
+    if (!enabled && (await skills.get(ref))) await skills.setState(ref, { enabled: false }, m.by);
     await this.o.tx(async (db) => {
       await db
         .insert(t.skills)
@@ -671,8 +675,7 @@ export class SkillSources {
       await db.insert(t.skill_installs).values(install).onConflictDoUpdate({ target: t.skill_installs.ref, set });
       await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, ref));
     });
-    // New installs are off. An update keeps the workspace's choice only when no approval is needed.
-    await skills.setState(ref, { source: "source", installed: true, enabled: m.keepEnabled && m.approved ? (prev?.enabled ?? false) : false }, m.by);
+    await skills.setState(ref, { source: "source", installed: true, enabled }, m.by);
   }
 
   private async recordCheck(id: string, r: { pin?: string; kind?: RefKind | null; error?: string }) {
@@ -858,7 +861,6 @@ export class SkillSources {
     }));
   }
 
-  /** Runs the install review again on the saved copy (after a model was set up, say), or on a waiting update. */
   /**
    * Reviews the saved copy (or its waiting update) again. The result is stored only on the copy
    * that was read: if it was replaced while the model ran, nothing is stored and the caller is told.
@@ -899,7 +901,6 @@ export class SkillSources {
     return policy;
   }
 
-  /** What a zip, folder or SKILL.md URL holds, checked statically. Stores nothing. */
   /**
    * Reads an import. A git repo is fetched like a source (same sandbox, outbound policy and
    * sign-in), once, and its skills keep their bare names; the pin is the commit.
@@ -921,6 +922,7 @@ export class SkillSources {
     return { label: `${g.host}/${g.path}`.slice(0, 200), pin: snap.pin, found: snap.found, errors };
   }
 
+  /** What an import holds, checked statically. Stores nothing. */
   async importPreview(input: ImportInput): Promise<{ label: string; pin: string; skills: ImportOffer[]; errors: string[] }> {
     await this.assertImportAllowed();
     const read = await this.readAny(input);

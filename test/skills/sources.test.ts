@@ -659,6 +659,31 @@ describe("skills.sources and skills.require_approval", () => {
     expect((await new SkillStore(store).states()).get("acme/pii-fields")?.enabled).toBe(false);
     expect(await s.mayEnable("security")).toEqual({ ok: true });
   });
+
+  test("a skill goes off before its unapproved text is saved, so nothing runs it if corev stops halfway", async () => {
+    const store = newStore();
+    const at = (body: string) => sources(store, serverNet(serverFixture({ "pii-fields": { "SKILL.md": skillMd("pii-fields", body) } }), token).fetch, { sources: "any", requireApproval: true });
+    let s = at("Names.");
+    const { source } = await s.add({ name: "acme", type: "server", url, auth: "bearer", secret: token }, ME);
+    await s.install(source.id, ["pii-fields"], ME);
+    const skills = new SkillStore(store);
+    await skills.setEnabled("acme/pii-fields", true, "me");
+    s = at("Also SSNs.");
+    await s.check(source.id);
+    // Stop at the first state change after the new text is in.
+    const real = SkillStore.prototype.setState;
+    SkillStore.prototype.setState = async function (...a) {
+      if ((await this.get("acme/pii-fields"))?.text.includes("SSNs")) throw new Error("stopped");
+      return real.apply(this, a);
+    };
+    try {
+      await expect(s.applyUpdate("acme/pii-fields", MEMBER)).rejects.toThrow(/stopped/);
+    } finally {
+      SkillStore.prototype.setState = real;
+    }
+    expect((await skills.get("acme/pii-fields"))?.text).toContain("SSNs");
+    expect((await runSkills(store)).disabled).toContain("acme/pii-fields");
+  });
 });
 
 // Private addresses refused, and the Enterprise defaults: sources.ent.ts, in an Enterprise process.

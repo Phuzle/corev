@@ -18,12 +18,12 @@ import { actorOf, type ApiArea, str } from "./types";
 
 const sources = () => new SkillSources({ store: tenant().store, reviewer: skillReviewer(), accounts: gitAccounts, instance: EDITION === "enterprise" ? instanceSources : undefined });
 
-/** Who is calling, whether they may approve, and whether they may lend a git account. Personal's single user always may. */
 // How long each route that runs model checks waits for the worker, and the deadline the checks get:
 // 30 s less, so the writes after them land before the route gives up.
 const LIMIT = { check: 180_000, review: 300_000, install: 300_000, save: 180_000, rereview: 180_000, apply: 180_000 };
 const deadline = (route: keyof typeof LIMIT) => Date.now() + LIMIT[route] - 30_000;
 
+/** Who is calling, whether they may approve, and whether they may lend a git account. Personal's single user always may. */
 function actor(p: any): { name: string; admin: boolean; connectors: boolean } {
   const who = p?.who as Actor | undefined;
   return { name: actorOf(p), admin: who ? can(who, "policy.manage") : true, connectors: who ? can(who, "connectors.manage") : true };
