@@ -3,7 +3,7 @@
 import type { SourceOffers, UpdateView } from "@shared/skill-sources";
 import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { Check, CircleArrowUp, CircleDashed, Download, FileText, FilterX, type LucideIcon, Plus, RefreshCw, Scale, Search, Server, Store, User } from "lucide-react";
+import { Check, CircleArrowUp, CircleDashed, Download, FileText, FilterX, Folder, type LucideIcon, Plus, RefreshCw, Scale, Search, Server, Store, User } from "lucide-react";
 import { useState } from "react";
 import { SortSelect } from "@/components/data/collection";
 import { type Column, DataTable, type SortState } from "@/components/data/data-table";
@@ -82,7 +82,7 @@ export function Browse({
       (!states.length || states.includes(stateOf(r))) &&
       (!picked.length || picked.includes(r.source.id)) &&
       (!licences.length || licences.includes(r.offer.licence ?? "")) &&
-      (!q || r.offer.ref.toLowerCase().includes(q) || r.offer.description.toLowerCase().includes(q) || (r.offer.author ?? "").toLowerCase().includes(q)),
+      (!q || r.offer.ref.toLowerCase().includes(q) || r.offer.description.toLowerCase().includes(q) || (r.offer.author ?? "").toLowerCase().includes(q) || (r.offer.publisher ?? "").includes(q)),
   );
   const filtered = !!(q || states.length || picked.length || licences.length);
   const clear = () => {
@@ -144,7 +144,18 @@ export function Browse({
         </div>
       ),
     },
-    { id: "author", header: "Author", hideBelow: "@3xl", sortValue: (r) => r.offer.author, cell: (r) => r.offer.author ?? <span className="text-muted-foreground">Not stated</span> },
+    {
+      id: "author",
+      header: "Author",
+      hideBelow: "@3xl",
+      sortValue: (r) => r.offer.author,
+      cell: (r) => (
+        <div>
+          {r.offer.author ?? <span className="text-muted-foreground">Not stated</span>}
+          {r.offer.publisher && <div className="text-xs text-muted-foreground">Publisher: {r.offer.publisher}</div>}
+        </div>
+      ),
+    },
     { id: "source", header: "Source", hideBelow: "@5xl", sortValue: (r) => r.source.name, cell: (r) => <SourceChip name={r.source.name} kind={r.source.type} url={r.source.url} className="max-w-44" /> },
     { id: "licence", header: "Licence", hideBelow: "@4xl", sortValue: (r) => r.offer.licence, className: "text-muted-foreground", cell: (r) => r.offer.licence ?? "—" },
     { id: "files", header: "Files", hideBelow: "@2xl", align: "right", sortValue: (r) => r.offer.files.length, className: "text-muted-foreground tabular-nums", cell: (r) => r.offer.files.length },
@@ -276,6 +287,11 @@ function SkillCard({ r, canManage, onInstall, onUpdate }: { r: Row; canManage: b
           <span className="flex items-center gap-1 font-medium text-foreground">
             <User className="size-3.5 text-muted-foreground" /> {o.author ?? "Author not stated"}
           </span>
+          {o.publisher && (
+            <span className="flex items-center gap-1" title="As the source's index names it. corev hasn't verified it.">
+              <Folder className="size-3.5" /> Publisher: {o.publisher}
+            </span>
+          )}
           <span className={cn("flex items-center gap-1", !o.licence && "text-amber-700 dark:text-amber-400")}>
             <Scale className="size-3.5" /> {o.licence || "No licence stated"}
           </span>

@@ -1,12 +1,15 @@
 // Install review: the static checks and the model check of skills picked from a source or an import,
 // before anything is saved. New skills are saved off unless you turn them on. Built from the mockup's
 // skill-install-review.tsx; the update review (update-page.tsx) reuses the parts here.
-import { type FileChange, type Finding, type FindingLevel, type InstallReview, type InstallReviewResponse, partlyChecked, type ReviewedOffer, reviewFlags, type SourceType } from "@shared/skill-sources";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FileChange, type Finding, type FindingLevel, HIDDEN_CHARS, type InstallReview, type InstallReviewResponse, partlyChecked, type ReviewedFiles, type ReviewedOffer, reviewFlags, type SourceType } from "@shared/skill-sources";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
   Ban,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CircleAlert,
   CircleArrowUp,
   CircleCheck,
@@ -15,6 +18,7 @@ import {
   FileArchive,
   FileCode,
   FileText,
+  Folder,
   Pin,
   Power,
   PowerOff,
@@ -43,6 +47,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -78,6 +83,7 @@ export function SkillSummary({
   fromVersion,
   source,
   author,
+  publisher,
   licence,
   pin,
 }: {
@@ -86,6 +92,8 @@ export function SkillSummary({
   fromVersion?: number | null;
   source: { label: string; icon: ReactNode };
   author: string | null;
+  /** Whose folder the source's index files it under. */
+  publisher?: string | null;
   licence: string | null;
   pin: string;
 }) {
@@ -116,6 +124,15 @@ export function SkillSummary({
               {author || "Not stated"}
             </span>
           </Kv>
+          {publisher && (
+            <Kv k="Publisher">
+              <span className="flex min-w-0 items-center justify-end gap-1.5" title="As the source's index names it. corev hasn't verified it.">
+                <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate font-mono text-xs">{publisher}</span>
+                <span className="shrink-0 font-normal text-muted-foreground">unverified</span>
+              </span>
+            </Kv>
+          )}
           <Kv k="Licence">
             {licence ? (
               <span className="flex items-center justify-end gap-1.5">
@@ -243,29 +260,109 @@ export function CheckStatus({ ws, review, files }: { ws: string; review: Install
   );
 }
 
-export function Files({ files }: { files: { path: string; bytes: number }[] }) {
-  const scripts = files.some((f) => isScript(f.path));
+/** Text with hidden characters spelled out, so what's read here is what an agent gets. */
+function PlainText({ text }: { text: string }) {
+  if (!HIDDEN_CHARS.test(text)) return text;
+  return text.split(new RegExp(`(${HIDDEN_CHARS.source})`)).map((part, i) =>
+    i % 2 ? (
+      <mark key={i} className="rounded-sm bg-destructive/15 px-0.5 text-destructive">
+        U+{part.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
+/** One file: its row, which opens to its text. The text is shown as is: no Markdown, HTML, images or links. */
+function FileItem({ file, open, onOpenChange, text }: { file: { path: string; bytes: number }; open: boolean; onOpenChange: (v: boolean) => void; text: UseQueryResult<Map<string, string>> }) {
+  const script = isScript(file.path);
+  const body = text.data?.get(file.path);
+  return (
+    <Collapsible asChild open={open} onOpenChange={onOpenChange}>
+      <li className="text-sm">
+        <CollapsibleTrigger className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
+          <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+          {script ? <FileCode className="size-4 shrink-0 text-muted-foreground" /> : <FileText className="size-4 shrink-0 text-muted-foreground" />}
+          <span className="min-w-32 flex-1 truncate font-mono text-xs" title={file.path}>
+            {file.path}
+          </span>
+          {script && (
+            <Badge className="bg-amber-500/15 text-amber-700 max-sm:order-last dark:text-amber-400">
+              <Ban /> kept as reference, never run
+            </Badge>
+          )}
+          <span className="font-mono text-xs text-muted-foreground">{kb(file.bytes)}</span>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="border-t bg-muted/30">
+          {body !== undefined ? (
+            body === "" ? (
+              <p className="px-3 py-2 text-xs text-muted-foreground">Empty file.</p>
+            ) : (
+              <pre dir="ltr" tabIndex={0} role="region" aria-label={`Text of ${file.path}`} className="max-h-96 overflow-auto px-3 py-2 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
+                <PlainText text={body} />
+              </pre>
+            )
+          ) : text.isFetching ? (
+            <p className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground" role="status">
+              <Spinner /> Reading the text…
+            </p>
+          ) : (
+            <div className="space-y-2 px-3 py-2" role="alert">
+              <p className="text-xs text-destructive">Couldn't show the text: {text.error?.message ?? "the file is missing from the answer"}</p>
+              <Button size="xs" variant="outline" onClick={() => void text.refetch()}>
+                <RotateCcw /> Try again
+              </Button>
+            </div>
+          )}
+        </CollapsibleContent>
+      </li>
+    </Collapsible>
+  );
+}
+
+/** A reviewed skill's files. The text is fetched when the first file is opened, for the checksum under review. */
+function Files({ ws, request, skill }: { ws: string; request: ReviewRequest; skill: ReviewedOffer }) {
+  const { files, checksum, name } = skill;
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const text = useQuery({
+    queryKey: qk(ws, "skill-review-text", request.kind === "source" ? request.sourceId : request.pin, name, checksum),
+    queryFn: () =>
+      request.kind === "source"
+        ? api<ReviewedFiles>(wsPath(ws, `/skill-sources/${encodeURIComponent(request.sourceId)}/files`), { body: { name, checksum } })
+        : api<ReviewedFiles>(wsPath(ws, "/skill-imports/files"), { body: { ...request.input, name, checksum } }),
+    select: (r) => new Map(r.files.map((f) => [f.path, f.text])),
+    enabled: open.size > 0,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const all = open.size === files.length;
+  const toggle = (path: string, on: boolean) =>
+    setOpen((was) => {
+      const next = new Set(was);
+      if (on) next.add(path);
+      else next.delete(path);
+      return next;
+    });
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-medium">Files</h3>
-      <ul className="divide-y rounded-lg border">
-        {files.map((f) => {
-          const script = isScript(f.path);
-          return (
-            <li key={f.path} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
-              {script ? <FileCode className="size-4 shrink-0 text-muted-foreground" /> : <FileText className="size-4 shrink-0 text-muted-foreground" />}
-              <span className="min-w-32 flex-1 truncate font-mono text-xs">{f.path}</span>
-              {script && (
-                <Badge className="bg-amber-500/15 text-amber-700 max-sm:order-last dark:text-amber-400">
-                  <Ban /> kept as reference, never run
-                </Badge>
-              )}
-              <span className="font-mono text-xs text-muted-foreground">{kb(f.bytes)}</span>
-            </li>
-          );
-        })}
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">Files</h3>
+        {files.length > 1 && (
+          <Button size="xs" variant="ghost" onClick={() => setOpen(all ? new Set() : new Set(files.map((f) => f.path)))}>
+            {all ? <ChevronsDownUp /> : <ChevronsUpDown />} {all ? "Close all" : "Open all"}
+          </Button>
+        )}
+      </div>
+      <ul className="divide-y overflow-hidden rounded-lg border">
+        {files.map((f) => (
+          <FileItem key={f.path} file={f} open={open.has(f.path)} onOpenChange={(v) => toggle(f.path, v)} text={text} />
+        ))}
       </ul>
-      {scripts && <p className="text-xs text-muted-foreground">Agents can read a skill's scripts but corev never runs them.</p>}
+      <p className="text-xs text-muted-foreground">
+        Open a file to read exactly what agents would get.{files.some((f) => isScript(f.path)) && " Agents can read a skill's scripts but corev never runs them."}
+      </p>
     </section>
   );
 }
@@ -556,7 +653,7 @@ function InstallReviewBody({ ws, request, onDone, onCancel }: { ws: string; requ
         ) : (
           <div className="space-y-8">
             {skills.map((s) => (
-              <ReviewedSkill key={s.ref} ws={ws} s={s} pin={q.data!.pin} source={{ label: sourceLabel, icon: sourceIcon }} />
+              <ReviewedSkill key={s.ref} ws={ws} request={request} s={s} pin={q.data!.pin} source={{ label: sourceLabel, icon: sourceIcon }} />
             ))}
             <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
               <ShieldCheck className="mt-px size-3.5 shrink-0" />
@@ -584,12 +681,12 @@ function InstallReviewBody({ ws, request, onDone, onCancel }: { ws: string; requ
   );
 }
 
-function ReviewedSkill({ ws, s, pin, source }: { ws: string; s: ReviewedOffer; pin: string; source: { label: string; icon: ReactNode } }) {
+function ReviewedSkill({ ws, request, s, pin, source }: { ws: string; request: ReviewRequest; s: ReviewedOffer; pin: string; source: { label: string; icon: ReactNode } }) {
   return (
     <div className="space-y-5">
-      <SkillSummary name={s.ref} version={s.version} source={source} author={s.author} licence={s.licence} pin={pin} />
+      <SkillSummary name={s.ref} version={s.version} source={source} author={s.author} publisher={s.publisher} licence={s.licence} pin={pin} />
       <CheckStatus ws={ws} review={s.review} files={s.files} />
-      <Files files={s.files} />
+      <Files ws={ws} request={request} skill={s} />
       <Findings review={s.review} />
       {s.files.reduce((n, f) => n + f.bytes, 0) > LIMIT && <p className="text-xs text-destructive">Larger than the 5 MB limit.</p>}
     </div>

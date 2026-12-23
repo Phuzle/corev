@@ -9,16 +9,16 @@ import { resolve } from "../../policy/resolve";
 import { SETTINGS } from "../../policy/registry";
 import type { TenantStore } from "../../store/tenant";
 import { inWorker, policyLayers } from "../../worker/context";
-import { DEFAULT_PUBLISHER, RESERVED_PUBLISHERS } from "../market";
+import { DEFAULT_PUBLISHER, RESERVED_PUBLISHERS, skillRef } from "../market";
 import { SkillStore } from "../store";
-import { discoverSkills, type Found } from "./discover";
+import { discoverSkills, type Found, publisherOfPath, sharedNames } from "./discover";
 import { checkHeaderName, checkSourceUrl, type Fetch, SourceError } from "./fetch";
 import { checkRef, type GitAuth, gitSnapshot, type GitUrl, newDeployKey, parseGitUrl, parseKeyscan, scanHostKeys } from "./git";
 import { type ImportInput, type ImportRead, readImport } from "./import";
 import { newPendingKey, pendingKey } from "./keys";
 import { type Reviewer, reviewSkill, staticFindings } from "./review";
 import { fetchServerSkill, readServerIndex, type ServerAuth } from "./server";
-import type { FileChange, GitAccount, ImportKind, InstallReviewResponse, Offer, ReviewedOffer, SourceOffers, SourceTest, ImportOffer, InstallReview, InstanceSourceInfo, Offered, RefKind, SourceAuth, SourceInput, SourcesPolicy, SourceStatus, SourceType, SourceView, UpdateView } from "../../shared/skill-sources";
+import type { FileChange, GitAccount, ImportKind, InstallReviewResponse, Offer, ReviewedFiles, ReviewedOffer, SourceOffers, SourceTest, ImportOffer, InstallReview, InstanceSourceInfo, Offered, RefKind, SourceAuth, SourceInput, SourcesPolicy, SourceStatus, SourceType, SourceView, UpdateView } from "../../shared/skill-sources";
 
 export type { FileChange, GitAccount, ImportOffer, InstanceSourceInfo, Offered, SourceAuth, SourceInput, SourcesPolicy, SourceStatus, SourceType, SourceView, UpdateView } from "../../shared/skill-sources";
 
@@ -109,6 +109,8 @@ export function offerOf(f: Found, version: number | null): Offer {
     description: f.skill.description,
     licence: f.licence,
     author: f.author,
+    // A copy main or a worker stored before publishers were read has none.
+    publisher: f.publisher ?? null,
     checksum: f.checksum,
     version,
     files: Object.entries(f.files)
@@ -148,7 +150,10 @@ export async function fetchSnapshot(r: SourceRow, sign: { secret?: string | null
   const found: Found[] = [];
   const errors: string[] = [];
   const versions: Record<string, number> = {};
+  const shared = sharedNames(idx.entries.map((e) => e.entry));
+  errors.push(...shared.values());
   for (const e of idx.entries.slice(0, SKILL_LIMITS.skillsPerSource)) {
+    if (shared.has(e.entry.name)) continue;
     if (e.entry.status === "revoked") {
       errors.push(`${e.entry.name}: revoked by the server${e.entry.reason ? `: ${e.entry.reason}` : ""}`);
       continue;
@@ -275,6 +280,16 @@ function checkHostKey(g: GitUrl, lines: string | null | undefined): string | nul
 // before saving is the one saved, without asking the model twice. Failed model checks aren't kept.
 const REVIEW_TTL_MS = 60 * 60 * 1000;
 const reviewCache = new Map<string, { review: InstallReview; at: number }>();
+
+// The text of what was reviewed, for the review to show: kept as long as the review, up to a total
+// size (oldest out first). Text that was dropped is fetched again, and shown only if its checksum
+// is still the reviewed one.
+const TEXT_CACHE_MAX = 32 * 1024 * 1024;
+const textCache = new Map<string, { files: Record<string, string>; size: number; at: number }>();
+
+/** Tests: forgets the kept text, as a restarted worker does. */
+export const forgetReviewedText = () => textCache.clear();
+
 /** Model checks run this many at a time. */
 const REVIEW_CONCURRENCY = 4;
 
@@ -307,6 +322,53 @@ export class SkillSources {
     };
     await Promise.all(Array.from({ length: Math.min(REVIEW_CONCURRENCY, items.length) }, worker));
     return out;
+  }
+
+  private textKey = (ref: string, checksum: string) => `${this.deps.store.id}\u0000${ref}\u0000${checksum}`;
+
+  /** Keeps the text of what a review is about to show. */
+  private keepText(picked: Found[]) {
+    const now = this.now();
+    for (const f of picked) {
+      const key = this.textKey(f.skill.ref, f.checksum);
+      textCache.delete(key); // back in as the newest
+      textCache.set(key, { files: f.files, size: Object.values(f.files).reduce((n, t) => n + t.length, 0), at: now });
+    }
+    let total = [...textCache.values()].reduce((n, v) => n + v.size, 0);
+    for (const [k, v] of textCache) {
+      if (total <= TEXT_CACHE_MAX && now - v.at <= REVIEW_TTL_MS) continue;
+      textCache.delete(k);
+      total -= v.size;
+    }
+  }
+
+  /** The text of the skill whose checksum was reviewed: the kept copy, else `read` again and compared. */
+  private async textOf(ref: string, checksum: string, read: () => Promise<Found>): Promise<ReviewedFiles> {
+    const kept = textCache.get(this.textKey(ref, checksum));
+    let files = kept && this.now() - kept.at <= REVIEW_TTL_MS ? kept.files : null;
+    if (!files) {
+      const f = await read();
+      if (f.checksum !== checksum) throw new SourceError(409, `"${ref}" changed since the review: review it again`);
+      this.keepText([f]);
+      files = f.files;
+    }
+    return { checksum, files: Object.entries(files).map(([path, text]) => ({ path, text })) };
+  }
+
+  /** Every file of a skill picked from a source, as text, for the checksum its review showed. */
+  async reviewText(id: string, name: string, checksum: string): Promise<ReviewedFiles> {
+    const r = await this.row(id);
+    await this.assertAllowed(r);
+    return this.textOf(skillRef(r.name, name), checksum, async () => this.pick(await this.snapshot(r), r.name, [name])[0]);
+  }
+
+  /** The same for a skill picked from an import. */
+  async importText(input: ImportInput, name: string, checksum: string): Promise<ReviewedFiles> {
+    await this.assertImportAllowed();
+    return this.textOf(name, checksum, async () => {
+      const read = await this.readAny(input);
+      return this.pick({ pin: read.pin, kind: null, found: read.found, errors: [], versions: {} }, read.label, [name])[0];
+    });
   }
 
   /** Fetches a source that isn't saved yet, to show what it offers. Stores nothing. */
@@ -358,9 +420,10 @@ export class SkillSources {
     const clash = picked.find((f) => builtins.has(f.skill.ref));
     if (clash) throw new SourceError(409, `"${clash.skill.ref}" would replace a built-in skill`);
     const reviews = await this.reviewMany(picked.map((f) => ({ ref: f.skill.ref, f })), opts.deadline);
+    this.keepText(picked);
     const skills: ReviewedOffer[] = picked.map((f, n) => {
       const o = offerOf(f, snap.versions[f.skill.ref] ?? null);
-      return { name: o.name, ref: o.ref, path: o.path, version: o.version, licence: o.licence, author: o.author, checksum: o.checksum, files: o.files, review: reviews[n] };
+      return { name: o.name, ref: o.ref, path: o.path, version: o.version, licence: o.licence, author: o.author, publisher: o.publisher, checksum: o.checksum, files: o.files, review: reviews[n] };
     });
     return { pin: snap.pin, ref_kind: snap.kind, skills };
   }
@@ -605,6 +668,7 @@ export class SkillSources {
           description: f.skill.description,
           licence: f.licence,
           author: f.author,
+          publisher: f.publisher ?? null,
           checksum: f.checksum,
           version: snap.versions[f.skill.ref] ?? null,
           installed: !i ? "no" : i.checksum === f.checksum ? "same" : "different",
@@ -727,7 +791,7 @@ export class SkillSources {
     const reviews = await this.reviewMany(fresh.map(({ i, f }) => ({ ref: i.ref, f })), opts.deadline);
     for (const [n, { i, f }] of fresh.entries()) {
       const { "SKILL.md": text, ...files } = f.files;
-      const review = reviews[n];
+      const review = flagPublisher(reviews[n], i.path ?? "", f.path);
       const u = {
         ref: i.ref,
         pin: snap.pin,
@@ -872,7 +936,9 @@ export class SkillSources {
     if (opts.update) {
       const [u] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, ref));
       if (!u) throw new SourceError(404, `no update for "${ref}"`);
-      const review = await reviewSkill({ name: ref, files: { "SKILL.md": u.text, ...(JSON.parse(u.files).files as Record<string, string>) } }, this.deps.reviewer, { timeoutMs });
+      const next = JSON.parse(u.files) as { files: Record<string, string>; path: string };
+      const [i] = await db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
+      const review = flagPublisher(await reviewSkill({ name: ref, files: { "SKILL.md": u.text, ...next.files } }, this.deps.reviewer, { timeoutMs }), i?.path ?? "", next.path);
       const done = await db
         .update(t.skill_updates)
         .set({ review: JSON.stringify(review) })
@@ -945,9 +1011,10 @@ export class SkillSources {
     if (read.pin !== opts.pin) throw new SourceError(409, "the import changed since the preview: preview it again");
     const picked = this.pick({ pin: read.pin, kind: null, found: read.found, errors: [], versions: {} }, read.label, names);
     const reviews = await this.reviewMany(picked.map((f) => ({ ref: f.skill.ref, f })), opts.deadline);
+    this.keepText(picked);
     const skills: ReviewedOffer[] = picked.map((f, n) => {
       const o = offerOf(f, null);
-      return { name: o.name, ref: o.ref, path: o.path, version: f.skill.version ?? 1, licence: o.licence, author: o.author, checksum: o.checksum, files: o.files, review: reviews[n] };
+      return { name: o.name, ref: o.ref, path: o.path, version: f.skill.version ?? 1, licence: o.licence, author: o.author, publisher: o.publisher, checksum: o.checksum, files: o.files, review: reviews[n] };
     });
     return { pin: read.pin, ref_kind: null, skills };
   }
@@ -1005,6 +1072,16 @@ export class SkillSources {
     });
     await this.deps.store.audit({ actor, action: "skill.uninstall", target: ref });
   }
+}
+
+/**
+ * An update whose publisher isn't the installed copy's: someone else's skill took the name in the
+ * source's index. Flagged, since the skill's own name doesn't show it.
+ */
+function flagPublisher(review: InstallReview, from: string, to: string): InstallReview {
+  const [was, now] = [publisherOfPath(from), publisherOfPath(to)];
+  if (!was || !now || was === now) return review;
+  return { ...review, findings: [{ level: "block", path: "SKILL.md", message: `published by "${now}" now: the copy you have came from "${was}"` }, ...review.findings] };
 }
 
 /** Which files an update adds, removes or changes, each with its text: the review page shows all of it. */

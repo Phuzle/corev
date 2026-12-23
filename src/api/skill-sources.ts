@@ -97,6 +97,7 @@ function importInput(p: any): ImportInput {
   if (kind === "folder") {
     if (!Array.isArray(p.files)) throw new HttpError(400, "send the folder's files as [{ path, text }]");
     const files = p.files.slice(0, 2001).map((f: any) => {
+      if (f?.left === "large" || f?.left === "binary") return { path: str(f.path), left: f.left };
       if (typeof f?.text !== "string") throw new HttpError(400, `${str(f?.path).slice(0, 200)}: send text files only`);
       return { path: str(f.path), text: f.text };
     });
@@ -132,6 +133,10 @@ export const skillSources: ApiArea = {
     app.post("/api/w/:ws/skill-sources/:id/check", async (c) => c.json(await call(c, "skills.sources.check", { id: c.req.param("id") }, LIMIT.check)));
     app.post("/api/w/:ws/skill-sources/:id/preview", async (c) => c.json(await call(c, "skills.sources.preview", { id: c.req.param("id") }, 180_000)));
     app.post("/api/w/:ws/skill-sources/:id/review", async (c) => c.json(await call(c, "skills.sources.review", { id: c.req.param("id"), names: (await c.req.json<any>()).names }, LIMIT.review)));
+    app.post("/api/w/:ws/skill-sources/:id/files", async (c) => {
+      const b = await c.req.json<any>();
+      return c.json(await call(c, "skills.sources.files", { id: c.req.param("id"), name: b.name, checksum: b.checksum }, 180_000));
+    });
     app.post("/api/w/:ws/skill-sources/:id/install", async (c) => {
       const b = await c.req.json<any>();
       return c.json(await call(c, "skills.sources.install", { id: c.req.param("id"), names: b.names, pin: b.pin }, LIMIT.install));
@@ -142,6 +147,7 @@ export const skillSources: ApiArea = {
     app.post("/api/w/:ws/skill-installs/review", async (c) => c.json(await call(c, "skills.installs.review", await c.req.json<any>(), LIMIT.rereview)));
     app.post("/api/w/:ws/skill-imports/preview", async (c) => c.json(await call(c, "skills.imports.preview", await c.req.json<any>(), 60_000)));
     app.post("/api/w/:ws/skill-imports/review", async (c) => c.json(await call(c, "skills.imports.review", await c.req.json<any>(), LIMIT.review)));
+    app.post("/api/w/:ws/skill-imports/files", async (c) => c.json(await call(c, "skills.imports.files", await c.req.json<any>(), 180_000)));
     app.post("/api/w/:ws/skill-imports/save", async (c) => c.json(await call(c, "skills.imports.save", await c.req.json<any>(), LIMIT.save)));
     app.get("/api/w/:ws/skill-updates", async (c) => c.json(await call(c, "skills.updates.list")));
     app.post("/api/w/:ws/skill-updates/apply", async (c) => c.json(await call(c, "skills.updates.apply", await c.req.json<any>(), LIMIT.apply)));
@@ -162,6 +168,7 @@ const handlersOf = (): Record<string, Handler> => ({
   "skills.sources.test": (p) => sources().test(input(p), actor(p)),
   "skills.sources.deploykey": () => sources().newDeployKey(),
   "skills.sources.review": (p) => sources().review(str(p.id), names(p.names), { deadline: deadline("review") }),
+  "skills.sources.files": (p) => sources().reviewText(str(p.id), str(p.name), str(p.checksum)),
   "skills.sources.hostkeys": async (p) => ({ keys: await sources().hostKeys(str(p.url)) }),
   "skills.sources.add": (p) => sources().add(input(p), actor(p)),
   "skills.sources.remove": async (p) => {
@@ -184,6 +191,7 @@ const handlersOf = (): Record<string, Handler> => ({
   "skills.installs.review": async (p) => ({ review: await sources().rereview(ref(p.ref), { update: p.update === true, deadline: deadline("rereview") }) }),
   "skills.imports.preview": (p) => sources().importPreview(importInput(p)),
   "skills.imports.review": (p) => sources().importReview(importInput(p), names(p.names), { pin: str(p.pin), deadline: deadline("review") }),
+  "skills.imports.files": (p) => sources().importText(importInput(p), str(p.name), str(p.checksum)),
   "skills.imports.save": (p) => {
     const names = Array.isArray(p.names) ? p.names.map(String).slice(0, 200) : [];
     const replace = Array.isArray(p.replace) ? p.replace.map(String).slice(0, 200) : [];

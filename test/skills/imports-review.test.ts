@@ -182,6 +182,31 @@ describe("one-time imports", () => {
     await expect(s.importPreview({ kind: "folder", files: [{ path: "/etc/SKILL.md", text: skillMd("a") }] })).rejects.toThrow(/unsafe path/);
   });
 
+  test("files a zip or folder can't take in are named, for the skills it holds", async () => {
+    const s = sources(newStore());
+    const png = "\u0000PNG";
+    const zip = await s.importPreview({ kind: "zip", data: makeZip([{ name: "p/skills/a/SKILL.md", data: skillMd("a") }, { name: "p/skills/a/logo.png", data: png }, { name: "p/docs/other.png", data: png }]) });
+    expect([zip.skills.map((x) => x.name), zip.errors]).toEqual([["a"], ["skills/a/logo.png: not a text file, so it was left out"]]);
+    const folder = await s.importPreview({
+      kind: "folder",
+      files: [
+        { path: "p/a/SKILL.md", text: skillMd("a") },
+        { path: "p/a/references/big.md", text: "x".repeat(257 * 1024) },
+        { path: "p/a/references/bigger.md", left: "large" },
+        { path: "p/a/logo.png", left: "binary" },
+        { path: "p/b/SKILL.md", left: "large" },
+        { path: "p/docs/other.png", left: "binary" },
+      ],
+    });
+    expect(folder.skills.map((x) => x.name)).toEqual(["a"]);
+    expect(folder.errors).toEqual([
+      "a/references/big.md: larger than 256 KB, so it was left out",
+      "a/references/bigger.md: larger than 256 KB, so it was left out",
+      "a/logo.png: not a text file, so it was left out",
+      "b/SKILL.md: larger than 256 KB, so it was left out",
+    ]);
+  });
+
   test("a built-in's name is refused, an existing skill needs replace, and the pin must match the preview", async () => {
     const store = newStore();
     const s = sources(store);

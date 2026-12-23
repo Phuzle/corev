@@ -33,7 +33,7 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
   ...of("agents.manage", ["agents.save", "agents.delete", "groups.save", "groups.delete"]),
   ...of("skills.manage", ["skills.save", "skills.delete", "skills.enable", "skills.import.preview"]),
   // T-18 third-party skill sources. Approving a source or a skill version is an admin's call.
-  ...of("skills.manage", ["skills.sources.accounts", "skills.sources.test", "skills.sources.deploykey", "skills.sources.review", "skills.imports.review", "skills.sources.add", "skills.sources.remove", "skills.sources.hostkeys", "skills.sources.check", "skills.sources.preview", "skills.sources.install", "skills.installs.uninstall", "skills.installs.review", "skills.imports.preview", "skills.imports.save", "skills.updates.apply", "skills.updates.dismiss"]),
+  ...of("skills.manage", ["skills.sources.accounts", "skills.sources.test", "skills.sources.deploykey", "skills.sources.review", "skills.sources.files", "skills.imports.review", "skills.imports.files", "skills.sources.add", "skills.sources.remove", "skills.sources.hostkeys", "skills.sources.check", "skills.sources.preview", "skills.sources.install", "skills.installs.uninstall", "skills.installs.review", "skills.imports.preview", "skills.imports.save", "skills.updates.apply", "skills.updates.dismiss"]),
   ...of("policy.manage", ["skills.sources.approve", "skills.installs.approve"]),
   ...of("memory.view", ["memory.list", "memory.export"]),
   ...of("memory.manage", ["memory.entry.create", "memory.entry.update", "memory.entry.delete", "memory.tab.create", "memory.tab.delete", "memory.tab.rename", "memory.tab.reorder", "memory.import", "memory.import.preview"]),

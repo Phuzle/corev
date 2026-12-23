@@ -74,6 +74,8 @@ export async function fetchServerSkill(e: ServerEntry, indexUrl: string, auth: S
   if (!skill) throw new SourceError(422, `${e.entry.name}.zip: ${found.errors[0]?.message ?? "no SKILL.md for this skill at the zip's root"}`);
   return {
     ...skill,
+    path: `skills/${e.entry.publisher}/${e.entry.name}`,
+    publisher: e.entry.publisher,
     licence: skill.licence ?? (e.entry.licence || null),
     author: skill.author ?? (e.entry.author || null),
     pin: `sha256:${sha256Hex(bytes)}`,

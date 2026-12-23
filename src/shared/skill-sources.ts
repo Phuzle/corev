@@ -121,6 +121,8 @@ export interface Offer {
   description: string;
   licence: string | null;
   author: string | null;
+  /** The publisher the repo's or server's index.json files it under, unverified; null when there's none. */
+  publisher: string | null;
   checksum: string;
   /** A server's whole-number version; null for git. */
   version: number | null;
@@ -151,10 +153,20 @@ export interface ReviewedOffer {
   version: number | null;
   licence: string | null;
   author: string | null;
+  publisher: string | null;
   checksum: string;
   files: { path: string; bytes: number }[];
   review: InstallReview;
 }
+
+/** The text of every file of one reviewed skill, for the checksum the review showed. */
+export interface ReviewedFiles {
+  checksum: string;
+  files: { path: string; text: string }[];
+}
+
+/** Characters that hide from a reader: bidi overrides and zero-width characters. */
+export const HIDDEN_CHARS = /[\u202A-\u202E\u2066-\u2069\u200B-\u200D\u2060\uFEFF]/;
 
 export interface InstallReviewResponse {
   pin: string;

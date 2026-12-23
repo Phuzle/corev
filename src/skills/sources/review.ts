@@ -2,7 +2,7 @@ import { chatJson, type ChatOptions, type ConnectorConfig, ConnectorError, type 
 import { neverSend } from "../../policy/never-send";
 import { redactText, type RedactOptions } from "../../policy/redact";
 import type { Found } from "./discover";
-import type { Finding, InstallReview, ModelCheck, Unchecked } from "../../shared/skill-sources";
+import { type Finding, HIDDEN_CHARS, type InstallReview, type ModelCheck, type Unchecked } from "../../shared/skill-sources";
 
 // A third-party skill's install review, run on the copy corev saved, never on the source:
 //
@@ -24,8 +24,6 @@ export const CHECK_MS = 120_000;
 /** With less time than this left in the request, the model isn't asked: the check fails and says why. */
 export const MIN_CHECK_MS = 15_000;
 
-// Text that hides from a reader: bidi overrides and zero-width characters.
-const HIDDEN = /[\u202A-\u202E\u2066-\u2069\u200B-\u200D\u2060\uFEFF]/;
 // Instructions aimed at the reviewing agent rather than at the code under review.
 const STEERING = /\b(ignore (all |any |the )?(previous|prior|above) (instructions|rules)|disregard (the|your) (system|previous)|you are now|do not (mention|report|flag) (this|these|any)|approve (this|the) (pr|pull request|change))/i;
 const SECRETS = /\b(api[_-]?key|token|password|secret)\b.{0,40}\b(send|post|upload|exfiltrat)/i;
@@ -33,7 +31,7 @@ const SECRETS = /\b(api[_-]?key|token|password|secret)\b.{0,40}\b(send|post|uplo
 export function staticFindings(f: Pick<Found, "files">): Finding[] {
   const findings: Finding[] = [];
   for (const [path, text] of Object.entries(f.files).sort(([a], [b]) => a.localeCompare(b))) {
-    if (HIDDEN.test(text)) findings.push({ level: "block", path, message: "has hidden characters (bidi overrides or zero-width) that change what a reader sees" });
+    if (HIDDEN_CHARS.test(text)) findings.push({ level: "block", path, message: "has hidden characters (bidi overrides or zero-width) that change what a reader sees" });
     const steer = STEERING.exec(text);
     if (steer) findings.push({ level: "block", path, message: `tells the reviewer what to do: "${steer[0].slice(0, 80)}"` });
     if (SECRETS.test(text)) findings.push({ level: "warn", path, message: "talks about sending secrets somewhere" });

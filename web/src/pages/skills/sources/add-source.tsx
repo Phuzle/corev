@@ -218,7 +218,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
             <FieldDescription>
               {type === "git" ? (
                 <>
-                  Any host. corev finds skills in <Code>skills/*/SKILL.md</Code>, <Code>.claude/skills</Code>, <Code>.corev/skills</Code>, a root <Code>SKILL.md</Code> or <Code>.claude-plugin/marketplace.json</Code>.
+                  Any host. corev finds skills in <Code>skills/*/SKILL.md</Code>, <Code>.claude/skills</Code>, <Code>.corev/skills</Code>, a root <Code>SKILL.md</Code>, <Code>.claude-plugin/marketplace.json</Code>, or an <Code>index.json</Code> like corev-skills has.
                 </>
               ) : (
                 <>An https server with an index.json and one zip per skill, the same layout as a corev-skills release.</>
@@ -454,7 +454,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
           {test.s === "ok" && test.result.errors.length > 0 && (
             <Alert>
               <CircleAlert />
-              <AlertTitle>{test.result.errors.length === 1 ? "One folder was skipped" : `${test.result.errors.length} folders were skipped`}</AlertTitle>
+              <AlertTitle>{test.result.errors.length === 1 ? "One thing was left out" : `${test.result.errors.length} things were left out`}</AlertTitle>
               <AlertDescription>
                 <ul className="list-disc pl-4">
                   {test.result.errors.slice(0, 5).map((e) => (

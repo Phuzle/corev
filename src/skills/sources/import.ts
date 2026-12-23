@@ -17,8 +17,8 @@ export interface ImportInput {
   kind: ImportKind;
   /** zip: the file's bytes. */
   data?: Uint8Array;
-  /** folder: every file, by its path in the folder. */
-  files?: { path: string; text: string }[];
+  /** folder: every file, by its path in the folder. `left`: one the browser didn't send, and why. */
+  files?: ({ path: string; text: string } | { path: string; left: LeftOut })[];
   /** zip or folder: its name, as the origin of each skill. */
   label?: string;
   /** url: an https URL of one SKILL.md (a GitHub file page works too). git: the repo. */
@@ -30,6 +30,9 @@ export interface ImportInput {
   auth_user?: string | null;
   secret?: string | null;
 }
+
+/** Why a file of an upload isn't taken in. */
+export type LeftOut = "large" | "binary";
 
 export interface ImportRead {
   /** What was read: the zip, the folder or the URL, for the origin line. */
@@ -66,25 +69,36 @@ export async function readImport(input: ImportInput, fetch?: Fetch): Promise<Imp
       if (e instanceof ZipError) throw new SourceError(422, e.message);
       throw e;
     }
-    return found(textFiles(raw), cleanLabel(input.label, "upload.zip"), `sha256:${sha256Hex(data)}`);
+    const text = textFiles(raw);
+    const left = new Map([...raw.keys()].filter((p) => text[p] === undefined).map((p) => [p, "binary" as const]));
+    return found(text, cleanLabel(input.label, "upload.zip"), `sha256:${sha256Hex(data)}`, left);
   }
   if (input.kind === "folder") {
     const list = input.files ?? [];
     if (!list.length) throw new SourceError(400, "pick a folder with a SKILL.md in it");
     if (list.length > FOLDER_FILES_MAX) throw new SourceError(413, `the folder has more than ${FOLDER_FILES_MAX} files`);
-    const files = new Map<string, string>();
+    const files = new Map<string, { text: string } | { left: LeftOut }>();
     let total = 0;
     for (const f of list) {
       const path = String(f?.path ?? "").replace(/\\/g, "/");
       if (!safeEntryName(path)) throw new SourceError(422, `unsafe path in the folder: ${JSON.stringify(path.slice(0, 200))}`);
-      if (typeof f.text !== "string") throw new SourceError(400, `${path}: send text files only`);
       if (files.has(path)) throw new SourceError(422, `duplicate path in the folder: ${path}`);
+      if ("left" in f) {
+        files.set(path, { left: f.left === "large" ? "large" : "binary" });
+        continue;
+      }
+      if (typeof f.text !== "string") throw new SourceError(400, `${path}: send text files only`);
       total += f.text.length;
       if (total > FOLDER_BYTES_MAX) throw new SourceError(413, "the folder is larger than 16 MB");
-      if (f.text.length <= SKILL_LIMITS.fileBytes && !f.text.includes("\u0000")) files.set(path, f.text);
+      files.set(path, f.text.length > SKILL_LIMITS.fileBytes ? { left: "large" } : f.text.includes("\u0000") ? { left: "binary" } : { text: f.text });
     }
-    const flat = Object.fromEntries(stripTopFolder(files));
-    return found(flat, cleanLabel(input.label, "folder"), skillChecksum(flat));
+    const flat: Record<string, string> = {};
+    const left = new Map<string, LeftOut>();
+    for (const [p, f] of stripTopFolder(files)) {
+      if ("left" in f) left.set(p, f.left);
+      else flat[p] = f.text;
+    }
+    return found(flat, cleanLabel(input.label, "folder"), skillChecksum(flat), left);
   }
   if (input.kind === "url") {
     const url = rawUrl(checkSourceUrl(String(input.url ?? "")).href);
@@ -102,10 +116,14 @@ export async function readImport(input: ImportInput, fetch?: Fetch): Promise<Imp
   throw new SourceError(400, "import a zip, a folder or the URL of a SKILL.md");
 }
 
-function found(files: Record<string, string>, label: string, pin: string): ImportRead {
+const WHY: Record<LeftOut, string> = { large: `larger than ${SKILL_LIMITS.fileBytes / 1024} KB, so it was left out`, binary: "not a text file, so it was left out" };
+
+function found(files: Record<string, string>, label: string, pin: string, left = new Map<string, LeftOut>()): ImportRead {
   // No publisher: an import's skills are the workspace's own, under their bare names.
   const d = discoverSkills(files, { publisher: "", topLevel: true });
   const errors = d.errors.map((e) => `${e.origin}: ${e.message}`);
+  // Files left out of a skill that was found, or a SKILL.md that made one go missing: not the rest of the upload.
+  for (const [p, why] of left) if (/(^|\/)SKILL\.md$/.test(p) || d.skills.some((f) => p.startsWith(f.path ? `${f.path}/` : ""))) errors.push(`${p}: ${WHY[why]}`);
   if (!d.skills.length && !errors.length) errors.push("no SKILL.md found: put one at the root, in <name>/ or in skills/<name>/");
   return { label, pin, found: d.skills, errors };
 }

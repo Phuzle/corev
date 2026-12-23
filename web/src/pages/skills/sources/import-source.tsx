@@ -44,7 +44,8 @@ import type { ReviewRequest } from "./review";
 
 const ZIP_MAX = 16 * 1024 * 1024;
 const FOLDER_FILES_MAX = 2000;
-const FILE_MAX = 1024 * 1024;
+/** The server's limit for one file of a skill (SKILL_LIMITS.fileBytes). */
+const FILE_MAX = 256 * 1024;
 
 /** One SKILL.md by URL (a raw file or a GitHub file page), rather than a repo. */
 const isFileUrl = (url: string) => /\.md$/i.test(url.trim()) || /github\.com\/[^/]+\/[^/]+\/blob\//.test(url);
@@ -108,16 +109,22 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
   };
   const readFolder = async (files: { path: string; file: File }[], name: string) => {
     if (files.length > FOLDER_FILES_MAX) return setRead({ s: "error", message: `The folder has more than ${FOLDER_FILES_MAX} files.` });
-    const out: { path: string; text: string }[] = [];
+    // Files that can't be taken in are named without their text, so the preview can say so.
+    const out: ({ path: string; text: string } | { path: string; left: "large" | "binary" })[] = [];
     let total = 0;
+    let texts = 0;
     for (const { path, file } of files) {
-      if (file.size > FILE_MAX || /(^|\/)\.git\//.test(path)) continue;
-      const text = await file.text();
-      if (text.includes("\u0000")) continue;
+      if (/(^|\/)\.git\//.test(path)) continue;
+      const text = file.size > FILE_MAX ? null : await file.text();
+      if (text === null || text.includes("\u0000")) {
+        out.push({ path, left: text === null ? "large" : "binary" });
+        continue;
+      }
       out.push({ path, text });
       total += file.size;
+      texts++;
     }
-    setUpload({ name, detail: `${out.length} text files · ${kb(total)}` });
+    setUpload({ name, detail: `${texts} text ${texts === 1 ? "file" : "files"} · ${kb(total)}` });
     void preview({ kind: "folder", files: out, label: name }, false);
   };
   const pickFiles = (list: FileList | null) => {
@@ -229,7 +236,7 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
                   </Button>
                 </div>
                 <FieldDescription className="text-xs">
-                  Finds <Code>skills/*/SKILL.md</Code>, <Code>.claude/skills</Code>, <Code>.corev/skills</Code>, a root <Code>SKILL.md</Code> and <Code>.claude-plugin/marketplace.json</Code>. A raw URL to one SKILL.md works too.
+                  Finds <Code>skills/*/SKILL.md</Code>, <Code>.claude/skills</Code>, <Code>.corev/skills</Code>, a root <Code>SKILL.md</Code>, <Code>.claude-plugin/marketplace.json</Code> and an <Code>index.json</Code> like corev-skills has. A raw URL to one SKILL.md works too.
                 </FieldDescription>
                 {!isFileUrl(url) && (
                   <GitSignIn
@@ -285,7 +292,7 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
                 {done.preview.errors.length > 0 && (
                   <Alert>
                     <CircleAlert />
-                    <AlertTitle>{done.preview.errors.length === 1 ? "One folder was skipped" : `${done.preview.errors.length} folders were skipped`}</AlertTitle>
+                    <AlertTitle>{done.preview.errors.length === 1 ? "One thing was left out" : `${done.preview.errors.length} things were left out`}</AlertTitle>
                     <AlertDescription>
                       <ul className="list-disc pl-4">
                         {done.preview.errors.slice(0, 5).map((e) => (

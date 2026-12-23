@@ -1,10 +1,12 @@
 import { loadSkillsFromFiles, type LoadProblem, type Skill, SKILL_LIMITS } from "../../engine/skills";
-import { skillChecksum } from "../market";
+import { type MarketEntry, parseMarketIndex, skillChecksum } from "../market";
 
 // Finding skills in a repo or an archive, as a flat map of path → text. Looked for, in order:
 // skills/*/SKILL.md, .claude/skills/*/SKILL.md, .corev/skills/*/SKILL.md, a SKILL.md at the
 // root, and the skills of each plugin a Claude Code marketplace (.claude-plugin/marketplace.json)
 // lists from this same repo. Plugins hosted elsewhere are left out: they'd be another source.
+// A repo laid out like corev-skills (index.json at the root, skills/<publisher>/<name>/SKILL.md)
+// offers what its index lists. Its publishers are only shown: a skill is still named after the source.
 // Nothing found is run or followed; skill text is data.
 
 export interface Found {
@@ -16,6 +18,8 @@ export interface Found {
   checksum: string;
   licence: string | null;
   author: string | null;
+  /** The publisher an index.json files it under. Shown, never part of the skill's name. */
+  publisher: string | null;
 }
 
 export interface Discovered {
@@ -73,6 +77,63 @@ function pluginRoots(files: Record<string, string>, problems: LoadProblem[]): st
     }
   }
   return roots;
+}
+
+/** What index.json files a skill under; also how an installed skill's path tells its publisher. */
+const PUBLISHED = /^skills\/([^/]+)\/([^/]+)$/;
+export const publisherOfPath = (path: string): string | null => PUBLISHED.exec(path)?.[1] ?? null;
+
+/**
+ * Names more than one entry of an index uses. A skill is named after its source, not its
+ * publisher, so these would share one name, and one publisher could replace another's skill.
+ */
+export function sharedNames(entries: Pick<MarketEntry, "publisher" | "name">[]): Map<string, string> {
+  const by = new Map<string, string[]>();
+  for (const e of entries) by.set(e.name, [...(by.get(e.name) ?? []), e.publisher]);
+  return new Map([...by].filter(([, p]) => p.length > 1).map(([name, p]) => [name, `index.json lists "${name}" more than once (${p.join(", ")}): under one source they'd share a name, so none is offered`]));
+}
+
+interface Published {
+  /** The skills index.json offers, by folder. */
+  offered: Map<string, MarketEntry>;
+  /** Folders left out, already reported. */
+  left: Set<string>;
+}
+
+/** The corev-skills layout: index.json at the root and at least one folder it lists. Null for any other repo. */
+function published(files: Record<string, string>, problems: LoadProblem[]): Published | null {
+  const text = files["index.json"];
+  if (text === undefined || !Object.keys(files).some((p) => /^skills\/[^/]+\/[^/]+\/SKILL\.md$/.test(p))) return null;
+  // Many repos have an index.json of their own: only one with these three fields is ours.
+  try {
+    const raw = JSON.parse(text);
+    if (typeof raw?.schema !== "number" || !raw.publishers || !Array.isArray(raw.skills)) return null;
+  } catch {
+    return null;
+  }
+  let entries: MarketEntry[];
+  try {
+    entries = parseMarketIndex(text).skills;
+  } catch (e) {
+    problems.push({ origin: "index.json", message: (e as Error).message.slice(0, 500) });
+    return null;
+  }
+  const folder = (e: MarketEntry) => `skills/${e.publisher}/${e.name}`;
+  if (!entries.some((e) => files[`${folder(e)}/SKILL.md`] !== undefined)) return null;
+  const offered = new Map<string, MarketEntry>();
+  const left = new Set<string>();
+  const shared = sharedNames(entries);
+  for (const message of shared.values()) problems.push({ origin: "index.json", message });
+  for (const e of entries) {
+    const path = folder(e);
+    if (shared.has(e.name)) left.add(path);
+    else if (e.status === "revoked") {
+      left.add(path);
+      problems.push({ origin: path, message: `revoked in index.json${e.reason ? `: ${e.reason}` : ""}` });
+    } else if (files[`${path}/SKILL.md`] === undefined) problems.push({ origin: path, message: "index.json lists it, but it has no SKILL.md" });
+    else offered.set(path, e);
+  }
+  return { offered, left };
 }
 
 /** A relative folder inside the repo, or null for anything that leaves it. */
@@ -138,14 +199,20 @@ export function discoverSkills(all: Record<string, string>, opts: { publisher: s
   const repoLicence = rootLicenceFile ? (guessLicence(rootLicenceFile[1]) ?? "see the repo's LICENSE") : null;
 
   // topLevel (imports): a folder whose own subfolders are skills, <name>/SKILL.md.
-  const roots = new Set([...ROOTS, ...pluginRoots(files, errors), ...(opts.topLevel ? [""] : [])]);
+  const index = published(files, errors);
+  const roots = new Set([...(index ? ROOTS.filter((r) => r !== "skills") : ROOTS), ...pluginRoots(files, errors), ...(opts.topLevel ? [""] : [])]);
   const found: Found[] = [];
   const seen = new Map<string, string>();
-  const take = (folderMap: Record<string, string>, base: string) => {
+  const take = (folderMap: Record<string, string>, base: string, offered?: Published["offered"]) => {
     const r = loadSkillsFromFiles(folderMap, { source: "tenant", publisher: opts.publisher, originOf: (dir) => (base ? `${base}/${dir}` : dir) || "SKILL.md" });
     for (const e of r.errors) errors.push({ origin: base ? `${base}/${e.origin}` : e.origin, message: e.message });
     for (const skill of r.skills) {
       const path = skill.origin === "SKILL.md" ? "" : skill.origin;
+      const entry = offered?.get(path);
+      if (offered && !entry) {
+        errors.push({ origin: path, message: "not listed in index.json, so it isn't offered" });
+        continue;
+      }
       const dup = seen.get(skill.ref);
       if (dup !== undefined) {
         errors.push({ origin: path || "SKILL.md", message: `"${skill.name}" is also at ${dup || "the root"}, which wins` });
@@ -158,19 +225,30 @@ export function discoverSkills(all: Record<string, string>, opts: { publisher: s
       seen.set(skill.ref, path);
       const rel = base ? path.slice(base.length + 1) : path;
       const stored = { "SKILL.md": folderMap[rel ? `${rel}/SKILL.md` : "SKILL.md"], ...skill.files };
-      found.push({ skill, path, files: stored, checksum: skillChecksum(stored), licence: licenceOf(skill, skill.files, repoLicence), author: authorOf(skill) });
+      found.push({ skill, path, files: stored, checksum: skillChecksum(stored), licence: licenceOf(skill, skill.files, entry?.licence || repoLicence), author: authorOf(skill) ?? (entry?.author || null), publisher: entry?.publisher ?? null });
     }
   };
 
-  for (const root of roots) {
-    // Only one level: <root>/<name>/... Deeper SKILL.md files belong to their skill as references.
+  /** The skill folders right under `root`: <root>/<name>/... Deeper SKILL.md files belong to their skill as references. */
+  const under = (root: string, skip?: Set<string>) => {
     const inRoot: Record<string, string> = {};
     const prefix = root ? `${root}/` : "";
     for (const [p, t] of Object.entries(files)) if (p.startsWith(prefix) && p.slice(prefix.length).includes("/")) inRoot[p.slice(prefix.length)] = t;
     const names = new Set(Object.keys(inRoot).filter((p) => /^[^/]+\/SKILL\.md$/.test(p)).map((p) => p.split("/")[0]));
     const picked: Record<string, string> = {};
-    for (const [p, t] of Object.entries(inRoot)) if (names.has(p.split("/")[0])) picked[p] = t;
-    if (names.size) take(picked, root);
+    for (const [p, t] of Object.entries(inRoot)) if (names.has(p.split("/")[0]) && !skip?.has(prefix + p.split("/")[0])) picked[p] = t;
+    return picked;
+  };
+  if (index) {
+    // Every publisher's folder, listed or not, so one the index leaves out is reported.
+    const publishers = new Set(Object.keys(files).filter((p) => /^skills\/[^/]+\/[^/]+\/SKILL\.md$/.test(p)).map((p) => p.split("/")[1]));
+    for (const p of publishers) take(under(`skills/${p}`, index.left), `skills/${p}`, index.offered);
+  }
+  for (const root of roots) {
+    // A plugin may point at skills/ too: with an index, only its entries count there.
+    if (index && (root === "skills" || root.startsWith("skills/"))) continue;
+    const picked = under(root);
+    if (Object.keys(picked).length) take(picked, root);
   }
   // A SKILL.md at the root is a one-skill repo: SKILL.md, its usual folders and the licence.
   if (files["SKILL.md"] !== undefined && !found.length) {
