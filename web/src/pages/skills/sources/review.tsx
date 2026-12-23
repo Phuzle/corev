@@ -1,7 +1,8 @@
 // Install review: the static checks and the model check of skills picked from a source or an import,
 // before anything is saved. New skills are saved off unless you turn them on. Built from the mockup's
 // skill-install-review.tsx; the update review (update-page.tsx) reuses the parts here.
-import { type FileChange, type Finding, type FindingLevel, HIDDEN_CHARS, type InstallReview, type InstallReviewResponse, partlyChecked, type ReviewedFiles, type ReviewedOffer, reviewFlags, type SourceType } from "@shared/skill-sources";
+import { spellHidden, splitHidden } from "@shared/hidden-text";
+import { type FileChange, type Finding, type FindingLevel, type InstallReview, type InstallReviewResponse, partlyChecked, type ReviewedFiles, type ReviewedOffer, reviewFlags, type SourceType } from "@shared/skill-sources";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
@@ -262,14 +263,13 @@ export function CheckStatus({ ws, review, files }: { ws: string; review: Install
 
 /** Text with hidden characters spelled out, so what's read here is what an agent gets. */
 function PlainText({ text }: { text: string }) {
-  if (!HIDDEN_CHARS.test(text)) return text;
-  return text.split(new RegExp(`(${HIDDEN_CHARS.source})`)).map((part, i) =>
-    i % 2 ? (
+  return splitHidden(text).map((part, i) =>
+    part.hidden ? (
       <mark key={i} className="rounded-sm bg-destructive/15 px-0.5 text-destructive">
-        U+{part.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}
+        {spellHidden(part.text)}
       </mark>
     ) : (
-      part
+      part.text
     ),
   );
 }
@@ -285,7 +285,7 @@ function FileItem({ file, open, onOpenChange, text }: { file: { path: string; by
           <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
           {script ? <FileCode className="size-4 shrink-0 text-muted-foreground" /> : <FileText className="size-4 shrink-0 text-muted-foreground" />}
           <span className="min-w-32 flex-1 truncate font-mono text-xs" title={file.path}>
-            {file.path}
+            <PlainText text={file.path} />
           </span>
           {script && (
             <Badge className="bg-amber-500/15 text-amber-700 max-sm:order-last dark:text-amber-400">
@@ -374,7 +374,7 @@ function FindingRow({ f }: { f: Finding }) {
         <SeverityBadge severity={levelSeverity[f.level]} />
         <span className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
           <FileText className="size-3.5 shrink-0" />
-          {f.path}
+          <PlainText text={f.path} />
         </span>
       </div>
       <p className="text-sm text-muted-foreground">{f.message}</p>
@@ -458,7 +458,7 @@ export function Changes({ changes, from, to }: { changes: FileChange[]; from: st
           {diffs.map(({ c, lines }) => (
             <li key={c.path} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
               <FileText className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-32 flex-1 truncate font-mono text-xs">{c.path}</span>
+              <span className="min-w-32 flex-1 truncate font-mono text-xs"><PlainText text={c.path} /></span>
               {c.change === "changed" ? (
                 <>
                   <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">+{lines.filter((l) => l.kind === "add").length}</span>
@@ -475,7 +475,7 @@ export function Changes({ changes, from, to }: { changes: FileChange[]; from: st
         .filter((d) => d.lines.length)
         .map(({ c, lines }) => (
           <div key={c.path} className="overflow-hidden rounded-lg border">
-            <div className="border-b bg-muted/50 px-3 py-1.5 font-mono text-xs text-muted-foreground">{c.path}</div>
+            <div className="border-b bg-muted/50 px-3 py-1.5 font-mono text-xs text-muted-foreground"><PlainText text={c.path} /></div>
             <pre className="max-h-96 overflow-auto py-1 font-mono text-xs leading-relaxed">
               {lines.map((l, i) => (
                 <div
@@ -486,7 +486,7 @@ export function Changes({ changes, from, to }: { changes: FileChange[]; from: st
                     {mark[l.kind]}
                   </span>
                   <span className="sr-only">{l.kind === "add" ? "Added: " : l.kind === "del" ? "Removed: " : ""}</span>
-                  {l.text}
+                  <PlainText text={l.text} />
                 </div>
               ))}
             </pre>

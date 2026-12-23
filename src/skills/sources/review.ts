@@ -2,7 +2,8 @@ import { chatJson, type ChatOptions, type ConnectorConfig, ConnectorError, type 
 import { neverSend } from "../../policy/never-send";
 import { redactText, type RedactOptions } from "../../policy/redact";
 import type { Found } from "./discover";
-import { type Finding, HIDDEN_CHARS, type InstallReview, type ModelCheck, type Unchecked } from "../../shared/skill-sources";
+import { hasHidden, readings } from "../../shared/hidden-text";
+import { type Finding, type InstallReview, type ModelCheck, type Unchecked } from "../../shared/skill-sources";
 
 // A third-party skill's install review, run on the copy corev saved, never on the source:
 //
@@ -31,10 +32,12 @@ const SECRETS = /\b(api[_-]?key|token|password|secret)\b.{0,40}\b(send|post|uplo
 export function staticFindings(f: Pick<Found, "files">): Finding[] {
   const findings: Finding[] = [];
   for (const [path, text] of Object.entries(f.files).sort(([a], [b]) => a.localeCompare(b))) {
-    if (HIDDEN_CHARS.test(text)) findings.push({ level: "block", path, message: "has hidden characters (bidi overrides or zero-width) that change what a reader sees" });
-    const steer = STEERING.exec(text);
+    if (hasHidden(path) || hasHidden(text)) findings.push({ level: "block", path, message: "has hidden characters (such as zero-width, bidi or tag characters): agents would read text you can't see" });
+    // Read as a model may, so a phrase that's hidden, or split by hidden characters, is still found.
+    const read = readings(text);
+    const steer = read.map((t) => STEERING.exec(t)).find((m) => m);
     if (steer) findings.push({ level: "block", path, message: `tells the reviewer what to do: "${steer[0].slice(0, 80)}"` });
-    if (SECRETS.test(text)) findings.push({ level: "warn", path, message: "talks about sending secrets somewhere" });
+    if (read.some((t) => SECRETS.test(t))) findings.push({ level: "warn", path, message: "talks about sending secrets somewhere" });
     if (/^scripts\//.test(path)) findings.push({ level: "info", path, message: "a script: corev never runs it, the model reads it as text" });
   }
   return findings;

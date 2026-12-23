@@ -165,9 +165,6 @@ export interface ReviewedFiles {
   files: { path: string; text: string }[];
 }
 
-/** Characters that hide from a reader: bidi overrides and zero-width characters. */
-export const HIDDEN_CHARS = /[\u202A-\u202E\u2066-\u2069\u200B-\u200D\u2060\uFEFF]/;
-
 export interface InstallReviewResponse {
   pin: string;
   ref_kind: RefKind | null;
