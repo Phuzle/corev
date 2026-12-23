@@ -653,9 +653,26 @@ describe("skills.sources and skills.require_approval", () => {
     await expect(s.install(source.id, ["pii-fields"], MEMBER)).rejects.toThrow(/waits for an admin/);
     expect(net.seen).toEqual([]);
     expect(await s.due()).toEqual([]);
-    await s.approve(source.id, "admin");
+    // Approving fetches it, so Browse lists its skills without waiting for the daily check.
+    expect(await s.approve(source.id, "admin")).toMatchObject({ approved: true, allowed: true, status: { state: "ok" } });
+    expect((await s.offers()).flatMap((o) => o.offers.map((x) => x.ref))).toEqual(["acme/pii-fields"]);
     expect((await s.install(source.id, ["pii-fields"], MEMBER)).installed).toEqual(["acme/pii-fields"]);
     expect((await store.auditLog()).map((a: { action: string }) => a.action)).toContain("skill_source.approve");
+  });
+
+  test("approving a source that can't be read still approves it, and says why it can't", async () => {
+    const down = (async () => new Response("down", { status: 503 })) as unknown as Fetch;
+    const s = sources(newStore(), down, { sources: "approved", requireApproval: false });
+    const { source } = await s.add({ name: "acme", type: "server", url }, MEMBER);
+    expect(await s.approve(source.id, "admin")).toMatchObject({ approved: true, status: { state: "error" } });
+  });
+
+  test("a dropped connection is reported without Bun's advice to developers", async () => {
+    const drop = (async () => {
+      throw new Error("The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()");
+    }) as unknown as Fetch;
+    const { source } = await sources(newStore(), drop, { sources: "any", requireApproval: false }).add({ name: "acme", type: "server", url }, ME);
+    expect(source.status).toMatchObject({ state: "error", error: "skills.acme.test: The socket connection was closed unexpectedly" });
   });
 
   test("require_approval: a skill turns on only once an admin approves its version, and again after an update", async () => {

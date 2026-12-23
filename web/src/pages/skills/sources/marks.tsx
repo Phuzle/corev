@@ -1,5 +1,5 @@
 // Source marks and small helpers shared by Sources, Browse, the install review and the library.
-import type { SourceType } from "@shared/skill-sources";
+import { type SourceType, urlHost } from "@shared/skill-sources";
 import { cn } from "cn";
 import { FileArchive, Globe, type LucideIcon, Server } from "lucide-react";
 import { type BrandId, BrandIcon, brandTitle } from "@/components/brand-icon";
@@ -14,15 +14,6 @@ function hostBrand(url: string): BrandId | undefined {
   if (/gitea/i.test(host)) return "gitea";
   if (/dev\.azure\.com|visualstudio\.com/i.test(host)) return "azuredevops";
   return undefined;
-}
-
-/** Host part of an https or ssh URL: git@github.acme.dev:platform/x.git → github.acme.dev */
-export function urlHost(url: string) {
-  return url
-    .trim()
-    .replace(/^[a-z]+:\/\//i, "")
-    .replace(/^[^@/]+@/, "")
-    .split(/[/:]/)[0]!;
 }
 
 /** A git URL's host mark: the brand when there is one, else the fallback. */
@@ -90,29 +81,4 @@ export function urlProblem(url: string, kind: SourceType): string | null {
   if (/^http:\/\//i.test(u)) return "Use https or ssh. corev doesn't clone over plain http.";
   if (/^(git|file|ftp):\/\//i.test(u) || u.startsWith("/") || u.startsWith(".")) return "Only https and ssh URLs can be cloned.";
   return null;
-}
-
-const kebab = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-/**
- * A source's name, made from its URL: the repo for git, the host for a server. It becomes the
- * first part of each skill's name (name/skill), so it's kebab-case and short.
- */
-export function sourceName(url: string, type: SourceType): string {
-  const u = url.trim();
-  if (type === "server") {
-    const labels = urlHost(u).split(".");
-    return kebab(labels.length > 2 ? labels.slice(0, -1).join("-") : labels[0] ?? "").slice(0, 39).replace(/-+$/, "") || "source";
-  }
-  const path = u
-    .replace(/^[a-z]+:\/\//i, "")
-    .replace(/^[^@/]+@/, "")
-    .replace(/\.git$/, "")
-    .replace(/\/$/, "");
-  const parts = path.split(/[/:]/).filter(Boolean);
-  return kebab(parts.at(-1) ?? "").slice(0, 39).replace(/-+$/, "") || "source";
 }

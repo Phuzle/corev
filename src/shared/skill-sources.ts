@@ -250,3 +250,50 @@ export interface InstanceSourceView extends InstanceSourceInfo {
   errors: string[];
   created_by: string | null;
 }
+
+/** Host part of an https or ssh URL: git@github.acme.dev:platform/x.git → github.acme.dev */
+export function urlHost(url: string) {
+  return url
+    .trim()
+    .replace(/^[a-z]+:\/\//i, "")
+    .replace(/^[^@/]+@/, "")
+    .split(/[/:]/)[0]!;
+}
+
+const kebab = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/**
+ * A source's name, made from its URL: the repo for git, the host for a server. It becomes the
+ * first part of each skill's name (name/skill), so it's kebab-case and short. When another source
+ * has the name, a repo gets its owner in front (many are just called "skills"), then a number.
+ */
+export function sourceName(url: string, type: SourceType, taken: readonly string[] = []): string {
+  const short = (s: string) => kebab(s).slice(0, 39).replace(/-+$/, "");
+  const u = url.trim();
+  if (type === "server") {
+    const labels = urlHost(u).split(".");
+    return free([short(labels.length > 2 ? labels.slice(0, -1).join("-") : (labels[0] ?? "")) || "source"], taken);
+  }
+  const path = u
+    .replace(/^[a-z]+:\/\//i, "")
+    .replace(/^[^@/]+@/, "")
+    .replace(/\.git$/, "")
+    .replace(/\/$/, "");
+  const parts = path.split(/[/:]/).filter(Boolean);
+  const repo = short(parts.at(-1) ?? "") || "source";
+  return free([repo, short(parts.slice(-2).join("-")) || repo], taken);
+}
+
+/** The first name that isn't taken, else the last one with a number. */
+function free(names: string[], taken: readonly string[]): string {
+  const open = names.find((n) => !taken.includes(n));
+  if (open) return open;
+  const base = names.at(-1)!.slice(0, 36).replace(/-+$/, "");
+  let n = 2;
+  while (taken.includes(`${base}-${n}`)) n++;
+  return `${base}-${n}`;
+}

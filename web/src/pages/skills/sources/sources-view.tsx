@@ -166,13 +166,14 @@ function PolicyToggle({ value, enterprise, onChange, disabled }: { value: Source
 
 // ───────────────────────── status ─────────────────────────
 
-type Status = "ok" | "updates" | "moved" | "offline" | "unapproved";
+type Status = "ok" | "updates" | "moved" | "offline" | "unapproved" | "unchecked";
 const statusMeta: Record<Status, { label: string; icon: LucideIcon }> = {
   ok: { label: "Up to date", icon: CircleCheck },
   updates: { label: "Updates to review", icon: CircleArrowUp },
   moved: { label: "Tag moved", icon: Tag },
   offline: { label: "Can't reach", icon: WifiOff },
   unapproved: { label: "Not approved", icon: CircleDashed },
+  unchecked: { label: "Not checked yet", icon: Clock },
 };
 
 /** A source as this view shows it: the API's view plus what it offers and whether a tag moved. */
@@ -188,11 +189,11 @@ function statuses(r: SourceRow): Status[] {
   if (r.moved) out.push("moved");
   if (r.updates) out.push("updates");
   if (!r.approved) out.push("unapproved");
-  if (out.length === 0) out.push("ok");
+  if (out.length === 0) out.push(r.status.state === "unchecked" ? "unchecked" : "ok");
   return out;
 }
 
-const statusRank = (r: SourceRow) => ["offline", "moved", "updates", "unapproved", "ok"].indexOf(statuses(r)[0]!);
+const statusRank = (r: SourceRow) => ["offline", "moved", "updates", "unapproved", "unchecked", "ok"].indexOf(statuses(r)[0]!);
 const checkedText = (r: SourceRow) => (r.status.state === "unchecked" ? "Never checked" : `Checked ${ago(r.status.at)}`);
 const warn = "text-amber-700 dark:text-amber-400";
 
@@ -222,6 +223,7 @@ function StatusLine({ r, enterprise, onUpdates }: { r: SourceRow; enterprise: bo
       {!!r.updates && line(<CircleArrowUp className="mt-px size-3.5 shrink-0" />, `${r.updates} installed ${r.updates === 1 ? "skill has an update" : "skills have updates"} to review`, "text-sky-700 dark:text-sky-400")}
       {!r.approved &&
         line(!r.allowed ? <EyeOff className="mt-px size-3.5 shrink-0" /> : <CircleDashed className="mt-px size-3.5 shrink-0" />, !r.allowed ? "Not approved: its skills are hidden" : "Not approved", !r.allowed ? warn : "text-muted-foreground")}
+      {statuses(r)[0] === "unchecked" && line(<Clock className="mt-px size-3.5 shrink-0" />, "Not checked yet: check it to list its skills", "text-muted-foreground")}
       {statuses(r)[0] === "ok" &&
         line(<CircleCheck className="mt-px size-3.5 shrink-0" />, enterprise && r.scope === "workspace" ? "Approved · up to date" : "Up to date", "text-emerald-700 dark:text-emerald-400")}
     </div>
@@ -237,9 +239,10 @@ function StatusBadge({ r }: { r: SourceRow }) {
     moved: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
     offline: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
     unapproved: "",
+    unchecked: "",
   };
   return (
-    <Badge variant={st === "unapproved" ? "outline" : "default"} className={cn("gap-1", cls[st])}>
+    <Badge variant={st === "unapproved" || st === "unchecked" ? "outline" : "default"} className={cn("gap-1", cls[st])}>
       <M /> {st === "updates" ? `${r.updates} ${r.updates === 1 ? "update" : "updates"}` : statusMeta[st].label}
     </Badge>
   );

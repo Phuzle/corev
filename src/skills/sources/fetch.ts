@@ -74,7 +74,7 @@ export async function sourceFetch(url: string, req: SourceRequest): Promise<{ by
     } catch (e) {
       if (e instanceof HttpError) throw e;
       if (timedOut(e)) throw new SourceError(504, `${u.host} didn't answer within ${secs} s`);
-      throw new SourceError(502, `${u.host}: ${(e as Error).message}`);
+      throw new SourceError(502, `${u.host}: ${reason(e)}`);
     }
     const location = res.headers.get("location");
     if (REDIRECTS.has(res.status) && location) {
@@ -97,6 +97,9 @@ export async function sourceFetch(url: string, req: SourceRequest): Promise<{ by
     }
   }
 }
+
+/** Why a request failed, without the debugging advice Bun adds for developers. */
+const reason = (e: unknown) => (e as Error).message.replace(/ For more information, pass .*$/s, "").replace(/\.$/, "");
 
 /** Reads a response body, failing as soon as it passes `max` bytes. */
 async function readCapped(res: Response, max: number, host: string): Promise<Uint8Array> {

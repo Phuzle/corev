@@ -1,7 +1,7 @@
 // The import dialog's Git URL and Zip or folder tabs: read a repo, one SKILL.md URL, a zip or a folder,
 // pick its skills, then open the install review. A repo can be followed (added as a source) or
 // imported once. Built from the mockup's skill-import-dialog.tsx (GitSource, UploadSource, Preview).
-import type { ImportOffer, ImportPreview, SourceView } from "@shared/skill-sources";
+import { type ImportOffer, type ImportPreview, sourceName, type SourceView, urlHost } from "@shared/skill-sources";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
@@ -38,8 +38,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { api, qk, wsPath } from "@/lib/client";
 import { CloneNote, type GitAuth, GitSignIn, SecretNote } from "./add-source";
-import { shortPin, useAccounts, useSourcePolicy } from "./api";
-import { GitHostIcon, sourceName, urlHost, urlProblem } from "./marks";
+import { shortPin, useAccounts, useSourcePolicy, useSources } from "./api";
+import { GitHostIcon, urlProblem } from "./marks";
 import type { ReviewRequest } from "./review";
 
 const ZIP_MAX = 16 * 1024 * 1024;
@@ -58,6 +58,7 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
   const qc = useQueryClient();
   const pol = useSourcePolicy(ws);
   const accounts = useAccounts(ws, kind === "git");
+  const sources = useSources(ws);
   const [step, setStep] = useState<Step>("source");
   const [read, setRead] = useState<Read>({ s: "idle" });
   const [picked, setPicked] = useState<string[]>([]);
@@ -148,22 +149,27 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
     } else pickFiles(e.dataTransfer.files);
   };
 
+  const newName = sourceName(url, "git", sources.data?.sources.map((s) => s.name));
   // Follow: add the repo as a source, then review the picked skills from it.
   const addSource = useMutation({
     mutationFn: () =>
       api<{ source: SourceView }>(wsPath(ws, "/skill-sources"), {
-        body: { name: sourceName(url, "git"), type: "git", url: url.trim(), ref: ref.trim() || null, auth, auth_user: auth === "account" ? pickedAccount : null, secret: auth === "token" ? secret : null },
+        body: { name: newName, type: "git", url: url.trim(), ref: ref.trim() || null, auth, auth_user: auth === "account" ? pickedAccount : null, secret: auth === "token" ? secret : null },
       }),
     onSuccess: ({ source }) => {
       void qc.invalidateQueries({ queryKey: qk(ws, "skill-sources") });
-      onReview({ kind: "source", sourceId: source.id, source, names: picked });
+      onReview({ kind: "source", sourceId: source.id, source, names });
     },
   });
 
   const done = read.s === "done" ? read : null;
-  const valid = done ? done.preview.skills.filter((x) => x.exists !== "builtin") : [];
-  const plan = done ? done.preview.skills.filter((x) => picked.includes(x.name)) : [];
   const following = !!done?.isRepo && follow === "follow";
+  // A followed repo's skills are named source/skill, so they clash with no built-in or skill of yours.
+  const skills = (done?.preview.skills ?? []).map((x) => (following ? { ...x, exists: "no" as const } : x));
+  const valid = skills.filter((x) => x.exists !== "builtin");
+  const plan = valid.filter((x) => picked.includes(x.name));
+  const names = plan.map((x) => x.name);
+  const prefix = following ? `${newName}/` : "";
 
   const importAndReview = () => {
     if (!done) return;
@@ -172,7 +178,7 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
       kind: "import",
       input: done.input,
       label: done.preview.label,
-      names: picked,
+      names,
       pin: done.preview.pin,
       replace: plan.filter((x) => x.exists === "tenant").map((x) => x.name),
     });
@@ -192,7 +198,7 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
             <AlertDescription>skills.sources allows the marketplace only. An admin can change it under Marketplace → Sources.</AlertDescription>
           </Alert>
         ) : step === "preview" && done ? (
-          <PlannedList plan={plan} label={sourceLabel} icon={sourceIcon} />
+          <PlannedList plan={plan} prefix={prefix} label={sourceLabel} icon={sourceIcon} />
         ) : (
           <div className="space-y-5">
             {kind === "git" ? (
@@ -278,15 +284,15 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
                     <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{shortPin(done.preview.pin)}</span>
                   </FieldLegend>
                   {valid.length > 1 && (
-                    <Button variant="link" size="xs" className="h-auto px-0" onClick={() => setPicked((p) => (p.length === valid.length ? [] : valid.map((f) => f.name)))}>
-                      {picked.length === valid.length ? <X /> : <CheckCheck />}
-                      {picked.length === valid.length ? "Clear" : "Select all"}
+                    <Button variant="link" size="xs" className="h-auto px-0" onClick={() => setPicked(plan.length === valid.length ? [] : valid.map((f) => f.name))}>
+                      {plan.length === valid.length ? <X /> : <CheckCheck />}
+                      {plan.length === valid.length ? "Clear" : "Select all"}
                     </Button>
                   )}
                 </div>
                 <div className="space-y-2">
-                  {done.preview.skills.map((f) => (
-                    <FoundRow key={f.name} f={f} checked={picked.includes(f.name)} onChange={(v) => setPicked((p) => (v ? [...p, f.name] : p.filter((x) => x !== f.name)))} />
+                  {skills.map((f) => (
+                    <FoundRow key={f.name} f={f} prefix={prefix} checked={picked.includes(f.name)} onChange={(v) => setPicked((p) => (v ? [...p, f.name] : p.filter((x) => x !== f.name)))} />
                   ))}
                 </div>
                 {done.preview.errors.length > 0 && (
@@ -351,7 +357,7 @@ export function SourceImport({ ws, kind, tabs, onCancel, onReview, stepper }: { 
               <Button variant="outline" onClick={onCancel}>
                 Cancel
               </Button>
-              <Button onClick={() => setStep("preview")} disabled={!done || picked.length === 0 || marketplaceOnly}>
+              <Button onClick={() => setStep("preview")} disabled={!plan.length || marketplaceOnly}>
                 Next <ArrowRight data-icon="inline-end" />
               </Button>
             </>
@@ -483,7 +489,7 @@ function UploadZone({
   );
 }
 
-function FoundRow({ f, checked, onChange }: { f: ImportOffer; checked: boolean; onChange: (v: boolean) => void }) {
+function FoundRow({ f, prefix, checked, onChange }: { f: ImportOffer; prefix: string; checked: boolean; onChange: (v: boolean) => void }) {
   const id = `imp-found-${f.name}`;
   const refused = f.exists === "builtin";
   const flagged = f.findings.filter((x) => x.level !== "info").length;
@@ -493,7 +499,7 @@ function FoundRow({ f, checked, onChange }: { f: ImportOffer; checked: boolean; 
         <Checkbox id={id} disabled={refused} checked={!refused && checked} onCheckedChange={(v) => onChange(v === true)} />
         <FieldContent className="min-w-0">
           <FieldTitle className="flex-wrap">
-            <span className="font-mono">{f.name}</span>
+            <span className="font-mono break-all">{prefix + f.name}</span>
             {f.exists === "tenant" && (
               <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">
                 <CircleArrowUp /> replaces yours
@@ -526,7 +532,7 @@ function FoundRow({ f, checked, onChange }: { f: ImportOffer; checked: boolean; 
   );
 }
 
-function PlannedList({ plan, label, icon }: { plan: ImportOffer[]; label: string; icon: ReactNode }) {
+function PlannedList({ plan, prefix, label, icon }: { plan: ImportOffer[]; prefix: string; label: string; icon: ReactNode }) {
   return (
     <div className="space-y-4">
       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
@@ -537,7 +543,7 @@ function PlannedList({ plan, label, icon }: { plan: ImportOffer[]; label: string
         {plan.map((f) => (
           <li key={f.name} className="space-y-1 px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-sm font-medium">{f.name}</span>
+              <span className="font-mono text-sm font-medium break-all">{prefix + f.name}</span>
               {f.exists === "tenant" && <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">replaces yours</Badge>}
             </div>
             {f.description && <p className="line-clamp-2 text-xs text-muted-foreground">{f.description}</p>}

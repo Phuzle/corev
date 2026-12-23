@@ -1,6 +1,6 @@
 // The Add source dialog: a git repo (https or ssh) or a private server, its sign-in, Test, then Add.
 // Built from the mockup's AddSourceBody in skill-sources.tsx. Nothing is saved until Add.
-import type { GitAccount, HostKey, SourceAuth, SourceInput, SourceTest, SourceType, SourceView } from "@shared/skill-sources";
+import { type GitAccount, type HostKey, type SourceAuth, type SourceInput, sourceName, type SourceTest, type SourceType, type SourceView, urlHost } from "@shared/skill-sources";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -43,8 +43,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, qk, wsPath } from "@/lib/client";
-import { shortPin, useAccounts, type useSourcePolicy } from "./api";
-import { GitHostIcon, isSsh, sourceName, urlHost, urlProblem } from "./marks";
+import { shortPin, useAccounts, type useSourcePolicy, useSources } from "./api";
+import { GitHostIcon, isSsh, urlProblem } from "./marks";
 
 export type GitAuth = "none" | "account" | "token" | "deploy-key";
 type ServerAuth = "none" | "bearer" | "basic" | "header";
@@ -101,7 +101,8 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
   const accountList = accounts.data?.accounts ?? [];
   const fits = accountList.filter((a) => a.host === urlHost(gitUrl) || (!a.host.includes(":") && urlHost(gitUrl) === a.host));
   const pickedAccount = account || fits[0]?.id || "";
-  const name = sourceName(url, type);
+  const sources = useSources(ws);
+  const name = sourceName(url, type, sources.data?.sources.map((s) => s.name));
 
   const changed = () => setTest({ s: "idle" });
 

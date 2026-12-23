@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { builtinSkills } from "../../src/engine/skills";
 import { type MarketEntry, skillChecksum } from "../../src/skills/market";
 import { forgetReviewedText, SkillSources } from "../../src/skills/sources";
+import { sourceName } from "../../src/shared/skill-sources";
 import { discoverSkills } from "../../src/skills/sources/discover";
 import type { Fetch } from "../../src/skills/sources/fetch";
 import { runSkills, SkillStore } from "../../src/skills/store";
@@ -248,5 +249,21 @@ describe("the text of a reviewed skill", () => {
     expect(await s.importText(zip("One."), "tone", checksum)).toEqual(one);
     forgetReviewedText();
     await expect(s.importText(zip("Two."), "tone", checksum)).rejects.toThrow(/changed since the review/);
+  });
+});
+
+describe("a source's name", () => {
+  const url = "https://github.com/Phuzle/corev-skills.git";
+  test("is the repo, or the host of a server", () => {
+    expect(sourceName(url, "git")).toBe("corev-skills");
+    expect(sourceName("git@git.acme.dev:platform/skills.git", "git")).toBe("skills");
+    expect(sourceName("https://skills.acme.dev/index.json", "server")).toBe("skills-acme");
+  });
+
+  test("steps aside for a name in use: the owner goes in front, then a number", () => {
+    expect(sourceName(url, "git", ["corev-skills"])).toBe("phuzle-corev-skills");
+    expect(sourceName(url, "git", ["corev-skills", "phuzle-corev-skills"])).toBe("phuzle-corev-skills-2");
+    expect(sourceName("https://skills.acme.dev/index.json", "server", ["skills-acme", "skills-acme-2"])).toBe("skills-acme-3");
+    expect(sourceName(`https://github.com/a/${"x".repeat(60)}`, "git", ["x".repeat(39), `a-${"x".repeat(37)}`]).length).toBeLessThanOrEqual(39);
   });
 });

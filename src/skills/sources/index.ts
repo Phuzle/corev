@@ -587,15 +587,18 @@ export class SkillSources {
     await this.deps.store.audit({ actor: actor.name, action: "skill_source.add", target: name, detail: { type, host: hostOf(row), auth: row.auth, approved: !!row.approved } });
     // Fetch once now, so Browse lists its skills. Not a source waiting for approval (nothing is
     // fetched before an admin approves it), nor one whose deploy key was made just now.
-    if (!publicKey && allowedBy(policy.sources, !!row.approved)) {
-      try {
-        const snap = await this.snapshot(await this.row(id));
-        await this.recordCheck(id, { pin: snap.pin, kind: snap.kind });
-      } catch (e) {
-        await this.recordCheck(id, { error: (e as Error).message });
-      }
-    }
+    if (!publicKey && allowedBy(policy.sources, !!row.approved)) await this.firstCheck(id);
     return { source: await this.get(id), ...(publicKey ? { public_key: publicKey } : {}) };
+  }
+
+  /** Reads a source for the first time. A failure is recorded as its status, not thrown. */
+  private async firstCheck(id: string): Promise<void> {
+    try {
+      const snap = await this.snapshot(await this.row(id));
+      await this.recordCheck(id, { pin: snap.pin, kind: snap.kind });
+    } catch (e) {
+      await this.recordCheck(id, { error: (e as Error).message });
+    }
   }
 
   /** Removes a source and its secret. Skills installed from it stay, with no source to update from. */
@@ -611,11 +614,13 @@ export class SkillSources {
     await this.deps.store.audit({ actor, action: "skill_source.remove", target: r.name });
   }
 
+  /** Lets the source be used, and fetches it if nothing has yet, so Browse lists its skills at once. */
   async approve(id: string, actor: string): Promise<SourceView> {
     if (isInstance(id)) throw new SourceError(400, "an instance source needs no approval");
     const r = await this.row(id);
     await this.o.db.update(this.o.t.skill_sources).set({ approved: 1, updated_at: this.now() }).where(eq(this.o.t.skill_sources.id, id));
     await this.deps.store.audit({ actor, action: "skill_source.approve", target: r.name });
+    if (!r.checked_at && allowedBy((await sourcesPolicy(this.deps)).sources, true)) await this.firstCheck(id);
     return this.get(id);
   }
 
