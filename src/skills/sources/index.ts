@@ -1,6 +1,6 @@
 import { randomBytes, X509Certificate } from "node:crypto";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { builtinSkills, SKILL_LIMITS } from "../../engine/skills";
+import { builtinSkills, parseSkill, SKILL_LIMITS } from "../../engine/skills";
 import { EDITION } from "../../edition";
 import { HttpError } from "../../exec";
 import { type OutboundPolicy } from "../../policy/outbound";
@@ -10,16 +10,16 @@ import { SETTINGS } from "../../policy/registry";
 import type { OrmDb } from "../../store/orm";
 import type { TenantStore } from "../../store/tenant";
 import { inWorker, policyLayers } from "../../worker/context";
-import { DEFAULT_PUBLISHER, RESERVED_PUBLISHERS, skillRef } from "../market";
+import { DEFAULT_PUBLISHER, RESERVED_PUBLISHERS, skillChecksum, skillRef } from "../market";
 import { SkillStore } from "../store";
-import { discoverSkills, type Found, publisherOfPath, sharedNames } from "./discover";
+import { categoryOf, discoverSkills, type Found, publisherOfPath, type Revoked, revokedOf, sharedNames } from "./discover";
 import { checkHeaderName, checkSourceUrl, type Fetch, SourceError } from "./fetch";
 import { checkRef, type GitAuth, gitSnapshot, type GitUrl, newDeployKey, parseGitUrl, parseKeyscan, scanHostKeys } from "./git";
 import { type ImportInput, type ImportRead, readImport } from "./import";
 import { newPendingKey, pendingKey } from "./keys";
 import { type Reviewer, reviewSkill, staticFindings } from "./review";
 import { fetchServerSkill, readServerIndex, type ServerAuth } from "./server";
-import type { FileChange, GitAccount, ImportKind, InstallReviewResponse, Offer, ReviewedFiles, ReviewedOffer, SourceOffers, SourceTest, ImportOffer, InstallReview, InstanceSourceInfo, Offered, RefKind, SourceAuth, SourceInput, SourcesPolicy, SourceStatus, SourceType, SourceView, UpdateView } from "../../shared/skill-sources";
+import type { FileChange, GitAccount, ImportKind, InstallReviewResponse, Offer, ReviewedFiles, ReviewedOffer, SourceOffers, SourceTest, ImportOffer, InstallReview, InstanceSourceInfo, MarketSkillText, Offered, RefKind, SourceAuth, SourceInput, SourcesPolicy, SourceStatus, SourceType, SourceView, UpdateView } from "../../shared/skill-sources";
 
 export type { FileChange, GitAccount, ImportOffer, InstanceSourceInfo, Offered, SourceAuth, SourceInput, SourcesPolicy, SourceStatus, SourceType, SourceView, UpdateView } from "../../shared/skill-sources";
 
@@ -67,6 +67,8 @@ export interface Snapshot {
   errors: string[];
   /** A server's whole-number version per skill ref. */
   versions: Record<string, number>;
+  /** What its index.json revoked. Missing on a copy main stored before it was kept. */
+  revoked?: Revoked[];
 }
 
 /** Enterprise: the instance admin's sources, read from main. */
@@ -132,22 +134,41 @@ export function offerOf(f: Found, version: number | null): Offer {
     publisher: f.publisher ?? null,
     checksum: f.checksum,
     version,
+    // A copy stored before these were read still has its SKILL.md's own.
+    category: f.category !== undefined ? f.category : categoryOf(f.skill),
+    languages: f.languages ?? f.skill.languages,
+    status: f.deprecated ? "deprecated" : "active",
+    reason: f.deprecated?.reason ?? null,
     files: Object.entries(f.files)
       .map(([path, text]) => ({ path, bytes: Buffer.byteLength(text) }))
       .sort((x, y) => (x.path === "SKILL.md" ? -1 : y.path === "SKILL.md" ? 1 : x.path.localeCompare(y.path))),
   };
 }
 
+/** Everything a fetch found, for Browse: what it offers, then what its index revoked. `source` names the skills. */
+export function offersOf(snap: Snapshot, source: string): Offer[] {
+  return [...snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null)), ...(snap.revoked ?? []).map((r): Offer => ({ ...r, ref: skillRef(source, r.name), status: "revoked", files: [] }))];
+}
+
+/** Offers as stored. Those from before categories, languages and statuses were kept have none until the next fetch. */
+const storedOffers = (json: string | null): Offer[] => (json ? (JSON.parse(json) as Offer[]).map((o) => ({ ...o, category: o.category ?? null, languages: o.languages ?? [], status: o.status ?? "active", reason: o.reason ?? null })) : []);
+
 /** The account's host matches the repo's: its token goes nowhere else. */
 export function accountFits(a: Pick<GitAccount, "host">, g: GitUrl): boolean {
   return a.host.split("/")[0].toLowerCase() === (g.port ? `${g.host}:${g.port}` : g.host).toLowerCase();
+}
+
+/** How a fetch signs in: the source's own secret, or a connected account's token. */
+interface Sign {
+  secret?: string | null;
+  account?: { token: string; username?: string };
 }
 
 /**
  * Fetches what a source offers now, pinned. `sign` is its secret, or a connected account's
  * token. Stores nothing: both a workspace's sources and main's instance sources use it.
  */
-export async function fetchSnapshot(r: SourceRow, sign: { secret?: string | null; account?: { token: string; username?: string } }, deps: FetchDeps): Promise<Snapshot> {
+export async function fetchSnapshot(r: SourceRow, sign: Sign, deps: FetchDeps): Promise<Snapshot> {
   const secret = sign.secret ?? undefined;
   if (r.type === "git") {
     const g = parseGitUrl(r.url);
@@ -162,7 +183,7 @@ export async function fetchSnapshot(r: SourceRow, sign: { secret?: string | null
     const snap = await gitSnapshot(g, r.ref ?? "main", auth, { fetch: deps.fetch, outbound: deps.outbound, run: deps.run });
     const d = discoverSkills(snap.files, { publisher: r.name, subfolder: r.subfolder, raw: snap.raw, skipped: snap.skipped });
     const errors = d.errors.map((e) => `${e.origin}: ${e.message}`);
-    return { pin: snap.commit, kind: snap.kind, found: d.skills, errors, versions: {} };
+    return { pin: snap.commit, kind: snap.kind, found: d.skills, errors, versions: {}, revoked: d.revoked };
   }
   const auth = serverAuth(r, secret);
   const idx = await readServerIndex(r.url, auth, deps.fetch);
@@ -171,9 +192,11 @@ export async function fetchSnapshot(r: SourceRow, sign: { secret?: string | null
   const versions: Record<string, number> = {};
   const shared = sharedNames(idx.entries.map((e) => e.entry));
   errors.push(...shared.values());
+  const revoked: Revoked[] = [];
   for (const e of idx.entries.slice(0, SKILL_LIMITS.skillsPerSource)) {
     if (shared.has(e.entry.name)) continue;
     if (e.entry.status === "revoked") {
+      revoked.push(revokedOf(e.entry));
       errors.push(`${e.entry.name}: revoked by the server${e.entry.reason ? `: ${e.entry.reason}` : ""}`);
       continue;
     }
@@ -186,7 +209,16 @@ export async function fetchSnapshot(r: SourceRow, sign: { secret?: string | null
       errors.push(`${e.entry.name}: ${err.message}`);
     }
   }
-  return { pin: idx.pin, kind: null, found, errors, versions };
+  return { pin: idx.pin, kind: null, found, errors, versions, revoked };
+}
+
+/** Reads one skill of a private server: its index and that skill's zip, not the others'. */
+async function fetchOneFromServer(r: SourceRow, sign: Sign, deps: FetchDeps, name: string): Promise<Found> {
+  const auth = serverAuth(r, sign.secret ?? undefined);
+  const idx = await readServerIndex(r.url, auth, deps.fetch);
+  const e = idx.entries.filter((x) => x.entry.name === name && x.entry.status !== "revoked");
+  if (e.length !== 1) throw new SourceError(409, `${r.name} doesn't offer "${name}" any more`);
+  return fetchServerSkill(e[0], r.url, auth, r.name, deps.fetch);
 }
 
 /** Checks a new source's fields; shared with main's instance sources. Returns what to store. */
@@ -338,6 +370,9 @@ const textCache = new Map<string, { files: Record<string, string>; size: number;
 /** Tests: forgets the kept text, as a restarted worker does. */
 export const forgetReviewedText = () => textCache.clear();
 
+/** Fetches of a source's text under way, so several readers of one source share a fetch. */
+const reading = new Map<string, Promise<Found[]>>();
+
 /** Model checks run this many at a time. */
 const REVIEW_CONCURRENCY = 4;
 
@@ -399,6 +434,20 @@ export class SkillSources {
 
   private textKey = (ref: string, checksum: string) => `${this.deps.store.id}\u0000${ref}\u0000${checksum}`;
 
+  private textSize = () => [...textCache.values()].reduce((n, v) => n + v.size, 0);
+
+  /** Keeps the text of skills nobody asked for yet but that came with a fetch, only while there's room. */
+  private keepSpare(found: Found[]) {
+    let room = TEXT_CACHE_MAX - this.textSize();
+    for (const f of found) {
+      const size = Object.values(f.files).reduce((n, t) => n + t.length, 0);
+      const key = this.textKey(f.skill.ref, f.checksum);
+      if (size > room || textCache.has(key)) continue;
+      textCache.set(key, { files: f.files, size, at: this.now() });
+      room -= size;
+    }
+  }
+
   /** Keeps the text of what a review is about to show. */
   private keepText(picked: Found[]) {
     const now = this.now();
@@ -407,7 +456,7 @@ export class SkillSources {
       textCache.delete(key); // back in as the newest
       textCache.set(key, { files: f.files, size: Object.values(f.files).reduce((n, t) => n + t.length, 0), at: now });
     }
-    let total = [...textCache.values()].reduce((n, v) => n + v.size, 0);
+    let total = this.textSize();
     for (const [k, v] of textCache) {
       if (total <= TEXT_CACHE_MAX && now - v.at <= REVIEW_TTL_MS) continue;
       textCache.delete(k);
@@ -425,7 +474,7 @@ export class SkillSources {
       this.keepText([f]);
       files = f.files;
     }
-    return { checksum, files: Object.entries(files).map(([path, text]) => ({ path, text })) };
+    return { checksum, files: listFiles(files) };
   }
 
   /** Every file of a skill picked from a source, as text, for the checksum its review showed. */
@@ -433,6 +482,55 @@ export class SkillSources {
     const r = await this.row(id);
     await this.assertAllowed(r);
     return this.textOf(skillRef(r.name, name), checksum, async () => this.pick(await this.snapshot(r), r.name, [name])[0]);
+  }
+
+  /**
+   * One skill's text for its page in the marketplace, for the checksum the page shows: what installing or
+   * updating would save, or the copy that's installed. Any member may read it, so it serves only a checksum
+   * the workspace already lists, from the copies corev holds first, and never changes what is installed.
+   */
+  async marketText(id: string, name: string, checksum: string): Promise<MarketSkillText> {
+    const r = await this.row(id);
+    const ref = skillRef(r.name, name);
+    const answer = (from: MarketSkillText["from"], files: Record<string, string>): MarketSkillText => ({ checksum, from, files: listFiles(files), facts: factsOf(files["SKILL.md"]) });
+    // A stored copy counts only while it still is what the checksum says: an installed skill can be edited here.
+    const is = (files: Record<string, string>) => skillChecksum(files) === checksum;
+
+    const { db, t } = this.o;
+    const [u] = await db.select().from(t.skill_updates).where(eq(t.skill_updates.ref, ref));
+    if (u?.checksum === checksum) {
+      const files = { "SKILL.md": u.text, ...(JSON.parse(u.files).files as Record<string, string>) };
+      if (is(files)) return answer("update", files);
+    }
+    if ((await this.installs()).get(ref)?.checksum === checksum) {
+      const files = await new SkillStore(this.deps.store).files(ref);
+      if (is(files)) return answer("installed", files);
+    }
+
+    await this.assertAllowed(r);
+    const offers = isInstance(id) ? ((await this.instanceList()).find((i) => i.id === id)?.offers ?? []) : storedOffers(r.offers);
+    // Asked for first, so a page left open, or a made-up checksum, never starts a fetch.
+    if (!offers.some((o) => o.ref === ref && o.checksum === checksum && o.status !== "revoked")) throw new SourceError(409, `"${ref}" changed at its source: open it again`);
+    const kept = textCache.get(this.textKey(ref, checksum));
+    if (kept && this.now() - kept.at <= REVIEW_TTL_MS) return answer("source", kept.files);
+    const found = await this.readText(r, name);
+    const f = found.find((x) => x.skill.ref === ref);
+    if (f?.checksum !== checksum) throw new SourceError(409, `"${ref}" changed at its source since corev last checked it`);
+    this.keepText([f]);
+    this.keepSpare(found);
+    return answer("source", f.files);
+  }
+
+  /** Fetches a source to show a skill's text: the whole commit from git, only that skill from a server. */
+  private readText(r: Row, name: string): Promise<Found[]> {
+    const one = r.type === "server" && !isInstance(r.id);
+    const key = JSON.stringify([this.deps.store.id, r.id, r.updated_at, one ? name : null]);
+    let p = reading.get(key);
+    if (!p) {
+      p = (one ? this.fetching(r, (sign, deps) => fetchOneFromServer(r, sign, deps, name)).then((f) => [f]) : this.snapshot(r).then((s) => s.found)).finally(() => reading.delete(key));
+      reading.set(key, p);
+    }
+    return p;
   }
 
   /** The same for a skill picked from an import. */
@@ -502,7 +600,7 @@ export class SkillSources {
     const out: SourceOffers[] = [];
     for (const r of await this.rows()) {
       if (!allowedBy(policy.sources, bool(r.approved))) continue;
-      out.push({ source_id: r.id, source: r.name, pin: r.pin ?? null, offers: r.offers ? (JSON.parse(r.offers) as Offer[]).map(mark) : [] });
+      out.push({ source_id: r.id, source: r.name, pin: r.pin ?? null, offers: storedOffers(r.offers).map(mark) });
     }
     if (policy.sources !== "marketplace") for (const i of await this.instanceList()) out.push({ source_id: i.id, source: i.name, pin: i.pin, offers: i.offers.map(mark) });
     return out;
@@ -814,19 +912,25 @@ export class SkillSources {
       if (!this.deps.instance) throw new SourceError(404, "instance sources are an Enterprise feature");
       return this.deps.instance.snapshot(r.id.slice(INSTANCE_PREFIX.length));
     }
+    const snap = await this.fetching(r, (sign, deps) => fetchSnapshot(r, sign, deps));
+    // Browse and Sources show these until the next fetch.
+    const offers = JSON.stringify(offersOf(snap, r.name));
+    await this.o.db.update(this.o.t.skill_sources).set({ offers, problems: JSON.stringify(snap.errors.slice(0, MAX_PROBLEMS)) }).where(eq(this.o.t.skill_sources.id, r.id));
+    return snap;
+  }
+
+  /** Runs a fetch of the source with its sign-in, and drops the result if the source was edited meanwhile. */
+  private async fetching<T>(r: Row, fetch: (sign: Sign, deps: FetchDeps) => Promise<T>): Promise<T> {
     const deps = { fetch: this.deps.fetch, outbound: await this.outbound(), run: this.deps.run };
     const sign = r.auth === "account" ? { account: await this.accountToken(r) } : { secret: await this.deps.store.secret(secretName(r.id)) };
     // Read after the row, the secret may already be an edited source's: it must not go to the old address.
     await this.assertUnedited(r);
-    const snap = await fetchSnapshot(r, sign, deps).catch(async (e) => {
+    const out = await fetch(sign, deps).catch(async (e) => {
       await this.assertUnedited(r); // the old address's error isn't the edited source's
       throw e;
     });
     await this.assertUnedited(r);
-    // Browse and Sources show these until the next fetch.
-    const offers = JSON.stringify(snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null)));
-    await this.o.db.update(this.o.t.skill_sources).set({ offers, problems: JSON.stringify(snap.errors.slice(0, MAX_PROBLEMS)) }).where(eq(this.o.t.skill_sources.id, r.id));
-    return snap;
+    return out;
   }
 
   /** The connected account's token, after checking it still exists and is for the repo's host. */
@@ -1111,6 +1215,8 @@ export class SkillSources {
       source_id: i.source_id && names.has(i.source_id) ? i.source_id : null,
       kind: i.kind,
       pin: i.pin,
+      checksum: i.checksum,
+      installed_at: i.installed_at,
       version: i.version,
       licence: i.licence ?? null,
       author: i.author ?? null,
@@ -1269,6 +1375,18 @@ export class SkillSources {
       await db.delete(t.skill_state).where(and(eq(t.skill_state.ref, ref)));
     });
     await this.deps.store.audit({ actor, action: "skill.uninstall", target: ref });
+  }
+}
+
+const listFiles = (files: Record<string, string>) => Object.entries(files).map(([path, text]) => ({ path, text }));
+
+/** What SKILL.md says about when the skill attaches. */
+function factsOf(text: string): MarketSkillText["facts"] {
+  try {
+    const { description, kind, default: dflt, languages, paths, agents } = parseSkill(text, { source: "tenant" });
+    return { description, kind, default: dflt, languages, paths, agents };
+  } catch {
+    return null;
   }
 }
 

@@ -85,7 +85,8 @@ describe("instance-wide skill sources", () => {
 
   test("main fetches with the sign-in; an org lists, installs and updates from main's copy and never sees the token", async () => {
     const token = fakeToken();
-    const net = server(token, { "k8s-baseline": { "SKILL.md": skillMd("k8s-baseline"), "references/limits.md": "Set limits." } });
+    const baseline = skillMd("k8s-baseline").replace("license:", "languages: [kubernetes]\nmetadata:\n  category: Infra\nlicense:");
+    const net = server(token, { "k8s-baseline": { "SKILL.md": baseline, "references/limits.md": "Set limits." } });
     const { control, vault } = await setup();
     const inst = new InstanceSkillSources({ control, vault, fetch: net.fetch, outbound: OPEN });
     const { source } = await inst.add({ name: "platform", type: "server", url: "https://skills.platform.test/index.json", auth: "bearer", secret: token }, "admin@corev.test");
@@ -100,12 +101,17 @@ describe("instance-wide skill sources", () => {
     const fetchesBefore = net.seen.length;
     const preview = await s.preview(view.id);
     expect(preview.skills.map((x) => x.ref)).toEqual(["platform/k8s-baseline"]);
+    // Its page reads main's copy too.
+    const [offer] = (await s.offers())[0].offers;
+    expect(offer).toMatchObject({ category: "Infra", languages: ["kubernetes"], status: "active" });
+    const text = await s.marketText(view.id, "k8s-baseline", offer.checksum);
+    expect(text.files.map((f) => [f.path, f.text])).toEqual([["SKILL.md", baseline], ["references/limits.md", "Set limits."]]);
     const r = await s.install(view.id, ["k8s-baseline"], { name: "sam", admin: false });
     expect(r.installed).toEqual(["platform/k8s-baseline"]);
     // The org read main's copy: no fetch, and the token never crossed to the worker.
     expect(net.seen.length).toBe(fetchesBefore);
     for (const msg of ipc.sent) expect(msg).not.toContain(token);
-    expect(await new SkillStore((s as any).deps.store).files("platform/k8s-baseline")).toEqual({ "SKILL.md": skillMd("k8s-baseline"), "references/limits.md": "Set limits." });
+    expect(await new SkillStore((s as any).deps.store).files("platform/k8s-baseline")).toEqual({ "SKILL.md": baseline, "references/limits.md": "Set limits." });
     expect((await s.installInfo())[0]).toMatchObject({ source: "platform", source_id: view.id });
     // Approval still applies to the skill itself.
     expect(await s.mayEnable("platform/k8s-baseline")).toMatchObject({ ok: false });

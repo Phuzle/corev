@@ -9,7 +9,7 @@ declare module "@tanstack/react-router" {
     /** Sidebar item to highlight. */
     nav?: string;
     /** The list page a detail page belongs to, shown before its crumb. */
-    parent?: { label: string; to: string };
+    parent?: { label: string; to: string; search?: Record<string, string> };
   }
 }
 

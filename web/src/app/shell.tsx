@@ -438,7 +438,7 @@ function Crumbs({ meta, ws }: { meta: Meta; ws: string }) {
   const page = usePageCrumb();
   const sd = leaf?.staticData ?? {};
   const tenant = meta.workspaces.find((w) => w.id === ws)?.name ?? ws;
-  const trail: { label: string; to?: string }[] = [];
+  const trail: { label: string; to?: string; search?: Record<string, string> }[] = [];
   if (sd.parent) trail.push(sd.parent);
   if (sd.crumb && !(sd.nav === "queue" && !sd.parent)) trail.push({ label: page ?? sd.crumb });
   else if (sd.nav === "queue") trail.push({ label: "Queue" });
@@ -460,7 +460,7 @@ function Crumbs({ meta, ws }: { meta: Meta; ws: string }) {
                 <BreadcrumbPage className="truncate">{c.label}</BreadcrumbPage>
               ) : c.to ? (
                 <BreadcrumbLink asChild>
-                  <Link to={c.to} params={{ ws }}>
+                  <Link to={c.to} params={{ ws }} search={c.search as never}>
                     {c.label}
                   </Link>
                 </BreadcrumbLink>

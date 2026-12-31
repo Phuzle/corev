@@ -1,4 +1,6 @@
+import { isLanguageId } from "../../engine/languages";
 import { loadSkillsFromFiles, type LoadProblem, type Skill, SKILL_LIMITS } from "../../engine/skills";
+import { SKILL_CATEGORIES } from "../../shared/skill-publish";
 import { type MarketEntry, parseMarketIndex, skillChecksum } from "../market";
 
 // Finding skills in a repo or an archive, as a flat map of path → text. Looked for, in order:
@@ -21,10 +23,31 @@ export interface Found {
   author: string | null;
   /** The publisher an index.json files it under. Shown, never part of the skill's name. */
   publisher: string | null;
+  /** From SKILL.md, else index.json. Missing on a copy main stored before they were read. */
+  category?: string | null;
+  languages?: string[];
+  /** Set when index.json calls it deprecated. */
+  deprecated?: { reason: string | null };
+}
+
+/** A skill an index.json revoked, as the index describes it: none of its files are read. */
+export interface Revoked {
+  name: string;
+  path: string;
+  description: string;
+  licence: string | null;
+  author: string | null;
+  publisher: string;
+  checksum: string;
+  version: number | null;
+  category: string | null;
+  languages: string[];
+  reason: string | null;
 }
 
 export interface Discovered {
   skills: Found[];
+  revoked: Revoked[];
   errors: LoadProblem[];
 }
 
@@ -98,11 +121,58 @@ export function sharedNames(entries: Pick<MarketEntry, "publisher" | "name">[]):
   return new Map([...by].filter(([, p]) => p.length > 1).map(([name, p]) => [name, `index.json lists "${name}" more than once (${p.join(", ")}): under one source they'd share a name, so none is offered`]));
 }
 
+/** A line of text from an index or a frontmatter: one line, capped, null when it isn't text. */
+const line = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, max) : null);
+
+/** A category as written, in corev-skills' own spelling when it is one of those. Never guessed. */
+function category(v: unknown): string | null {
+  const c = line(v, 40);
+  return SKILL_CATEGORIES.find((k) => k.toLowerCase() === c?.toLowerCase()) ?? c;
+}
+
+/** metadata.category of a skill's SKILL.md, where corev puts it when it publishes one. */
+export function categoryOf(skill: Pick<Skill, "extra">): string | null {
+  const meta = skill.extra.metadata as Record<string, unknown> | undefined;
+  return category(meta && typeof meta === "object" ? meta.category : undefined);
+}
+
+/** What index.json says of a skill beyond what corev needs from it. Any of it can be missing or malformed. */
+function listed(e: MarketEntry): { category: string | null; languages: string[]; reason: string | null } {
+  const langs = Array.isArray(e.languages) ? e.languages.filter((l): l is string => typeof l === "string" && isLanguageId(l)) : [];
+  return { category: category((e as { category?: unknown }).category), languages: [...new Set(langs)], reason: line(e.reason, 500) };
+}
+
+/** Category, languages and deprecation of a found skill: SKILL.md first, then its index entry. */
+export function tagsOf(skill: Skill, entry?: MarketEntry): Pick<Found, "category" | "languages" | "deprecated"> {
+  const l = entry && listed(entry);
+  return {
+    category: categoryOf(skill) ?? l?.category ?? null,
+    languages: skill.languages.length ? [...skill.languages] : (l?.languages ?? []),
+    ...(entry?.status === "deprecated" ? { deprecated: { reason: l!.reason } } : {}),
+  };
+}
+
+export function revokedOf(e: MarketEntry): Revoked {
+  const version = Number.isSafeInteger(e.version) && e.version > 0 ? e.version : null;
+  return {
+    name: e.name,
+    path: `skills/${e.publisher}/${e.name}`,
+    description: line(e.description, SKILL_LIMITS.descriptionChars) ?? "",
+    licence: line(e.licence, 100),
+    author: line(e.author, 100),
+    publisher: e.publisher,
+    checksum: e.checksum,
+    version,
+    ...listed(e),
+  };
+}
+
 interface Published {
   /** The skills index.json offers, by folder. */
   offered: Map<string, MarketEntry>;
   /** Folders left out, already reported. */
   left: Set<string>;
+  revoked: Revoked[];
 }
 
 /** The corev-skills layout: index.json at the root and at least one folder it lists. Null for any other repo. */
@@ -127,6 +197,7 @@ function published(files: Record<string, string>, problems: LoadProblem[]): Publ
   if (!entries.some((e) => files[`${folder(e)}/SKILL.md`] !== undefined)) return null;
   const offered = new Map<string, MarketEntry>();
   const left = new Set<string>();
+  const revoked: Revoked[] = [];
   const shared = sharedNames(entries);
   for (const message of shared.values()) problems.push({ origin: "index.json", message });
   for (const e of entries) {
@@ -134,11 +205,12 @@ function published(files: Record<string, string>, problems: LoadProblem[]): Publ
     if (shared.has(e.name)) left.add(path);
     else if (e.status === "revoked") {
       left.add(path);
+      if (revoked.length < SKILL_LIMITS.skillsPerSource) revoked.push(revokedOf(e));
       problems.push({ origin: path, message: `revoked in index.json${e.reason ? `: ${e.reason}` : ""}` });
     } else if (files[`${path}/SKILL.md`] === undefined) problems.push({ origin: path, message: "index.json lists it, but it has no SKILL.md" });
     else offered.set(path, e);
   }
-  return { offered, left };
+  return { offered, left, revoked };
 }
 
 /** A relative folder inside the repo, or null for anything that leaves it. */
@@ -208,7 +280,7 @@ export function discoverSkills(all: Record<string, string>, opts: DiscoverOption
   const errors: LoadProblem[] = [];
   let files = all;
   const sub = opts.subfolder ? normPath(opts.subfolder) : "";
-  if (sub === null) return { skills: [], errors: [{ origin: opts.subfolder!, message: "the folder must be inside the repo" }] };
+  if (sub === null) return { skills: [], revoked: [], errors: [{ origin: opts.subfolder!, message: "the folder must be inside the repo" }] };
   if (sub) {
     files = {};
     for (const [p, t] of Object.entries(all)) if (p.startsWith(`${sub}/`)) files[p.slice(sub.length + 1)] = t;
@@ -263,7 +335,7 @@ export function discoverSkills(all: Record<string, string>, opts: DiscoverOption
       seen.set(skill.ref, path);
       const rel = base ? path.slice(base.length + 1) : path;
       const stored = { "SKILL.md": folderMap[rel ? `${rel}/SKILL.md` : "SKILL.md"], ...skill.files };
-      found.push({ skill, path, files: stored, checksum: skillChecksum(stored), licence: licenceOf(skill, skill.files, entry?.licence || repoLicence), author: authorOf(skill) ?? (entry?.author || null), publisher: entry?.publisher ?? null });
+      found.push({ skill, path, files: stored, checksum: skillChecksum(stored), licence: licenceOf(skill, skill.files, entry?.licence || repoLicence), author: authorOf(skill) ?? (entry?.author || null), publisher: entry?.publisher ?? null, ...tagsOf(skill, entry) });
     }
   };
 
@@ -298,5 +370,7 @@ export function discoverSkills(all: Record<string, string>, opts: DiscoverOption
   for (const s of skipped) {
     if (/(^|\/)SKILL\.md$/.test(s.path) || found.some((f) => (f.path ? s.path.startsWith(`${f.path}/`) : AT_ROOT.test(s.path)))) errors.push({ origin: s.path, message: s.why });
   }
-  return { skills: found, errors };
+  // The same name in another folder of the repo is offered: that one is what "source/name" means.
+  const revoked = (index?.revoked ?? []).filter((r) => !found.some((f) => f.skill.name === r.name));
+  return { skills: found, revoked, errors };
 }

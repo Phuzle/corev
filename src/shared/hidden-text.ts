@@ -69,6 +69,9 @@ export function spellHidden(run: string): string {
   return out.join(" ") + (left ? ` and ${left} more` : "");
 }
 
+/** One line of text with its hidden characters spelled out, for places that take only a string: labels, tooltips. */
+export const spelledOut = (text: string): string => splitHidden(text).map((p) => (p.hidden ? `[${spellHidden(p.text)}]` : p.text)).join("");
+
 /**
  * The ways a model may read text with hidden characters in it, for checks that look for phrases:
  * tag characters as the letters they stand for, and hidden characters as nothing or as a space.

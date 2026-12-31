@@ -64,6 +64,27 @@ Open the source's menu and pick **Edit**.
 - **The name can't change while skills from it are installed**, because it is part of their names. Uninstall them first.
 - **It may need approval again.** See [approval](#approval-enterprise).
 
+## Browse skills
+
+**Marketplace → Browse** lists what each source offered when corev last checked it, so it opens without contacting them. Search, sort, and filter by publisher, licence, source, and whether a skill is installed. **Category** and **Language** filters show once at least one skill has one. corev reads them from `metadata.category` and `languages` in the skill's `SKILL.md`, then from the source's `index.json`, and never guesses. Your filters are in the address, so you can share the link.
+
+Pick a skill to open its page. It has the full text, the files, and the versions corev knows: what the source offers now and what you installed. Everyone in the workspace can read it; installing needs `skills.manage` in Enterprise.
+
+- **What you read is what you'd install.** The text belongs to the checksum on the page. If the source changed since, corev says so instead of showing another version.
+- **It is plain text.** corev renders no formatting, images or links from a publisher, and spells out [hidden characters](#hidden-characters).
+- **Publishers are unverified.** The source names them, and corev can't check that.
+
+The page also says when a skill isn't simply there to install:
+
+| It says | Meaning |
+| --- | --- |
+| Update available | A new version waits for your review. The page shows the new text. |
+| Needs approval | The installed version stays off until an admin approves it. The page shows that version. |
+| Revoked | The source's `index.json` withdrew it, with the reason. It can't be installed or updated; a copy you have stays. |
+| Its source doesn't offer it any more | Your copy stays, without updates. |
+| Couldn't be reached | The last check failed. The page shows what the source offered before. |
+| Your policy blocks it | `skills.sources` allows the marketplace only. |
+
 ## Import a zip, a folder or a repo
 
 **Import** on the Skills page takes:
