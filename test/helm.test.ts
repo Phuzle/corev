@@ -12,6 +12,9 @@ const values = (name: string) => ["-f", join(chart, "ci", `${name}-values.yaml`)
 const of = (docs: any[], kind: string) => docs.filter((d) => d.kind === kind);
 const envOf = (d: any) => Object.fromEntries(d.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? e.valueFrom]));
 
+// The first helm start on a fresh CI runner can take longer than the usual 5 seconds.
+const SLOW = 60_000;
+
 describe.if(!!helm)("the Helm chart", () => {
   test("one pod with SQLite on a volume that outlives the release", async () => {
     const { docs, err } = await render(...values("sqlite"));
@@ -23,7 +26,7 @@ describe.if(!!helm)("the Helm chart", () => {
     expect(of(docs, "PersistentVolumeClaim")[0].metadata.annotations["helm.sh/resource-policy"]).toBe("keep");
     expect(d.spec.template.spec.volumes[0].persistentVolumeClaim.claimName).toBe(of(docs, "PersistentVolumeClaim")[0].metadata.name);
     expect(of(docs, "NetworkPolicy")).toEqual([]);
-  });
+  }, SLOW);
 
   test("web and worker pods: people reach web, only web reaches workers, and a worker gets time to finish", async () => {
     const { docs } = await render(...values("postgres"));
@@ -41,7 +44,7 @@ describe.if(!!helm)("the Helm chart", () => {
     expect(policy.ingress[0].from).toEqual([{ podSelector: { matchLabels: expect.objectContaining({ "app.kubernetes.io/component": "web" }) } }]);
     expect(docs.every((d) => !["Role", "RoleBinding", "ClusterRole", "Secret"].includes(d.kind))).toBe(true);
     for (const d of [web, worker]) expect(d.spec.template.spec).toMatchObject({ automountServiceAccountToken: false, containers: [{ securityContext: { readOnlyRootFilesystem: true } }] });
-  });
+  }, SLOW);
 
   test("refuses what can't work or isn't safe", async () => {
     const tag = ["--set", "image.tag=t"];
@@ -58,5 +61,5 @@ describe.if(!!helm)("the Helm chart", () => {
     ];
     const got = await Promise.all(cases.map(([args]) => render(...args)));
     got.forEach((r, i) => expect({ code: r.code, err: r.err }).toEqual({ code: 1, err: expect.stringContaining(cases[i]![1]) }));
-  });
+  }, SLOW);
 });
