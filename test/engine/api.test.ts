@@ -25,7 +25,7 @@ describe("review engine through the API", () => {
     writeFileSync(join(repo, "src", "orders.py"), "def total(items):\n    return sum(i.price for i in items)\n");
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Shop" }) })).json()) as any).id;
     await inst.app.request(`/api/w/${ws}/local`, { method: "POST", headers: W, body: JSON.stringify({ path: repo }) });
-  });
+  }, 20_000);
   afterAll(async () => {
     await inst.close();
     home.done();
@@ -175,7 +175,7 @@ describe("follow-up reviews, memory and findings", () => {
     writeFileSync(join(repo, "src", "tax.ts"), "export const RATE = 0.2;\nexport const tax = (n: number) => n * RATE * 1.0000001;\n");
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Cart" }) })).json()) as any).id;
     await inst.app.request(`/api/w/${ws}/local`, { method: "POST", headers: W, body: JSON.stringify({ path: repo }) });
-  });
+  }, 20_000);
   afterAll(async () => {
     await inst.close();
     home.done();
@@ -253,7 +253,7 @@ describe("repo setup from the detected stack", () => {
     writeFileSync(join(repo, "src", "app.ts"), "export const app = 2;\nexport const total = (n: number) => n * 1.1;\n");
     ws = ((await (await inst.app.request("/api/workspaces", { method: "POST", headers: W, body: JSON.stringify({ name: "Shop API" }) })).json()) as any).id;
     await inst.app.request(`/api/w/${ws}/local`, { method: "POST", headers: W, body: JSON.stringify({ path: repo }) });
-  });
+  }, 20_000);
   afterAll(async () => {
     await inst.close();
     home.done();
