@@ -1,0 +1,47 @@
+{{- if include "corev.kubernetes" . }}
+{{- $name := include "corev.name" . }}
+{{- $two := list (printf "%s-web" $name) (printf "%s-worker" $name) }}
+# What the System page does, in this namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-system
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: {{ toJson $two }}
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: {{ toJson $two }}
+    verbs: [get, patch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    resourceNames: {{ toJson $two }}
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, delete]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-system
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-system
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "corev.serviceAccount" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

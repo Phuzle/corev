@@ -139,8 +139,18 @@ networkPolicy:
   # Who may scrape, as NetworkPolicy peers: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
   metricsFrom: []
 
+# mode: replicas, edition: enterprise. Lets instance admins see corev's pods on the System page, scale them within these limits,
+# and drain or restart one. The web pods then get a token that may read and scale this release's two
+# Deployments, and list and delete pods in its namespace. Kubernetes can't limit that last right to corev's
+# own pods (corev checks it itself), so give corev a namespace of its own before you turn this on.
+system:
+  kubernetes: false
+  limits:
+    web: { min: 1, max: 10 }
+    worker: { min: 1, max: 20 }
+
 serviceAccount:
-  # corev doesn't call the Kubernetes API, so its account has no rights and no token is mounted.
+  # It has no rights, and no token is mounted, unless system.kubernetes is on.
   create: true
   name: ""
   annotations: {}

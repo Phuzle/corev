@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { parseKubeConfig } from "../src/system/kubernetes";
 
 const chart = join(import.meta.dir, "..", "deploy", "helm", "corev");
 const helm = Bun.which("helm");
@@ -46,6 +47,27 @@ describe.if(!!helm)("the Helm chart", () => {
     for (const d of [web, worker]) expect(d.spec.template.spec).toMatchObject({ automountServiceAccountToken: false, containers: [{ securityContext: { readOnlyRootFilesystem: true } }] });
   }, SLOW);
 
+  test("the System page's rights: this release's Deployments and pods, for the web pods only", async () => {
+    const { docs, err } = await render(...values("postgres"), "--set", "system.kubernetes=true");
+    expect(err).toBe("");
+    const [role, binding] = [of(docs, "Role")[0], of(docs, "RoleBinding")[0]];
+    const two = ["demo-corev-web", "demo-corev-worker"];
+    expect(role.rules.map((r: any) => [r.resources.join(), r.resourceNames ?? null, r.verbs.join()])).toEqual([
+      ["deployments", two, "get"],
+      ["deployments/scale", two, "get,patch"],
+      ["horizontalpodautoscalers", two, "get"],
+      ["pods", null, "list,delete"],
+      ["pods", null, "list"],
+    ]);
+    expect(of(docs, "ClusterRole")).toEqual([]);
+    const [web, worker] = two.map((n) => of(docs, "Deployment").find((d) => d.metadata.name === n).spec.template.spec);
+    expect(binding.subjects).toEqual([expect.objectContaining({ kind: "ServiceAccount", name: web.serviceAccountName })]);
+    expect([web.automountServiceAccountToken, worker.automountServiceAccountToken]).toEqual([true, false]);
+    const env = (s: any) => s.containers[0].env.find((e: any) => e.name === "COREV_KUBERNETES")?.value;
+    expect(parseKubeConfig(env(web))).toEqual({ release: "demo", web: { name: two[0]!, min: 1, max: 10 }, worker: { name: two[1]!, min: 1, max: 20 } });
+    expect(env(worker)).toBeUndefined();
+  }, SLOW);
+
   test("refuses what can't work or isn't safe", async () => {
     const tag = ["--set", "image.tag=t"];
     const key = ["--set", "masterKey.existingSecret=k"];
@@ -57,6 +79,11 @@ describe.if(!!helm)("the Helm chart", () => {
       [[...tag, ...key, "--set", `database.url=postgres://corev:${["pass", "word"].join("")}@db/corev`], "has a password in it"],
       [[...tag, "--set", "edition=personal,ingress.enabled=true,host=c.example.com"], "no sign-in"],
       [[...tag, ...key, "--set", "ingress.enabled=true"], "needs host"],
+      [[...tag, ...key, "--set", "system.kubernetes=true"], "needs mode: replicas"],
+      [[...values("postgres"), "--set", "system.kubernetes=true,serviceAccount.create=false"], "an account of corev's own"],
+      [[...values("postgres"), "--set", "system.kubernetes=true,edition=personal"], "needs edition: enterprise"],
+      [[...values("postgres"), "--set", "system.kubernetes=true,system.limits.worker.min=0"], "min is at least 1"],
+      [[...values("postgres"), "--set", "system.kubernetes=true,web.autoscaling.enabled=false,web.replicas=11"], "outside system.limits.web"],
       [[...tag, ...key, "--set", "metrics.enabled=true"], "metrics.tokenSecret or metrics.allow"],
     ];
     const got = await Promise.all(cases.map(([args]) => render(...args)));

@@ -27,7 +27,7 @@ export function Section({ title, icon, description, action, children, footer, cl
 export function Stepper({ id, value, min, max, onChange, disabled, label }: { id: string; value: number; min: number; max: number; onChange: (n: number) => void; disabled?: boolean; label: string }) {
   return (
     <ButtonGroup aria-label={label} className="w-fit! shrink-0">
-      <Button type="button" variant="outline" size="icon" aria-label={`Fewer ${label.toLowerCase()}`} disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - 1))}>
+      <Button type="button" variant="outline" size="icon" aria-label={`Fewer ${label.toLowerCase()}`} disabled={disabled || value <= min} onClick={() => onChange(Math.min(max, Math.max(min, value - 1)))}>
         <Minus />
       </Button>
       <Input

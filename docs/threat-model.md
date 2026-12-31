@@ -33,6 +33,7 @@ What corev protects, from whom, where the trust boundaries are, and what each de
 5. corev ↔ git hosts and other outbound URLs: reading changes, posting comments, alert webhooks.
 6. Repo content ↔ corev's instructions: guideline files, repo skills and memory read from the repo.
 7. With [several servers](scaling.md): web replicas ↔ worker replicas, over the network.
+8. With [`system.kubernetes`](kubernetes.md#pods-on-the-system-page): web pods ↔ the Kubernetes API.
 
 ## Tenant isolation
 
@@ -54,6 +55,8 @@ Checks on both sides of the IPC channel:
 - In Enterprise, the tenant comes from the URL and is checked against the signed-in member's memberships before any call. Non-members get 404, so org ids can't be probed. Every worker method has an entry in a permission table; methods missing from it are refused.
 
 With several servers, a web replica sends the call to the worker replica that runs the workspace. Each message and each answer is sealed with AES-256-GCM, under a key derived from the master key and bound to the replica it is for and the request it answers; old and repeated messages are refused. Someone on the network between them can read, change and replay nothing, but can see who talks to whom and cut the connection. The permission checks happen on the web replica, so whoever holds the master key can ask a worker replica for anything. Worker replicas' port should still be closed to everyone else.
+
+The Kubernetes API is reached only when the chart's `system.kubernetes` is on (it is off by default), by the web pods only, and only for instance admins. The token can read and scale corev's two Deployments, and list and delete pods in corev's namespace. corev refuses to delete a pod that isn't its own, but Kubernetes can't enforce that, so whoever takes over a web pod could delete any pod in the namespace. It can't read secrets or change what a pod runs.
 
 The workers run as the same operating-system user as the main process. corev gives a worker nothing that leads to another tenant's data, but the files themselves stay readable to that user. Process isolation keeps one tenant's requests, keys, logins and code paths apart; it is not a boundary against someone running their own code inside a worker. See [known limits](#known-limits).
 
