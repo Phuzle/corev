@@ -70,4 +70,4 @@ A workspace runs on one worker replica at a time, the one that holds its lease i
 
 - **Files on a server aren't shared.** Reviews, settings, skills and secrets are in the database. Local git repos and a `gh` login made inside corev exist only on the server they're on: use a git account or GitHub App instead.
 - **Metrics** are per replica: scrape `/metrics` on each. Reviews and model calls are counted by the worker replicas, HTTP requests by the web replicas.
-- **The first-run setup link** is in the data folder of the web replica that started last.
+- **The first-run setup link** is in the data folder of the web replica that started last. `corev-enterprise admin reset` works in any replica: the link is in the database, and the command prints it.

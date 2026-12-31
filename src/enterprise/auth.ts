@@ -16,7 +16,7 @@ export type { EnterpriseAuth };
 
 export function enterpriseAuth(control: ControlStore): EnterpriseAuth {
   return {
-    actorOf: async (c) => (await sessionActor(c, control)) ?? (await tokenActor(c, control)),
+    actorOf: async (c, o) => (await sessionActor(c, control, o)) ?? (await tokenActor(c, control)),
     async inTenant(a, tenant, net) {
       if (net && (await orgBlock(control, tenant, a.kind === "user" ? (sessionMethod(a) ?? "") : undefined, net.ip))) return null;
       if (a.kind === "token") {

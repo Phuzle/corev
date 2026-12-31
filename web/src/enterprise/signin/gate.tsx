@@ -59,6 +59,7 @@ export function leaveSignInUrls(meta: EnterpriseMeta) {
   const p = window.location.pathname;
   if (p !== "/signin" && !p.startsWith("/setup/")) return;
   window.history.replaceState(null, "", "/");
+  if (p.startsWith("/setup/") && !meta.me.instance_admin) queueMicrotask(() => toast.info("Sign out first", { description: "Then open the setup link again." }));
   if (callbackError) queueMicrotask(() => toast.error("Couldn't sign in", { description: callbackError }));
 }
 

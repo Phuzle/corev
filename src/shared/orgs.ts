@@ -177,3 +177,37 @@ export interface RolesInfo {
   matrix: Record<OrgRole, string[]>;
   counts: Record<OrgRole, number>;
 }
+
+// ---- instance users (GET /api/instance/users, PUT /api/instance/users/:id)
+
+/** A way one person signs in. Chat accounts they only linked aren't listed. */
+export interface InstanceUserIdentity {
+  provider: string;
+  /** The provider's name in the instance's sign-in settings. */
+  name: string;
+  /** Which logo to show ("github", "okta"); "" for none. */
+  brand: string;
+  login: string | null;
+}
+
+/** Someone with an account on this instance, as the instance admin's Users page shows them. */
+export interface InstanceUser extends PersonRef {
+  avatar: string | null;
+  instance_admin: boolean;
+  /** The account is turned off: they can't sign in, and nothing acts as them. */
+  disabled: boolean;
+  created_at: number;
+  /** Their last sign-in, not their last request; null when they never signed in. */
+  signed_in_at: number | null;
+  identities: InstanceUserIdentity[];
+  orgs: { id: string; name: string }[];
+  /** Working API tokens, in every organization. */
+  tokens: number;
+  /** Apps connected to corev's MCP server as them, in every organization. */
+  apps: number;
+}
+
+export interface InstanceUserWrite {
+  instance_admin?: boolean;
+  disabled?: boolean;
+}

@@ -19,7 +19,7 @@ corev version       # print the version
 corev --version     # edition, version and copyright
 ```
 
-`corev-enterprise` takes the same commands. `corev dev seed` adds a Demo workspace with finished reviews; it works in source checkouts, or with `COREV_DEV=1`.
+`corev-enterprise` takes the same commands, plus `corev-enterprise admin reset` for when [no admin can sign in](enterprise.md#when-no-admin-can-sign-in). `corev dev seed` adds a Demo workspace with finished reviews; it works in source checkouts, or with `COREV_DEV=1`.
 
 ## The page
 

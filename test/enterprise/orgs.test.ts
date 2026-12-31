@@ -12,6 +12,7 @@ runEnterprise("members.ent.ts");
 runEnterprise("teams.ent.ts");
 runEnterprise("invites.ent.ts");
 runEnterprise("tokens.ent.ts");
+runEnterprise("users.ent.ts");
 runEnterprise("local-repos.ent.ts");
 
 describe("org helpers", () => {

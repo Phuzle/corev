@@ -166,6 +166,23 @@ describe("a review from Discord", () => {
     expect(buttonsOf(view(m2)).map((b) => b.label)).toEqual(["Open in corev"]);
   });
 
+  test("Enterprise: someone who just lost access can't press a button or start a review a moment later", async () => {
+    const members: Record<string, Actor> = { "3003": member("max", "maintainer") };
+    const { dc, corev, rt } = await rig({ edition: "enterprise", members });
+    dc.mention("3003", "review acme/web#1");
+    const msg = await until(() => dc.inChannel()[0], 2000, "started");
+    corev.finish(rt, "rev-1");
+    const post = await until(() => buttonsOf(view(msg)).find((b) => b.custom_id?.startsWith(DISCORD_POST)), 2000, "post button");
+    delete members["3003"]; // their account was turned off
+    dc.press("3003", msg, post.custom_id);
+    const refusals = () => dc.messages.filter((m) => String(m.body.content).includes("I don't know who you are in corev")).length;
+    await until(() => refusals() === 1, 2000, "button refused");
+    dc.mention("3003", "review acme/web#2");
+    await until(() => refusals() === 2, 2000, "command refused");
+    expect(corev.posted.length).toBe(0);
+    expect(corev.started.length).toBe(1);
+  });
+
   test("strangers get a private answer by DM; chatter without a mention is ignored", async () => {
     const { dc, corev } = await rig();
     dc.chatter("2001", "review acme/web#1");

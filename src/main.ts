@@ -39,7 +39,9 @@ Usage:
   corev mcp                 corev's MCP server over stdio, for Claude Code and other agents (corev mcp --help)
   corev db migrate|check    the database: migrations, health, SQLite → PostgreSQL (corev db --help)
   corev backup              a consistent copy of all data, as SQLite files
-  corev version
+${EDITION === "enterprise" ? `  corev-enterprise admin reset
+                            on the server: a one-time link to become an instance admin, when no admin can sign in
+` : ""}  corev version
 
 Options:
   --port=N                  port to listen on (default ${DEFAULT_PORT}, or $COREV_PORT)
@@ -401,5 +403,9 @@ const sub = process.argv[2];
 if (sub === "review") process.exitCode = await (await import("./cli/review")).runReviewCli(process.argv.slice(3));
 else if (sub === "db" || sub === "backup") process.exitCode = await (await import("./cli/db")).runDbCli(sub, process.argv.slice(3));
 else if (sub === "mcp") process.exitCode = await (await import("./integrations/mcp/stdio")).runMcpStdio(process.argv.slice(3));
-else if (process.argv.includes("--help") || process.argv.includes("-h")) console.log(HELP);
+else if (sub === "admin") {
+  const ext = enterprise();
+  if (!ext) die("`admin` is for corev-enterprise: corev for one person has no accounts");
+  process.exitCode = await ext.adminCli(process.argv.slice(3));
+} else if (process.argv.includes("--help") || process.argv.includes("-h")) console.log(HELP);
 else await main();

@@ -6,6 +6,7 @@ import type { OrmDb } from "../../store/orm";
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { signInSettings } from "../instance/settings";
 import { ipAllowed } from "../../auth/client-ip";
+import { ACCOUNT_OFF } from "./session";
 import { autoJoinOrgs, emailDomain, orgSignInPolicy } from "./policy";
 
 // People and how they sign in. A sign-in finds the identity (provider + subject); else the
@@ -49,9 +50,9 @@ export async function userByEmail(control: ControlStore, email: string, db: OrmD
   const u = control.orm.t.users;
   return ((await db.select().from(u).where(eq(u.email, normalEmail(email))))[0] as UserRow | undefined) ?? null;
 }
-export async function anyInstanceAdmin(control: ControlStore): Promise<boolean> {
+export async function anyInstanceAdmin(control: ControlStore, db: OrmDb = control.orm.db): Promise<boolean> {
   const u = control.orm.t.users;
-  return (await control.orm.db.select({ id: u.id }).from(u).where(and(eq(u.instance_admin, 1), eq(u.disabled, 0))).limit(1)).length > 0;
+  return (await db.select({ id: u.id }).from(u).where(and(eq(u.instance_admin, 1), eq(u.disabled, 0))).limit(1)).length > 0;
 }
 
 const newUserId = () => `u_${randomBytes(9).toString("base64url")}`;
@@ -111,7 +112,7 @@ export async function upsertUser(control: ControlStore, p: Profile, opts: { setu
         .set({ email, login: p.login ?? null, last_used: now })
         .where(and(eq(ids.provider, p.provider), eq(ids.subject, p.subject)));
     }
-    if (user.disabled) throw new HttpError(403, "this account is turned off: ask an instance admin");
+    if (user.disabled) throw new HttpError(403, ACCOUNT_OFF);
     // Fill in a name or picture the user doesn't have yet.
     if ((!user.name && p.name) || (!user.avatar && p.avatar)) {
       await db

@@ -59,8 +59,8 @@ export interface ChatRuntimeOptions {
   editEveryMs?: number;
   /** Commands per chat user per window. */
   rate?: { count: number; windowMs: number };
-  /** How long a resolved member is reused before asking main again. */
-  memberTtlMs?: number;
+  /** How long the app's answer about someone's email is reused. */
+  emailTtlMs?: number;
 }
 
 const ACTIVE = new Set(["queued", "fetching", "waiting_ci", "reviewing"]);
@@ -168,7 +168,7 @@ export function reviewReply(j: Job, url: string, opts: { mayPost?: boolean; note
 export class ChatRuntime {
   private adapters = new Map<string, { record: IntegrationRecord; adapter: ChatAdapter }>();
   private hits = new Map<string, number[]>();
-  private members = new Map<string, { who: Actor | null; at: number }>();
+  private emails = new Map<string, { found: { email: string; verified: boolean } | null; at: number }>();
   /** Review ids with a chat message to keep current, loaded once from chat_threads. */
   private tracked: Promise<Set<string>> | null = null;
   /** changed() calls still working out what to do; settle() waits for them. */
@@ -183,7 +183,7 @@ export class ChatRuntime {
     private threads: () => ChatThreadStore,
     opts: ChatRuntimeOptions = {},
   ) {
-    this.opts = { editEveryMs: opts.editEveryMs ?? 2000, rate: opts.rate ?? { count: 8, windowMs: 60_000 }, memberTtlMs: opts.memberTtlMs ?? 30_000 };
+    this.opts = { editEveryMs: opts.editEveryMs ?? 2000, rate: opts.rate ?? { count: 8, windowMs: 60_000 }, emailTtlMs: opts.emailTtlMs ?? 30_000 };
   }
 
   /** A running connection's adapter; returns the detach function (call it on stop). */
@@ -242,7 +242,6 @@ export class ChatRuntime {
         if (!ent) return void (await ctx.tell(`This corev doesn't link accounts: it lets in the ${app} user IDs on its allowlist (corev → Integrations → ${app}). Yours is \`${user.id}\`.`));
         if (cmd.cmd === "unlink") {
           const n = await this.deps.unlink(user);
-          this.members.delete(`${record.id}|${record.updated_at}|${user.id}`);
           await this.deps.audit(`${user.provider}:${chatSubject(user)}`, "chat.unlinked", record.id, { removed: n });
           return void (await ctx.tell(n ? `Done: this ${app} account is no longer linked to corev.` : `This ${app} account has no link made from chat. If you signed in to corev with ${app}, that sign-in still identifies you.`));
         }
@@ -458,21 +457,20 @@ export class ChatRuntime {
       if (cfg.allow.some((a) => a.toLowerCase() === user.id.toLowerCase())) return { who: PERSONAL_ACTOR };
       return { refuse: `You're not on this bot's allowlist. Ask whoever runs corev to add your ${app} user ID \`${user.id}\` in corev → Integrations → ${app}.` };
     }
-    // Keyed by the record's version: a settings change (email matching on or off) asks main again.
-    const k = `${record.id}|${record.updated_at}|${user.id}`;
-    const hit = this.members.get(k);
-    let who: Actor | null;
-    if (hit && hit.at > Date.now() - this.opts.memberTtlMs) who = hit.who;
-    else {
-      let u = user;
-      if (cfg.match_email && !u.email && adapter.email) {
-        const e = await adapter.email(u).catch(() => null);
-        if (e) u = { ...u, email: e.email, emailVerified: e.verified };
+    // Who they are is asked every time: a changed role, a suspension or a turned-off account counts at once.
+    // Only the app's answer about their email is kept a moment.
+    let u = user;
+    if (cfg.match_email && !u.email && adapter.email) {
+      const k = `${record.id}|${user.id}`;
+      let hit = this.emails.get(k);
+      if (!hit || hit.at <= Date.now() - this.opts.emailTtlMs) {
+        hit = { found: await adapter.email(u).catch(() => null), at: Date.now() };
+        this.emails.set(k, hit);
+        if (this.emails.size > 5000) this.emails.delete(this.emails.keys().next().value!);
       }
-      who = await this.deps.member(u, cfg.match_email);
-      this.members.set(k, { who, at: Date.now() });
-      if (this.members.size > 5000) this.members.delete(this.members.keys().next().value!);
+      if (hit.found) u = { ...u, email: hit.found.email, emailVerified: hit.found.verified };
     }
+    const who = await this.deps.member(u, cfg.match_email);
     if (who) return { who };
     return {
       refuse: `I don't know who you are in corev yet. Say \`@corev link\` and open the link I send you to connect your ${app} account${cfg.match_email ? ", or use the same verified email in both" : ""}.`,
