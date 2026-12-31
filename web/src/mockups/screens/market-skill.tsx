@@ -1,15 +1,16 @@
-// One marketplace skill: SKILL.md, versions, changelog, evals, files; install, pin, update.
+// One marketplace skill: its text, files and versions; install, pin, update.
 // The "skill-update" screen is this page with the Update dialog open.
 import { cn } from "cn";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Bot,
   Check,
   CircleAlert,
   CircleArrowUp,
   CircleCheck,
-  Clock,
+  CircleDashed,
   Download,
   FileCode,
   Files,
@@ -17,14 +18,15 @@ import {
   Fingerprint,
   FlaskConical,
   FolderSearch,
+  Lock,
   Pin,
   PinOff,
   Scale,
-  ScrollText,
   Search,
   ShieldCheck,
   Tag,
   Trash2,
+  UserRound,
 } from "lucide-react";
 import { useState } from "react";
 import Markdown, { type Components } from "react-markdown";
@@ -48,14 +50,17 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Toggle } from "@/components/ui/toggle";
-import { type EvalFixture, marketSkillDetail, registryCategoryAgents, registryLanguageLabels, registryLanguagePaths, type RegistrySkill, registrySkills, skillRegistries, webhookFixtures } from "../data";
-import { Code, Monogram, PageHeader } from "../kit";
+import { type EvalFixture, marketSkillDetail, registryCategoryAgents, registryLanguageLabels, registryLanguagePaths, type RegistrySkill, registrySkills, skillRegistries, tagsOf, webhookFixtures } from "../data";
+import { Code, PageHeader } from "../kit";
+import { Hint, IconAction, IconTip, LoadFailed, StateBar, useMockParam } from "../lib/states";
 import { useNav } from "../lib/nav";
 import { InstallReviewDialog } from "./skill-install-review";
-import { EvalsLine, GitHostIcon, LanguageChips, LanguageIcon, PrivateRegistryBadge, VerifiedBadge } from "./skill-market";
+import { CategoryIcon, EvalsLine, LanguageIcon, LanguageMarks, Publisher } from "./skill-market";
+import { SourceMark } from "./skill-sources";
 
 type Installed = NonNullable<RegistrySkill["installed"]>;
 type DiffKind = "ctx" | "add" | "del";
@@ -135,8 +140,9 @@ function hash(s: string) {
 function derive(s: RegistrySkill): Detail {
   const h = hash(s.name);
   const checksum = `sha256:${h.slice(0, 4)}…${h.slice(4, 8)}`;
-  const agents = registryCategoryAgents[s.category];
-  const paths = [...new Set(s.languages.flatMap((l) => registryLanguagePaths[l] ?? [`**/*.${l}`]))];
+  const tags = tagsOf(s);
+  const agents = tags.category ? registryCategoryAgents[tags.category] : [];
+  const paths = [...new Set(tags.languages.flatMap((l) => registryLanguagePaths[l] ?? [`**/*.${l}`]))];
   const reg = skillRegistries.find((r) => r.name === s.registry);
   const repo = reg?.kind === "private" ? `github.acme.dev/platform/corev-skills/skills/${s.name}` : `github.com/${s.registry}/tree/main/skills/${s.name}`;
   // "Pod security: root users, missing limits…" → one bullet per item.
@@ -148,10 +154,7 @@ function derive(s: RegistrySkill): Detail {
   const skillMd = `---
 name: ${s.name}
 description: ${s.description}
-languages: [${s.languages.join(", ")}]
-paths: [${paths.map((p) => `"${p}"`).join(", ")}]
-agents: [${agents.join(", ")}]
----
+${tags.languages.length ? `languages: [${tags.languages.join(", ")}]\npaths: [${paths.map((p) => `"${p}"`).join(", ")}]\nagents: [${agents.join(", ")}]\n` : ""}---
 
 # ${s.name}
 
@@ -187,33 +190,109 @@ function detailFor(s: RegistrySkill): Detail {
   return derive(s);
 }
 
-export default function MarketSkillScreen() {
-  const { params, go } = useNav();
-  const name = params.skill || "webhook-delivery";
-  const skill = registrySkills.find((s) => s.name === name);
-
-  if (!skill)
-    return (
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <Search />
-          </EmptyMedia>
-          <EmptyTitle>No skill called {name}</EmptyTitle>
-          <EmptyDescription>It may have been removed from its registry.</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" onClick={() => go("skill-market")}>
-            <ArrowLeft /> Back to the Marketplace
-          </Button>
-        </EmptyContent>
-      </Empty>
-    );
-
-  return <SkillDetail key={skill.name} skill={skill} />;
+/** Made-up text for the files that aren't SKILL.md. */
+function fileText(path: string, d: Detail) {
+  if (path === "SKILL.md") return d.skillMd;
+  if (path.includes("retry")) return "# Retry schedules\n\n| Attempt | Wait |\n| --- | --- |\n| 1 | 0 s |\n| 2 | 30 s, ±20% |\n| 3 | 2 min, ±20% |\n| 4 | 10 min, ±20% |\n\nStop after 6 attempts and move the event to the dead-letter queue.";
+  if (path.includes("signatures")) return "# Signatures\n\n- HMAC-SHA256 over the raw body, before parsing.\n- Compare in constant time.\n- Accept the old and the new secret while a key is being replaced.";
+  return "# Evals\n\nEach folder in fixtures/ holds a diff and the findings it should produce.";
 }
 
-function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
+const skillStates = [
+  { value: "normal", label: "Normal" },
+  { value: "untagged", label: "No category" },
+  { value: "installed", label: "Installed" },
+  { value: "loading", label: "Loading" },
+  { value: "gone", label: "Empty (gone)" },
+  { value: "error", label: "Error" },
+  { value: "viewonly", label: "No permission" },
+] as const;
+
+export default function MarketSkillScreen() {
+  const { params, go, screen } = useNav();
+  const state = useMockParam(skillStates);
+  // Opened from Browse the address names the skill; on its own, the state picks one that shows it.
+  const name = params.skill || (screen === "skill-update" || state === "installed" ? "webhook-delivery" : state === "untagged" ? "commit-messages" : "k8s-hardening");
+  const found = registrySkills.find((s) => s.name === name);
+  const skill = found && state === "untagged" ? { ...found, untagged: true, installed: undefined } : found;
+  const bar = screen === "market-skill" && <StateBar options={skillStates} className="mb-6" />;
+
+  if (state === "loading")
+    return (
+      <>
+        {bar}
+        <div className="space-y-4" role="status" aria-label="Loading the skill">
+          <Skeleton className="h-8 w-64 max-w-full" />
+          <Skeleton className="h-4 w-96 max-w-full" />
+          <Skeleton className="h-6 w-72 max-w-full" />
+          <Skeleton className="mt-8 h-96 w-full rounded-xl" />
+        </div>
+      </>
+    );
+  if (state === "error")
+    return (
+      <>
+        {bar}
+        <LoadFailed title={`Couldn't load ${name}`}>Its source didn't answer.</LoadFailed>
+      </>
+    );
+  if (!skill || state === "gone")
+    return (
+      <>
+        {bar}
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Search />
+            </EmptyMedia>
+            <EmptyTitle>{name} is gone</EmptyTitle>
+            <EmptyDescription>Its source no longer offers it.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" onClick={() => go("skill-market")}>
+              <ArrowLeft /> Back to the Marketplace
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </>
+    );
+
+  return (
+    <>
+      {bar}
+      <SkillDetail key={`${skill.name}|${state}`} skill={skill} canInstall={state !== "viewonly"} />
+    </>
+  );
+}
+
+function FilesPanel({ d }: { d: Detail }) {
+  const [path, setPath] = useState(d.files[0]!.path);
+  return (
+    <Card className="grid gap-0 py-0 md:grid-cols-[15rem_minmax(0,1fr)]">
+      <ul className="border-b p-2 md:border-r md:border-b-0" aria-label="Files">
+        {d.files.map((f) => (
+          <li key={f.path}>
+            <button
+              type="button"
+              aria-pressed={path === f.path}
+              onClick={() => setPath(f.path)}
+              className={cn("flex w-full items-center gap-2 rounded-md px-2 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50", path === f.path && "bg-muted font-medium")}
+            >
+              <FileText className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate font-mono text-xs" title={f.path}>
+                {f.path}
+              </span>
+              <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{f.size}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <pre className="min-w-0 p-4 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">{fileText(path, d)}</pre>
+    </Card>
+  );
+}
+
+function SkillDetail({ skill: s, canInstall }: { skill: RegistrySkill; canInstall: boolean }) {
   const { screen } = useNav();
   const d = detailFor(s);
   const latest = s.version;
@@ -224,10 +303,11 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
   const [raw, setRaw] = useState(false);
 
   const registry = skillRegistries.find((r) => r.name === s.registry);
-  const isPrivate = registry?.kind === "private";
   const hasUpdate = installed !== null && installed.version !== latest;
   const { pairs, body } = splitSkillMd(d.skillMd);
-  const langs = s.languages.filter((l) => l !== "any");
+  const extra = pairs.filter(([k]) => k !== "name" && k !== "description");
+  const tags = tagsOf(s);
+  const why = canInstall ? null : "Needs skills.manage";
 
   const pin = (value: string) => {
     if (value === "unpinned") {
@@ -255,47 +335,27 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
     <>
       <PageHeader
         title={
-          <span className="flex flex-wrap items-center gap-2">
+          <span className="flex flex-wrap items-baseline gap-x-3">
             <span className="font-mono break-all">{s.name}</span>
-            {s.verified && <VerifiedBadge />}
-            <Badge variant="outline" className="font-mono">
-              v{latest}
-            </Badge>
+            <span className="font-mono text-sm font-normal text-muted-foreground">v{latest}</span>
           </span>
         }
         description={s.description}
-      >
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <Monogram text={s.author.replace(/^@/, "").slice(0, 2).toUpperCase()} size="sm" />
-            <span className="font-medium text-foreground">{s.author}</span>
-          </span>
-          <span className="flex items-center gap-1">
-            <Scale className="size-3.5" /> {s.licence || "No licence stated"}
-          </span>
-          {isPrivate ? (
-            <PrivateRegistryBadge registry={s.registry} />
-          ) : (
-            <span className="flex items-center gap-1">
-              <GitHostIcon url={registry?.url ?? ""} tone="mono" className="size-3.5" /> {s.registry}
-            </span>
-          )}
-          <span className="flex min-w-0 items-center gap-1">
-            <Fingerprint className="size-3.5 shrink-0" /> <Code className="min-w-0 truncate">{d.checksum}</Code>
-          </span>
-          <LanguageChips languages={s.languages} />
-        </div>
-        {/* Install state and actions. Full width, so it wraps next to the sidebar on tablets. */}
-        <div className="flex flex-wrap items-center gap-2">
-          {installed ? (
+        actions={
+          why ? (
+            <IconTip label={why} name={`Install: ${why}`} className="cursor-not-allowed">
+              <Button asChild variant="outline" className="pointer-events-none opacity-60">
+                <span>
+                  <Lock /> {installed ? "Installed" : "Install"}
+                </span>
+              </Button>
+            </IconTip>
+          ) : installed ? (
             <>
-              <Badge className={cn("h-6 gap-1", installedClass)}>
-                <Check /> Installed v{installed.version}
-              </Badge>
-              {installed.pinned && (
-                <Badge variant="secondary" className="h-6 gap-1">
-                  <Pin /> Pinned
-                </Badge>
+              {hasUpdate && (
+                <Button onClick={() => setUpdateOpen(true)}>
+                  <CircleArrowUp /> Update to v{latest}
+                </Button>
               )}
               <Select value={installed.pinned ? String(installed.version) : "unpinned"} onValueChange={pin}>
                 <SelectTrigger className="w-36" aria-label="Pin a version">
@@ -313,44 +373,70 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                   ))}
                 </SelectContent>
               </Select>
-              {hasUpdate && (
-                <Button onClick={() => setUpdateOpen(true)}>
-                  <CircleArrowUp /> Update to v{latest}
-                </Button>
-              )}
-              <Button variant="outline" onClick={() => setUninstallOpen(true)}>
-                <Trash2 /> Uninstall
-              </Button>
+              <IconAction label="Uninstall" icon={<Trash2 />} onClick={() => setUninstallOpen(true)} />
             </>
           ) : (
             <Button onClick={() => setInstallOpen(true)}>
               <Download /> Install
             </Button>
+          )
+        }
+      >
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+          {installed && (
+            <Badge className={installedClass}>
+              <Check /> Installed v{installed.version}
+            </Badge>
+          )}
+          {tags.publisher ? (
+            <Publisher name={tags.publisher} />
+          ) : (
+            <IconTip label="The source names no publisher." className="text-muted-foreground">
+              <UserRound className="size-4" /> No publisher
+            </IconTip>
+          )}
+          {registry && (
+            <IconTip label={d.repo} name={`Source: ${d.repo}`} className="text-muted-foreground">
+              <SourceMark source={registry} tone="mono" className="size-4" /> {s.registry}
+            </IconTip>
+          )}
+          <span className={cn("inline-flex items-center gap-1.5", s.licence ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
+            <Scale className="size-4" /> {s.licence || "No licence stated"}
+          </span>
+          {tags.category && (
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <CategoryIcon category={tags.category} className="size-4" /> {tags.category}
+            </span>
+          )}
+          <LanguageMarks languages={tags.languages} />
+          {s.untagged && (
+            <IconTip label="The source gives no category or language. corev doesn't guess them." className="text-muted-foreground">
+              <CircleDashed className="size-4" /> No category or language
+            </IconTip>
           )}
         </div>
       </PageHeader>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
         <Tabs defaultValue="skill" className="min-w-0 gap-4">
           <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
             <TabsList>
               <TabsTrigger value="skill" className="px-2.5">
-                <FileText /> SKILL.md
-              </TabsTrigger>
-              <TabsTrigger value="versions" className="px-2.5">
-                <Tag /> Versions
-                <span className="text-xs text-muted-foreground tabular-nums">{d.versions.length}</span>
-              </TabsTrigger>
-              <TabsTrigger value="changelog" className="px-2.5">
-                <ScrollText /> Changelog
-              </TabsTrigger>
-              <TabsTrigger value="evals" className="px-2.5">
-                <FlaskConical /> Evals
+                <BookOpen /> Text
               </TabsTrigger>
               <TabsTrigger value="files" className="px-2.5">
                 <Files /> Files
                 <span className="text-xs text-muted-foreground tabular-nums">{d.files.length}</span>
               </TabsTrigger>
+              <TabsTrigger value="versions" className="px-2.5">
+                <Tag /> Versions
+                <span className="text-xs text-muted-foreground tabular-nums">{d.versions.length}</span>
+              </TabsTrigger>
+              {s.evals.seeded > 0 && (
+                <TabsTrigger value="evals" className="px-2.5">
+                  <FlaskConical /> Evals
+                </TabsTrigger>
+              )}
             </TabsList>
           </div>
 
@@ -358,9 +444,7 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
             <Card className="gap-0 py-0">
               <div className="flex items-center gap-2 border-b px-4 py-2">
                 <span className="font-mono text-xs font-medium">SKILL.md</span>
-                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                  {d.skillMd.split("\n").length} lines · ~{Math.round(d.skillMd.length / 4)} tokens
-                </span>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">~{Math.round(d.skillMd.length / 4)} tokens</span>
                 <Toggle size="sm" variant="outline" pressed={raw} onPressedChange={setRaw}>
                   <FileCode /> Raw
                 </Toggle>
@@ -369,16 +453,16 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                 <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed">{d.skillMd}</pre>
               ) : (
                 <div className="space-y-4 px-4 py-4">
-                  <dl className="grid gap-x-4 gap-y-1.5 rounded-lg border bg-muted/30 p-3 text-xs sm:grid-cols-[6rem_minmax(0,1fr)]">
-                    {pairs
-                      .filter(([k]) => k !== "name" && k !== "description")
-                      .map(([k, v]) => (
+                  {extra.length > 0 && (
+                    <dl className="grid gap-x-4 gap-y-1.5 rounded-lg border bg-muted/30 p-3 text-xs sm:grid-cols-[6rem_minmax(0,1fr)]">
+                      {extra.map(([k, v]) => (
                         <div key={k} className="contents">
                           <dt className="text-muted-foreground">{k}</dt>
                           <dd className="mb-1.5 font-mono break-words sm:mb-0">{v.replace(/^\[|\]$/g, "")}</dd>
                         </div>
                       ))}
-                  </dl>
+                    </dl>
+                  )}
                   <Rendered>{body}</Rendered>
                 </div>
               )}
@@ -426,30 +510,21 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
                             <Badge variant="secondary" className="gap-1">
                               <Pin /> Pinned
                             </Badge>
-                          ) : installed ? (
+                          ) : installed && !why ? (
                             <Button size="xs" variant="outline" onClick={() => pin(String(v.version))}>
                               <Pin /> Pin this version
                             </Button>
-                          ) : (
+                          ) : v.version === latest && !why ? (
                             <Button size="xs" variant="outline" onClick={() => setInstallOpen(true)}>
                               <Download /> Install
                             </Button>
-                          )}
+                          ) : null}
                         </TableCell>
                       </TableRow>
                     );
                   })}
                 </TableBody>
               </Table>
-            </Card>
-            <p className="mt-3 text-xs text-muted-foreground">A pinned skill stays on its version. Updates show up here, and nothing changes until you review the diff.</p>
-          </TabsContent>
-
-          <TabsContent value="changelog">
-            <Card>
-              <CardContent>
-                <Rendered>{d.changelog}</Rendered>
-              </CardContent>
             </Card>
           </TabsContent>
 
@@ -458,80 +533,49 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
           </TabsContent>
 
           <TabsContent value="files">
-            <Card size="sm">
-              <CardHeader>
-                <CardTitle>
-                  {d.files.length} files · {d.size}
-                </CardTitle>
-                <CardDescription>Agents read SKILL.md first and load the others with read_skill when they need them. Scripts are never run.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ul className="divide-y rounded-lg border">
-                  {d.files.map((f) => (
-                    <li key={f.path} className="flex items-center gap-2.5 px-3 py-2">
-                      <FileText className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{f.path}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{f.size}</span>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
+            <FilesPanel d={d} />
           </TabsContent>
         </Tabs>
 
-        <aside className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-1">
-          <Card size="sm">
+        <aside>
+          <Card>
             <CardHeader>
-              <CardTitle>Attaches to</CardTitle>
+              <CardTitle className="flex items-center gap-1">
+                Used by
+                <Hint about="when agents use this skill">These agents load it when a changed file matches a path. You can also pick it for one run.</Hint>
+              </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-1.5">
-                <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <Bot className="size-3.5" /> Agents
+            <CardContent className="space-y-5">
+              {d.agents.length === 0 && (
+                <p className="flex items-center gap-2 text-muted-foreground">
+                  <Bot className="size-4" /> Any agent
+                  <Hint about="skills without agents or paths">It names no agents or paths, so agents choose it from its description.</Hint>
                 </p>
-                <div className="flex flex-wrap gap-1">
+              )}
+              {d.agents.length > 0 && (
+                <ul className="space-y-2">
                   {d.agents.map((a) => (
-                    <Badge key={a} variant="outline" className="font-normal">
-                      <Bot /> {a}
-                    </Badge>
+                    <li key={a} className="flex items-center gap-2">
+                      <Bot className="size-4 text-muted-foreground" /> {a}
+                    </li>
                   ))}
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <FolderSearch className="size-3.5" /> Paths
-                </p>
-                <ul className="space-y-1">
+                </ul>
+              )}
+              {d.paths.length > 0 && (
+                <ul className="space-y-2">
                   {d.paths.map((p) => (
-                    <li key={p}>
+                    <li key={p} className="flex items-start gap-2">
+                      <FolderSearch className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <Code className="text-xs break-all">{p}</Code>
                     </li>
                   ))}
                 </ul>
+              )}
+              <div className="flex min-w-0 items-center gap-2 border-t pt-4 text-muted-foreground">
+                <Fingerprint className="size-4 shrink-0" />
+                <Code className="min-w-0 truncate text-xs">{d.checksum}</Code>
+                <Hint about="the checksum">What you install is these exact files. A change at the source arrives as an update to review.</Hint>
               </div>
-              <div className="space-y-1.5 rounded-lg bg-muted/50 p-3">
-                <p className="text-xs font-medium">Attached automatically when…</p>
-                <p className="text-xs text-muted-foreground">
-                  a changed file matches one of these paths
-                  {langs.length > 0 ? `, or is written in ${listJoin(langs.map(langName))}` : ""}. Only the agents above load it. You can also pick it by hand in the run options.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>Source</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1.5 text-xs">
-              <p className="flex items-start gap-1.5 font-mono break-all text-muted-foreground">
-                <GitHostIcon url={d.repo} tone="mono" className="mt-px size-3.5" />
-                <span className="min-w-0">{d.repo}</span>
-              </p>
-              <p className="flex items-center gap-1.5 text-muted-foreground">
-                <Clock className="size-3.5 shrink-0" /> Updated {s.updated} · {d.size}
-              </p>
             </CardContent>
           </Card>
         </aside>
@@ -559,10 +603,6 @@ function SkillDetail({ skill: s }: { skill: RegistrySkill }) {
       </AlertDialog>
     </>
   );
-}
-
-function listJoin(xs: string[]) {
-  return xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`;
 }
 
 const langName = (l: string) => registryLanguageLabels[l] ?? l;

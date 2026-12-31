@@ -96,6 +96,8 @@ export default function SkillsScreen() {
 
   const set = (k: string, v: string[]) => go(screen, { ...params, [k]: joinParam(v) });
   const f = Object.fromEntries(FILTERS.map((k) => [k, listParam(params, k)]));
+  // On the Marketplace screens ?state= is the mockup state, not this filter.
+  f.state = f.state.filter((v) => ["on", "off", "update"].includes(v));
   // The "Updates to review" mockup opens with the update filter on.
   if (screen === "skill-updates" && params.state === undefined) f.state = ["update"];
   const all = useMemo(() => skills.filter((s) => !deleted.includes(s.id)), [deleted]);

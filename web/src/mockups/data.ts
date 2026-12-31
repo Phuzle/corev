@@ -2019,6 +2019,10 @@ export interface RegistrySkill {
   evals: { seeded: number; found: number; clean: number; falsePositives: number };
   /** Installed in the current workspace/org, and pinned or following latest. */
   installed?: { version: number; pinned: boolean };
+  /** Its source gives no category or language. Read those through `tagsOf`. */
+  untagged?: boolean;
+  /** Its source has no index.json to name a publisher. */
+  noPublisher?: boolean;
 }
 
 export const registrySkills: RegistrySkill[] = [
@@ -2039,11 +2043,20 @@ export const registrySkills: RegistrySkill[] = [
   // Private registry (Enterprise demo org)
   { name: "acme-ledger-rules", description: "Acme's double-entry ledger rules: balanced postings, immutable journal rows, minor units only.", author: "Acme Platform", verified: false, version: 12, licence: "Proprietary", languages: ["typescript", "sql"], category: "Payments", updated: "yesterday", registry: "acme/corev-skills", evals: { seeded: 9, found: 9, clean: 3, falsePositives: 0 }, installed: { version: 12, pinned: true } },
   { name: "acme-auth-lib", description: "Use @acme/auth for every route: no hand-rolled JWT parsing, scopes checked server-side.", author: "Acme Security", verified: false, version: 6, licence: "Proprietary", languages: ["typescript", "go"], category: "Security", updated: "4 days ago", registry: "acme/corev-skills", evals: { seeded: 7, found: 6, clean: 3, falsePositives: 0 } },
-  { name: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", author: "@lena-k", verified: false, version: 3, licence: "Apache-2.0", languages: ["any"], category: "Docs", updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: 3, pinned: true } },
-  { name: "commit-messages", description: "Conventional commit format for PR titles.", author: "@lena-k", verified: false, version: 1, licence: "", languages: ["any"], category: "Docs", updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: 1, pinned: true } },
+  { name: "pr-size-limits", description: "Flags PRs over the team's size limit and asks for a split plan.", author: "@lena-k", verified: false, version: 3, licence: "Apache-2.0", languages: ["any"], category: "Docs", updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: 3, pinned: true }, untagged: true, noPublisher: true },
+  { name: "commit-messages", description: "Conventional commit format for PR titles.", author: "@lena-k", verified: false, version: 1, licence: "", languages: ["any"], category: "Docs", updated: "2 h ago", registry: "lena-k/review-skills", evals: { seeded: 0, found: 0, clean: 0, falsePositives: 0 }, installed: { version: 1, pinned: true }, untagged: true, noPublisher: true },
   { name: "acme-k8s-baseline", description: "Acme's cluster rules: resource limits, no hostPath, images from the internal registry only.", author: "Acme Platform", verified: false, version: 3, licence: "Proprietary", languages: ["yaml"], category: "Infra", updated: "today", registry: "skills.acme.internal", evals: { seeded: 6, found: 6, clean: 2, falsePositives: 0 }, installed: { version: 2, pinned: false } },
-  { name: "acme-pii-fields", description: "Which fields count as PII at Acme, and where they may be logged.", author: "Acme Security", verified: false, version: 1, licence: "Proprietary", languages: ["any"], category: "Security", updated: "2 weeks ago", registry: "skills.acme.internal", evals: { seeded: 4, found: 4, clean: 2, falsePositives: 0 } },
+  { name: "acme-pii-fields", description: "Which fields count as PII at Acme, and where they may be logged.", author: "Acme Security", verified: false, version: 1, licence: "Proprietary", languages: ["any"], category: "Security", updated: "2 weeks ago", registry: "skills.acme.internal", evals: { seeded: 4, found: 4, clean: 2, falsePositives: 0 }, untagged: true },
 ];
+
+/** What a skill's source says about it. All three can be missing. */
+export function tagsOf(s: RegistrySkill): { category?: SkillCategory; languages: string[]; publisher?: string } {
+  return {
+    category: s.untagged ? undefined : s.category,
+    languages: s.untagged ? [] : s.languages,
+    publisher: s.noPublisher ? undefined : s.author.replace(/^@/, ""),
+  };
+}
 
 export const marketSkillName = "webhook-delivery";
 

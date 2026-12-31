@@ -3,7 +3,6 @@ import { cn } from "cn";
 // updates show the diff from the pinned copy and go through the same check. "skill-install-update",
 // "skill-install-moved" and "skill-install-nomodel" are this screen in those states.
 import {
-  BadgeCheck,
   Ban,
   CircleArrowUp,
   CircleCheck,
@@ -267,11 +266,6 @@ function SkillSummary({ r }: { r: Resolved }) {
             </Badge>
           ) : (
             <Badge variant="outline">v{r.version}</Badge>
-          )}
-          {r.verified && (
-            <Badge variant="secondary" className="gap-1">
-              <BadgeCheck /> Verified author
-            </Badge>
           )}
         </div>
         <div className="mt-1 grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2 [&>*]:min-w-0">
