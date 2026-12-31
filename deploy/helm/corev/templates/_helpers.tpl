@@ -41,6 +41,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not (include "corev.postgres" .) }}{{ fail "mode: replicas needs PostgreSQL: set database.urlSecret, or database.url" }}{{ end }}
 {{- if not .Values.masterKey.existingSecret }}{{ fail "mode: replicas needs a master key all pods share: set masterKey.existingSecret" }}{{ end }}
 {{- end }}
+{{- if and .Values.metrics.enabled (not .Values.metrics.tokenSecret.name) (not .Values.metrics.allow) }}{{ fail "metrics.enabled needs metrics.tokenSecret or metrics.allow: without one, corev refuses to show them" }}{{ end }}
 {{- if .Values.ingress.enabled }}
 {{- if not .Values.host }}{{ fail "ingress needs host: the name people open corev at" }}{{ end }}
 {{- if and (eq .Values.edition "personal") (not .Values.personal.exposeWithoutSignIn) }}{{ fail "corev Personal has no sign-in: anyone who reaches the ingress could use its keys. Use edition: enterprise, or set personal.exposeWithoutSignIn if a proxy in front signs people in" }}{{ end }}
@@ -94,6 +95,9 @@ spec:
         - name: http
           containerPort: 4985
       env:
+        # A folder of its own on the volume, which corev can make private; the volume itself belongs to root.
+        - name: COREV_HOME
+          value: /data/corev
         {{- if ne .role "all" }}
         - name: POD_IP
           valueFrom:
@@ -154,6 +158,10 @@ spec:
         {{- if $.Values.metrics.enabled }}
         - name: COREV_METRICS
           value: "1"
+        {{- with $.Values.metrics.allow }}
+        - name: COREV_METRICS_ALLOW
+          value: {{ join "," . | quote }}
+        {{- end }}
         {{- with $.Values.metrics.tokenSecret.name }}
         - name: COREV_METRICS_TOKEN
           valueFrom:

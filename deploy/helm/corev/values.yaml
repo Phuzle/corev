@@ -70,6 +70,7 @@ single:
     enabled: true
     size: 10Gi
     storageClass: ""
+    # corev's files are in the folder corev/ on it.
     existingClaim: ""
   nodeSelector: {}
   tolerations: []
@@ -121,7 +122,8 @@ capacity:
 
 metrics:
   enabled: false
-  # Scrapers send this as a bearer token. Without it, anyone who reaches a pod can read the metrics.
+  # Who may read them: scrapers that send this Secret's token, and/or these addresses or CIDR ranges. Set one.
+  allow: []
   tokenSecret:
     name: ""
     key: token

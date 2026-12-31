@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 import type { ControlStore } from "../store/control";
 
 // The replicas and what each one holds, in the control database. Every time is the database's own clock, so
@@ -40,6 +40,14 @@ export class Nodes {
     const row = { ...n, draining: n.draining ? 1 : 0, data: JSON.stringify(n.data), seen_at: this.now };
     const { id: _id, ...rest } = row;
     await this.db.insert(this.t.nodes).values(row).onConflictDoUpdate({ target: this.t.nodes.id, set: rest });
+  }
+
+  /**
+   * Forgets the server that was at this address before, after a crash: this one has its port now, and can't
+   * read what is meant for the other. What that one held stays held until its lease ends.
+   */
+  async replace(id: string, url: string) {
+    await this.db.delete(this.t.nodes).where(and(eq(this.t.nodes.url, url), ne(this.t.nodes.id, id)));
   }
 
   /** Every replica heard from within `withinMs`; forgets those silent for much longer. */

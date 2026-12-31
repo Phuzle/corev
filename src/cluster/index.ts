@@ -9,7 +9,7 @@ import type { ControlStore } from "../store/control";
 import type { Vault } from "../vault";
 import type { DrainState, Supervisor, Workers } from "../worker/supervisor";
 import { type NodeRow, Nodes, type Role } from "./nodes";
-import { NotSent, post } from "./transport";
+import { NotSent, post, Refused } from "./transport";
 import { openReply, type Reply, type Request, Requests, sealReply, sealRequest } from "./wire";
 
 // corev on several replicas (`corev serve --role=web|worker`, PostgreSQL only).
@@ -90,6 +90,7 @@ export class Cluster implements Workers {
 
   /** Joins the other replicas. Throws when the database refuses. */
   async start() {
+    await this.nodes.replace(this.id, this.o.url);
     await this.beat();
     this.timers.push(setInterval(() => void this.tick(), this.times.beat));
     if (this.o.local) this.timers.push(setInterval(() => this.fence(), Math.min(1000, this.times.fence / 4)));
@@ -224,7 +225,7 @@ export class Cluster implements Workers {
     try {
       m = this.requests.open(await req.text());
     } catch (e) {
-      console.error(`[replicas] refused a request between replicas (${(e as Error).message}). Do all replicas have the same COREV_MASTER_KEY?`);
+      console.error(`[replicas] refused a request between replicas (${(e as Error).message}). It was for a server that ran here before, or not every replica has the same COREV_MASTER_KEY`);
       return new Response(null, { status: 401 });
     }
     server.timeout(req, 0);
@@ -315,7 +316,9 @@ export class Cluster implements Workers {
         try {
           reply = node.id === this.id ? await this.here(tenant, r) : await this.send(node, { ...r, tenant, timeoutMs }, { timeoutMs: timeoutMs + 10_000 });
         } catch (e) {
-          if (!(e instanceof NotSent)) {
+          // Another server started at that address: the database says so too, and it did nothing.
+          const replaced = e instanceof Refused && (await this.look(), !this.live.some((n) => n.id === node.id));
+          if (!(e instanceof NotSent) && !replaced) {
             console.error(`[replicas] ${node.url}:`, (e as Error).message);
             throw new HttpError(503, "the server that runs this workspace stopped answering: try again in a minute");
           }

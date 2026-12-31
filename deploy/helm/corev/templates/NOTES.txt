@@ -13,7 +13,7 @@ then http://corev.localhost:4985
 
 The first person to open the setup link becomes the instance admin. It works for 24 hours, and only the newest pod has it:
 
-  kubectl -n {{ .Release.Namespace }} exec "$(kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component={{ $front }} --sort-by=.metadata.creationTimestamp -o name | tail -1)" -- cat /data/setup-link
+  kubectl -n {{ .Release.Namespace }} exec "$(kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component={{ $front }} --sort-by=.metadata.creationTimestamp -o name | tail -1)" -- cat /data/corev/setup-link
 {{- else }}
 
 corev Personal has no sign-in: whoever reaches this service can use it and its keys.

@@ -4,6 +4,8 @@ import http from "node:http";
 
 /** The connection was never made, so the other replica did nothing: safe to try elsewhere. */
 export class NotSent extends Error {}
+/** It couldn't open the message. Anyone on the network can answer this, so it alone proves nothing. */
+export class Refused extends Error {}
 
 const UNSENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "EADDRNOTAVAIL"]);
 
@@ -17,7 +19,7 @@ export function post(url: string, body: string, o: { signal: AbortSignal; onLine
     const req = http.request(url, { method: "POST", agent: false, headers: { "content-type": "text/plain", "content-length": Buffer.byteLength(body) } }, (res) => {
       if (res.statusCode !== 200) {
         res.resume();
-        return fail(new Error(`it answered ${res.statusCode}`));
+        return fail(res.statusCode === 401 ? new Refused("it couldn't open the message") : new Error(`it answered ${res.statusCode}`));
       }
       let buf = "";
       res.setEncoding("utf8");

@@ -54,6 +54,7 @@ describe.if(!!helm)("the Helm chart", () => {
       [[...tag, ...key, "--set", `database.url=postgres://corev:${["pass", "word"].join("")}@db/corev`], "has a password in it"],
       [[...tag, "--set", "edition=personal,ingress.enabled=true,host=c.example.com"], "no sign-in"],
       [[...tag, ...key, "--set", "ingress.enabled=true"], "needs host"],
+      [[...tag, ...key, "--set", "metrics.enabled=true"], "metrics.tokenSecret or metrics.allow"],
     ];
     const got = await Promise.all(cases.map(([args]) => render(...args)));
     got.forEach((r, i) => expect({ code: r.code, err: r.err }).toEqual({ code: 1, err: expect.stringContaining(cases[i]![1]) }));
