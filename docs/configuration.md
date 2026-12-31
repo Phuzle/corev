@@ -32,6 +32,24 @@ Without `--workers`, `--concurrency` and `--sandboxes`, the values come from the
 
 Lose the master key, or the Personal passphrase, and the saved secrets can't be read. Back it up apart from the data; see [backup](backup.md).
 
+## How long corev keeps data
+
+By default corev keeps everything. Two settings under **Governance → Limits & guardrails → Data** delete old data, once a day, in each workspace:
+
+| Setting | What it deletes | What it keeps |
+| --- | --- | --- |
+| **Keep reviews for (days)**, `data.retention_days` | Reviews created longer ago than that, with their diffs, findings, chat links and agent runs | A review that isn't finished, one that waits for your approval to post (or whose automatic post failed), one whose PR is in a PR group (archived groups count), and one with an issue filed from it. corev doesn't know whether that issue is still open, so any link counts |
+| **Keep audit logs for (days)**, `data.audit_retention_days`, at least 90 | Audit log entries older than that | |
+
+- Both are empty unless someone sets them, and empty deletes nothing. When several layers set one, the shortest wins.
+- Deleting can't be undone: only a [backup](backup.md) brings a review back.
+- The usage page, agent cards, limits and budgets read the same afterwards. corev keeps the totals of each deleted review (time, model, agent, repository, tokens) under a random id instead of the review's own, and who started it only until the end of that month, for their budget. An agent's **History** tab and the estimate before a run use only the reviews that are left.
+- The audit log and the trigger history can still name a deleted review by its id.
+- corev also forgets which findings of a deleted review were rejected, so a new review of the same PR can raise them again, and it no longer replies "looks fixed" under comments that review posted.
+- Each pass that deleted something writes one `data.pruned` entry to the audit log, with the counts and the date it went back to.
+- The instance's own audit log (Enterprise) follows `data.audit_retention_days` of the instance layer, set with `PUT /api/instance/policy/data.audit_retention_days`.
+- The first pass runs within an hour or so of corev starting, and not while corev is locked with a passphrase.
+
 ## Models and git hosts on this computer (Personal)
 
 With **Settings → Use this computer's logins** on, corev Personal may use credentials already on the computer when a workspace has none saved. Workers get these only in Personal; Enterprise workers never see the host's credentials.

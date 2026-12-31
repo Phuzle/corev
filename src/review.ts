@@ -21,6 +21,7 @@ import { resolveAll } from "./policy/resolve";
 import { fetchChange, providerFor, resolveRef } from "./providers";
 import type { Change, PostComment } from "./providers/types";
 import { assertTenant, policy, policyLayers, tenant } from "./worker/context";
+import { inUse, using } from "./worker/in-use";
 import { attribution, budgetsOf, checkCustomAgents, checkModel, currentWho, grantedConnectors, grantedGroup, grantsOf, requireOn, runAs, visible } from "./auth/worker";
 import { refRepoKey } from "./auth/repo";
 import { type CiGathered, CiHistory, ciSettings, gatherCi, hostFor, waitForCi, wakeWaiting } from "./ci";
@@ -83,6 +84,8 @@ export interface Job {
   group?: string;
   effort?: Effort;
   options?: RunOptions;
+  /** How it is posted, once known: what the run asked for, else the review.mode policy. */
+  mode?: "review" | "approve" | "autopost";
   runs?: AgentRun[];
   stopped?: "budget" | "cancelled";
   /** `provider:repo#number` for a single PR; null for bundles and local diffs. */
@@ -110,13 +113,15 @@ const queue: (() => void)[] = [];
 // after a newer one. The event goes out once its state is stored (alerts read it back).
 const saving = new Map<string, Promise<void>>();
 
-function save(job: Job): Promise<void> {
+/** `create`: a new review. Otherwise it's an edit, refused when the review was deleted meanwhile. */
+function save(job: Job, create = false): Promise<void> {
   const t = tenant();
   // The summary as of this call; a queued change's repo key needs the workspace, read below.
   const summary = summaryOf(job, null);
   const changes = job.changes.map((c) => ({ provider: c.provider, repo: c.repo, ref: c.ref }));
   const next = (saving.get(job.id) ?? Promise.resolve()).then(async () => {
-    await t.store.saveReview(job);
+    if (create) await t.store.saveReview(job);
+    else if (!(await t.store.updateReview(job))) throw new HttpError(404, "no such review");
     const w = await workspaceFor([{ changes }]);
     if (w) summary.repos = changes.map((c) => changeKey(c, w));
     t.emit("review", summary);
@@ -167,6 +172,9 @@ export async function listJobs(ws: string) {
   const out = [...live, ...saved].filter((j) => jobVisible(j, w)).map((j) => summaryOf(j, w));
   return out.sort((a, b) => b.created - a.created);
 }
+
+/** Is this review running, being posted or being edited in this worker now? (Its row can lag behind.) */
+export const isRunning = (id: string) => running.has(id) || inUse(id);
 
 export async function deleteJob(ws: string, id: string) {
   await getJob(ws, id); // 404 for a review the member can't see
@@ -368,9 +376,15 @@ export async function budgetUsage() {
   const budgets = budgetsOf();
   const jobs = budgets.length ? await tenant().store.reviews<Job>(1000) : [];
   const priceOf = await priceLookup(tenant().store);
+  // Reviews data.retention_days deleted this month still count against its budget.
+  const gone = budgets.length ? await tenant().store.history.keptByMember(startOfMonth()) : [];
   return budgets.map((b) => {
     const day = membersUsage(jobs, b.members, startOfDay(), priceOf);
     const month = membersUsage(jobs, b.members, startOfMonth(), priceOf);
+    for (const g of gone) {
+      const p = b.members.includes(g.member!) ? priceOf(g.model) : null;
+      if (p) month.cost += costOf(g, p);
+    }
     const lim = (v: unknown) => (typeof v === "number" ? v : null);
     return {
       scope: b.scope,
@@ -466,7 +480,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   const abort = new AbortController();
   running.set(job.id, { job, abort });
   tenant().setBusy(running.size);
-  await save(job);
+  await save(job, true);
   // A queued run starts from another run's finish: it keeps running as whoever started it.
   const who = currentWho();
   const go = (pre?: Change[]) => {
@@ -576,6 +590,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     const values = tuned.values;
     const options: RunOptions = tuned.options;
     fitGroup(options, values);
+    job.mode = options.mode ?? (values["review.mode"] as Job["mode"]) ?? "review";
     job.diffs = fetched.map((c) => safeDiff(c.diff, values));
 
     // Follow-up (§5a): build on the last finished run of this PR.
@@ -868,7 +883,7 @@ export async function postReview(ws: string, id: string, req: PostRequest, opts:
   if (posting.has(key)) throw new HttpError(409, "already posting this change");
   posting.add(key);
   try {
-    return await postOnce(ws, id, req, opts.auto === true);
+    return await using(id, () => postOnce(ws, id, req, opts.auto === true));
   } finally {
     posting.delete(key);
   }
@@ -901,10 +916,10 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   const { inline, loose, body } = buildPost(job, req, who.login);
   if (!inline.length && !loose.length && !req.summary.trim()) throw new HttpError(400, "nothing to post");
   const res = await provider.post!(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body, comments: inline });
-  // Re-read: the review may have been edited while the host was answering.
-  const latest = await getJob(ws, id);
   const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login, ...(res.ids && Object.keys(res.ids).length ? { ids: res.ids } : {}), ...(auto ? { auto: true } : {}) };
   await tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length, ...(auto ? { auto: true } : {}) } });
+  // Re-read: the review may have been edited while the host was answering.
+  const latest = await getJob(ws, id);
   latest.changes[req.change].posted = posted;
   await save(latest);
   // CI suggestions (§4a) go with the review by default, as their own comment. A failure
@@ -915,7 +930,9 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
 }
 
 /** Post the CI doctor's suggestions as their own PR comment, apart from the review. Once per change. */
-export async function postCiSuggestions(ws: string, id: string, change: number) {
+export const postCiSuggestions = (ws: string, id: string, change: number) => using(id, () => postCiNow(ws, id, change));
+
+async function postCiNow(ws: string, id: string, change: number) {
   const w = await getWorkspace(ws);
   const job = await getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
@@ -936,7 +953,9 @@ const repoScope = (c: Pick<JobChange, "provider" | "repo">) => (c.provider === "
  * A person accepts or rejects a finding. A rejection (with its reason) is kept
  * for the PR's later runs, and repeated reasons become memory proposals.
  */
-export async function setFindingState(ws: string, id: string, findingId: string, state: "open" | "accepted" | "rejected", reason: string, actor: string) {
+export const setFindingState = (ws: string, id: string, findingId: string, state: "open" | "accepted" | "rejected", reason: string, actor: string) => using(id, () => setState(ws, id, findingId, state, reason, actor));
+
+async function setState(ws: string, id: string, findingId: string, state: "open" | "accepted" | "rejected", reason: string, actor: string) {
   const job = await getJob(ws, id);
   if (running.has(id)) throw new HttpError(409, "this review is still running");
   const f = job.findings.find((x) => x.id === findingId);
@@ -979,7 +998,9 @@ async function describedChange(ws: string, id: string, change: number, perm: "re
 }
 
 /** Post the suggested title and description as a comment on the PR. */
-export async function postDescription(ws: string, id: string, change: number, edited?: { title?: string; description?: string }) {
+export const postDescription = (ws: string, id: string, change: number, edited?: { title?: string; description?: string }) => using(id, () => postDescriptionNow(ws, id, change, edited));
+
+async function postDescriptionNow(ws: string, id: string, change: number, edited?: { title?: string; description?: string }) {
   const { w, job, c, provider, who } = await describedChange(ws, id, change, "review.post");
   if (c.description!.posted) throw new HttpError(409, `already posted: ${c.description!.posted.url}`);
   if (!provider.post) throw new HttpError(400, `posting to ${c.provider} isn't supported yet`);
@@ -994,7 +1015,9 @@ export async function postDescription(ws: string, id: string, change: number, ed
 }
 
 /** Replace the PR's title and description: the one edit corev makes to a PR, off unless policy allows it. */
-export async function applyDescription(ws: string, id: string, change: number, edited: { title?: string; description?: string }) {
+export const applyDescription = (ws: string, id: string, change: number, edited: { title?: string; description?: string }) => using(id, () => applyDescriptionNow(ws, id, change, edited));
+
+async function applyDescriptionNow(ws: string, id: string, change: number, edited: { title?: string; description?: string }) {
   const { w, job, c, provider, who } = await describedChange(ws, id, change, "review.edit_description");
   const values = await policyValues(c.repo);
   const title = edited.title ?? c.description!.title;

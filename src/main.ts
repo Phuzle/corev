@@ -12,6 +12,7 @@ import { ControlStore } from "./store/control";
 import { TenantStore } from "./store/tenant";
 import { ensureDefaultTenant } from "./store/tenants";
 import { Vault } from "./vault";
+import { startRetention } from "./retention";
 import { runWorker } from "./worker/main";
 import { Supervisor } from "./worker/supervisor";
 
@@ -238,6 +239,7 @@ async function serve(o: Opts) {
   const capacity = await Capacity.open(control, o.capacity);
   const sup = new Supervisor({ control, vault, capacity });
   const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity });
+  startRetention({ control, vault, sup });
   const server = Bun.serve({ port: o.port, hostname: o.host, fetch: app.fetch, idleTimeout: 120 });
   const caps = capacity.all();
   console.log(`corev ${VERSION} (${EDITION}) listening on ${server.hostname}:${server.port}; open ${url(o)}`);

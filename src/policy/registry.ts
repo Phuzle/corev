@@ -101,7 +101,8 @@ const defs: SettingDef[] = [
   { key: "guardrails.repo_scope", group: "guardrails", label: "Repositories allowed", help: "Owners or owner/repo patterns; empty: any.", type: "string[]", default: [], merge: "override", layers: ["instance", "tenant", "team"] },
 
   // ---- data
-  { key: "data.retention_days", group: "data", label: "Keep reviews for (days)", help: "Not applied yet: corev doesn't delete old reviews or audit logs.", type: "number", min: 1, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant"] },
+  { key: "data.retention_days", group: "data", label: "Keep reviews for (days)", help: "Once a day, corev deletes older reviews with their diffs, findings and agent runs. Usage totals stay. It keeps a review that isn't finished, waits for your approval to post, is in a PR group or has a linked issue. Empty: keep everything.", type: "number", min: 1, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant"] },
+  { key: "data.audit_retention_days", group: "data", label: "Keep audit logs for (days)", help: "Once a day, corev deletes older audit log entries. At least 90. Empty: keep everything.", type: "number", min: 90, integer: true, nullable: true, default: null, merge: "min", layers: ["instance", "tenant"] },
   { key: "data.store_code", group: "data", label: "Store code with reviews", help: "Off: keep findings only, without diffs or file contents.", type: "boolean", default: true, merge: "override", layers: ["instance", "tenant"] },
 
   // ---- capacity (instance only; also settable by flags and env)

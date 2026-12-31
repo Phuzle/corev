@@ -75,7 +75,7 @@ export async function usageHistory(days: number): Promise<UsageHistory> {
   const add = (acc: ReturnType<typeof empty>, r: (typeof rows)[number], cost: number) => {
     acc.tokens += r.input + r.output;
     acc.cost_usd += cost;
-    acc.runs++;
+    acc.runs += r.runs;
     acc._reviews.add(r.review_id);
   };
   const done = ({ _reviews, ...t }: ReturnType<typeof empty>): UsageTotals => ({ ...t, reviews: _reviews.size, cost_usd: Math.round(t.cost_usd * 10_000) / 10_000 });
@@ -106,12 +106,13 @@ export async function usageHistory(days: number): Promise<UsageHistory> {
       connectors.add(conn);
       const c = (day.by_connector[conn] ??= { tokens: 0, cost_usd: 0 });
       c.tokens += r.input + r.output;
-      c.cost_usd = Math.round((c.cost_usd + cost) * 10_000) / 10_000;
+      c.cost_usd += cost;
     }
     if (r.model) add(group(models, r.model), r, cost);
     add(group(agents, r.agent), r, cost);
     if (r.repo) add(group(repos, r.repo), r, cost);
   }
+  for (const d of daily.values()) for (const c of Object.values(d.by_connector)) c.cost_usd = Math.round(c.cost_usd * 10_000) / 10_000;
   const byCost = <T extends UsageTotals>(a: T, b: T) => b.cost_usd - a.cost_usd || b.tokens - a.tokens;
   return {
     days: n,

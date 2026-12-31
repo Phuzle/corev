@@ -1,6 +1,6 @@
 import { asc } from "drizzle-orm";
 import { BUILTIN_AGENTS, BUILTIN_GROUPS } from "../engine/agents";
-import { costOf, priceLookup } from "../engine/history";
+import { costOf, dayOf, priceLookup } from "../engine/history";
 import type { AgentStats, AgentStatsResponse } from "../shared/engine";
 import { tenant } from "../worker/context";
 import type { ApiArea } from "./types";
@@ -12,7 +12,8 @@ import type { ApiArea } from "./types";
 
 async function stats(days: number): Promise<AgentStatsResponse> {
   const priceOf = await priceLookup(tenant().store);
-  const since = Date.now() - days * 86_400_000;
+  // From midnight: usage of deleted reviews is kept per day.
+  const since = dayOf(Date.now() - days * 86_400_000);
   const rows = await tenant().store.history.statsSince(since);
   const agents: Record<string, AgentStats> = {};
   const prices: AgentStatsResponse["prices"] = {};

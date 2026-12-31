@@ -49,7 +49,8 @@ export function runWorker(tenantId: string) {
     });
     ep.setHandlers(withWho(handlers()));
     setBackgroundSender((reasons) => send({ t: "bg", reasons }));
-    void (async () => {
+    // Before ready, so it never marks a review this worker started, or one a retention pass is looking at.
+    await (async () => {
       const n = await store.failUnfinished("interrupted by a restart");
       if (n) await store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
     })().catch((e) => console.error("[worker] marking interrupted reviews:", (e as Error).message));

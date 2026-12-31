@@ -485,3 +485,34 @@ export const pr_repos = table("pr_repos", {
   added_at: int().notNull(),
   added_by: text(),
 });
+
+/**
+ * What the usage page still needs from reviews that data.retention_days deleted: one row per
+ * review, day, model, agent and repo. `review` is a random key, so counts stay exact but nothing
+ * leads back to the review. `member` (for monthly budgets) is cleared once its month is over.
+ */
+export const usage_kept = table(
+  "usage_kept",
+  {
+    id: int().primaryKey().generatedByDefaultAsIdentity(),
+    review: text().notNull(),
+    member: text(),
+    /** When the review was created, for its member's month; null when it was already gone. */
+    created: int(),
+    at: int().notNull(),
+    last: int().notNull(),
+    model: text().notNull(),
+    agent: text().notNull(),
+    repo: text().notNull(),
+    runs: int().notNull(),
+    failed: int().notNull(),
+    input_tokens: int().notNull(),
+    output_tokens: int().notNull(),
+    cache_read_tokens: int().notNull(),
+    cache_write_tokens: int().notNull(),
+    ms: int().notNull(),
+    findings: int().notNull(),
+    kept: int().notNull(),
+  },
+  (t) => [index("usage_kept_at").on(t.at)],
+);
