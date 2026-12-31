@@ -22,7 +22,7 @@ helm install corev deploy/helm/corev -n corev \
   --set masterKey.existingSecret=corev-master-key
 ```
 
-Helm then prints how to open corev and where the setup link is. corev keeps SQLite on a 10 GiB volume; `helm uninstall` leaves that volume, so delete the claim yourself when you want the data gone. There is always exactly one pod, and an upgrade stops the old one before it starts the new one.
+Helm then prints how to open corev and where the setup link is. corev keeps SQLite on a 10 GiB volume, in the folder `corev`; `helm uninstall` leaves that volume, so delete the claim yourself when you want the data gone. There is always exactly one pod, and an upgrade stops the old one before it starts the new one.
 
 ## Web and worker pods
 

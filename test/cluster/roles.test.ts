@@ -45,8 +45,7 @@ describe.if(!!URL_)("corev on several replicas", () => {
   let n = 0;
   const model = slowModel();
 
-  async function serve(role: "web" | "worker" | "all", more: Record<string, string> = {}, wait = true): Promise<Server> {
-    const port = free();
+  async function serve(role: "web" | "worker" | "all", more: Record<string, string> = {}, wait = true, port = free()): Promise<Server> {
     const dir = join(home.dir, `node-${++n}`);
     mkdirSync(dir, { recursive: true });
     const proc = Bun.spawn([process.execPath, MAIN, "serve", `--role=${role}`, `--port=${port}`], {
@@ -184,6 +183,16 @@ describe.if(!!URL_)("corev on several replicas", () => {
     expect(list.map((x: any) => x.id)).toEqual([id]);
     await until("the queue to empty", async () => (await sql(`SELECT 1 FROM ${prefix}_t_${ws.replaceAll("-", "_")}.review_queue`)).length === 0);
   }, 120_000);
+
+  test("a worker replica that crashes and starts again at the same address: calls wait for it", async () => {
+    const web = await serve("web");
+    const w = await serve("worker");
+    const ws = await workspace(web, "Again");
+    await w.stop("SIGKILL");
+    await serve("worker", {}, true, w.port);
+    // The web replica still has the old one in its list, and its lease has half a minute to go.
+    expect((await api(web, "GET", `/api/w/${ws}`)).status).toBe(200);
+  }, 90_000);
 
   test("SIGTERM: a worker finishes the running review, hands over the waiting one and exits", async () => {
     const web = await serve("web");
