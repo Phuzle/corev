@@ -163,7 +163,7 @@ What this doesn't stop: a model that is persuaded anyway can still write a misle
 
 - **Comments only.** corev posts review comments and a summary. It never approves, requests changes, votes or merges. The one edit it can make is replacing the PR's title and description with its suggestion, which needs both the `review.edit_description` policy (off by default) and the permission.
 - **The AI header.** Every posted review starts with a line saying it was written by an AI model, naming the model and who posted it, and that it never approves or requests changes. It can't be turned off.
-- **Approval by default.** A review is posted only when a person clicks Post. Posting without approval (auto-post) needs the `posting.autopost_allowed` policy (off by default) and, in Enterprise, the `review.autopost` permission on that repo.
+- **Approval by default.** A review is posted only when a person clicks Post. Posting without approval (auto-post) needs the `posting.autopost_allowed` policy (off by default) and, in Enterprise, the `review.autopost` permission on that repo. Both are checked when the run starts and again before it posts, along with an admin's lock on `review.mode`. In a bundle, each pull request is checked and posted on its own.
 - **Posting policy.** Posting can be turned off per org, team or repo; findings below a minimum severity stay in corev; comments per PR are capped; repos outside `guardrails.repo_scope` can't be posted to.
 
 ## Outbound requests

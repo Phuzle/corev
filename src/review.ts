@@ -481,7 +481,22 @@ const blankJob = (id: string, ws: string, refs: string[], created: number): Job 
   findings: [],
 });
 
-export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}, more: { postWhenDone?: boolean } = {}): Promise<Job> {
+/** The mode an admin locked for this repo's reviews, if any. */
+async function lockedMode(repo?: string): Promise<string | undefined> {
+  const m = resolveAll(await policyLayers(repo))["review.mode"];
+  return m?.locked_by ? String(m.value) : undefined;
+}
+
+/** Throws unless the current actor and the policies allow posting to this repo ("github:acme/web") with nobody approving it. */
+async function mayAutopost(key: string) {
+  requireOn("review.autopost", key);
+  const repo = key.slice(key.indexOf(":") + 1);
+  if (!(await policy<boolean>("posting.autopost_allowed", repo))) throw new HttpError(403, "auto-post isn't allowed by policy");
+  const locked = await lockedMode(repo);
+  if (locked && locked !== "autopost") throw new HttpError(403, "auto-post isn't allowed: an admin locked what happens after a review (review.mode)");
+}
+
+export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}): Promise<Job> {
   const w = await getWorkspace(ws);
   // Draining (System → Maintenance): no new reviews; queued and running ones finish.
   // A main without the handler (older test harnesses) means not draining.
@@ -497,9 +512,15 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   for (const r of uniq) resolveRef(w, r); // fail fast on bad refs
   // Enterprise: every repo must be in the member's teams, and auto-post needs its own permission.
   const keys = uniq.map((r) => refRepoKey(w, r));
-  for (const k of keys) {
-    requireOn("review.run", k);
-    if (options.mode === "autopost") requireOn("review.autopost", k);
+  for (const k of keys) requireOn("review.run", k);
+  if (options.mode === "autopost") {
+    try {
+      for (const k of keys) await mayAutopost(k);
+    } catch (e) {
+      // A person asked for something they can't have. A trigger's review still runs, and waits for someone to post it.
+      if (!options.trigger) throw e;
+      options.mode = "approve";
+    }
   }
   checkGrants(options, String(await policy<string>("review.group")));
   const tokensLeft = await checkLimits(ws);
@@ -508,7 +529,6 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   // Fail fast when no model is set up, before anything is queued.
   const pv = await policyValues();
   (await picker(w, pv))([options.model ?? "", (pv["models.default"] as string) ?? ""]);
-  if (options.mode === "autopost" && !(await policy<boolean>("posting.autopost_allowed"))) throw new HttpError(403, "auto-post isn't allowed by policy");
   for (const { job: j } of running.values()) {
     if (j.ws === ws && j.changes.length === uniq.length && uniq.every((r) => j.changes.some((c) => c.ref === r))) {
       // Started again while waiting for CI (a new push, say): look at the head again now.
@@ -521,7 +541,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
     ...blankJob(`${stamp}-${Math.random().toString(36).slice(2, 7)}`, ws, uniq, Date.now()),
     options,
     ...(attribution() ? { by: attribution() } : {}),
-    ...(more.postWhenDone ? { post_when_done: true } : {}),
+    ...(options.mode === "autopost" ? { post_when_done: true } : {}),
   };
   const abort = new AbortController();
   running.set(job.id, { job, abort });
@@ -585,7 +605,7 @@ async function resume(ws: string, { id, refs, who, attempts }: Waiting, after: (
   if (old?.state === "done") {
     following.add(id);
     report();
-    return after(id);
+    return runAs(who, () => after(id));
   }
   if (!old || old.state === "error" || old.state === "cancelled") return forget(id);
   if (attempts >= MAX_ATTEMPTS) {
@@ -603,11 +623,11 @@ async function resume(ws: string, { id, refs, who, attempts }: Waiting, after: (
   launch(w, job, refs, who, abort, maxParallel);
 }
 
-/** Nothing more follows this finished review: no post, no replies. */
-export async function settleReview(id: string) {
+/** Nothing more follows this finished review: no post, no replies. `notes` are added to it. */
+export async function settleReview(id: string, notes: string[] = []) {
   await surely(`${id}: noting that it's finished`, async () => {
     const job = await tenant().store.review<Job>(id);
-    if (job?.post_when_done) await save({ ...job, post_when_done: undefined });
+    if (job?.post_when_done) await save({ ...job, notes: [...job.notes, ...notes], post_when_done: undefined });
   });
   await surely(`${id}: noting that it's finished`, () => forget(id));
   if (following.delete(id)) report();
@@ -1039,7 +1059,7 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   // Posting guardrails: the person clicking Post is the approval; policy may still block or trim.
   const values = await policyValues(c.repo);
   const selected = req.findings.map((sel) => job.findings.find((f) => f.id === sel.id && f.change === req.change)).filter((f): f is Finding => !!f);
-  const check = checkPost({ repo: c.repo, approved: !auto, findings: selected.map((f) => ({ id: f.id, severity: f.severity, suggestion: f.suggestion, inline: f.inline })), policy: auto ? { ...values, "review.mode": job.options?.mode } : values });
+  const check = checkPost({ repo: c.repo, approved: !auto, findings: selected.map((f) => ({ id: f.id, severity: f.severity, suggestion: f.suggestion, inline: f.inline })), policy: auto ? { ...values, "review.mode": (await lockedMode(c.repo)) ?? job.options?.mode } : values });
   if (!check.allowed) {
     await tenant().store.audit({ actor: "system", action: "guardrail.post_blocked", target: job.id, detail: { by: check.blocked_by } });
     throw new HttpError(403, `posting blocked by policy (${check.blocked_by}): ${check.dropped[0]?.detail ?? ""}`.trim());
