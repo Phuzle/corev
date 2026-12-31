@@ -202,8 +202,7 @@ export class Supervisor implements Workers {
     this.workers.delete(tenant);
     this.restartWhenIdle.delete(tenant);
     w.dead = true;
-    // One of several replicas' workers ignores SIGTERM (src/worker/main.ts).
-    w.proc.kill(this.o.replica ? "SIGKILL" : undefined);
+    this.end(w.proc);
     await Promise.race([w.proc.exited, Bun.sleep(5000)]);
     this.cleanup(w, "stopped");
   }
@@ -263,6 +262,11 @@ export class Supervisor implements Workers {
   async kill(tenant: string) {
     this.workers.get(tenant)?.proc.kill("SIGKILL");
     await this.stop(tenant);
+  }
+
+  /** One of several replicas' workers ignores SIGTERM (src/worker/main.ts). */
+  private end(proc: { kill(signal?: NodeJS.Signals): void }) {
+    proc.kill(this.o.replica ? "SIGKILL" : undefined);
   }
 
   private tell(w: WorkerHandle, m: Msg) {
@@ -443,7 +447,7 @@ export class Supervisor implements Workers {
       await ready;
     } catch (e) {
       w.dead = true;
-      proc.kill();
+      this.end(proc);
       this.workers.delete(tenant);
       throw e;
     } finally {

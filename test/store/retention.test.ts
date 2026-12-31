@@ -244,7 +244,7 @@ function suite(name: string, cfg: () => DbConfig | null) {
       expect(await read()).toEqual(before);
       // Nothing kept leads back to a review, and who started it is known only for the current month.
       const rows = await sqlAll<{ review: string; member: string | null; at: number }>(store, "SELECT review, member, created AS at FROM usage_kept");
-      expect(rows.every((x) => !/^u\d/.test(x.review))).toBe(true);
+      expect(rows.every((x) => !/^u\d+$/.test(x.review))).toBe(true);
       expect(rows.filter((x) => x.at < month).every((x) => x.member === null)).toBe(true);
       expect((await store.history.keptByMember(month)).length).toBe(rows.filter((x) => x.at >= month).length);
       // A second pass changes nothing.

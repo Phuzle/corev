@@ -327,6 +327,7 @@ async function register(control: ControlStore, o: Opts) {
   const beat = () => nodes.beat({ id, role: "all", url: url(o), version: VERSION, started_at, draining: false, data: {} });
   await beat();
   // Two that started at the same moment didn't see each other: the later one gives way.
+  await Bun.sleep(500);
   const others = (await nodes.list(15_000)).filter((n) => n.id !== id);
   if (others.some((n) => n.started_at < started_at || (n.started_at === started_at && n.id < id))) {
     await nodes.leave(id);
