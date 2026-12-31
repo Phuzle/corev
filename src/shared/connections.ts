@@ -256,6 +256,8 @@ export interface InstanceInfo {
   drain: { since: number; by: string; jobs: number } | null;
   /** /metrics: on with COREV_METRICS=1, guarded by a bearer token and/or an address allowlist. */
   metrics: { enabled: boolean; token: boolean; allow: number; tenant_labels: boolean };
+  /** The servers corev runs on, with --role=web|worker; empty on one server. The rest of this is about the one that answered. */
+  replicas: { id: string; role: string; url: string; version: string; started_at: number; silent_ms: number; draining: boolean; workers: number; jobs: number }[];
   /** Worker exits, restarts and drains from the instance audit log, newest first. */
   restarts: { at: number; action: string; tenant: string | null; actor: string; detail: unknown }[];
 }

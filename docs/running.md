@@ -86,3 +86,5 @@ Webhooks from git hosts and chat apps need corev to be reachable from them; see 
 ## Capacity
 
 One main process serves the page and the API, and runs one worker process per workspace or organization. `--workers`, `--concurrency` and `--sandboxes` (or `COREV_WORKERS`, `COREV_CONCURRENCY`, `COREV_SANDBOXES`) cap the workers alive at once, the model calls in flight, and the git subprocesses running. Without them, an instance admin sets them on the [System page](system.md), and changes apply live. A flag or variable wins and locks the value.
+
+When one machine isn't enough, run [several servers](scaling.md).

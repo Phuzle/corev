@@ -18,7 +18,7 @@ It has five tabs:
 | Maintenance | **Drain**, the check for [new versions](upgrading.md#new-version-notice), **Compact** (`VACUUM`, or `VACUUM (ANALYZE)` on PostgreSQL), **Prune** old logs, a link to the database check, and whether metrics are on. |
 | Audit log | The instance's own log: unlocks, passphrase and capacity changes, workspaces created and deleted, worker restarts, drains and maintenance. Each workspace keeps its own log too. |
 
-**Drain** refuses new reviews in every workspace, from people, triggers and chat, and lets queued and running ones finish: use it before a restart or an upgrade. It turns off when corev restarts.
+**Drain** refuses new reviews in every workspace, from people, triggers and chat, and lets queued and running ones finish: use it before a restart or an upgrade. It turns off when corev restarts, except on [several servers](scaling.md), where it is for all of them and stays until you turn it off.
 
 **Prune** deletes trigger history, seen webhook ids, CI check history, alert deliveries and their log, and MCP call logs older than the days you pick (30 by default). Reviews, findings, memory and audit logs are kept.
 
@@ -26,7 +26,7 @@ Every action on the page goes in the instance audit log.
 
 ## Metrics
 
-`COREV_METRICS=1` serves Prometheus metrics at `/metrics`: workers, capacity in use and waiting, queue depth, reviews and their duration, model tokens and cost, alert deliveries, HTTP requests, worker starts and restarts, and build info.
+`COREV_METRICS=1` serves Prometheus metrics at `/metrics`: workers, capacity in use and waiting, queue depth, reviews and their duration, model tokens and cost, alert deliveries, HTTP requests, worker starts and restarts, and build info. `/healthz` says the process is alive, and `/readyz` whether it should get traffic.
 
 | Env | What |
 | --- | --- |

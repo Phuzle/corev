@@ -144,6 +144,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
       deploy: DEPLOY.kind === "binary" ? DEPLOY : { ...DEPLOY, container: process.platform === "linux" ? containerLimits() : null },
       drain: drain ? { ...drain, jobs: sup.jobs } : null,
       metrics: { enabled: m.enabled, token: !!m.token, allow: m.allow.length, tenant_labels: d.metrics.tenantLabels },
+      replicas: sup.replicas(),
       restarts,
     };
     return c.json(info);

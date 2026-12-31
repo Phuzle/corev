@@ -16,6 +16,9 @@ A flag wins over its variable.
 | `--workers=N` | `COREV_WORKERS` | `8` | tenant worker processes alive at once |
 | `--concurrency=N` | `COREV_CONCURRENCY` | `16` | model calls in flight across the instance |
 | `--sandboxes=N` | `COREV_SANDBOXES` | `8` | git, gh and glab subprocesses at once |
+| `--role=ROLE` | `COREV_ROLE` | `all` | `web` or `worker` runs one part of a corev on [several servers](scaling.md) |
+| | `COREV_REPLICA_URL` | its first network address | with a role: where the other servers reach this one |
+| | `COREV_DRAIN_SECONDS` | `600` | with `--role=worker`: how long running reviews may finish when it's asked to stop |
 | `--workspace=ID` | | first workspace | for `corev key`: which workspace gets the key |
 | `--model=NAME` | | | for `corev key openai`: the model reviews run on (required the first time) |
 
