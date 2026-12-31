@@ -2,7 +2,7 @@
 import type { SkillItem } from "@shared/engine";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Bot, ChevronsUpDown, Code, Database, Download, Folder, GitFork, Loader2, Package, Plus, RotateCcw, Store, Trash2, User, X } from "lucide-react";
+import { Bot, ChevronsUpDown, Code, Database, Download, Folder, GitFork, Loader2, Package, Plus, Power, RotateCcw, ShieldAlert, Store, Trash2, TriangleAlert, User, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -28,6 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, qk, useWsMutation, wsPath } from "@/lib/client";
+import { useCan } from "@/lib/can";
 import { useEnable } from "./hooks";
 import { languageName, skillPath } from "./lib";
 
@@ -136,9 +137,63 @@ export function Facets({ skill, max }: { skill: Pick<SkillItem, "languages" | "p
 // ── Enable switch ──
 
 /** Labelled by `id`'s label when given, otherwise by its own aria-label. */
-export function EnabledSwitch({ ws, skill, id }: { ws: string; skill: Pick<SkillItem, "ref" | "enabled">; id?: string }) {
+export function EnabledSwitch({ ws, skill, id }: { ws: string; skill: SkillItem; id?: string }) {
   const en = useEnable(ws, skill);
-  return <Switch id={id} checked={en.on} disabled={en.pending} onCheckedChange={en.set} aria-label={id ? undefined : `Use ${skill.ref} in reviews`} />;
+  return (
+    <>
+      <Switch id={id} checked={en.on} disabled={en.pending} onCheckedChange={en.set} aria-label={id ? undefined : `Use ${skill.ref} in reviews`} />
+      <AllowRevokedDialog ws={ws} skill={skill} en={en} />
+    </>
+  );
+}
+
+// ── Revoked and deprecated ──
+
+/** What the marketplace says about a skill, when it says anything. */
+export function MarketBadge({ skill }: { skill: Pick<SkillItem, "market"> }) {
+  const m = skill.market;
+  if (!m || m.status === "active") return null;
+  const revoked = m.status === "revoked";
+  return (
+    <Badge variant="outline" title={m.reason ?? undefined} className={revoked ? "gap-1 border-destructive/40 text-destructive" : "gap-1 text-amber-700 dark:text-amber-400"}>
+      {revoked ? <ShieldAlert /> : <TriangleAlert />} {revoked ? "Revoked" : "Deprecated"}
+    </Badge>
+  );
+}
+
+/** Asks before a revoked skill goes back on; people who aren't admins only learn why it is off. */
+export function AllowRevokedDialog({ ws, skill, en }: { ws: string; skill: Pick<SkillItem, "ref" | "market">; en: ReturnType<typeof useEnable> }) {
+  const admin = useCan(ws)("policy.manage");
+  return (
+    <AlertDialog open={en.asking} onOpenChange={en.setAsking}>
+      <AlertDialogContent onClick={(e) => e.stopPropagation()}>
+        <AlertDialogHeader>
+          <AlertDialogMedia className="bg-destructive/10 text-destructive">
+            <ShieldAlert />
+          </AlertDialogMedia>
+          <AlertDialogTitle>{admin ? `Turn ${skill.ref} back on?` : `${skill.ref} was revoked`}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {skill.market?.reason ? `Its publisher revoked it: ${skill.market.reason}` : "Its publisher revoked it, without saying why."} {admin ? "Reviews here would follow it again, until you turn it off." : "Only an admin can turn it back on."}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{admin ? "Keep it off" : "Close"}</AlertDialogCancel>
+          {admin && (
+            <AlertDialogAction
+              variant="destructive"
+              disabled={en.pending}
+              onClick={(e) => {
+                e.preventDefault();
+                en.allowRevoked();
+              }}
+            >
+              <Power /> Turn on anyway
+            </AlertDialogAction>
+          )}
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
 }
 
 // ── Delete or reset ──

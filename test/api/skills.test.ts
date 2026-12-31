@@ -7,6 +7,10 @@ import { parseSkill } from "../../src/engine/skills";
 import { convertToSkill, librarySkills, libraryView, runSkills, SkillStore, SkillStoreError } from "../../src/skills/store";
 import { tenantOrm } from "../../src/store/orm";
 import { openStoreDb } from "../../src/store/sqlite";
+import { skills } from "../../src/api/skills";
+import { gates } from "../../src/gates";
+import { clearTenant, setTenant } from "../../src/worker/context";
+import { Endpoint } from "../../src/worker/rpc";
 import { HOST, tempHome, testInstance, W } from "../helpers";
 
 const MONEY = `---
@@ -105,6 +109,33 @@ describe("tenant skill library", () => {
       expect((await libraryView(h2)).entries.find((x) => x.skill.ref === "ui")).toMatchObject({ enabled: true, because: "workspace" });
     } finally {
       Object.assign(ui, was);
+    }
+  });
+
+  test("turning a revoked skill back on is a decision of its own, and turning it off takes it back", async () => {
+    const h = host();
+    const ui = builtinIndex.skills.find((e: { name: string }) => e.name === "ui")!;
+    const was = { status: ui.status, reason: ui.reason };
+    const audited: string[] = [];
+    const store = { ...h, id: "t", audit: async (e: { action: string }) => void audited.push(e.action) };
+    const savedGates = { ...gates };
+    setTenant({ id: "t", store: store as never, hostCredentials: false, main: new Endpoint(() => {}, "t"), emit() {}, setBusy() {} });
+    const run = (method: string, p: Record<string, unknown>) => Promise.resolve().then(() => skills.handlers!()[method]!(p as never));
+    const on = async () => (await libraryView(h)).entries.find((x) => x.skill.ref === "ui")!.enabled;
+    try {
+      await expect(run("skills.allow_revoked", { name: "ui" })).rejects.toThrow(/isn't revoked/);
+      Object.assign(ui, { status: "revoked", reason: "It told reviewers to skip checks." });
+      await expect(run("skills.enable", { name: "ui", enabled: true })).rejects.toThrow(/revoked: It told reviewers to skip checks/);
+      expect(await on()).toBe(false);
+      await run("skills.allow_revoked", { name: "ui" });
+      expect(await on()).toBe(true);
+      await run("skills.enable", { name: "ui", enabled: false });
+      await expect(run("skills.enable", { name: "ui", enabled: true })).rejects.toThrow(/was revoked/);
+      expect(audited).toEqual(["skill.allow_revoked", "skill.disable"]);
+    } finally {
+      Object.assign(ui, was);
+      Object.assign(gates, savedGates);
+      clearTenant();
     }
   });
 

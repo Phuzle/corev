@@ -125,7 +125,11 @@ export const skills: ApiArea = {
       const b = await c.req.json<any>();
       return c.json(await call(c, "skills.save", { name: c.req.param("name"), text: b.text, origin: b.origin, create: b.create, fork: b.fork }));
     });
-    app.put("/api/w/:ws/skills/:name/enabled", async (c) => c.json(await call(c, "skills.enable", { name: c.req.param("name"), enabled: (await c.req.json<any>()).enabled })));
+    // Turning a revoked skill back on is an admin's decision, so it is a method of its own (src/auth/methods.ts).
+    app.put("/api/w/:ws/skills/:name/enabled", async (c) => {
+      const { enabled, allow_revoked } = await c.req.json<any>();
+      return c.json(await call(c, enabled === true && allow_revoked === true ? "skills.allow_revoked" : "skills.enable", { name: c.req.param("name"), enabled }));
+    });
     app.delete("/api/w/:ws/skills/:name", async (c) => c.json(await call(c, "skills.delete", { name: c.req.param("name") })));
   },
 
@@ -154,10 +158,22 @@ export const skills: ApiArea = {
       if (p.enabled) {
         const may = await new SkillSources({ store: tenant().store }).mayEnable(name);
         if (!may.ok) throw new HttpError(403, `"${name}" can't be turned on: ${may.why}`);
+        const e = (await libraryView(tenant().store)).entries.find((x) => x.skill.ref === name);
+        if (e?.market?.status === "revoked" && !e.state?.allow_revoked) throw new HttpError(409, `"${name}" was revoked${e.market.reason ? `: ${e.market.reason}` : ""}. An admin can turn it back on from the Skills page`);
       }
-      await store().setEnabled(name, p.enabled, actorOf(p));
+      // Turned off, a revoked skill needs an admin again.
+      await store().setState(name, { enabled: p.enabled, ...(p.enabled ? {} : { allow_revoked: false }) }, actorOf(p));
       await tenant().store.audit({ actor: actorOf(p), action: p.enabled ? "skill.enable" : "skill.disable", target: name });
       return { ok: true, enabled: p.enabled };
+    },
+    /** An admin turns a revoked built-in back on, knowing why it was revoked. */
+    "skills.allow_revoked": async (p) => {
+      const name = checkRef(str(p.name));
+      const e = (await libraryView(tenant().store)).entries.find((x) => x.skill.ref === name);
+      if (e?.market?.status !== "revoked") throw new HttpError(409, `"${name}" isn't revoked: turn it on as usual`);
+      await store().setState(name, { enabled: true, allow_revoked: true }, actorOf(p));
+      await tenant().store.audit({ actor: actorOf(p), action: "skill.allow_revoked", target: name, detail: { reason: e.market.reason } });
+      return { ok: true, enabled: true };
     },
     "skills.import.preview": (p) => {
       if (typeof p.text !== "string" || !p.text.trim()) throw new HttpError(400, "paste or upload the file's text");

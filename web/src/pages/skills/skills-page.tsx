@@ -28,6 +28,7 @@ import {
   RotateCcw,
   Scale,
   Search,
+  ShieldAlert,
   Store,
   Trash2,
   Upload,
@@ -61,7 +62,7 @@ import { useEnable, useExport } from "./hooks";
 import { FormatIcon, ImportSkillDialog } from "./import-dialog";
 import { DEFAULTS, KINDS, languageName, ORIGINS, plural, skillPath, SOURCES, sourceOf, triggerText, useWs } from "./lib";
 import { Marketplace } from "./market";
-import { DeleteSkillDialog, Facets, LangIcon, PublishDialog, SourceBadge } from "./parts";
+import { AllowRevokedDialog, DeleteSkillDialog, Facets, LangIcon, MarketBadge, PublishDialog, SourceBadge } from "./parts";
 import { skillsRoute, type SkillsTab } from "./routes";
 import { shortPin, SOURCE_AREAS, useInstalls, useSourcePolicy, useSources, useUpdates } from "./sources/api";
 import { SourceChip, SourceMark } from "./sources/marks";
@@ -164,7 +165,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
   };
   const stateOf = (s: SkillItem) => {
     const o = originOf(s);
-    return [s.enabled ? "on" : "off", ...(o?.update ? ["update"] : []), ...(o?.needsApproval ? ["approval"] : [])];
+    return [s.enabled ? "on" : "off", ...(s.market?.status === "revoked" ? ["revoked"] : []), ...(o?.update ? ["update"] : []), ...(o?.needsApproval ? ["approval"] : [])];
   };
   const rows = skills.filter(
     (s) =>
@@ -189,7 +190,8 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
 
   const { selected, setSelected, toggle, clear } = useSelection(rows.map((s) => s.ref));
   const picked = rows.filter((s) => selected.has(s.ref));
-  const toTurnOn = picked.filter((s) => !s.enabled);
+  // A revoked skill goes back on one at a time, with its reason read.
+  const toTurnOn = picked.filter((s) => !s.enabled && s.enabled_because !== "revoked");
   const toTurnOff = picked.filter((s) => s.enabled);
   // Built-ins can't be deleted, and deleting an edited built-in resets it: that stays a one-skill action.
   const deletable = picked.filter((s) => s.source === "tenant" && !s.forks_builtin);
@@ -231,6 +233,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
   const stateOpts: FilterOption[] = [
     { value: "on", label: "On", icon: <Power />, count: stateCount.get("on") ?? 0 },
     { value: "off", label: "Off", icon: <PowerOff />, count: stateCount.get("off") ?? 0 },
+    ...(stateCount.get("revoked") ? [{ value: "revoked", label: "Revoked", icon: <ShieldAlert />, count: stateCount.get("revoked") }] : []),
     { value: "update", label: "Update available", icon: <CircleArrowUp />, count: stateCount.get("update") ?? 0 },
     ...(pol.enterprise && (pol.requireApproval || pol.policy === "approved") ? [{ value: "approval", label: "Needs approval", icon: <UserCheck />, count: stateCount.get("approval") ?? 0 }] : []),
   ];
@@ -248,7 +251,10 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
       className: "w-full max-w-0",
       cell: (s) => (
         <div className="min-w-0">
-          <div className="truncate font-mono text-sm font-medium">{s.ref}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-mono text-sm font-medium">{s.ref}</span>
+            <MarketBadge skill={s} />
+          </div>
           <div className="truncate text-xs text-muted-foreground">{s.description}</div>
         </div>
       ),
@@ -459,6 +465,7 @@ function SkillCard({ ws, s, origin: o, selected, onSelect, actions }: { ws: stri
               <Languages /> Language pack
             </Badge>
           )}
+          <MarketBadge skill={s} />
           {!s.enabled && (
             <Badge variant="outline" className="gap-1 text-muted-foreground">
               <PowerOff /> Off
@@ -542,6 +549,7 @@ function SkillActions({
         title={o?.needsApproval && !canApprove ? "An admin has to approve this version first" : undefined}
         className="mx-1"
       />
+      <AllowRevokedDialog ws={ws} skill={s} en={en} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${s.ref}`}>
