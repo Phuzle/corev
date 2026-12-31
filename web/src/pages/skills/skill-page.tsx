@@ -1,7 +1,8 @@
 // One skill. Built-ins open read-only with Customize; this workspace's skills open in the editor.
 import type { SkillDetail } from "@shared/engine";
+import { cn } from "cn";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, BookOpen, Code, Download, Eye, FileText, GitFork, Languages, Package } from "lucide-react";
+import { ArrowLeft, BookOpen, Code, Download, Eye, FileText, GitFork, Languages, Package, ShieldAlert, TriangleAlert } from "lucide-react";
 import { useCrumb } from "@/app/crumbs";
 import { Kv, PageHeader } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -15,7 +16,7 @@ import { ApiError, useWsQuery } from "@/lib/client";
 import { SkillEditor, StatusCard, TriggerTest } from "./editor";
 import { DEFAULTS, skillPath, useWs } from "./lib";
 import { useExport } from "./hooks";
-import { SkillMarkdown, SourceBadge } from "./parts";
+import { MarketBadge, SkillMarkdown, SourceBadge } from "./parts";
 import { skillRoute } from "./routes";
 
 export default function SkillPage() {
@@ -87,6 +88,7 @@ function BuiltinView({ ws, d }: { ws: string; d: SkillDetail }) {
           <span className="flex flex-wrap items-center gap-2">
             <span className="font-mono break-all">{d.name}</span>
             <SourceBadge skill={d} />
+            <MarketBadge skill={d} />
             {d.kind === "language" && (
               <Badge variant="outline">
                 <Languages /> Language pack
@@ -108,6 +110,16 @@ function BuiltinView({ ws, d }: { ws: string; d: SkillDetail }) {
           </>
         }
       />
+      {d.market && d.market.status !== "active" && (
+        <Alert className={cn("mb-6", d.market.status === "revoked" ? "border-destructive/40 *:[svg]:text-destructive" : "border-amber-500/50 *:[svg]:text-amber-600 dark:*:[svg]:text-amber-400")}>
+          {d.market.status === "revoked" ? <ShieldAlert /> : <TriangleAlert />}
+          <AlertTitle>{d.market.status !== "revoked" ? "Deprecated" : d.enabled ? "Revoked, and turned back on here" : "Revoked: reviews don't use it"}</AlertTitle>
+          <AlertDescription>
+            {d.market.reason ?? "Its publisher gave no reason."}
+            {d.market.status === "revoked" && (d.enabled ? " An admin turned it back on. Turn it off to go back." : " An admin can turn it back on.")}
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
         <Tabs defaultValue="read" className="min-w-0 gap-3">
           <TabsList>
