@@ -6,7 +6,7 @@ import { SKILL_LIMITS } from "../../engine/skills";
 import { run } from "../../exec";
 import { checkOutboundResolved, type OutboundPolicy } from "../../policy/outbound";
 import { readZip } from "../zip";
-import { stripTopFolder, textFiles } from "./discover";
+import { LEFT_OUT, stripTopFolder, textFiles } from "./discover";
 import { type Fetch, SourceError, sourceFetch } from "./fetch";
 
 // Git sources. https goes through instanceFetch wherever the host has an archive API
@@ -85,9 +85,13 @@ export interface Snapshot {
   kind: RefKind;
   /** Text files of the commit, by path from the repo root. */
   files: Record<string, string>;
-  /** Files left out: links, files too large, binaries are silently dropped. */
-  skipped: { path: string; why: string }[];
+  /** The files as bytes, binary ones too: what an index.json's checksums are made of. */
+  raw: Map<string, Uint8Array>;
+  /** Files left out of `files`: links, files too large and files that aren't text. */
+  skipped: Skipped[];
 }
+
+type Skipped = { path: string; why: string };
 
 export interface GitDeps {
   fetch?: Fetch;
@@ -108,8 +112,16 @@ function archiveApi(g: GitUrl): "github" | "gitlab" | null {
   return null;
 }
 
+const LINK = "links are not allowed; it was skipped";
+
 /** Keep a file of the repo: text-sized, not in .git. */
 const wanted = (path: string, size: number) => size <= SKILL_LIMITS.fileBytes && !path.split("/").includes(".git");
+
+/** Splits what was read into text files and what isn't text, added to `skipped`. */
+function split(raw: Map<string, Uint8Array>, skipped: Skipped[]): Pick<Snapshot, "files" | "raw" | "skipped"> {
+  const files = textFiles(raw);
+  return { files, raw, skipped: [...skipped, ...[...raw.keys()].filter((p) => !Object.hasOwn(files, p)).map((path) => ({ path, why: LEFT_OUT.binary }))] };
+}
 
 /** Resolves `ref` and returns that commit's files. */
 export async function gitSnapshot(g: GitUrl, ref: string, auth: GitAuth, deps: GitDeps): Promise<Snapshot> {
@@ -157,9 +169,14 @@ async function archiveSnapshot(api: "github" | "gitlab", g: GitUrl, ref: string,
   if (!SHA_RE.test(commit)) throw new SourceError(502, `${g.host} didn't return a commit for ${ref}`);
   const { bytes } = await sourceFetch(zipUrl, { ...req, maxBytes: ARCHIVE_MAX, timeoutMs: 120_000 });
   const skippedLinks: string[] = [];
-  const raw = stripTopFolder(readZip(bytes, { maxEntries: 50_000, maxFileBytes: SKILL_LIMITS.fileBytes, maxTotalBytes: TREE_BYTES_MAX }, { include: (n, size) => wanted(n, size), links: "skip", skippedLinks }));
-  const skipped = skippedLinks.map((p) => ({ path: p.replace(/^[^/]+\//, ""), why: "links are not allowed; it was skipped" }));
-  return { commit, kind, files: textFiles(raw), skipped };
+  const large: string[] = [];
+  const include = (n: string, size: number) => {
+    if (size > SKILL_LIMITS.fileBytes) large.push(n);
+    return wanted(n, size);
+  };
+  const raw = stripTopFolder(readZip(bytes, { maxEntries: 50_000, maxFileBytes: SKILL_LIMITS.fileBytes, maxTotalBytes: TREE_BYTES_MAX }, { include, links: "skip", skippedLinks }));
+  const at = (p: string) => p.replace(/^[^/]+\//, "");
+  return { commit, kind, ...split(raw, [...skippedLinks.map((p) => ({ path: at(p), why: LINK })), ...large.map((p) => ({ path: at(p), why: LEFT_OUT.large }))]) };
 }
 
 // ---------------------------------------------------------------- git program
@@ -291,9 +308,9 @@ function scrub(s: string) {
 }
 
 /** A checked-out tree's text files. Links are refused, never followed; .git is left out. */
-export function readTree(dir: string): { files: Record<string, string>; skipped: { path: string; why: string }[] } {
+export function readTree(dir: string): Pick<Snapshot, "files" | "raw" | "skipped"> {
   const bytes = new Map<string, Uint8Array>();
-  const skipped: { path: string; why: string }[] = [];
+  const skipped: Skipped[] = [];
   let count = 0;
   let total = 0;
   const walk = (d: string) => {
@@ -302,11 +319,14 @@ export function readTree(dir: string): { files: Record<string, string>; skipped:
       const p = join(d, n);
       const rel = relative(dir, p).split("\\").join("/");
       const st = lstatSync(p);
-      if (st.isSymbolicLink()) skipped.push({ path: rel, why: "links are not allowed; it was skipped" });
+      if (st.isSymbolicLink()) skipped.push({ path: rel, why: LINK });
       else if (st.isDirectory()) walk(p);
       else if (st.isFile()) {
         if (++count > TREE_FILES_MAX) throw new SourceError(413, `the repo has more than ${TREE_FILES_MAX} files`);
-        if (!wanted(rel, st.size)) continue;
+        if (!wanted(rel, st.size)) {
+          skipped.push({ path: rel, why: LEFT_OUT.large });
+          continue;
+        }
         total += st.size;
         if (total > TREE_BYTES_MAX) throw new SourceError(413, "the repo's text files add up to more than 64 MB");
         bytes.set(rel, readFileSync(p));
@@ -314,7 +334,7 @@ export function readTree(dir: string): { files: Record<string, string>; skipped:
     }
   };
   walk(dir);
-  return { files: textFiles(bytes), skipped };
+  return split(bytes, skipped);
 }
 
 // ---------------------------------------------------------------- ssh host keys and deploy keys

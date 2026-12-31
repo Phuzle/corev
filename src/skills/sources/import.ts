@@ -1,7 +1,7 @@
 import { SKILL_LIMITS } from "../../engine/skills";
 import { safeEntryName, readZip, ZipError } from "../zip";
 import { skillChecksum } from "../market";
-import { discoverSkills, type Found, stripTopFolder, textFiles } from "./discover";
+import { discoverSkills, type Found, LEFT_OUT, type LeftOut, stripTopFolder, textFiles } from "./discover";
 import { checkSourceUrl, type Fetch, SourceError, sourceFetch } from "./fetch";
 import { sha256Hex } from "./server";
 
@@ -30,9 +30,6 @@ export interface ImportInput {
   auth_user?: string | null;
   secret?: string | null;
 }
-
-/** Why a file of an upload isn't taken in. */
-export type LeftOut = "large" | "binary";
 
 export interface ImportRead {
   /** What was read: the zip, the folder or the URL, for the origin line. */
@@ -116,14 +113,12 @@ export async function readImport(input: ImportInput, fetch?: Fetch): Promise<Imp
   throw new SourceError(400, "import a zip, a folder or the URL of a SKILL.md");
 }
 
-const WHY: Record<LeftOut, string> = { large: `larger than ${SKILL_LIMITS.fileBytes / 1024} KB, so it was left out`, binary: "not a text file, so it was left out" };
-
 function found(files: Record<string, string>, label: string, pin: string, left = new Map<string, LeftOut>()): ImportRead {
   // No publisher: an import's skills are the workspace's own, under their bare names.
   const d = discoverSkills(files, { publisher: "", topLevel: true });
   const errors = d.errors.map((e) => `${e.origin}: ${e.message}`);
   // Files left out of a skill that was found, or a SKILL.md that made one go missing: not the rest of the upload.
-  for (const [p, why] of left) if (/(^|\/)SKILL\.md$/.test(p) || d.skills.some((f) => p.startsWith(f.path ? `${f.path}/` : ""))) errors.push(`${p}: ${WHY[why]}`);
+  for (const [p, why] of left) if (/(^|\/)SKILL\.md$/.test(p) || d.skills.some((f) => p.startsWith(f.path ? `${f.path}/` : ""))) errors.push(`${p}: ${LEFT_OUT[why]}`);
   if (!d.skills.length && !errors.length) errors.push("no SKILL.md found: put one at the root, in <name>/ or in skills/<name>/");
   return { label, pin, found: d.skills, errors };
 }

@@ -7,6 +7,7 @@ import { type MarketEntry, parseMarketIndex, skillChecksum } from "../market";
 // lists from this same repo. Plugins hosted elsewhere are left out: they'd be another source.
 // A repo laid out like corev-skills (index.json at the root, skills/<publisher>/<name>/SKILL.md)
 // offers what its index lists. Its publishers are only shown: a skill is still named after the source.
+// From a git source, a listed skill's files must match the index's checksum, as they must on a private server.
 // Nothing found is run or followed; skill text is data.
 
 export interface Found {
@@ -28,6 +29,10 @@ export interface Discovered {
 }
 
 const ROOTS = ["skills", ".claude/skills", ".corev/skills"];
+
+/** Why a file isn't taken in. */
+export type LeftOut = "large" | "binary";
+export const LEFT_OUT: Record<LeftOut, string> = { large: `larger than ${SKILL_LIMITS.fileBytes / 1024} KB, so it was left out`, binary: "not a text file, so it was left out" };
 
 /** Text files only: a file with a NUL byte or that isn't UTF-8 is left out. */
 export function textFiles(bytes: Map<string, Uint8Array>): Record<string, string> {
@@ -182,11 +187,24 @@ export function guessLicence(text: string): string | null {
   return null;
 }
 
+/** What a one-skill repo (SKILL.md at the root) takes besides SKILL.md: the usual folders and the licence. */
+const AT_ROOT = /^(references|scripts|assets|examples)\/|^(LICEN[CS]E|COPYING)(\.[a-z]+)?$/i;
+
+export interface DiscoverOptions {
+  publisher: string;
+  subfolder?: string | null;
+  topLevel?: boolean;
+  /** Every file as bytes, binary ones too: with it, skills listed in an index.json must match its checksums. */
+  raw?: Map<string, Uint8Array>;
+  /** Files that aren't in `files`, and why. Those that belong to a skill are reported. */
+  skipped?: { path: string; why: string }[];
+}
+
 /**
  * Finds the skills in `files` (paths relative to the repo or archive root), under `subfolder`
  * when one is given. `publisher` is the source's name: every skill is named publisher/name.
  */
-export function discoverSkills(all: Record<string, string>, opts: { publisher: string; subfolder?: string | null; topLevel?: boolean }): Discovered {
+export function discoverSkills(all: Record<string, string>, opts: DiscoverOptions): Discovered {
   const errors: LoadProblem[] = [];
   let files = all;
   const sub = opts.subfolder ? normPath(opts.subfolder) : "";
@@ -195,6 +213,21 @@ export function discoverSkills(all: Record<string, string>, opts: { publisher: s
     files = {};
     for (const [p, t] of Object.entries(all)) if (p.startsWith(`${sub}/`)) files[p.slice(sub.length + 1)] = t;
   }
+  const inSub = (p: string) => (!sub ? p : p.startsWith(`${sub}/`) ? p.slice(sub.length + 1) : null);
+  const skipped = (opts.skipped ?? []).flatMap((s) => ((p) => (p === null ? [] : [{ path: p, why: s.why }]))(inSub(s.path)));
+  /** Why a listed skill's files aren't what index.json says, or null when they are. */
+  const mismatch = (path: string, entry: MarketEntry): string | null => {
+    if (!opts.raw) return null;
+    const own: Record<string, Uint8Array> = {};
+    for (const [p, b] of opts.raw) {
+      const rel = inSub(p);
+      if (rel?.startsWith(`${path}/`)) own[rel.slice(path.length + 1)] = b;
+    }
+    if (skillChecksum(own) === entry.checksum) return null;
+    // Binary files are still in `raw`; links and large files aren't.
+    const gone = skipped.find((s) => s.path.startsWith(`${path}/`) && !Object.hasOwn(own, s.path.slice(path.length + 1)));
+    return gone ? `its checksum in index.json can't be checked, so it isn't offered (${gone.path.slice(path.length + 1)}: ${gone.why})` : "its files don't match the checksum in index.json, so it isn't offered";
+  };
   const rootLicenceFile = Object.entries(all).find(([p]) => /^(LICEN[CS]E|COPYING)(\.[a-z]+)?$/i.test(p));
   const repoLicence = rootLicenceFile ? (guessLicence(rootLicenceFile[1]) ?? "see the repo's LICENSE") : null;
 
@@ -211,6 +244,11 @@ export function discoverSkills(all: Record<string, string>, opts: { publisher: s
       const entry = offered?.get(path);
       if (offered && !entry) {
         errors.push({ origin: path, message: "not listed in index.json, so it isn't offered" });
+        continue;
+      }
+      const wrong = entry && mismatch(path, entry);
+      if (wrong) {
+        errors.push({ origin: path, message: wrong });
         continue;
       }
       const dup = seen.get(skill.ref);
@@ -253,8 +291,12 @@ export function discoverSkills(all: Record<string, string>, opts: { publisher: s
   // A SKILL.md at the root is a one-skill repo: SKILL.md, its usual folders and the licence.
   if (files["SKILL.md"] !== undefined && !found.length) {
     const own: Record<string, string> = {};
-    for (const [p, t] of Object.entries(files)) if (p === "SKILL.md" || /^(references|scripts|assets|examples)\//.test(p) || /^(LICEN[CS]E|COPYING)(\.[a-z]+)?$/i.test(p)) own[p] = t;
+    for (const [p, t] of Object.entries(files)) if (p === "SKILL.md" || AT_ROOT.test(p)) own[p] = t;
     take(own, "");
+  }
+  // Files left out of a skill that was found, or a SKILL.md that made one go missing: not the rest of the repo.
+  for (const s of skipped) {
+    if (/(^|\/)SKILL\.md$/.test(s.path) || found.some((f) => (f.path ? s.path.startsWith(`${f.path}/`) : AT_ROOT.test(s.path)))) errors.push({ origin: s.path, message: s.why });
   }
   return { skills: found, errors };
 }

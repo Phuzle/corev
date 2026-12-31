@@ -32,6 +32,8 @@ export interface SourceView {
   pin: string | null;
   ref_kind: RefKind | null;
   status: SourceStatus;
+  /** What its last fetch left out, and why. */
+  problems: string[];
   installed: number;
   updates: number;
   created_at: number;
@@ -234,6 +236,8 @@ export interface InstanceSourceInfo {
   created_at: number;
   /** What it offered at its last fetch, without file text. */
   offers: Offer[];
+  /** What that fetch left out, and why. */
+  errors: string[];
 }
 
 /** An instance source as the instance admin sees it. */
@@ -244,7 +248,6 @@ export interface InstanceSourceView extends InstanceSourceInfo {
   auth_user: string | null;
   ca: boolean;
   host_keys: { type: string; fingerprint: string }[];
-  errors: string[];
   created_by: string | null;
 }
 

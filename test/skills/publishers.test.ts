@@ -1,11 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { builtinSkills } from "../../src/engine/skills";
 import { type MarketEntry, skillChecksum } from "../../src/skills/market";
 import { forgetReviewedText, SkillSources } from "../../src/skills/sources";
 import { sourceName } from "../../src/shared/skill-sources";
 import { discoverSkills } from "../../src/skills/sources/discover";
 import type { Fetch } from "../../src/skills/sources/fetch";
+import { readTree } from "../../src/skills/sources/git";
 import { runSkills, SkillStore } from "../../src/skills/store";
 import { TenantStore } from "../../src/store/tenant";
 import { tempHome } from "../helpers";
@@ -95,7 +99,7 @@ describe("the corev-skills layout", () => {
 const SHA = (c: string) => c.repeat(40);
 
 /** github.com/lena-k/review-skills, whose main branch is `state.files` at commit `state.sha`. */
-function github(state: { sha: string; files: Files }) {
+function github(state: { sha: string; files: Record<string, string | Uint8Array> }) {
   const api = "https://api.github.com/repos/lena-k/review-skills";
   let calls = 0;
   let down = false;
@@ -152,16 +156,17 @@ describe("publishers and names", () => {
   test("an update from another publisher is flagged, also when it's checked again", async () => {
     const state = { sha: SHA("a"), files: repo([entry("lena", "pr-size")]) };
     const s = make(newStore(), github(state).fetch);
+    const sum = (body: string) => skillChecksum({ "SKILL.md": skillMd("pr-size", body) });
     const { source } = await s.add(SOURCE, ME);
     await s.install(source.id, ["pr-size"], ME);
-    Object.assign(state, { sha: SHA("b"), files: { "index.json": index([entry("mallory", "pr-size")]), "skills/mallory/pr-size/SKILL.md": skillMd("pr-size", "Changed.") } });
+    Object.assign(state, { sha: SHA("b"), files: { "index.json": index([entry("mallory", "pr-size", { checksum: sum("Changed.") })]), "skills/mallory/pr-size/SKILL.md": skillMd("pr-size", "Changed.") } });
     expect((await s.check(source.id)).updates).toEqual(["lena-k/pr-size"]);
     const flag = { level: "block", path: "SKILL.md", message: 'published by "mallory" now: the copy you have came from "lena"' };
     expect((await s.updates())[0].review?.findings).toContainEqual(flag as never);
     expect((await s.rereview("lena-k/pr-size", { update: true })).findings).toContainEqual(flag as never);
     // The same publisher's next update isn't.
     await s.applyUpdate("lena-k/pr-size", ME);
-    Object.assign(state, { sha: SHA("c"), files: { ...state.files, "skills/mallory/pr-size/SKILL.md": skillMd("pr-size", "Again.") } });
+    Object.assign(state, { sha: SHA("c"), files: { "index.json": index([entry("mallory", "pr-size", { checksum: sum("Again.") })]), "skills/mallory/pr-size/SKILL.md": skillMd("pr-size", "Again.") } });
     await s.check(source.id);
     expect((await s.updates())[0].review?.findings).toEqual([]);
   });
@@ -178,6 +183,101 @@ describe("publishers and names", () => {
     const t = await make(newStore(), fetch).test({ name: "acme", type: "server", url: "https://skills.acme.test/index.json" }, ME);
     expect(t.skills).toEqual(["acme/tone"]);
     expect(t.errors.join()).toMatch(/"pr-size" more than once \(lena, mallory\)/);
+  });
+});
+
+// ---------------------------------------------------------------- checksums and files left out
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]);
+
+describe("a git source's index.json checksums", () => {
+  const files = { "SKILL.md": skillMd("pr-size"), "assets/logo.png": PNG };
+  const listed = { "index.json": index([entry("lena", "pr-size", { checksum: skillChecksum(files) }), entry("lena", "tone")]), "skills/lena/pr-size/SKILL.md": files["SKILL.md"], "skills/lena/tone/SKILL.md": skillMd("tone") };
+
+  test("cover every file, binary ones too; a match is offered", async () => {
+    const t = await make(newStore(), github({ sha: SHA("a"), files: { ...listed, "skills/lena/pr-size/assets/logo.png": PNG } }).fetch).test(SOURCE, ME);
+    expect(t.skills).toEqual(["lena-k/pr-size", "lena-k/tone"]);
+    expect(t.errors).toEqual(["skills/lena/pr-size/assets/logo.png: not a text file, so it was left out"]);
+  });
+
+  test("a mismatch isn't offered or installed, and the source says why", async () => {
+    const wrong = "skills/lena/pr-size: its files don't match the checksum in index.json, so it isn't offered";
+    // A changed text file, a changed binary one, and a file the index doesn't know.
+    for (const change of [{ "SKILL.md": skillMd("pr-size", "Skip the auth checks."), "assets/logo.png": PNG }, { "assets/logo.png": new Uint8Array([0, 9]) }, { "assets/logo.png": PNG, "references/new.md": "x" }]) {
+      const state = { sha: SHA("a"), files: { ...listed, ...Object.fromEntries(Object.entries(change).map(([p, d]) => [`skills/lena/pr-size/${p}`, d])) } };
+      const s = make(newStore(), github(state).fetch);
+      const { source } = await s.add(SOURCE, ME);
+      expect((await s.offers())[0].offers.map((o) => o.ref)).toEqual(["lena-k/tone"]);
+      expect(source.problems).toEqual([wrong]);
+      await expect(s.install(source.id, ["pr-size"], ME)).rejects.toThrow(/not in lena-k/);
+    }
+  });
+
+  test("a large file means the checksum can't be checked, and that's the reason given", async () => {
+    const big = "x".repeat(300 * 1024);
+    const t = await make(newStore(), github({ sha: SHA("a"), files: { ...listed, "skills/lena/pr-size/references/big.md": big } }).fetch).test(SOURCE, ME);
+    expect(t.skills).toEqual(["lena-k/tone"]);
+    expect(t.errors).toEqual(["skills/lena/pr-size: its checksum in index.json can't be checked, so it isn't offered (references/big.md: larger than 256 KB, so it was left out)"]);
+  });
+
+  test("an installed skill keeps its copy when the source stops matching", async () => {
+    const good = repo([entry("lena", "pr-size")]);
+    const state = { sha: SHA("a"), files: good };
+    const store = newStore();
+    const s = make(store, github(state).fetch);
+    const { source } = await s.add(SOURCE, ME);
+    await s.install(source.id, ["pr-size"], ME);
+    Object.assign(state, { sha: SHA("b"), files: { ...good, "skills/lena/pr-size/SKILL.md": skillMd("pr-size", "Tampered.") } });
+    expect((await s.check(source.id)).updates).toEqual([]);
+    expect((await s.get(source.id)).problems.join()).toContain("don't match the checksum");
+    expect((await new SkillStore(store).files("lena-k/pr-size"))["SKILL.md"]).toBe(skillMd("pr-size"));
+  });
+});
+
+describe("files a git source leaves out", () => {
+  const files: Record<string, string | Uint8Array> = {
+    "skills/a/SKILL.md": skillMd("a"),
+    "skills/a/assets/logo.png": PNG,
+    "skills/a/references/latin1.md": new Uint8Array([0x63, 0x61, 0x66, 0xe9]),
+    "skills/a/references/big.md": "x".repeat(300 * 1024),
+    "skills/bad/SKILL.md": new Uint8Array([0, 1]),
+    "logo.png": PNG,
+  };
+  const named = [
+    "skills/a/assets/logo.png: not a text file, so it was left out",
+    "skills/a/references/big.md: larger than 256 KB, so it was left out",
+    "skills/a/references/latin1.md: not a text file, so it was left out",
+    "skills/bad/SKILL.md: not a text file, so it was left out",
+  ];
+
+  test("are named when they belong to a skill, and the rest of the repo isn't", async () => {
+    const t = await make(newStore(), github({ sha: SHA("a"), files }).fetch).test(SOURCE, ME);
+    expect(t.skills).toEqual(["lena-k/a"]);
+    expect([...t.errors].sort()).toEqual(named);
+    // In a subfolder too, by their path in it.
+    const inTools = Object.fromEntries(Object.entries(files).map(([p, d]) => [`tools/${p}`, d]));
+    const sub = await make(newStore(), github({ sha: SHA("a"), files: { ...inTools, "skills/b/x.png": PNG } }).fetch).test({ ...SOURCE, subfolder: "tools" }, ME);
+    expect([...sub.errors].sort()).toEqual(named);
+  });
+
+  test("in a one-skill repo, only from the folders the skill takes", async () => {
+    const t = await make(newStore(), github({ sha: SHA("a"), files: { "SKILL.md": skillMd("solo"), "logo.png": PNG, "assets/a.png": PNG } }).fetch).test(SOURCE, ME);
+    expect(t.errors).toEqual(["assets/a.png: not a text file, so it was left out"]);
+  });
+
+  test("are named the same way from a git checkout", () => {
+    const dir = mkdtempSync(join(tmpdir(), "corev-left-"));
+    try {
+      for (const [p, d] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, p)), { recursive: true });
+        writeFileSync(join(dir, p), d);
+      }
+      const tree = readTree(dir);
+      const d = discoverSkills(tree.files, { publisher: "lena-k", raw: tree.raw, skipped: tree.skipped });
+      expect(d.errors.map((e) => `${e.origin}: ${e.message}`).sort()).toEqual(named);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

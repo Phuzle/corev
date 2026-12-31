@@ -218,6 +218,8 @@ export const skill_sources = table("skill_sources", {
   check_error: text(),
   /** What it offered at its last fetch, without file text (JSON), for Browse. */
   offers: text(),
+  /** What that fetch left out, and why (a JSON list of lines). */
+  problems: text(),
   created_at: integer().notNull(),
   created_by: text(),
   updated_at: integer().notNull(),

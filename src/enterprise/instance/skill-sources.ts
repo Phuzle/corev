@@ -94,13 +94,13 @@ export class InstanceSkillSources {
 
   /** For workers: no sign-in details. */
   async info(): Promise<InstanceSourceInfo[]> {
-    const offers = (r: Row) => {
-      if (!r.snapshot) return [];
+    const found = (r: Row): Pick<InstanceSourceInfo, "offers" | "errors"> => {
+      if (!r.snapshot) return { offers: [], errors: [] };
       const snap = JSON.parse(r.snapshot) as Snapshot;
-      return snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null));
+      return { offers: snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null)), errors: snap.errors };
     };
     return (await this.rows()).map((r) => ({
-      offers: offers(r),
+      ...found(r),
       id: r.id,
       name: r.name,
       type: r.type as SourceType,
@@ -120,7 +120,6 @@ export class InstanceSkillSources {
     const rows = await this.rows();
     return (await this.info()).map((i) => {
       const r = rows.find((x) => x.id === i.id)!;
-      const snap = r.snapshot ? (JSON.parse(r.snapshot) as Snapshot) : null;
       return {
         ...i,
         host: r.type === "git" ? parseGitUrl(r.url).host : new URL(r.url).host,
@@ -128,7 +127,6 @@ export class InstanceSkillSources {
         auth_user: r.auth_user ?? null,
         ca: !!r.ca,
         host_keys: parseKeyscan(r.host_key ?? "").map((k) => ({ type: k.type, fingerprint: k.fingerprint })),
-        errors: snap?.errors ?? [],
         created_by: r.created_by ?? null,
       };
     });
