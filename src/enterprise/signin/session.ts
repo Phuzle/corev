@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { holdActive } from "../../auth/active";
 import type { Actor } from "../../auth/rbac";
 import { randomToken } from "../../crypto";
+import { HttpError } from "../../exec";
 import type { SessionView } from "../../shared/signin";
 import type { ControlStore } from "../../store/control";
 import { and, desc, eq, lte, ne, or, sql } from "drizzle-orm";
 import { signInSettings } from "../instance/settings";
+import { parseJson } from "../org-util";
 
 // Sign-in sessions: a random token in an HttpOnly cookie; control.db `sessions` keeps only
 // its SHA-256. A session ends at its lifetime or after the idle timeout (instance settings).
@@ -67,7 +70,7 @@ async function lifetimes(control: ControlStore) {
 }
 
 /** The signed-in user of a request, as an actor with no org role yet; null when none. */
-export async function sessionActor(c: Context, control: ControlStore): Promise<Actor | null> {
+export async function sessionActor(c: Context, control: ControlStore, o: { quiet?: boolean } = {}): Promise<Actor | null> {
   const token = getCookie(c, SESSION_COOKIE);
   if (!token || token.length > 100) return null;
   const hash = sha256(token);
@@ -83,7 +86,7 @@ export async function sessionActor(c: Context, control: ControlStore): Promise<A
   const u = t.users;
   const [user] = (await db.select({ id: u.id, email: u.email, name: u.name, avatar: u.avatar, instance_admin: u.instance_admin, disabled: u.disabled }).from(u).where(eq(u.id, s.user_id))) as UserRow[];
   if (!user || user.disabled) return null;
-  if (now - s.last_seen > TOUCH_MS) {
+  if (!o.quiet && now - s.last_seen > TOUCH_MS) {
     await db.update(t.sessions).set({ last_seen: now }).where(eq(t.sessions.hash, hash));
     await db.update(u).set({ last_seen: now }).where(eq(u.id, user.id));
   }
@@ -93,7 +96,10 @@ export async function sessionActor(c: Context, control: ControlStore): Promise<A
   return a;
 }
 
-/** Starts a session for `userId`, replacing the one this browser had (rotation). */
+/** What every sign-in is refused with once the account is off. */
+export const ACCOUNT_OFF = "this account is turned off: ask an instance admin";
+
+/** Starts a session for `userId`, replacing the one this browser had (rotation). Throws 403 when their account is off. */
 export async function startSession(c: Context, control: ControlStore, userId: string, method: string, ip: string | null): Promise<string> {
   const { db, t } = control.orm;
   const old = getCookie(c, SESSION_COOKIE);
@@ -102,8 +108,16 @@ export async function startSession(c: Context, control: ControlStore, userId: st
   const now = Date.now();
   const { lifetime } = await lifetimes(control);
   const ua = (c.req.header("user-agent") ?? "").slice(0, 300);
-  await db.insert(t.sessions).values({ hash: sha256(token), user_id: userId, created_at: now, last_seen: now, expires_at: now + lifetime, ip, user_agent: ua, method });
-  await db.update(t.users).set({ last_seen: now }).where(eq(t.users.id, userId));
+  const on = await control.orm.tx(async (tx) => {
+    if (!(await holdActive(control, tx, userId))) return false;
+    await tx.insert(t.sessions).values({ hash: sha256(token), user_id: userId, created_at: now, last_seen: now, expires_at: now + lifetime, ip, user_agent: ua, method });
+    // users.last_seen moves with every request; the Users page shows when they last signed in.
+    const [u] = await tx.select({ data: t.users.data }).from(t.users).where(eq(t.users.id, userId));
+    const data = JSON.stringify({ ...parseJson<Record<string, unknown>>(u?.data, {}), signed_in_at: now });
+    await tx.update(t.users).set({ last_seen: now, data }).where(eq(t.users.id, userId));
+    return true;
+  });
+  if (!on) throw new HttpError(403, ACCOUNT_OFF);
   setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", path: "/", secure: await secureCookies(c, control), maxAge: Math.floor(lifetime / 1000) });
   return sha256(token);
 }

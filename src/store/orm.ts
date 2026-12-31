@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Database } from "bun:sqlite";
 import type { SQL } from "bun";
 import { drizzle as pgDrizzle } from "drizzle-orm/bun-sql";
@@ -30,25 +31,31 @@ export interface Orm<T> {
 
 /**
  * bun:sqlite transactions are synchronous, so an async one is BEGIN … COMMIT on the
- * connection, one at a time per database. Inside a synchronous transaction already
- * (an older caller), fn joins it.
+ * connection, one at a time per database. A call from inside a transaction joins it; every
+ * other one waits its turn. Joining whatever is open would let two read before either writes
+ * (two admins could remove each other), and undo one with the other's ROLLBACK.
  */
 function sqliteOrm<T>(raw: Database, t: T): Orm<T> {
   const db = sqliteDrizzle({ client: raw });
+  const inside = new AsyncLocalStorage<{ open: boolean }>();
   let chain: Promise<unknown> = Promise.resolve();
   return {
     dialect: "sqlite",
     db,
     t,
     tx(fn) {
-      if (raw.inTransaction) return fn(db);
+      if (inside.getStore()?.open) return fn(db);
       const run = chain.then(async () => {
+        const me = { open: true };
         raw.exec("BEGIN IMMEDIATE");
         try {
-          const out = await fn(db);
+          const out = await inside.run(me, () => fn(db));
+          // From here, work fn left running starts its own.
+          me.open = false;
           raw.exec("COMMIT");
           return out;
         } catch (e) {
+          me.open = false;
           if (raw.inTransaction) raw.exec("ROLLBACK");
           throw e;
         }

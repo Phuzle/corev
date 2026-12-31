@@ -39,6 +39,8 @@ export function workerDeps(): PollDeps & WebhookDeps {
       const before = Date.now();
       // Triggered runs are corev's (an admin set the trigger up); a comment command's run is its author's.
       const { by, ...opts } = options;
+      // Asked again now: they may have lost access since the list was read.
+      if (by) await refreshHostMembers(true);
       const who = by ? hostMember(by) : SYSTEM_ACTOR;
       if (!who) throw new HttpError(403, `${by!.login} isn't a member any more`);
       const job = await runAs(who, () => startReview(ws, [ref], { ...opts }));

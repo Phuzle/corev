@@ -2,8 +2,10 @@ import { Database } from "bun:sqlite";
 import type { SQL } from "bun";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { and, eq } from "drizzle-orm";
 import { CiHistory } from "../../src/ci/history";
 import { AgentStore } from "../../src/engine/agents";
+import { changeUser } from "../../src/enterprise/instance/users";
 import { HistoryStore } from "../../src/engine/history";
 import { ConnectorStore } from "../../src/engine/models";
 import { ChatThreadStore } from "../../src/integrations/chat/threads";
@@ -452,6 +454,29 @@ describe.skipIf(!URL)("PostgreSQL", () => {
     const raw = new Database(join(out, "control.db"), { readonly: true });
     expect((raw.query("SELECT COUNT(*) AS n FROM tenants").get() as { n: number }).n).toBe(2);
     raw.close();
+  });
+
+  test("instance admins on two servers removing each other at once: one stays", async () => {
+    useDbConfig(cfg);
+    const servers = await Promise.all([ControlStore.open(), ControlStore.open()]);
+    try {
+      const { db, t } = servers[0]!.orm;
+      const as = (id: string) => ({ kind: "user" as const, id, name: id, email: `${id}@acme.test`, perms: [] });
+      for (let i = 0; i < 20; i++) {
+        const pair = [`u_a${i}`, `u_b${i}`] as const;
+        await db.insert(t.users).values(pair.map((id) => ({ id, email: `${id}@acme.test`, instance_admin: 1, created_at: 0 })));
+        // Off on odd rounds, no longer an admin on even ones.
+        const change = i % 2 ? { disabled: true } : { instance_admin: false };
+        const got = await Promise.all([changeUser(servers[0]!, as(pair[0]), pair[1], change, null), changeUser(servers[1]!, as(pair[1]), pair[0], change, null)]);
+        expect(got.filter((r) => r.ok)).toHaveLength(1);
+        const left = await db.select({ id: t.users.id }).from(t.users).where(and(eq(t.users.instance_admin, 1), eq(t.users.disabled, 0)));
+        expect(left).toHaveLength(1);
+        await db.update(t.users).set({ instance_admin: 0 });
+      }
+    } finally {
+      for (const c of servers) c.close();
+      useDbConfig(undefined);
+    }
   });
 
   test("an unreachable server gets an error that says what to check", async () => {

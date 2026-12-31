@@ -147,8 +147,8 @@ export class ControlStore {
 
   // ---- audit
 
-  async audit(e: AuditEntry) {
-    await this.orm.db.insert(this.orm.t.audit).values({
+  async audit(e: AuditEntry, db: OrmDb = this.orm.db) {
+    await db.insert(this.orm.t.audit).values({
       at: Date.now(), tenant: e.tenant ?? null, actor: e.actor, action: e.action, target: e.target ?? null, detail: e.detail === undefined ? null : JSON.stringify(e.detail), ip: e.ip ?? null,
     });
   }

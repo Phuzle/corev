@@ -9,7 +9,7 @@ import type { BlockedOrg, EmailProvider, ProviderKind, SignInOptions } from "../
 import type { ControlStore } from "../../store/control";
 import { asc, desc, eq } from "drizzle-orm";
 import { instanceMailReady } from "../instance/email";
-import { callbackUrl, clientSecretName, enabledProvider, instanceBaseUrl, instanceSecret, provider as providerById, signInSettings } from "../instance/settings";
+import { brandOf, callbackUrl, clientSecretName, enabledProvider, instanceBaseUrl, instanceSecret, provider as providerById, signInSettings } from "../instance/settings";
 import { sendInstanceMail } from "../mail";
 import { userTenants } from "../auth";
 import type { EnterpriseDeps } from "../routes";
@@ -22,7 +22,7 @@ import { authorizeUrl, finish, isRedirect, newPending, type Pending } from "./pr
 import { Flows } from "../../store/flows";
 import { limits } from "./ratelimit";
 import { deviceName, endSession, listSessions, pruneSessions, revokeOtherSessions, revokeSession, secureCookies, sessionHashOf, sessionMethod, sha256, startSession } from "./session";
-import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink, setupNeeded } from "./setup";
+import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink, setupNeeded, setupUrl } from "./setup";
 import { applyAutoJoin, maySignUp, normalEmail, orgBlock, type Profile, upsertUser, userById, validEmail } from "./users";
 
 // /api/auth/*: sign-in with a provider or an email link or code, sign-out, my sessions, the
@@ -42,8 +42,6 @@ interface Flow {
   /** SHA-256 of the corev_flow cookie: the callback must come back to the browser that started. */
   binding: string;
 }
-
-const BRANDS: Record<string, string> = { google: "google", okta: "okta", entra: "microsoft", keycloak: "keycloak", authentik: "authentik", custom: "" };
 
 /** A relative path inside corev, or undefined. Never another origin. */
 export function safeReturn(v: unknown): string | undefined {
@@ -138,7 +136,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
       instance: await instanceName(control),
       buttons: s.providers
         .filter((p) => p.enabled && isRedirect(p))
-        .map((p) => ({ id: p.id, kind: p.kind as Exclude<ProviderKind, "email">, name: p.name, brand: p.kind === "oidc" ? (BRANDS[p.preset] ?? "") : p.kind })),
+        .map((p) => ({ id: p.id, kind: p.kind as Exclude<ProviderKind, "email">, name: p.name, brand: brandOf(p) })),
       email: null,
       setup_needed: await setupNeeded(control),
     };
@@ -350,13 +348,11 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
   void (async () => {
     const token = await issueSetupToken(control);
     if (token && process.env.NODE_ENV !== "test") {
-      const base = (await signInSettings(control)).public_url || `http://corev.localhost:${process.env.COREV_PORT || portArg() || 4985}`;
-      console.log(`\n${saveSetupLink(`${base}/setup/${token}`)}\n`);
+      console.log(`\n${saveSetupLink(await setupUrl(control, token))}\n`);
     }
   })().catch((e) => console.error("[signin] setup link:", (e as Error).message));
 }
 
-const portArg = () => process.argv.find((a) => a.startsWith("--port="))?.split("=")[1];
 
 function parseData(s: string): Record<string, any> {
   try {

@@ -63,6 +63,8 @@ export function allowedHosts(o: ServeOptions) {
 
 const SESSION_COOKIE = "corev_session";
 const SESSION_MS = 12 * 3600_000;
+/** How long an open live update stream may send events before it checks its reader again. */
+const ACCESS_CHECK_MS = 5000;
 
 export function createApp(o: ServeOptions, d: AppDeps) {
   const { control, vault, sup, capacity } = d;
@@ -397,10 +399,22 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.get("/api/w/:ws/events", async (c) => {
     const id = await tenantOf(c);
     await need(c, "review.view");
-    const who = tenantActor(c) ?? (await scopedActor(c));
+    let who: Actor | null = tenantActor(c) ?? (await scopedActor(c));
+    let checked = Date.now();
+    // The stream outlives the request that opened it: a session that ended, an account turned off or a role
+    // that changed since counts here too.
+    const recheck = async (maxAge: number) => {
+      if (!ent || !who || Date.now() - checked < maxAge) return;
+      checked = Date.now();
+      const a = await ent.actorOf(c, { quiet: true });
+      const s = a && (await ent.inTenant(a, id, { ip: clientIp(c) }));
+      who = s && can(s, "review.view") ? s : null;
+    };
     return streamSSE(c, async (stream) => {
-      const onEvent = (e: { tenant: string; name: string; data: unknown }) => {
-        if (e.tenant !== id) return;
+      let end!: () => void;
+      const ended = new Promise<void>((r) => (end = r));
+      const send = (e: { name: string; data: unknown }) => {
+        if (!who) return;
         // Reviews of repos outside the member's teams don't reach them: review events name their repos (src/review.ts).
         const repos = (e.data as { repos?: unknown } | null)?.repos;
         if (ent && who.repos && Array.isArray(repos) && !repos.every((r) => can(who, "review.view", String(r)))) return;
@@ -408,14 +422,36 @@ export function createApp(o: ServeOptions, d: AppDeps) {
         if (ent && e.name === "limit.warning" && !budgetReaches(who, e.data)) return;
         void stream.writeSSE({ event: e.name, data: JSON.stringify(e.data) });
       };
+      // One at a time, so events stay in order while the reader is checked again.
+      let queue: Promise<void> = Promise.resolve();
+      const check = (maxAge: number, e?: { name: string; data: unknown }) =>
+        (queue = queue
+          .then(() => recheck(maxAge))
+          .then(() => (who ? e && send(e) : end()))
+          // Can't tell who is reading: they may connect again.
+          .catch(() => {
+            who = null;
+            end();
+          }));
+      const onEvent = (e: { tenant: string; name: string; data: unknown }) => {
+        if (e.tenant === id) void check(ACCESS_CHECK_MS, e);
+      };
+      // Somebody's access just ended (src/enterprise/instance/users.ts).
+      const onAccess = () => void check(0);
       sup.events.on("event", onEvent);
+      sup.events.on("access", onAccess);
       stream.onAbort(() => {
         sup.events.off("event", onEvent);
+        sup.events.off("access", onAccess);
+        end();
       });
-      while (!stream.aborted) {
+      while (!stream.aborted && who) {
         await stream.writeSSE({ event: "ping", data: "{}" });
-        await stream.sleep(25_000);
+        await Promise.race([stream.sleep(25_000), ended]);
+        if (!stream.aborted) await check(ACCESS_CHECK_MS);
       }
+      sup.events.off("event", onEvent);
+      sup.events.off("access", onAccess);
     });
   });
 

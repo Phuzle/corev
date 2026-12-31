@@ -59,9 +59,41 @@ The link uses the public URL once one is set (see [sign-in settings](#sign-in-se
 
 On the setup page you add at least one sign-in method (and the instance email, for email sign-in), then sign in. Whoever signs in through the link becomes the instance admin and the link stops working. Anyone with the link can claim the instance: don't copy it anywhere others can read.
 
-Instance admins manage the instance from the **Instance** group in the sidebar: **Organizations**, **Sign-in providers** and **Instance email**, plus the **System** page (capacity and the instance audit log). Instance admins are not members of an organization unless someone adds them.
+Instance admins manage the instance from the **Instance** group in the sidebar: **Organizations**, **Users**, **Sign-in providers** and **Instance email**, plus the **System** page (capacity and the instance audit log). Instance admins are not members of an organization unless someone adds them.
 
-The setup link is the only way to become an instance admin. corev has no page or API yet to add a second instance admin, remove one, or turn off a user's account. To take away someone's access to an organization, suspend or remove them there (see [members and invites](#members-and-invites)).
+## Users and instance admins
+
+**Instance → Users** lists everyone with an account on this server: how they sign in, their organizations and when they last signed in. Only instance admins see it.
+
+**Make or remove an admin.** An instance admin can make anyone whose account is on an instance admin too, and remove one. The person's roles in organizations don't change. The last instance admin whose account is on can't be removed, also not by two admins removing each other at the same moment.
+
+**Turn an account off** when someone shouldn't be able to use this server at all. At once:
+
+- They're signed out everywhere, and can't sign in by any method, accept an invite or use a setup link.
+- Their API tokens are revoked in every organization, for good, and the apps they connected over MCP are disconnected.
+- A linked chat account can't act as them any more.
+- Their organizations, teams and roles stay as they are. Reviews they already started run on, because those belong to the organization.
+
+You can't turn off your own account, or the last instance admin's. **Turn on** gives back sign-in with the same organizations and roles, and instance admin if they were one. Tokens and connected apps don't come back: they make new ones.
+
+To take away access to one organization only, suspend or remove the person there (see [members and invites](#members-and-invites)).
+
+Over the API, with an instance admin's session: `GET /api/instance/users`, and `PUT /api/instance/users/<id>` with `{"instance_admin": true}` or `{"disabled": true}`. Every change is in the instance [audit log](#audit-log).
+
+### When no admin can sign in
+
+Run this on the server, as the user corev runs as and with the same settings (`COREV_HOME`, and `COREV_DATABASE_URL` with PostgreSQL):
+
+```bash
+corev-enterprise admin reset
+docker exec <container> corev-enterprise admin reset     # Docker
+```
+
+It prints a new one-time setup link and writes it to `setup-link` in the data folder. corev can keep running. Open the link in a browser where you're signed out of corev, repair the sign-in method if that was the problem, and sign in: you become an instance admin. Existing admins stay admins and nobody is signed out.
+
+The link works once, for 24 hours, also after a restart; running the command again replaces it. There is no way to do this over the network: it needs access to the server's data. Anyone with that access can use it, so protect the server and its database accordingly. The reset is in the instance audit log, with `cli` as the actor.
+
+If corev listens on another port and has no public URL set, add `--port=<port>`.
 
 ## Sign-in methods
 
@@ -248,7 +280,7 @@ What each permission allows:
 
 Checks that take a repo (`review.*`, setup, triggers) also need the repo to be in the member's teams. Every call into an org's worker is checked against a table of methods and the permission each needs; a method missing from the table is refused.
 
-Instance admin is not a role: it is a flag on the person, for the instance settings above.
+Instance admin is not a role: it is a flag on the person, for the instance settings above. See [users and instance admins](#users-and-instance-admins).
 
 ## Policies
 
@@ -305,7 +337,7 @@ corev review https://github.com/acme/web/pull/42
 ```
 
 - A token has a name, scopes and an expiry (default 90 days, 1 to 3650, or never). Scopes are permission names from the table above, at most what you hold.
-- It acts as you, in that org only. What it can do is its scopes narrowed by your role today, within your teams' repos and grants, under your budgets. Demoting you narrows your tokens; removing or suspending you revokes them.
+- It acts as you, in that org only. What it can do is its scopes narrowed by your role today, within your teams' repos and grants, under your budgets. Demoting you narrows your tokens; removing or suspending you revokes them, and turning your account off revokes them in every org.
 - Only people make tokens; a token can't make another.
 - The token is shown once. corev stores its SHA-256 and shows only the `corev_<id>` prefix afterwards.
 - Everyone sees and revokes their own tokens; `members.manage` sees and revokes everyone's in the org.
@@ -318,6 +350,6 @@ For CI setup see [ci](ci.md). MCP clients can use a token with the `mcp.use` sco
 corev records who did what, with the actor, target, time and IP. Secret values never go into the log.
 
 - **Organization → Audit log** (`audit.view`): the org's sign-ins, members, teams, invites, tokens and settings, merged with its own log of connectors, agents, policies, reviews started and posted, memory changes and guardrail events. Filter by person, action, time and text, and download it as CSV.
-- **System → Audit log** (instance admins): the instance's log, across orgs: sign-ins and failed sign-ins, instance settings, organizations created and deleted, capacity changes and worker exits.
+- **System → Audit log** (instance admins): the instance's log, across orgs: sign-ins and failed sign-ins, instance settings, instance admins added and removed, accounts turned off and on, admin resets, organizations created and deleted, capacity changes and worker exits.
 
 corev never prunes either log.

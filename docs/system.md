@@ -1,6 +1,6 @@
 # System page
 
-Instance admins manage how one corev instance runs: how many worker processes it keeps alive, how many model calls and subprocesses run at once, and what is running now. In Personal you are the instance admin; in Enterprise it is the person who used the setup link. Open it from **System** in the sidebar.
+Instance admins manage how one corev instance runs: how many worker processes it keeps alive, how many model calls and subprocesses run at once, and what is running now. In Personal you are the instance admin; in Enterprise it is the person who used the setup link, and anyone an instance admin [made one](enterprise.md#users-and-instance-admins). Open it from **System** in the sidebar.
 
 ## Capacity
 

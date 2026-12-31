@@ -18,8 +18,11 @@ import type { Workers } from "./worker/supervisor";
 // when Enterprise code reaches the Personal bundle.
 
 export interface EnterpriseAuth {
-  /** The signed-in person or API token behind a request; null when nobody. */
-  actorOf(c: Context): Promise<Actor | null>;
+  /**
+   * The signed-in person or API token behind a request; null when nobody. `quiet` asks again
+   * about a request that is still open (a live update stream) and doesn't count as activity.
+   */
+  actorOf(c: Context, o?: { quiet?: boolean }): Promise<Actor | null>;
   /**
    * That actor's role, permissions and repo scope in one org; null when not a member. With `net`
    * (every HTTP request passes it), also null when the org's IP allowlist or required sign-in
@@ -51,6 +54,8 @@ export interface Enterprise {
   signInMeta(control: ControlStore, c: Context, me: Actor | undefined): Promise<{ method: string | null; blocked_orgs: BlockedOrg[] }>;
   /** True until the instance has an admin. */
   setupNeeded(control: ControlStore): Promise<boolean>;
+  /** `corev-enterprise admin`: how to get back in when no admin can sign in. Returns the exit code. */
+  adminCli(argv: string[]): Promise<number>;
   /** For `corev up`: the first-run setup link and how to use it; null when there is none. */
   setupNotice(): string | null;
   /** People on git hosts (and Slack) mapped to the org's members. */

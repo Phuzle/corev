@@ -17,6 +17,7 @@ export const ENTERPRISE: Enterprise = {
   signInMeta,
   setupNeeded,
   setupNotice,
+  adminCli: async (argv) => (await import("./admin-cli")).runAdminCli(argv),
   hostMembers,
   areas: [signInAlerts],
   mainHandlers: (control, vault) => instanceSourceHandlers(control, vault),

@@ -64,18 +64,17 @@ function ofProvider(control: ControlStore, provider: string): SQL {
   return or(eq(i.provider, provider), like(i.provider, `${provider}:%`))!;
 }
 
-/** The identity rows of a chat account. */
-async function identityUser(control: ControlStore, provider: ChatProvider, subject: string): Promise<UserRow | null> {
+/** Who a chat account is linked to: null for nobody, "off" when that person's account is turned off. */
+async function identityUser(control: ControlStore, provider: ChatProvider, subject: string): Promise<UserRow | "off" | null> {
   const { db, t } = control.orm;
   const i = t.identities;
-  const [u] = await db
-    .select({ id: t.users.id, email: t.users.email, name: t.users.name })
+  const rows = await db
+    .select({ id: t.users.id, email: t.users.email, name: t.users.name, disabled: t.users.disabled })
     .from(i)
-    .innerJoin(t.users, and(eq(t.users.id, i.user_id), eq(t.users.disabled, 0)))
+    .innerJoin(t.users, eq(t.users.id, i.user_id))
     .where(and(ofProvider(control, provider), eq(i.subject, subject)))
-    .orderBy(asc(i.created_at), asc(i.provider))
-    .limit(1);
-  return u ?? null;
+    .orderBy(asc(i.created_at), asc(i.provider));
+  return rows.find((r) => !r.disabled) ?? (rows.length ? "off" : null);
 }
 
 /** Deletes a chat-link identity (never one used to sign in); true when one was removed. */
@@ -95,7 +94,10 @@ export async function chatMember(control: ControlStore, tenant: string, p: any):
   if (!auth) return { who: null };
   const { provider, subject } = chatUserOf(p);
   let via: "identity" | "email" = "identity";
-  let u = await identityUser(control, provider, subject);
+  const linked = await identityUser(control, provider, subject);
+  // Known, and turned off: their chat account doesn't become somebody else through a matching email.
+  if (linked === "off") return { who: null };
+  let u = linked;
   if (!u && p?.match_email === true && p?.email_verified === true) {
     const email = str(p?.email, 320);
     if (email.includes("@")) {

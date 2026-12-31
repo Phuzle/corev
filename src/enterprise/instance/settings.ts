@@ -49,6 +49,10 @@ export const enabledProvider = async (control: ControlStore, id: string) => {
   return p?.enabled ? p : undefined;
 };
 
+const OIDC_BRANDS: Record<string, string> = { google: "google", okta: "okta", entra: "microsoft", keycloak: "keycloak", authentik: "authentik", custom: "" };
+/** Which logo a sign-in method shows; "" for none. */
+export const brandOf = (p: ProviderConfig): string => (p.kind === "oidc" ? (OIDC_BRANDS[p.preset] ?? "") : p.kind === "email" ? "" : p.kind);
+
 // ---- secrets
 
 export async function setInstanceSecret(control: ControlStore, vault: Vault, name: string, value: string | null) {

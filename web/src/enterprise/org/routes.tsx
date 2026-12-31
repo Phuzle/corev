@@ -2,7 +2,7 @@ import { createRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { rootRoute, wsRoute } from "@/app/root";
 
 // Enterprise org pages (members, teams, roles, invites, tokens, audit, org settings), the
-// instance admin's Organizations page, and the invite page people open from a link.
+// instance admin's Organizations and Users pages, and the invite page people open from a link.
 
 const page = <P extends string>(path: P, crumb: string, load: () => Promise<{ default: React.ComponentType }>, nav: string = path) =>
   createRoute({ getParentRoute: () => wsRoute, path, staticData: { crumb, nav }, component: lazyRouteComponent(load) });
@@ -17,6 +17,7 @@ export const routes = [
   // Nav ids as in src/app/nav.ts ORG_NAV / INSTANCE_NAV.
   page("signin", "Sign-in & access", () => import("./org-settings-page")),
   page("instance/orgs", "Organizations", () => import("./organizations-page"), "orgs"),
+  page("instance/users", "Users", () => import("./users-page"), "instance-users"),
 ];
 
 /** `/invite/<token>`: outside the workspace shell, since the person isn't a member yet. */

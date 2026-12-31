@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { EDITION } from "../../src/edition";
 import { makeLimits, setLimits } from "../../src/enterprise/signin/ratelimit";
-import { issueSetupToken } from "../../src/enterprise/signin/setup";
+import { issueResetToken, issueSetupToken } from "../../src/enterprise/signin/setup";
 import { fakeSmtp, parseMail } from "../alerts/helpers";
 import { HOST, tempHome, testInstance } from "../helpers";
 import { fakeIdp } from "./signin-fakes";
@@ -551,6 +551,68 @@ describe("dev sign-in", () => {
     // A real user can't be impersonated this way.
     const real = (await sqlGet(inst.control, "SELECT id FROM users WHERE email = 'ines@acme.test'") as { id: string }).id;
     expect((await new Browser().json("POST", "/api/auth/dev/signin", { user_id: real })).status).toBe(404);
+  });
+});
+
+describe("a turned-off account", () => {
+  test("no sign-in method works, nor a setup link, and an email sent before stops working", async () => {
+    await admin.json("PUT", "/api/instance/signin", { signup: "open" });
+    const github = (id: number, email: string) => ({ user: { id, login: email.split("@")[0]! }, emails: [{ email, primary: true, verified: true }], orgs: ["acme"] });
+    const email = "tess@acme.test";
+    const slack = oidcClaims("U77", email, { "https://slack.com/team_id": "T0ACME" });
+    const gitlab = { user: { id: 177, username: "tess", name: "Tess", email, confirmed_at: "2026-01-01T00:00:00Z", state: "active" } };
+    const b = new Browser();
+    expect((await signInWith(b, "okta", oidcClaims("tess", email))).headers.get("location")).toBe("/");
+    const { id } = (await b.meta()).me;
+    const seen = async () => (await admin.json("GET", "/api/instance/users")).body.find((u: any) => u.id === id);
+    // The Users page shows when they signed in, by which method.
+    expect(Date.now() - (await seen()).signed_in_at).toBeLessThan(60_000);
+    expect((await seen()).identities).toEqual([{ provider: "okta", name: "Okta", brand: "okta", login: null }]);
+
+    // A link and a code already in their inbox.
+    await b.json("POST", "/api/auth/email/start", { email });
+    const text = parseMail(smtp.messages.at(-1)!.data).text ?? "";
+    const link = decodeURIComponent(/email_token=([\w%-]+)/.exec(text)![1]!);
+    const code = /\b(\d{6})\b/.exec(text)![1]!;
+    // And a sign-in at the provider that is half done.
+    const half = new Browser();
+    const url = await start(half, "okta");
+
+    expect((await admin.json("PUT", `/api/instance/users/${id}`, { disabled: true })).body.disabled).toBe(true);
+    expect((await b.meta()).me).toBeNull();
+    expect((await seen()).signed_in_at).toBeGreaterThan(0);
+
+    const refused = async (x: Browser, r: Response) => {
+      expect(errorOf(r)).toContain("turned off");
+      expect((await x.meta()).me).toBeNull();
+    };
+    await refused(half, await callback(half, "okta", url, idp.grant(url, oidcClaims("tess", email))));
+    for (const [provider, grant] of [["okta", oidcClaims("tess", email)], ["github", github(777, email)], ["gitlab", gitlab], ["slack", slack]] as const) {
+      const x = new Browser();
+      await refused(x, await signInWith(x, provider, grant));
+    }
+    expect((await new Browser().json("POST", "/api/auth/email/link", { token: link })).status).toBe(410);
+    expect((await new Browser().json("POST", "/api/auth/email/code", { email, code })).status).toBe(410);
+    const n = smtp.messages.length;
+    expect((await new Browser().json("POST", "/api/auth/email/start", { email })).body).toEqual({ sent: true, mode: "both", expires_min: 15 });
+    expect(smtp.messages.length).toBe(n);
+
+    // A setup link doesn't get them in either, and stays good for somebody else.
+    const setup = await issueResetToken(inst.control);
+    const x = new Browser();
+    await refused(x, await signInWith(x, "okta", oidcClaims("tess", email), { setup }));
+    expect((await x.json("GET", `/api/auth/setup?token=${setup}`)).body.valid).toBe(true);
+    const y = new Browser();
+    await signInWith(y, "okta", oidcClaims("lead", "lead@acme.test"), { setup });
+    expect((await y.meta()).me).toMatchObject({ email: "lead@acme.test", instance_admin: true });
+    expect((await admin.meta()).me.instance_admin).toBe(true);
+    expect((await x.json("GET", `/api/auth/setup?token=${setup}`)).body.valid).toBe(false);
+
+    // On again: the same methods work.
+    expect((await admin.json("PUT", `/api/instance/users/${id}`, { disabled: false })).status).toBe(200);
+    const z = new Browser();
+    await signInWith(z, "okta", oidcClaims("tess", email));
+    expect((await z.meta()).me.id).toBe(id);
   });
 });
 

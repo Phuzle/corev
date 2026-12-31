@@ -27,6 +27,8 @@ describe("System (Enterprise)", () => {
     for (const [method, path] of [
       ["GET", "/api/instance/info"],
       ["GET", "/api/instance/database"],
+      ["GET", "/api/instance/users"],
+      ["PUT", `/api/instance/users/${root.id}`],
       ["POST", "/api/instance/system/drain"],
       ["POST", "/api/instance/system/vacuum"],
       ["POST", "/api/instance/system/prune"],

@@ -1,4 +1,5 @@
 import type { Context, Hono, Next } from "hono";
+import { holdActive } from "../../auth/active";
 import { type Actor, can, type Perm, PERMS } from "../../auth/rbac";
 import { tenantActor } from "../../auth/request";
 import { HttpError } from "../../exec";
@@ -161,16 +162,27 @@ async function revokeFamily(deps: IntegrationDeps, family: string) {
   await deps.control.orm.db.delete(grants(deps)).where(eq(familyOf(deps), family));
 }
 
+/** Stores grants of `userId`; false, storing none, when their account was turned off meanwhile. */
+async function store(deps: IntegrationDeps, userId: string, rows: Omit<GrantRow, "used_at">[]): Promise<boolean> {
+  return deps.control.orm.tx(async (db) => {
+    if (!(await holdActive(deps.control, db, userId))) return false;
+    await db.insert(grants(deps)).values(rows);
+    return true;
+  });
+}
+
+/** A fresh access and refresh token; null when the member's account was turned off meanwhile. */
 async function issue(deps: IntegrationDeps, g: { client_id: string; tenant: string; user_id: string; scopes: string[]; family: string }) {
   const access = `${ACCESS_PREFIX}${secret()}`;
   const refresh = `${REFRESH_PREFIX}${secret()}`;
   const now = Date.now();
   const data = JSON.stringify({ family: g.family });
   const row = { client_id: g.client_id, tenant: g.tenant, user_id: g.user_id, scopes: JSON.stringify(g.scopes), created_at: now, data };
-  await deps.control.orm.db.insert(grants(deps)).values([
+  const stored = await store(deps, g.user_id, [
     { ...row, hash: sha256(access), kind: "access", expires_at: now + ACCESS_MS },
     { ...row, hash: sha256(refresh), kind: "refresh", expires_at: now + REFRESH_MS },
   ]);
+  if (!stored) return null;
   // Expired rows go now and then.
   if (Math.random() < 0.05) await deps.control.orm.db.delete(grants(deps)).where(lt(grants(deps).expires_at, now - 86_400_000));
   return { access_token: access, token_type: "Bearer", expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: g.scopes.join(" ") };
@@ -423,17 +435,20 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     if (!await memberWith(deps, me, org, scopes, clientAddress(c))) return errorPage(c, "You can't use corev's MCP server in that organization.", 403);
     const code = secret();
     const now = Date.now();
-    await control.orm.db.insert(grants(deps)).values({
-      hash: sha256(code),
-      kind: "code",
-      client_id: p.client_id,
-      tenant: org,
-      user_id: me.id,
-      scopes: JSON.stringify(scopes),
-      created_at: now,
-      expires_at: now + CODE_MS,
-      data: JSON.stringify({ family: shortId() + shortId(), challenge: p.challenge, redirect_uri: p.redirect_uri }),
-    });
+    const stored = await store(deps, me.id, [
+      {
+        hash: sha256(code),
+        kind: "code",
+        client_id: p.client_id,
+        tenant: org,
+        user_id: me.id,
+        scopes: JSON.stringify(scopes),
+        created_at: now,
+        expires_at: now + CODE_MS,
+        data: JSON.stringify({ family: shortId() + shortId(), challenge: p.challenge, redirect_uri: p.redirect_uri }),
+      },
+    ]);
+    if (!stored) return errorPage(c, "Sign in to corev and approve again.", 403);
     await control.audit({ tenant: org, actor: me.name, action: "mcp.oauth.approved", target: p.client_id, detail: { client: p.client_name, scopes } });
     const u = new URL(p.redirect_uri);
     u.searchParams.set("code", code);
@@ -475,9 +490,10 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       }
       const scopes = parse<string[]>(r.scopes, []);
       const base = await userActor(deps, r.user_id);
-      if (!base || !(await memberWith(deps, base, r.tenant, scopes, ip))) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
+      const pair = base && (await memberWith(deps, base, r.tenant, scopes, ip)) ? await issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }) : null;
+      if (!pair) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
       c.header("Cache-Control", "no-store");
-      return c.json(await issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
+      return c.json(pair);
     }
 
     if (f.grant_type === "refresh_token") {
@@ -505,9 +521,10 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       // The access tokens of the old pair go with it.
       await control.orm.db.delete(grants(deps)).where(and(eq(grants(deps).kind, "access"), eq(familyOf(deps), d.family)));
       const base = await userActor(deps, r.user_id);
-      if (!base || !(await memberWith(deps, base, r.tenant, scopes, ip))) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
+      const pair = base && (await memberWith(deps, base, r.tenant, scopes, ip)) ? await issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }) : null;
+      if (!pair) return tokenError(c, "invalid_grant", "the member can no longer use corev's MCP server in this organization");
       c.header("Cache-Control", "no-store");
-      return c.json(await issue(deps, { client_id: client.id, tenant: r.tenant, user_id: r.user_id, scopes, family: d.family }));
+      return c.json(pair);
     }
 
     return tokenError(c, "unsupported_grant_type", "grant_type is authorization_code or refresh_token");

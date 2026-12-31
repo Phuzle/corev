@@ -1,5 +1,6 @@
 import type { Context, Hono } from "hono";
 import type { Role } from "../auth/rbac";
+import { holdActive } from "../auth/active";
 import { requestActor, tenantActor } from "../auth/request";
 import { randomToken } from "../crypto";
 import { HttpError } from "../exec";
@@ -258,6 +259,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
     }
     const now = Date.now();
     const joined = await control.orm.tx(async (tx) => {
+      if (!(await holdActive(control, tx, user.id))) return "off";
       // Counting a use and checking the limit in one statement, so two people can't both take the last one.
       const used = await tx
         .update(inv)
@@ -273,6 +275,7 @@ export function inviteRoutes(app: Hono, d: EnterpriseDeps) {
       }
       return true;
     });
+    if (joined === "off") throw new HttpError(401, "sign in first");
     if (!joined) throw new HttpError(410, "this invite has been used up: ask for a new one");
     audit(c, "member.joined", user.email, { role: r.role, via: r.email ? "email invite" : "invite link" }, ws);
     return c.json({ org: ws, already: false });

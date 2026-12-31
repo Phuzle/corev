@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
+import { holdActive } from "../auth/active";
 import { type Actor, type Perm, ROLE_PERMS, type Role } from "../auth/rbac";
 import { tenantActor } from "../auth/request";
 import { HttpError } from "../exec";
@@ -157,12 +158,17 @@ export function tokenRoutes(app: Hono, d: EnterpriseDeps) {
     const id = randomBytes(6).toString("hex");
     const token = `${PREFIX}${id}_${randomBytes(24).toString("base64url")}`;
     const now = Date.now();
-    const [row] = (await db
-      .insert(k)
-      .values({ id, hash: sha256(token), tenant: ws, user_id: a.id, name, scopes: JSON.stringify(scopes), created_at: now, expires_at: days === null ? null : now + days * DAY })
-      .returning()) as TokenRow[];
+    const row = await control.orm.tx(async (tx) => {
+      if (!(await holdActive(control, tx, a.id))) return null;
+      const [made] = await tx
+        .insert(k)
+        .values({ id, hash: sha256(token), tenant: ws, user_id: a.id, name, scopes: JSON.stringify(scopes), created_at: now, expires_at: days === null ? null : now + days * DAY })
+        .returning();
+      return made as TokenRow;
+    });
+    if (!row) throw new HttpError(401, "sign in first");
     audit(c, "token.created", tokenPrefix(id), { name, scopes, expires_days: days }, ws);
-    const out: ApiTokenCreated = { ...view(row!, await people([row!])), token };
+    const out: ApiTokenCreated = { ...view(row, await people([row])), token };
     return c.json(out, 201);
   });
 

@@ -1,6 +1,6 @@
 import type { BlockedOrg, SignInOptions } from "@shared/signin";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Building2, KeyRound, LogIn, Mail, Network, Send, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, KeyRound, LifeBuoy, LogIn, Mail, Network, Send, ShieldCheck, Sparkles, TriangleAlert, UserRound } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { type BrandId, BrandIcon } from "@/components/brand-icon";
 import { Code } from "@/components/kit";
@@ -442,13 +442,15 @@ function DevUsers({ users, returnTo }: { users: NonNullable<SignInOptions["dev_u
 function SetupScreen({ token, options }: { token: string; options: SignInOptions }) {
   const check = useQuery({ queryKey: ["auth", "setup", token], queryFn: () => api<{ needed: boolean; valid: boolean }>(`/api/auth/setup?token=${encodeURIComponent(token)}`) });
   const ready = options.buttons.length > 0 || !!options.email;
+  // From `corev-enterprise admin reset`: the instance has admins, but nobody who can sign in as one.
+  const reset = !!check.data && check.data.valid && !check.data.needed;
   if (check.data && !check.data.valid) {
     return (
       <Frame>
         <CardHeader className="text-center">
           <CardTitle className="text-lg">This setup link doesn't work</CardTitle>
           <CardDescription>
-            {check.data.needed ? "It expired or a newer one replaced it: restart corev and use the link it prints." : "corev already has an instance admin. Sign in instead."}
+            {check.data.needed ? "It expired or a newer one replaced it: restart corev and use the link it prints." : "It was used, replaced or has expired. Sign in instead, or make a new one on the server with corev-enterprise admin reset."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -467,10 +469,14 @@ function SetupScreen({ token, options }: { token: string; options: SignInOptions
       <Card className="w-full max-w-lg">
         <CardHeader className="justify-items-center text-center">
           <Badge variant="outline" className="mb-1 gap-1">
-            <Sparkles /> First run
+            {reset ? <LifeBuoy /> : <Sparkles />} {reset ? "Admin reset" : "First run"}
           </Badge>
-          <CardTitle className="text-lg">Set up corev</CardTitle>
-          <CardDescription>Add a way to sign in, then sign in with it. Whoever signs in through this one-time link becomes the instance admin; then it stops working.</CardDescription>
+          <CardTitle className="text-lg">{reset ? "Get back into corev" : "Set up corev"}</CardTitle>
+          <CardDescription>
+            {reset
+              ? "Sign in, or first fix the way you sign in. Whoever signs in through this one-time link becomes an instance admin; then it stops working. Existing admins stay."
+              : "Add a way to sign in, then sign in with it. Whoever signs in through this one-time link becomes the instance admin; then it stops working."}
+          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           {check.isLoading ? <Skeleton className="h-24 w-full" /> : <SetupSteps token={token} />}
@@ -480,10 +486,12 @@ function SetupScreen({ token, options }: { token: string; options: SignInOptions
               <PickInline options={options} setup={token} />
             </div>
           )}
-          <p className="flex items-start gap-2 text-xs text-muted-foreground">
-            <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden />
-            Next you'll add more providers if you like and create the first organization.
-          </p>
+          {!reset && (
+            <p className="flex items-start gap-2 text-xs text-muted-foreground">
+              <ShieldCheck className="mt-px size-3.5 shrink-0" aria-hidden />
+              Next you'll add more providers if you like and create the first organization.
+            </p>
+          )}
           <div className="rounded-lg border bg-muted/50 p-3 text-xs">
             <div className="mb-1 text-muted-foreground">Callback URLs start with</div>
             <Code className="block truncate bg-transparent p-0">{window.location.origin}/api/auth/</Code>
