@@ -44,6 +44,8 @@ const GIT_AUTH: SourceAuth[] = ["none", "account", "token", "deploy-key"];
 const SERVER_AUTH: SourceAuth[] = ["none", "bearer", "basic", "header"];
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SOURCES = 50;
+/** Lines a source keeps about what its last fetch left out. */
+const MAX_PROBLEMS = 100;
 const MAX_SECRET = 16 * 1024;
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
@@ -141,8 +143,8 @@ export async function fetchSnapshot(r: SourceRow, sign: { secret?: string | null
             ? { kind: "deploy-key", privateKey: secret, knownHosts: r.host_key ?? null }
             : { kind: "none" };
     const snap = await gitSnapshot(g, r.ref ?? "main", auth, { fetch: deps.fetch, outbound: deps.outbound, run: deps.run });
-    const d = discoverSkills(snap.files, { publisher: r.name, subfolder: r.subfolder });
-    const errors = [...d.errors.map((e) => `${e.origin}: ${e.message}`), ...snap.skipped.filter((s) => d.skills.some((f) => s.path.startsWith(`${f.path}/`))).map((s) => `${s.path}: ${s.why}`)];
+    const d = discoverSkills(snap.files, { publisher: r.name, subfolder: r.subfolder, raw: snap.raw, skipped: snap.skipped });
+    const errors = d.errors.map((e) => `${e.origin}: ${e.message}`);
     return { pin: snap.commit, kind: snap.kind, found: d.skills, errors, versions: {} };
   }
   const auth = serverAuth(r, secret);
@@ -497,6 +499,7 @@ export class SkillSources {
         pin: i.pin,
         ref_kind: i.ref_kind,
         status: i.status,
+        problems: i.errors.slice(0, MAX_PROBLEMS),
         installed: n,
         updates: u,
         created_at: i.created_at,
@@ -537,6 +540,7 @@ export class SkillSources {
       pin: r.pin ?? null,
       ref_kind: (r.ref_kind as RefKind | null) ?? null,
       status,
+      problems: r.problems ? (JSON.parse(r.problems) as string[]) : [],
       installed,
       updates,
       created_at: r.created_at,
@@ -639,9 +643,9 @@ export class SkillSources {
     }
     const deps = { fetch: this.deps.fetch, outbound: await this.outbound(), run: this.deps.run };
     const snap = r.auth === "account" ? await fetchSnapshot(r, { account: await this.accountToken(r) }, deps) : await fetchSnapshot(r, { secret: await this.deps.store.secret(secretName(r.id)) }, deps);
-    // Browse shows this until the next fetch.
+    // Browse and Sources show these until the next fetch.
     const offers = JSON.stringify(snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null)));
-    await this.o.db.update(this.o.t.skill_sources).set({ offers }).where(eq(this.o.t.skill_sources.id, r.id));
+    await this.o.db.update(this.o.t.skill_sources).set({ offers, problems: JSON.stringify(snap.errors.slice(0, MAX_PROBLEMS)) }).where(eq(this.o.t.skill_sources.id, r.id));
     return snap;
   }
 

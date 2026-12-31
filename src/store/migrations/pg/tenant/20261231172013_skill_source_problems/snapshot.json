@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "48fbf3fb-e30b-4738-b2cf-23c6a53414a0",
+  "prevIds": [
+    "41e394ae-70bd-4a2b-ab2e-a6e3f6c76909"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "skill_sources",
+        "problems"
+      ],
+      "writes": [
+        "s|col|public.skill_sources.problems",
+        "n|col|public.skill_sources.problems",
+        "e|col|public.skill_sources.problems"
+      ],
+      "reads": [
+        "n|tbl|public.skill_sources",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "skill_sources",
+        "name": "problems",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

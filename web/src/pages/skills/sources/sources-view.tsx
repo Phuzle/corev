@@ -6,6 +6,7 @@ import {
   BookOpen,
   Building2,
   Check,
+  CircleAlert,
   CircleArrowUp,
   CircleCheck,
   CircleDashed,
@@ -53,6 +54,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldTitle } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
@@ -197,6 +199,29 @@ const statusRank = (r: SourceRow) => ["offline", "moved", "updates", "unapproved
 const checkedText = (r: SourceRow) => (r.status.state === "unchecked" ? "Never checked" : `Checked ${ago(r.status.at)}`);
 const warn = "text-amber-700 dark:text-amber-400";
 
+/** What the last fetch left out: skills that aren't offered, and files that weren't taken in. Nothing when it took everything. */
+function LeftOut({ r }: { r: SourceRow }) {
+  const n = r.problems.length;
+  if (!n) return null;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className="flex items-center gap-1.5 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={(e) => e.stopPropagation()}>
+          <CircleAlert className="size-3.5 shrink-0" /> {countOf(n, "thing")} left out
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-96 max-w-[calc(100vw-2rem)]" onClick={(e) => e.stopPropagation()}>
+        <PopoverTitle>Left out of {r.name}</PopoverTitle>
+        <ul className="max-h-64 list-disc space-y-1 overflow-y-auto pl-4 text-xs break-words text-muted-foreground">
+          {r.problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /** The one line that says what needs doing about a source, if anything. */
 function StatusLine({ r, enterprise, onUpdates }: { r: SourceRow; enterprise: boolean; onUpdates: () => void }) {
   const line = (icon: ReactNode, text: ReactNode, tone: string) => (
@@ -226,6 +251,7 @@ function StatusLine({ r, enterprise, onUpdates }: { r: SourceRow; enterprise: bo
       {statuses(r)[0] === "unchecked" && line(<Clock className="mt-px size-3.5 shrink-0" />, "Not checked yet: check it to list its skills", "text-muted-foreground")}
       {statuses(r)[0] === "ok" &&
         line(<CircleCheck className="mt-px size-3.5 shrink-0" />, enterprise && r.scope === "workspace" ? "Approved · up to date" : "Up to date", "text-emerald-700 dark:text-emerald-400")}
+      <LeftOut r={r} />
     </div>
   );
 }
@@ -454,7 +480,17 @@ export function SourcesView({
       className: "text-muted-foreground",
       cell: (r) => (r.status.state === "unchecked" ? "Never" : ago(r.status.at)),
     },
-    { id: "status", header: "Status", sortValue: statusRank, cell: (r) => <StatusBadge r={r} /> },
+    {
+      id: "status",
+      header: "Status",
+      sortValue: statusRank,
+      cell: (r) => (
+        <div className="space-y-1">
+          <StatusBadge r={r} />
+          <LeftOut r={r} />
+        </div>
+      ),
+    },
     { id: "actions", header: <span className="sr-only">Actions</span>, align: "right", cell: (r) => <div onClick={(e) => e.stopPropagation()}>{menu(r)}</div> },
   ];
 
