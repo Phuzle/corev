@@ -269,3 +269,36 @@ export const oauth_grants = table(
   (t) => [index("oauth_grants_user").on(t.user_id)],
 );
 
+// Replicas (src/cluster/): `corev serve --role=web|worker` on PostgreSQL. Empty otherwise.
+export const nodes = table("nodes", {
+  id: text().primaryKey(),
+  role: text().notNull(),
+  /** Where the other replicas reach it. */
+  url: text().notNull(),
+  version: text().notNull(),
+  started_at: integer().notNull(),
+  /** By the database's clock. */
+  seen_at: integer().notNull(),
+  draining: integer().notNull().default(0),
+  data: text().notNull().default("{}"),
+});
+
+/** Who does what: "tenant:<id>" runs that workspace's worker, "job:<name>" a daily job. */
+export const leases = table("leases", {
+  name: text().primaryKey(),
+  node: text().notNull(),
+  /** By the database's clock. */
+  until: integer().notNull(),
+});
+
+/** Sign-ins on their way through a provider or an MCP client: any web replica may get the browser back. */
+export const flows = table(
+  "flows",
+  {
+    id: text().primaryKey(),
+    kind: text().notNull(),
+    data: text().notNull(),
+    expires_at: integer().notNull(),
+  },
+  (t) => [index("flows_expires").on(t.expires_at)],
+);

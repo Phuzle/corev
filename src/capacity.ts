@@ -59,6 +59,7 @@ export class Capacity {
   readonly sandbox: Semaphore;
   private fixed: Partial<Record<CapacityKind, CapacityValue>> = {};
   private listeners: (() => void)[] = [];
+  private replicas = 1;
 
   /** The instance policy layer as last read: get() and all() stay synchronous for the supervisor's hot paths. */
   private dashboard: Record<string, PolicyEntry> = {};
@@ -105,10 +106,15 @@ export class Capacity {
     await this.apply();
   }
 
-  /** Re-reads values (after a change) and resizes the semaphores. */
-  async apply() {
+  /**
+   * Re-reads values (after a change) and resizes the semaphores. `replicas` that run workers share the model
+   * calls equally: with a single count they'd need the database for every call. Workers and sandboxes use a
+   * replica's own memory and processor, so those are per replica.
+   */
+  async apply(replicas = this.replicas) {
+    this.replicas = replicas;
     this.dashboard = await this.control.policyLayer("instance");
-    this.model.resize(this.get("concurrency").value);
+    this.model.resize(Math.max(1, Math.floor(this.get("concurrency").value / replicas)));
     this.sandbox.resize(this.get("sandboxes").value);
     for (const l of this.listeners) l();
   }

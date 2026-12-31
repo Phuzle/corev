@@ -22,6 +22,7 @@ import { fetchChange, providerFor, resolveRef } from "./providers";
 import type { Change, PostComment } from "./providers/types";
 import { assertTenant, policy, policyLayers, tenant } from "./worker/context";
 import { inUse, using } from "./worker/in-use";
+import { began, forget, remember, type Waiting } from "./worker/queue";
 import { attribution, budgetsOf, checkCustomAgents, checkModel, currentWho, grantedConnectors, grantedGroup, grantsOf, requireOn, runAs, visible } from "./auth/worker";
 import { refRepoKey } from "./auth/repo";
 import { type CiGathered, CiHistory, ciSettings, gatherCi, hostFor, waitForCi, wakeWaiting } from "./ci";
@@ -55,6 +56,8 @@ export interface JobChange {
   body?: string;
   /** `ids`: finding id → the host's id of its inline comment, for "looks fixed" replies (M5). */
   posted?: { url: string | null; at: number; inline: number; failed: number; by: string; ids?: Record<string, string>; auto?: boolean };
+  /** A post began then and corev doesn't know how it ended: it stopped in between. */
+  posting?: number;
   /** The describe task's suggestion for this change's title and description. */
   description?: DescribeSuggestion & { model: string; posted?: { url: string | null; at: number; by: string }; applied?: { at: number; by: string } };
   /** CI on the head commit (§4a): checks, their class, the wait, and the CI doctor's suggestions. */
@@ -86,6 +89,8 @@ export interface Job {
   options?: RunOptions;
   /** How it is posted, once known: what the run asked for, else the review.mode policy. */
   mode?: "review" | "approve" | "autopost";
+  /** A trigger asked to post it once it's done (src/triggers/index.ts). Off again after that try. */
+  post_when_done?: boolean;
   runs?: AgentRun[];
   stopped?: "budget" | "cancelled";
   /** `provider:repo#number` for a single PR; null for bundles and local diffs. */
@@ -108,6 +113,20 @@ export interface Job {
 const running = new Map<string, { job: Job; abort: AbortController }>();
 let active = 0;
 const queue: (() => void)[] = [];
+/** This replica is leaving: reviews that wait stay stored for the next one. */
+let leaving = false;
+
+/** Main stops this worker once it reports no reviews: while leaving, those that only wait don't count. */
+const report = () => tenant().setBusy(leaving ? active + following.size : running.size);
+/** Finished reviews whose auto-post and replies aren't done yet. */
+const following = new Set<string>();
+
+/** Finish what runs, begin nothing else. */
+export function handOver() {
+  leaving = true;
+  queue.length = 0;
+  report();
+}
 
 // Writes of one review run one at a time, in call order, so an older state never lands
 // after a newer one. The event goes out once its state is stored (alerts read it back).
@@ -425,7 +444,23 @@ async function checkLimits(ws: string): Promise<number | null> {
   return org === null ? left : left === null ? org : Math.min(org, left);
 }
 
-export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}): Promise<Job> {
+/** A review before anything was fetched. */
+const blankJob = (id: string, ws: string, refs: string[], created: number): Job => ({
+  id,
+  ws,
+  title: refs.length > 1 ? `Bundle of ${refs.length}` : refs[0]!,
+  state: "queued",
+  created,
+  progress: 0,
+  model: "",
+  notes: [],
+  error: null,
+  changes: refs.map((ref) => ({ ref, provider: "github", repo: "", number: null, title: ref, url: null, author: "", base_label: "", head_label: "", head_sha: "", base_sha: "", can_post: false, files: [], summary: "" })),
+  summary: "",
+  findings: [],
+});
+
+export async function startReview(ws: string, refs: string[], rawOptions: unknown = {}, more: { postWhenDone?: boolean } = {}): Promise<Job> {
   const w = await getWorkspace(ws);
   // Draining (System → Maintenance): no new reviews; queued and running ones finish.
   // A main without the handler (older test harnesses) means not draining.
@@ -462,39 +497,94 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   }
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const job: Job = {
-    id: `${stamp}-${Math.random().toString(36).slice(2, 7)}`,
-    ws,
-    title: uniq.length > 1 ? `Bundle of ${uniq.length}` : uniq[0],
-    state: "queued",
-    created: Date.now(),
-    progress: 0,
-    model: "",
-    notes: [],
-    error: null,
-    changes: uniq.map((ref) => ({ ref, provider: "github", repo: "", number: null, title: ref, url: null, author: "", base_label: "", head_label: "", head_sha: "", base_sha: "", can_post: false, files: [], summary: "" })),
-    summary: "",
-    findings: [],
+    ...blankJob(`${stamp}-${Math.random().toString(36).slice(2, 7)}`, ws, uniq, Date.now()),
     options,
     ...(attribution() ? { by: attribution() } : {}),
+    ...(more.postWhenDone ? { post_when_done: true } : {}),
   };
   const abort = new AbortController();
   running.set(job.id, { job, abort });
-  tenant().setBusy(running.size);
-  await save(job, true);
-  // A queued run starts from another run's finish: it keeps running as whoever started it.
+  report();
   const who = currentWho();
+  try {
+    await save(job, true);
+    await remember(job.id, uniq, who);
+  } catch (e) {
+    running.delete(job.id);
+    report();
+    throw e;
+  }
+  launch(w, job, uniq, who, abort, maxParallel);
+  return job;
+}
+
+function launch(w: Workspace, job: Job, refs: string[], who: ReturnType<typeof currentWho>, abort: AbortController, maxParallel: number) {
+  // A queued run starts from another run's finish: it keeps running as whoever started it.
   const go = (pre?: Change[]) => {
     active++;
-    runAs(who, () => runJob(w, job, uniq, abort, pre)).finally(() => {
-      active--;
-      tenant().setBusy(running.size);
-      queue.shift()?.();
-    });
+    runAs(who, async () => {
+      await began(job.id);
+      await runJob(w, job, refs, abort, pre);
+    })
+      .catch((e) => console.error(`[review] ${job.id}:`, (e as Error).message))
+      .finally(() => {
+        active--;
+        report();
+        if (!leaving) queue.shift()?.();
+      });
   };
   // Waiting for CI holds no review slot: the run queues for one once the checks finish.
-  const enqueue = (pre?: Change[]) => (active < maxParallel || abort.signal.aborted ? go(pre) : void queue.push(() => go(pre)));
-  void ciWaitFirst(w, job, uniq, abort).then(enqueue, () => enqueue());
-  return job;
+  const enqueue = (pre?: Change[]) => {
+    if (abort.signal.aborted || (!leaving && active < maxParallel)) return go(pre);
+    if (!leaving) queue.push(() => go(pre));
+    // It was fetched to look at its CI; now it waits its turn.
+    job.state = "queued";
+    save(job).catch(() => {}); // logged by save
+  };
+  void runAs(who, () => ciWaitFirst(w, job, refs, abort)).then(enqueue, () => enqueue());
+}
+
+/** Tries before a review that never ends counts as one that brings its worker down. */
+const MAX_ATTEMPTS = 3;
+
+/**
+ * Reviews another replica left unfinished: they start again from the beginning, as whoever started them.
+ * `after` gets those that were done, when what follows a finished review may not have been.
+ */
+export async function resumeReviews(ws: string, waiting: Waiting[], after: (id: string) => Promise<void>) {
+  const w = await getWorkspace(ws);
+  const maxParallel = await policy<number>("limits.concurrent_reviews");
+  for (const { id, refs, who, attempts } of waiting) {
+    const old = await tenant().store.review<Job>(id);
+    if (old?.state === "done") {
+      await after(id);
+      continue;
+    }
+    if (!old || old.state === "error" || old.state === "cancelled") {
+      await forget(id);
+      continue;
+    }
+    if (attempts >= MAX_ATTEMPTS) {
+      await save({ ...old, state: "error", error: `corev stopped ${attempts} times while this review ran, so it wasn't tried again` }).catch(() => {});
+      await forget(id);
+      continue;
+    }
+    const job: Job = { ...blankJob(id, ws, refs, old.created), options: old.options, by: old.by, post_when_done: old.post_when_done };
+    if (attempts) job.notes.push("Started again from the beginning: the server it ran on stopped.");
+    const abort = new AbortController();
+    running.set(id, { job, abort });
+    report();
+    await save(job).catch(() => {}); // logged by save
+    launch(w, job, refs, who, abort, maxParallel);
+  }
+}
+
+/** Nothing more follows this finished review: no post, no replies. */
+export async function settleReview(id: string) {
+  const job = await tenant().store.review<Job>(id);
+  if (job?.post_when_done) await save({ ...job, post_when_done: undefined }).catch(() => {});
+  await forget(id);
+  if (following.delete(id)) report();
 }
 
 /**
@@ -752,6 +842,9 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
   } finally {
     await save(job).catch(() => {}); // logged by save
     running.delete(job.id);
+    // A finished one goes on in src/triggers/index.ts (auto-post, replies), which settles it.
+    if (job.state === "done" && tenant().replicated) following.add(job.id);
+    if (job.state !== "done") await forget(job.id).catch((e) => console.error(`[review] ${job.id}:`, (e as Error).message));
     await reportMetric(job);
   }
 }
@@ -889,6 +982,13 @@ export async function postReview(ws: string, id: string, req: PostRequest, opts:
   }
 }
 
+/** Notes on the stored review that a post begins (or, undefined, that it surely didn't go out). */
+async function markPosting(id: string, change: number, at: number | undefined) {
+  const job = await getJob(tenant().id, id);
+  job.changes[change]!.posting = at;
+  await save(job);
+}
+
 async function postOnce(ws: string, id: string, req: PostRequest, auto = false) {
   const w = await getWorkspace(ws);
   const job = await getJob(ws, id);
@@ -897,6 +997,11 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   if (!c) throw new HttpError(400, "no such change in this review");
   if (!c.can_post) throw new HttpError(400, "local changes can't be posted: copy the review as Markdown instead");
   if (c.posted) throw new HttpError(409, `already posted: ${c.posted.url}`);
+  if (c.posting) {
+    // corev stopped in the middle of an earlier post. It never posts again by itself; a person who has looked may.
+    if (!auto) await markPosting(id, req.change, undefined);
+    throw new HttpError(409, `corev stopped while it was posting this. Look at ${c.ref} first: it may be there already. If it isn't, ${auto ? "post it from the review" : "post again"}`);
+  }
   requireOn(auto ? "review.autopost" : "review.post", repoKey(c));
   const provider = providerFor(c.provider, c.ref);
   if (!provider?.post) throw new HttpError(400, `posting to ${c.provider} isn't supported yet`);
@@ -915,12 +1020,18 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   req = { ...req, findings: req.findings.filter((f) => keep.has(f.id) || toSummary.has(f.id)).map((f) => (toSummary.has(f.id) ? { ...f, summaryOnly: true } : f)) };
   const { inline, loose, body } = buildPost(job, req, who.login);
   if (!inline.length && !loose.length && !req.summary.trim()) throw new HttpError(400, "nothing to post");
-  const res = await provider.post!(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body, comments: inline });
+  await markPosting(id, req.change, Date.now());
+  tenant().current?.();
+  const res = await provider.post!(w, { ref: c.ref, head_sha: c.head_sha, base_sha: c.base_sha, start_sha: c.start_sha, body, comments: inline }).catch(async (e) => {
+    await markPosting(id, req.change, undefined).catch(() => {});
+    throw e;
+  });
   const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login, ...(res.ids && Object.keys(res.ids).length ? { ids: res.ids } : {}), ...(auto ? { auto: true } : {}) };
   await tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length, ...(auto ? { auto: true } : {}) } });
   // Re-read: the review may have been edited while the host was answering.
   const latest = await getJob(ws, id);
   latest.changes[req.change].posted = posted;
+  delete latest.changes[req.change].posting;
   await save(latest);
   // CI suggestions (§4a) go with the review by default, as their own comment. A failure
   // here leaves them on the CI tab to post by hand; the review is already posted.

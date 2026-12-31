@@ -6,7 +6,7 @@ import { EDITION } from "./edition";
 import type { BlockedOrg } from "./shared/signin";
 import type { ControlStore } from "./store/control";
 import type { Vault } from "./vault";
-import type { Supervisor } from "./worker/supervisor";
+import type { Workers } from "./worker/supervisor";
 
 // Core's only way into Enterprise code. src/enterprise/** is under a different licence
 // (PolyForm Noncommercial), so core never imports it: loadEdition() imports
@@ -31,7 +31,7 @@ export interface EnterpriseAuth {
 export interface EnterpriseDeps {
   control: ControlStore;
   vault: Vault;
-  sup: Supervisor;
+  sup: Workers;
   auth: EnterpriseAuth;
   audit(c: Context, action: string, target?: string, detail?: unknown, tenant?: string): void;
   /** Throws 403 unless the request's member has `perm` in the route's org (`:ws`). */

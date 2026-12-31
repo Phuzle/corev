@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { requestActor } from "../../auth/request";
 import { HttpError, run } from "../../exec";
@@ -197,6 +197,13 @@ export class InstanceSkillSources {
     return (await this.list()).find((s) => s.id === id)!;
   }
 
+  /** Marks a source as being checked, so of several replicas only one does it. */
+  async claim(id: string): Promise<boolean> {
+    const t = this.o.t.instance_skill_sources;
+    const now = this.now();
+    return (await this.o.db.update(t).set({ checked_at: now }).where(and(eq(t.id, id), or(isNull(t.checked_at), lte(t.checked_at, now - CHECK_EVERY_MS)))).returning({ id: t.id })).length > 0;
+  }
+
   async due(): Promise<string[]> {
     const now = this.now();
     return (await this.rows()).filter((r) => !r.checked_at || now - r.checked_at >= CHECK_EVERY_MS).map((r) => r.id);
@@ -214,7 +221,7 @@ export function startInstanceSourceChecks(s: InstanceSkillSources, tickMs = 60 *
     if (busy) return;
     busy = true;
     try {
-      for (const id of await s.due()) await s.check(id).catch((e) => console.error("[skills] checking an instance source:", (e as Error).message));
+      for (const id of await s.due()) if (await s.claim(id)) await s.check(id).catch((e) => console.error("[skills] checking an instance source:", (e as Error).message));
     } catch (e) {
       console.error("[skills] listing instance sources:", (e as Error).message);
     } finally {

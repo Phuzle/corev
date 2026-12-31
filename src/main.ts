@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { Capacity, type CapacityKind } from "./capacity";
 import { DEFAULT_PORT, readWorkspace, writeWorkspace } from "./config";
 import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
@@ -15,7 +17,11 @@ import { Updates } from "./update";
 import { Vault } from "./vault";
 import { startRetention } from "./retention";
 import { runWorker } from "./worker/main";
-import { Supervisor } from "./worker/supervisor";
+import { Supervisor, type Workers } from "./worker/supervisor";
+import { Cluster, ownAddress } from "./cluster";
+import { type NodeRow, Nodes, type Role } from "./cluster/nodes";
+import { workerApp } from "./cluster/worker-app";
+import { dbConfig } from "./store/config";
 
 const HELP = `corev${EDITION === "enterprise" ? "-enterprise" : ""} ${VERSION}: AI code review you run yourself, for GitHub, GitLab and plain git.
 ${COPYRIGHT} · ${EDITION === "enterprise" ? "PolyForm Noncommercial, commercial licences from Phuzle Labs" : "FSL-1.1-ALv2"} · ${SITE_URL}
@@ -23,6 +29,7 @@ ${COPYRIGHT} · ${EDITION === "enterprise" ? "PolyForm Noncommercial, commercial
 Usage:
   corev [up]                start in the background and open the UI
   corev serve               run in the foreground (for Docker, brew services, systemd)
+                            --role=web|worker runs one part of a corev on several servers
   corev down                stop the background server
   corev status | logs | open
   corev key [anthropic|openai] [--workspace=ID] [--model=NAME]
@@ -56,12 +63,13 @@ interface Opts {
   workspace: string;
   tenant: string;
   capacity: Partial<Record<CapacityKind, number>>;
+  role: Role;
   model: string;
   rest: string[];
 }
 
 function parse(argv: string[]): Opts {
-  const o: Opts = { port: Number(process.env.COREV_PORT) || DEFAULT_PORT, host: process.env.COREV_BIND ?? "127.0.0.1", publicPort: 0, extraHosts: (process.env.COREV_ALLOWED_HOSTS ?? "").split(",").filter(Boolean), open: true, workspace: "", tenant: "", capacity: {}, model: "", rest: [] };
+  const o: Opts = { port: Number(process.env.COREV_PORT) || DEFAULT_PORT, host: process.env.COREV_BIND ?? "127.0.0.1", publicPort: 0, extraHosts: (process.env.COREV_ALLOWED_HOSTS ?? "").split(",").filter(Boolean), open: true, workspace: "", tenant: "", capacity: {}, role: (process.env.COREV_ROLE || "all") as Role, model: "", rest: [] };
   for (const a of argv) {
     const [k, v] = a.includes("=") ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a, ""];
     if (k === "--port") o.port = Number(v);
@@ -72,6 +80,7 @@ function parse(argv: string[]): Opts {
     else if (k === "--workspace") o.workspace = v;
     else if (k === "--tenant") o.tenant = v;
     else if (k === "--model") o.model = v;
+    else if (k === "--role") o.role = v as Role;
     else if (k === "--workers" || k === "--concurrency" || k === "--sandboxes") {
       const n = Number(v);
       if (!Number.isInteger(n) || n < 1) die(`${k} takes a whole number above 0`);
@@ -83,6 +92,7 @@ function parse(argv: string[]): Opts {
     else o.rest.push(a);
   }
   if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535) die("--port takes a port number");
+  if (!["web", "worker", "all"].includes(o.role)) die(`--role is web, worker or all, not "${o.role}"`);
   o.publicPort ||= Number(process.env.COREV_PUBLIC_PORT) || o.port;
   return o;
 }
@@ -238,25 +248,83 @@ async function serve(o: Opts) {
   if (!vault.locked) await ensureDefaultTenant(control, vault);
   else console.log("corev: locked; unlock it with your passphrase in the browser");
   const capacity = await Capacity.open(control, o.capacity);
-  const sup = new Supervisor({ control, vault, capacity });
-  const updates = new Updates({ control });
-  const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity, updates });
-  startRetention({ control, vault, sup });
-  const server = Bun.serve({ port: o.port, hostname: o.host, fetch: app.fetch, idleTimeout: 120 });
-  const stopUpdates = updates.start();
+  const { sup, cluster } = await workersFor(o, control, vault, capacity);
+  const updates = o.role === "worker" ? null : new Updates({ control });
+  const app = o.role === "worker" ? workerApp(cluster!, capacity) : createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity, updates: updates!, ready: () => cluster?.ready ?? true });
+  if (o.role !== "worker") startRetention({ control, vault, sup });
+  const server = Bun.serve({ port: o.port, hostname: o.host, fetch: async (req, s) => (await cluster?.handle(req, s)) ?? app.fetch(req, s), idleTimeout: 120, maxRequestBodySize: 128 * 1024 * 1024 });
+  await cluster?.start();
+  const stopUpdates = updates?.start();
   const caps = capacity.all();
-  console.log(`corev ${VERSION} (${EDITION}) listening on ${server.hostname}:${server.port}; open ${url(o)}`);
-  console.log(`capacity: ${caps.workers.value} workers, ${caps.concurrency.value} model calls, ${caps.sandboxes.value} sandboxes at once`);
+  const what = o.role === "all" ? `open ${url(o)}` : o.role === "web" ? `a web replica; open ${url(o)}` : "a worker replica, for corev's web replicas only";
+  console.log(`corev ${VERSION} (${EDITION}) listening on ${server.hostname}:${server.port}; ${what}`);
+  if (o.role !== "web") console.log(`capacity: ${caps.workers.value} workers, ${caps.concurrency.value} model calls${o.role === "worker" ? " (all replicas together)" : ""}, ${caps.sandboxes.value} sandboxes at once`);
+  let stopping = false;
   const shutdown = async () => {
-    stopUpdates();
+    // A second signal: now.
+    if (stopping) process.exit(1);
+    stopping = true;
+    stopUpdates?.();
+    if (o.role === "worker") {
+      console.log(`corev: stopping: finishing the running reviews for up to ${DRAIN_S} seconds, handing over the rest`);
+      await cluster!.handOver(DRAIN_S * 1000);
+    }
     server.stop();
     await sup.close();
+    await leave().catch(() => {});
     control.close();
     process.exit(0);
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
 }
+
+/** How long a worker replica's running reviews get to finish when it's asked to stop. */
+const DRAIN_S = Math.max(0, Number(process.env.COREV_DRAIN_SECONDS ?? 600) || 0);
+
+/** This process's own workers, or with --role its part of a corev on several replicas (src/cluster/). */
+async function workersFor(o: Opts, control: ControlStore, vault: Vault, capacity: Capacity): Promise<{ sup: Workers; cluster?: Cluster }> {
+  const pg = dbConfig() !== null;
+  if (o.role === "all") {
+    if (pg) await register(control, o);
+    return { sup: new Supervisor({ control, vault, capacity }) };
+  }
+  if (!pg) die(`--role=${o.role} needs PostgreSQL: a SQLite file can't be shared between servers. Set COREV_DATABASE_URL, or leave --role out`);
+  if (vault.mode !== "env") die(`--role=${o.role} needs the master key from COREV_MASTER_KEY or COREV_MASTER_KEY_FILE, the same on every replica`);
+  const host = LOOPBACK.has(o.host) ? "127.0.0.1" : /^(0\.0\.0\.0|::|\[::\])$/.test(o.host) ? ownAddress() : o.host;
+  const at = process.env.COREV_REPLICA_URL || (host && `http://${host}:${o.port}`);
+  await clear(new Nodes(control), (n) => n.role === "all", "corev runs on this database without a --role, so it runs every workspace itself");
+  if (!at) die("can't tell where other replicas reach this one: set COREV_REPLICA_URL, like http://10.1.2.3:4985");
+  const cluster: Cluster = new Cluster({
+    control, vault, capacity, role: o.role, url: at.replace(/\/+$/, ""),
+    local: o.role === "worker" ? new Supervisor({ control, vault, capacity, replica: { leaseMs: 20_000, draining: async () => !!(await control.getSetting("cluster.drain")) } }) : undefined,
+  });
+  return { sup: cluster, cluster };
+}
+
+/** Waits a moment for replicas that can't share the database with this one: after a crash they're only remembered. */
+async function clear(nodes: Nodes, clash: (n: NodeRow) => boolean, why: string) {
+  for (let i = 0; ; i++) {
+    if (!(await nodes.list(15_000)).some(clash)) return;
+    if (i === 10) die(`${why}: stop it first, or give every server a --role (web or worker)`);
+    if (!i) console.log(`corev: ${why}; waiting for it to stop`);
+    await Bun.sleep(2000);
+  }
+}
+
+/** On PostgreSQL, `serve` without a role says it's there: a second server would start a second worker for every workspace. */
+async function register(control: ControlStore, o: Opts) {
+  const nodes = new Nodes(control);
+  // The same data folder on the same machine is this server, before a crash.
+  const id = createHash("sha256").update(`${hostname()}:${paths.dir}`).digest("hex").slice(0, 16);
+  await clear(nodes, (n) => n.id !== id, "another corev server uses this database already");
+  const started_at = Date.now();
+  const beat = () => nodes.beat({ id, role: "all", url: url(o), version: VERSION, started_at, draining: false, data: {} });
+  await beat();
+  setInterval(() => void beat().catch((e) => console.error("[replicas]", (e as Error).message)), 5000).unref();
+  leave = () => nodes.leave(id);
+}
+let leave = async () => {};
 
 async function main() {
   const o = parse(process.argv.slice(2));

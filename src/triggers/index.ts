@@ -3,12 +3,13 @@ import { getWorkspace } from "../config";
 import { resolveAll } from "../policy/resolve";
 import { changeComments, openChanges, parseWebhook, providerFor, replyTo } from "../providers";
 import type { ProviderId } from "../providers/types";
-import { type Job, postReview, startReview } from "../review";
+import { type Job, postReview, resumeReviews, settleReview, startReview } from "../review";
 import type { TriggerHost } from "../shared/triggers";
 import { inWorker, policyLayers, tenant } from "../worker/context";
 import { hostMember, installHostHook, refreshHostMembers } from "../auth/hosts";
 import { runAs, SYSTEM_ACTOR } from "../auth/worker";
 import { HttpError } from "../exec";
+import type { Waiting } from "../worker/queue";
 import { replyWhenFixed } from "./fixed";
 import { type PollDeps, startPoller } from "./poller";
 import { TriggerStore } from "./store";
@@ -28,9 +29,6 @@ async function values(repo?: string): Promise<Record<string, unknown>> {
   return Object.fromEntries(Object.entries(resolveAll(await policyLayers(repo))).map(([k, v]) => [k, v.value]));
 }
 
-/** Reviews a trigger started in auto-post mode: posted when they finish. In memory: a restart drops the wait. */
-const autopost = new Set<string>();
-
 export function workerDeps(): PollDeps & WebhookDeps {
   const ws = tenant().id;
   const w = () => getWorkspace(ws);
@@ -43,10 +41,8 @@ export function workerDeps(): PollDeps & WebhookDeps {
       const { by, ...opts } = options;
       const who = by ? hostMember(by) : SYSTEM_ACTOR;
       if (!who) throw new HttpError(403, `${by!.login} isn't a member any more`);
-      const job = await runAs(who, () => startReview(ws, [ref], { ...opts }));
-      const fresh = job.created >= before;
-      if (fresh && options.mode === "autopost") autopost.add(job.id);
-      return { id: job.id, fresh };
+      const job = await runAs(who, () => startReview(ws, [ref], { ...opts }, { postWhenDone: options.mode === "autopost" }));
+      return { id: job.id, fresh: job.created >= before };
     },
     open: async (provider, repo, opts) => openChanges(await w(), provider, repo, opts),
     comments: async (ref, since) => changeComments(await w(), ref, since),
@@ -62,10 +58,21 @@ export function workerDeps(): PollDeps & WebhookDeps {
 
 /** After a run finishes: auto-post it if a trigger asked, then reply under comments it found fixed. */
 async function afterRun(id: string) {
+  try {
+    await follow(id);
+  } finally {
+    await settleReview(id);
+  }
+}
+
+/** Reviews an earlier worker left behind (src/worker/queue.ts). */
+export const takeOver = (waiting: Waiting[]) => resumeReviews(tenant().id, waiting, (id) => afterRun(id).catch((e) => console.error("[triggers] after run:", (e as Error).message)));
+
+async function follow(id: string) {
   const t = tenant();
   const job = await t.store.review<Job>(id);
   if (!job || job.state !== "done") return;
-  if (autopost.delete(id)) {
+  if (job.post_when_done && !job.changes[0]?.posted) {
     const c = job.changes[0];
     const findings = job.findings.filter((f) => f.change === 0 && f.state !== "rejected").map((f) => ({ id: f.id, body: f.body }));
     const key = c ? `${c.provider}:${c.repo}` : "";

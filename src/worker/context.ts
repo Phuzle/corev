@@ -17,6 +17,10 @@ export interface TenantContext {
   main: Endpoint;
   emit(name: string, data: unknown): void;
   setBusy(jobs: number): void;
+  /** corev runs on several replicas (src/cluster/): unfinished reviews are stored, so another one can take them over. */
+  replicated?: boolean;
+  /** Throws once this worker's time is up: another replica may be running the workspace. */
+  current?(): void;
   /** Reports a metric to main (src/metrics.ts). Optional so tests can build a context without it. */
   metric?(kind: "review" | "alert", data: unknown): void;
 }
