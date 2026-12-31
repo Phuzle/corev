@@ -1,4 +1,5 @@
-import { costOf, priceLookup } from "../engine/history";
+import { costOfRun } from "../engine/history";
+import { priceLookup } from "../prices/lookup";
 import { safeDiff } from "../engine/run";
 import { HttpError } from "../exec";
 import { resolveAll } from "../policy/resolve";
@@ -31,19 +32,16 @@ export const reviews: ApiArea = {
       return { change: n, diff: safeDiff(stored, values) };
     },
 
-    /** What the review's agent runs cost, from the workspace's prices; models without a price are listed. */
+    /** What the review's agent runs cost, fixed when they finished; models without a price are listed. */
     "reviews.cost": async (p) => {
       const job = await getJob(tenant().id, str(p.id));
       const priceOf = await priceLookup(tenant().store);
       let usd = 0;
       const unpriced = new Set<string>();
       for (const r of job.runs ?? []) {
-        const price = priceOf(r.model);
-        if (!price) {
-          if (r.model) unpriced.add(r.model);
-          continue;
-        }
-        usd += costOf({ input: r.usage.input_tokens, output: r.usage.output_tokens, cache_read: r.usage.cache_read_tokens, cache_write: r.usage.cache_write_tokens }, price);
+        const cost = costOfRun(r, priceOf);
+        if (cost === null) unpriced.add(r.model);
+        else usd += cost;
       }
       return { usd: Math.round(usd * 10_000) / 10_000, unpriced: [...unpriced] };
     },

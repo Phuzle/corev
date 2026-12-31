@@ -72,7 +72,22 @@ The probe records two capabilities per model:
 
 OpenAI-compatible servers vary. When one refuses an optional request field (`json_schema`, `max_completion_tokens`, `reasoning_effort`, `stream_options`), corev retries without it and remembers that for the model.
 
-**Price in / out per 1M** tokens feeds the cost estimates and the monthly cost limit.
+## Prices
+
+A model's price per 1M tokens feeds the cost estimates and the monthly cost limit. corev looks for it in this order:
+
+1. **What you typed** on the connector's page, marked *Custom*. You need it only for a discount or another deal. The reset button (or empty boxes) goes back to the list price.
+2. **OpenRouter's public list**, marked *OpenRouter*. corev matches your model's name to an entry there: `claude-opus-5-5` is `anthropic/claude-opus-5.5`, and dates, regions and version suffixes are ignored. When two entries fit, or none does, the price stays empty: no price is better than a wrong one.
+3. The few prices corev knows by itself.
+
+Local models are free.
+
+- For Groq, Together, Fireworks, Cerebras and other providers that run someone else's models, OpenRouter's price can differ from theirs. The page says so.
+- Some models cost more for long prompts or at certain hours. corev counts their base price and marks them.
+- **Cached tokens** have their own prices, behind the button next to the boxes. Without one, they follow the input price in the proportion the list has.
+- A run's cost is fixed when it ends: a price that changes later doesn't change past spending or limits.
+
+corev asks openrouter.ai for the list about once a day, once for the whole instance; the request says nothing about your corev or its models. To turn it off, use the instance policy **Prices from OpenRouter** or set `COREV_PRICES_URL=off` ([configuration](configuration.md)). Without a connection the last list stays in use.
 
 ## Running in Docker
 

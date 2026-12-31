@@ -8,6 +8,7 @@ import type { AlertMetric, Metrics, ReviewMetric } from "../metrics";
 import { HttpError } from "../exec";
 import { paths, safeId } from "../paths";
 import type { Layer } from "../policy/resolve";
+import { PriceSource } from "../prices/source";
 import { selfBinaryGuard, selfCommand, userHome } from "../self";
 import type { DbConfig } from "../store/config";
 import type { ControlStore } from "../store/control";
@@ -98,7 +99,10 @@ export class Supervisor implements Workers {
   private restartWhenIdle = new Set<string>();
   private checkBinary: (() => void) | null;
 
+  private prices: PriceSource;
+
   constructor(private o: SupervisorOptions) {
+    this.prices = new PriceSource(o.control);
     this.checkBinary = o.command ? null : selfBinaryGuard();
     this.idleMs = o.idleMs ?? 15 * 60_000;
     this.sweep = setInterval(() => this.stopIdle(), Math.min(60_000, this.idleMs)).unref();
@@ -502,6 +506,9 @@ export class Supervisor implements Workers {
         await this.saveBackground(self().tenant, reasons);
         return { ok: true };
       },
+      /** OpenRouter's price list, one copy for the instance (src/prices/). */
+      "prices.list": () => this.prices.get(),
+      "prices.refresh": () => this.prices.refresh(),
       "policy.upper": async (): Promise<Layer[]> => [{ name: "instance", entries: await this.o.control.policyLayer("instance") }],
       /** Enterprise: the org's members by host login, for comment commands (src/auth/hosts.ts). */
       "members.hosts": () => hostMembers(this.o.control, self().tenant),

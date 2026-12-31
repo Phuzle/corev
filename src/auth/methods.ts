@@ -39,7 +39,7 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
   ...of("memory.manage", ["memory.entry.create", "memory.entry.update", "memory.entry.delete", "memory.tab.create", "memory.tab.delete", "memory.tab.rename", "memory.tab.reorder", "memory.import", "memory.import.preview"]),
   ...of("memory.approve", ["memory.proposal.approve", "memory.proposal.dismiss"]),
   ...of("connectors.manage", [
-    "settings.patch", "connectors.save", "connectors.delete", "connectors.test", "connectors.probe", "prices.set",
+    "settings.patch", "connectors.save", "connectors.delete", "connectors.test", "connectors.probe", "prices.set", "prices.refresh",
     "hosts.add", "hosts.update", "hosts.remove", "hosts.test",
     "github.finish", "github.manifest", "github.pick", "github.remove", "github.login.start", "github.login.cancel", "github.logout",
   ]),

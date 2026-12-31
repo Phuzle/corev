@@ -87,6 +87,8 @@ export interface HistoryRow {
   tool_calls: number;
   findings: number;
   kept: number;
+  /** USD, fixed when it finished; null when no price was known then. */
+  cost_usd: number | null;
 }
 
 // ---------------------------------------------------------------- reviews

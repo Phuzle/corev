@@ -1,5 +1,5 @@
 import { desc, sql } from "drizzle-orm";
-import { check, index, integer, primaryKey, sqliteTable as table, text, unique } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, real, sqliteTable as table, text, unique } from "drizzle-orm/sqlite-core";
 
 // tenant.db (SQLite). Keep in step with ../pg/tenant.ts: test/store/schema.test.ts
 // fails when they differ.
@@ -94,6 +94,8 @@ export const agent_runs = table(
     tool_calls: integer().notNull(),
     findings: integer().notNull(),
     kept: integer().notNull(),
+    /** USD at the prices of the day it finished, so a new price list changes no past cost; null when no price was known. */
+    cost_usd: real(),
   },
   (t) => [index("agent_runs_agent").on(t.agent, desc(t.at)), index("agent_runs_review").on(t.review_id)],
 );
@@ -510,6 +512,8 @@ export const usage_kept = table(
     ms: integer().notNull(),
     findings: integer().notNull(),
     kept: integer().notNull(),
+    /** The runs' agent_runs.cost_usd added up; null for a row of runs that had none. */
+    cost_usd: real(),
   },
   (t) => [index("usage_kept_at").on(t.at)],
 );

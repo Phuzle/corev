@@ -7,7 +7,8 @@ import { checkEdit, validateSubscription } from "../alerts/subscriptions";
 import { CHANNEL_TYPES, type ChannelType, isChannelType } from "../alerts/types";
 import { alerts, logTest, setBaseUrl, wireAlerts, withSmtp } from "../alerts/worker";
 import { EDITION } from "../edition";
-import { costOf, priceLookup } from "../engine/history";
+import { costOf } from "../engine/history";
+import { priceLookup } from "../prices/lookup";
 import { HttpError } from "../exec";
 import { redactText } from "../policy/redact";
 import { SETTINGS } from "../policy/registry";
@@ -91,9 +92,9 @@ export async function usageHistory(days: number): Promise<UsageHistory> {
   const group = (m: Map<string, ReturnType<typeof empty>>, k: string) => m.get(k) ?? m.set(k, empty()).get(k)!;
 
   for (const r of rows) {
-    const p = r.model ? priceOf(r.model) : null;
-    if (r.model && !p) unpriced.add(r.model);
-    const cost = p ? costOf(r, p) : 0;
+    const p = r.model && r.cost_usd === null ? priceOf(r.model) : null;
+    if (r.model && r.cost_usd === null && !p) unpriced.add(r.model);
+    const cost = r.cost_usd ?? (p ? costOf(r, p) : 0);
     if (r.at < since) {
       add(previous, r, cost);
       continue;

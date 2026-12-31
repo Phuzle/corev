@@ -130,6 +130,8 @@ export interface AgentRun {
   started?: number;
   finished?: number;
   usage: Usage;
+  /** USD, fixed when its review finished, at the prices of that day. */
+  cost_usd?: number | null;
   tool_calls: number;
   findings: number;
   files: number;

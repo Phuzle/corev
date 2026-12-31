@@ -64,6 +64,7 @@ const defs: SettingDef[] = [
   // ---- models
   { key: "models.local_only", group: "models", label: "Local models only", help: "Code never leaves the machine: only connectors marked local may run.", type: "boolean", default: false, merge: "override", layers: ADMIN },
   { key: "models.allowed_connectors", group: "models", label: "Allowed connectors", help: "Empty: any connector.", type: "string[]", default: [], merge: "override", layers: ADMIN },
+  { key: "models.openrouter_prices", group: "models", label: "Prices from OpenRouter", help: "Fill in model prices from openrouter.ai's public list, asked about once a day. The request says nothing about this corev or its models. Off: only prices you type, and the few corev knows.", type: "boolean", default: true, merge: "override", layers: ["instance"] },
   { key: "models.default", group: "models", label: "Default model", help: "connector/model used when an agent doesn't name one.", type: "string", default: "", merge: "override", layers: ["instance", "tenant", "team", "repo"] },
 
   // ---- posting

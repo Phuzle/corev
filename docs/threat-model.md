@@ -174,6 +174,8 @@ A URL an org sets (a model connector's base URL, a git host or its host name, a 
 - resolves the host name and checks every address: cloud metadata addresses (such as `169.254.169.254`), multicast, unspecified and reserved addresses are always refused; loopback, private, link-local, carrier-grade NAT and unique-local addresses are refused unless the instance allows them or the range;
 - follows redirects only to the same host, never from `https` to `http`, at most 5, checking each hop again.
 
+corev itself asks two public addresses, at most about once a day for the whole instance: GitHub for its newest release, and openrouter.ai for model prices. Neither request says anything about the instance, and both can be turned off (`COREV_UPDATE_URL`, `COREV_PRICES_URL`). The answers are untrusted: capped in size, checked, and shown as text.
+
 Git host clients send the token only to the configured host: a pagination `Link` or other full URL on another origin is refused, so a hostile git server can't redirect the token elsewhere.
 
 In Personal, private addresses and plain `http` are allowed by default (a local Ollama, a self-hosted Gitea). In Enterprise both start off, and only an instance admin can allow them. See the gaps under [known limits](#known-limits).

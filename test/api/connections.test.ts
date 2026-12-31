@@ -89,11 +89,13 @@ describe("connections, settings and system API", () => {
 
   test("prices are set per connector/model and cleared with null", async () => {
     let r = await send("PUT", `/api/w/${ws}/prices`, { model: "mock/mock", price: { input: 3, output: 15 } });
-    expect(r.body["mock/mock"]).toEqual({ input: 3, output: 15, cache_read: 0, cache_write: 0 });
+    expect(r.body["mock/mock"]).toEqual({ input: 3, output: 15 });
     expect((await get(`/api/w/${ws}/connectors`)).body.prices["mock/mock"].output).toBe(15);
     r = await send("PUT", `/api/w/${ws}/prices`, { model: "mock/mock", price: null });
     expect(r.body["mock/mock"]).toBeUndefined();
-    expect((await send("PUT", `/api/w/${ws}/prices`, { model: "no-slash", price: { input: 1 } })).status).toBe(400);
+    expect((await send("PUT", `/api/w/${ws}/prices`, { model: "no-slash", price: { input: 1, output: 1 } })).status).toBe(400);
+    // Half a price, or not a number: refused, not saved as 0.
+    for (const price of [{ input: 1 }, { input: 1, output: -1 }, { input: "1", output: 2 }]) expect((await send("PUT", `/api/w/${ws}/prices`, { model: "mock/mock", price })).status).toBe(400);
   });
 
   test("the workspace default model and effort are tenant policy", async () => {

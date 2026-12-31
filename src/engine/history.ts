@@ -35,6 +35,25 @@ export interface HistoryRow {
   tool_calls: number;
   findings: number;
   kept: number;
+  /** USD, fixed when it finished; null when no price was known then. */
+  cost_usd: number | null;
+}
+
+/** Tokens, as the queries add them up. */
+interface Tokens {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+/** Tokens and what they cost: `cost_usd` was fixed when the runs finished, and the open_ ones had no price then. */
+export interface Spend extends Tokens {
+  cost_usd: number;
+  open_input: number;
+  open_output: number;
+  open_cache_read: number;
+  open_cache_write: number;
 }
 
 export interface Price {
@@ -53,12 +72,6 @@ export const DEFAULT_PRICES: Record<string, Price> = {
   "claude-opus-5-5": { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
   "claude-fable-5-2": { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
 };
-
-/** A price lookup from the workspace's prices (kv "prices"): a price set on the connector, else a list price; mock is free. */
-export async function priceLookup(store: { get<T>(key: string): Promise<T | undefined> }): Promise<(ref: string) => Price | null> {
-  const prices = (await store.get<Record<string, Price>>("prices")) ?? {};
-  return (ref) => prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
-}
 
 /** Local midnight of the day `t` is in: usage is shown per day of the server's time zone. */
 export const dayOf = (t: number) => {
@@ -100,6 +113,7 @@ export class HistoryStore {
         findings: r.findings,
         // Kept findings are credited once per agent, to its first run, so fan-out copies don't count them twice.
         kept: r.task === "review" && !credited.has(r.agent) && credited.add(r.agent) ? (kept.get(r.agent) ?? 0) : 0,
+        cost_usd: r.cost_usd ?? null,
       }));
     if (rows.length) await this.o.db.insert(this.o.t.agent_runs).values(rows);
   }
@@ -145,13 +159,14 @@ export class HistoryStore {
     const keys = new Map<string, string>();
     const rows = new Map<string, typeof k.$inferInsert>();
     for (const x of gone) {
-      const id = JSON.stringify([x.review_id, dayOf(x.at), x.model, x.agent, x.repo]);
+      const id = JSON.stringify([x.review_id, dayOf(x.at), x.model, x.agent, x.repo, x.cost_usd === null]);
       const review = keys.get(x.review_id) ?? keys.set(x.review_id, randomBytes(9).toString("base64url")).get(x.review_id)!;
-      const a = rows.get(id) ?? rows.set(id, { review, member: about.get(x.review_id)?.member ?? null, created: about.get(x.review_id)?.created ?? null, at: x.at, last: x.at, model: x.model, agent: x.agent, repo: x.repo, runs: 0, failed: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, ms: 0, findings: 0, kept: 0 }).get(id)!;
+      const a = rows.get(id) ?? rows.set(id, { review, member: about.get(x.review_id)?.member ?? null, created: about.get(x.review_id)?.created ?? null, at: x.at, last: x.at, model: x.model, agent: x.agent, repo: x.repo, runs: 0, failed: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, ms: 0, findings: 0, kept: 0, cost_usd: x.cost_usd === null ? null : 0 }).get(id)!;
       a.at = Math.min(a.at, x.at);
       a.last = Math.max(a.last, x.at);
       a.runs++;
       if (x.state === "failed") a.failed++;
+      if (x.cost_usd !== null) a.cost_usd! += x.cost_usd;
       for (const c of ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "ms", "findings", "kept"] as const) a[c] += x[c];
     }
     const all = [...rows.values()];
@@ -166,10 +181,10 @@ export class HistoryStore {
   }
 
   /** What members used in deleted reviews created since `at`, for their budgets (which count a review by its creation). */
-  async keptByMember(at: number): Promise<{ member: string | null; model: string; input: number; output: number; cache_read: number; cache_write: number }[]> {
+  async keptByMember(at: number): Promise<({ member: string | null; model: string; cost_usd: number | null } & Tokens)[]> {
     const k = this.o.t.usage_kept;
     return this.o.db
-      .select({ member: k.member, model: k.model, input: k.input_tokens, output: k.output_tokens, cache_read: k.cache_read_tokens, cache_write: k.cache_write_tokens })
+      .select({ member: k.member, model: k.model, cost_usd: k.cost_usd, input: k.input_tokens, output: k.output_tokens, cache_read: k.cache_read_tokens, cache_write: k.cache_write_tokens })
       .from(k)
       .where(and(gte(k.created, at), isNotNull(k.member)));
   }
@@ -181,26 +196,22 @@ export class HistoryStore {
   }
 
   /** Tokens per model since `at`, for limits and the usage page. */
-  async usageSince(at: number): Promise<{ model: string; input: number; output: number; cache_read: number; cache_write: number; runs: number; reviews: number }[]> {
+  async usageSince(at: number): Promise<({ model: string; runs: number; reviews: number } & Spend)[]> {
     const k = this.o.t.usage_kept;
     const kept = await this.o.db
-      .select({ model: k.model, input: totalOf(k.input_tokens), output: totalOf(k.output_tokens), cache_read: totalOf(k.cache_read_tokens), cache_write: totalOf(k.cache_write_tokens), runs: totalOf(k.runs), reviews: countDistinct(k.review) })
+      .select({ model: k.model, ...spend(k), runs: totalOf(k.runs), reviews: countDistinct(k.review) })
       .from(k)
       .where(and(gte(k.at, at), ne(k.model, "")))
       .groupBy(k.model);
-    return merge(await this.liveUsageSince(at), kept, (x) => x.model, ["input", "output", "cache_read", "cache_write", "runs", "reviews"]).sort((a, b) => order(a.model, b.model));
+    return merge(await this.liveUsageSince(at), kept, (x) => x.model, [...SPEND, "runs", "reviews"]).sort((a, b) => order(a.model, b.model));
   }
 
   private async liveUsageSince(at: number) {
     const r = this.o.t.agent_runs;
-    const total = totalOf;
     return this.o.db
       .select({
         model: r.model,
-        input: total(r.input_tokens),
-        output: total(r.output_tokens),
-        cache_read: total(r.cache_read_tokens),
-        cache_write: total(r.cache_write_tokens),
+        ...spend(r),
         runs: count(),
         reviews: countDistinct(r.review_id),
       })
@@ -211,7 +222,7 @@ export class HistoryStore {
   }
 
   /** Totals per agent and model since `at`, for the agent cards. */
-  async statsSince(at: number): Promise<{ agent: string; model: string; runs: number; failed: number; findings: number; kept: number; input: number; output: number; cache_read: number; cache_write: number; ms: number; last: number }[]> {
+  async statsSince(at: number): Promise<({ agent: string; model: string; runs: number; failed: number; findings: number; kept: number; ms: number; last: number } & Spend)[]> {
     const k = this.o.t.usage_kept;
     const kept = await this.o.db
       .select({
@@ -221,10 +232,7 @@ export class HistoryStore {
         failed: totalOf(k.failed),
         findings: totalOf(k.findings),
         kept: totalOf(k.kept),
-        input: totalOf(k.input_tokens),
-        output: totalOf(k.output_tokens),
-        cache_read: totalOf(k.cache_read_tokens),
-        cache_write: totalOf(k.cache_write_tokens),
+        ...spend(k),
         ms: totalOf(k.ms),
         last: sql<number>`MAX(${k.last})`.mapWith(Number),
       })
@@ -232,7 +240,7 @@ export class HistoryStore {
       .where(gte(k.at, at))
       .groupBy(k.agent, k.model);
     const live = await this.liveStatsSince(at);
-    return merge(live, kept, (x) => JSON.stringify([x.agent, x.model]), ["runs", "failed", "findings", "kept", "input", "output", "cache_read", "cache_write", "ms"], (a, b) => (a.last = Math.max(a.last, b.last))).sort((a, b) => order(a.agent, b.agent) || order(a.model, b.model));
+    return merge(live, kept, (x) => JSON.stringify([x.agent, x.model]), ["runs", "failed", "findings", "kept", ...SPEND, "ms"], (a, b) => (a.last = Math.max(a.last, b.last))).sort((a, b) => order(a.agent, b.agent) || order(a.model, b.model));
   }
 
   private async liveStatsSince(at: number) {
@@ -246,10 +254,7 @@ export class HistoryStore {
         failed: sql<number>`COALESCE(SUM(CASE WHEN ${r.state} = 'failed' THEN 1 ELSE 0 END), 0)`.mapWith(Number),
         findings: total(r.findings),
         kept: total(r.kept),
-        input: total(r.input_tokens),
-        output: total(r.output_tokens),
-        cache_read: total(r.cache_read_tokens),
-        cache_write: total(r.cache_write_tokens),
+        ...spend(r),
         ms: total(r.ms),
         last: sql<number>`MAX(${r.at})`.mapWith(Number),
       })
@@ -260,15 +265,15 @@ export class HistoryStore {
   }
 
   /** Every run since `at`, oldest first, with only what the usage page needs. Runs of deleted reviews come added up (`runs` of them). */
-  async runsSince(at: number): Promise<{ at: number; review_id: string; model: string; agent: string; repo: string; runs: number; input: number; output: number; cache_read: number; cache_write: number }[]> {
+  async runsSince(at: number): Promise<({ at: number; review_id: string; model: string; agent: string; repo: string; runs: number; cost_usd: number | null } & Tokens)[]> {
     const { agent_runs: r, usage_kept: k } = this.o.t;
     const kept = await this.o.db
-      .select({ at: k.at, review_id: k.review, model: k.model, agent: k.agent, repo: k.repo, runs: k.runs, input: k.input_tokens, output: k.output_tokens, cache_read: k.cache_read_tokens, cache_write: k.cache_write_tokens })
+      .select({ at: k.at, review_id: k.review, model: k.model, agent: k.agent, repo: k.repo, runs: k.runs, cost_usd: k.cost_usd, input: k.input_tokens, output: k.output_tokens, cache_read: k.cache_read_tokens, cache_write: k.cache_write_tokens })
       .from(k)
       .where(gte(k.at, at))
       .orderBy(asc(k.at), asc(k.id));
     const live = await this.o.db
-      .select({ at: r.at, review_id: r.review_id, model: r.model, agent: r.agent, repo: r.repo, input: r.input_tokens, output: r.output_tokens, cache_read: r.cache_read_tokens, cache_write: r.cache_write_tokens })
+      .select({ at: r.at, review_id: r.review_id, model: r.model, agent: r.agent, repo: r.repo, cost_usd: r.cost_usd, input: r.input_tokens, output: r.output_tokens, cache_read: r.cache_read_tokens, cache_write: r.cache_write_tokens })
       .from(r)
       .where(gte(r.at, at))
       .orderBy(asc(r.at), asc(r.id));
@@ -290,6 +295,23 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** SUM of a bigint is numeric on Postgres (a string through the driver): map to numbers. */
 const totalOf = (c: SQLiteColumn) => sql<number>`COALESCE(SUM(${c}), 0)`.mapWith(Number);
 
+/** The columns of Spend, for either table. */
+const spend = (t: Pick<TenantTables["agent_runs"], "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "cost_usd"> | Pick<TenantTables["usage_kept"], "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "cost_usd">) => {
+  const open = (c: SQLiteColumn) => sql<number>`COALESCE(SUM(CASE WHEN ${t.cost_usd} IS NULL THEN ${c} ELSE 0 END), 0)`.mapWith(Number);
+  return {
+    input: totalOf(t.input_tokens),
+    output: totalOf(t.output_tokens),
+    cache_read: totalOf(t.cache_read_tokens),
+    cache_write: totalOf(t.cache_write_tokens),
+    cost_usd: totalOf(t.cost_usd),
+    open_input: open(t.input_tokens),
+    open_output: open(t.output_tokens),
+    open_cache_read: open(t.cache_read_tokens),
+    open_cache_write: open(t.cache_write_tokens),
+  };
+};
+const SPEND = ["input", "output", "cache_read", "cache_write", "cost_usd", "open_input", "open_output", "open_cache_read", "open_cache_write"] as const satisfies (keyof Spend)[];
+
 /** Adds `b`'s rows to `a`'s: the same key adds up its `sums`. */
 function merge<T extends object, K extends keyof T>(a: T[], b: T[], key: (x: T) => string, sums: K[], also?: (into: T, from: T) => void): T[] {
   const out = new Map(a.map((x) => [key(x), { ...x }]));
@@ -308,6 +330,22 @@ function merge<T extends object, K extends keyof T>(a: T[], b: T[], key: (x: T) 
 /** Estimated USD for some usage at a price (per million tokens). */
 export function costOf(u: { input: number; output: number; cache_read: number; cache_write: number }, p: Price): number {
   return (u.input * p.input + u.output * p.output + u.cache_read * p.cache_read + u.cache_write * p.cache_write) / 1_000_000;
+}
+
+/** What some usage of one model cost: what was fixed, plus the rest at today's price. `known` is false when the rest has no price. */
+export function costOfSpend(x: { model: string } & Spend, priceOf: (ref: string) => Price | null): { usd: number; known: boolean } {
+  const open = { input: x.open_input, output: x.open_output, cache_read: x.open_cache_read, cache_write: x.open_cache_write };
+  if (!x.model || !(open.input + open.output + open.cache_read + open.cache_write)) return { usd: x.cost_usd, known: true };
+  const p = priceOf(x.model);
+  return { usd: x.cost_usd + (p ? costOf(open, p) : 0), known: !!p };
+}
+
+/** What one agent run cost, or null when its model has no known price. A run that reached no model cost nothing. */
+export function costOfRun(r: Pick<AgentRun, "model" | "usage" | "cost_usd">, priceOf: (ref: string) => Price | null): number | null {
+  if (typeof r.cost_usd === "number") return r.cost_usd;
+  if (!r.model) return 0;
+  const p = priceOf(r.model);
+  return p && costOf({ input: r.usage.input_tokens, output: r.usage.output_tokens, cache_read: r.usage.cache_read_tokens, cache_write: r.usage.cache_write_tokens }, p);
 }
 
 function row(r: typeof agent_runs.$inferSelect): HistoryRow {

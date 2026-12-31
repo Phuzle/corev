@@ -471,6 +471,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     const b = await c.req.json<any>();
     return c.json(await call(c, "prices.set", { model: b.model, price: b.price }));
   });
+  app.post("/api/w/:ws/prices/refresh", async (c) => c.json(await call(c, "prices.refresh", {}, 60_000)));
   app.get("/api/w/:ws/reviews/:id", async (c) => c.json(await call(c, "reviews.get", { id: c.req.param("id") })));
   app.get("/api/w/:ws/reviews/:id/markdown", async (c) => c.text(await call<string>(c, "reviews.markdown", { id: c.req.param("id") })));
   app.delete("/api/w/:ws/reviews/:id", async (c) => c.json(await call(c, "reviews.delete", { id: c.req.param("id") })));

@@ -1,4 +1,4 @@
-import type { ConnectorInput, ConnectorModel, ConnectorPreset, ConnectorProbe, ConnectorsResponse, ConnectorTest, ModelPrice, SavedConnector } from "@shared/connections";
+import type { ConnectorInput, ConnectorModel, ConnectorPreset, ConnectorProbe, ConnectorsResponse, ConnectorTest, ListPrice, ModelPrice, PriceListInfo, SavedConnector, TypedPrice } from "@shared/connections";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
@@ -8,7 +8,10 @@ import {
   ChevronLeft,
   CircleCheck,
   Cloud,
+  CloudOff,
   Cpu,
+  DatabaseZap,
+  Download,
   ExternalLink,
   FilterX,
   FlaskConical,
@@ -22,7 +25,9 @@ import {
   Pencil,
   Plug,
   Plus,
+  RefreshCw,
   Replace,
+  RotateCcw,
   Save,
   ScanSearch,
   Search,
@@ -32,6 +37,8 @@ import {
   SlidersHorizontal,
   Star,
   Trash2,
+  TriangleAlert,
+  Upload,
   Wrench,
   X,
   Zap,
@@ -58,6 +65,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -66,7 +74,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Spinner } from "@/components/ui/spinner";
 import { useCan } from "@/lib/can";
 import { Need } from "@/lib/can-gate";
-import { api, fmtTokens, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
+import { ago, api, fmtTokens, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { usePolicy, useSetPolicy, useWs } from "./hooks";
 import { CardsSkeleton, LoadError, Section, StatusIcon, Tip, Yes } from "./parts";
 
@@ -721,27 +729,154 @@ function ConnectorCard({ r, a, selected, onSelect, onOpen }: { r: ConnRow; a: Co
   );
 }
 
-function PriceInputs({ ws, refId, price, disabled }: { ws: string; refId: string; price?: ModelPrice; disabled?: boolean }) {
-  const [inp, setIn] = useState(price ? String(price.input) : "");
-  const [out, setOut] = useState(price ? String(price.output) : "");
-  const save = useWsMutation(ws, (body: { model: string; price: ModelPrice | null }) => api(wsPath(ws, "/prices"), { method: "PUT", body }), { invalidate: [["connectors"]], success: `Price saved for ${refId}` });
+type PriceKey = keyof ModelPrice;
+const priceText = (n: number | undefined) => (n === undefined ? "" : String(n));
+
+/** A model's price: OpenRouter's (or corev's own) until someone types one. Only what they typed is saved. */
+function PriceInputs({ ws, refId, typed, listed, disabled }: { ws: string; refId: string; typed?: TypedPrice; listed?: ListPrice | null; disabled?: boolean }) {
+  const list = listed?.price;
+  const [v, setV] = useState<Record<PriceKey, string>>({
+    input: priceText(typed?.input ?? list?.input),
+    output: priceText(typed?.output ?? list?.output),
+    cache_read: priceText(typed ? typed.cache_read : list?.cache_read),
+    cache_write: priceText(typed ? typed.cache_write : list?.cache_write),
+  });
+  const save = useWsMutation(ws, (price: TypedPrice | null) => api(wsPath(ws, "/prices"), { method: "PUT", body: { model: refId, price } }), {
+    invalidate: [["connectors"]],
+    onSuccess: (_, price) => void toast.success(price ? `Price saved for ${refId}` : list ? `${refId} uses the list price again` : `Price removed from ${refId}`),
+  });
   const commit = () => {
-    const i = inp.trim();
-    const o = out.trim();
+    const [i, o, cr, cw] = [v.input, v.output, v.cache_read, v.cache_write].map((x) => x.trim());
     if (!i && !o) {
-      if (price) save.mutate({ model: refId, price: null });
+      if (typed) save.mutate(null);
+      else if (list) setV({ input: priceText(list.input), output: priceText(list.output), cache_read: priceText(list.cache_read), cache_write: priceText(list.cache_write) });
       return;
     }
-    const n = { input: Number(i) || 0, output: Number(o) || 0, cache_read: price?.cache_read ?? 0, cache_write: price?.cache_write ?? 0 };
-    if (n.input < 0 || n.output < 0) return toast.error("Prices can't be negative");
-    if (price && price.input === n.input && price.output === n.output) return;
-    save.mutate({ model: refId, price: n });
+    // Half a price isn't one: wait for the other box.
+    if (!i || !o) return;
+    const n = { input: Number(i), output: Number(o) };
+    // Cache prices follow the input price unless someone set them.
+    const cache = (key: "cache_read" | "cache_write", text: string) => (text && (typed || text !== priceText(list?.[key])) ? { [key]: Number(text) } : {});
+    const next: TypedPrice = { ...n, ...cache("cache_read", cr), ...cache("cache_write", cw) };
+    if (Object.values(next).some((x) => !Number.isFinite(x) || x < 0)) return void toast.error("A price is a number, 0 or more");
+    const same = (p: TypedPrice | undefined) => !!p && (["input", "output", "cache_read", "cache_write"] as const).every((k) => p[k] === next[k]);
+    if (typed ? same(typed) : list && list.input === n.input && list.output === n.output && next.cache_read === undefined && next.cache_write === undefined) return;
+    save.mutate(next);
   };
+  // What an empty cache box costs: as the server works it out (src/prices/lookup.ts).
+  const followed = (key: "cache_read" | "cache_write") => {
+    const input = Number(v.input);
+    if (!v.input.trim() || !Number.isFinite(input)) return "";
+    return String(list && list.input > 0 ? Number(((list[key] * input) / list.input).toPrecision(4)) : input);
+  };
+  const box = (key: PriceKey, label: string, placeholder: string, className: string) => (
+    <Input aria-label={`${refId} ${label} price per 1M tokens`} type="number" min={0} step="any" placeholder={placeholder} value={v[key]} disabled={disabled || save.isPending} onChange={(e) => setV({ ...v, [key]: e.target.value })} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className={cn("text-right tabular-nums [appearance:textfield]", className)} />
+  );
+  const match = listed?.match;
   return (
-    <div className="inline-flex items-center gap-1">
-      <Input aria-label={`${refId} input price per 1M tokens`} type="number" min={0} step="0.01" placeholder="in" value={inp} disabled={disabled} onChange={(e) => setIn(e.target.value)} onBlur={commit} className="h-7 w-16 px-1.5 text-right text-xs" />
-      <span className="text-muted-foreground">/</span>
-      <Input aria-label={`${refId} output price per 1M tokens`} type="number" min={0} step="0.01" placeholder="out" value={out} disabled={disabled} onChange={(e) => setOut(e.target.value)} onBlur={commit} className="h-7 w-16 px-1.5 text-right text-xs" />
+    <div className="flex flex-col items-end gap-1">
+      <div className="inline-flex items-center gap-1">
+        {box("input", "input", "in", "h-7 w-16 px-1.5 text-xs")}
+        <span className="text-muted-foreground">/</span>
+        {box("output", "output", "out", "h-7 w-16 px-1.5 text-xs")}
+        <Popover>
+          <Tip label="Cache prices, and where this price is from">
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={`Cache prices of ${refId}`}>
+                <DatabaseZap />
+              </Button>
+            </PopoverTrigger>
+          </Tip>
+          <PopoverContent align="end" className="w-72 space-y-3 text-left">
+            <div className="space-y-1">
+              <p className="text-sm font-medium">Cached tokens, $ per 1M</p>
+              <p className="text-xs text-muted-foreground">Left empty, they follow the input price.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1">
+                  <Download className="size-3" /> Read
+                </span>
+                {box("cache_read", "cache read", followed("cache_read"), "h-8")}
+              </label>
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1">
+                  <Upload className="size-3" /> Write
+                </span>
+                {box("cache_write", "cache write", followed("cache_write"), "h-8")}
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {match ? (
+                <>
+                  OpenRouter lists it as <Code>{match.id}</Code>.{match.reseller && " This provider's own price may differ."}
+                  {match.varies && " It costs more for long prompts or at some hours; corev counts the base price."}
+                </>
+              ) : list ? (
+                "A price corev knows by itself."
+              ) : (
+                "No list has a price for this model."
+              )}
+            </p>
+          </PopoverContent>
+        </Popover>
+      </div>
+      {typed ? (
+        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          <Pencil className="size-3" /> Custom
+          {list && (
+            <>
+              {" "}
+              · list {list.input} / {list.output}
+              {!disabled && (
+                <Tip label="Use the list price again">
+                  <Button variant="ghost" size="icon-xs" aria-label={`Use the list price of ${refId}`} disabled={save.isPending} onClick={() => save.mutate(null)}>
+                    <RotateCcw />
+                  </Button>
+                </Tip>
+              )}
+            </>
+          )}
+        </span>
+      ) : match ? (
+        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          <BrandIcon brand="openrouter" className="size-3" /> OpenRouter{match.reseller && " · may differ"}
+          {match.varies && " · base price"}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** How old OpenRouter's list is, and a way to ask for it now. */
+function PriceListLine({ ws, info }: { ws: string; info: PriceListInfo }) {
+  const can = useCan(ws);
+  const refresh = useWsMutation(ws, () => api<PriceListInfo>(wsPath(ws, "/prices/refresh"), { method: "POST" }), {
+    invalidate: [["connectors"]],
+    onSuccess: (r) => void (r.error ? toast.error("Couldn't get OpenRouter's prices", { description: r.error }) : toast.success(`Prices of ${r.models} models updated`)),
+  });
+  if (!info.on)
+    return (
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <CloudOff className="size-3.5" /> Prices from OpenRouter are off here: type the ones you need.
+      </p>
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      <BrandIcon brand="openrouter" className="size-3.5" />
+      <span>{info.at ? `Prices from OpenRouter, updated ${ago(info.at)}` : "No prices from OpenRouter yet"}</span>
+      {info.error && (
+        <Tip label={info.error}>
+          <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+            <TriangleAlert className="size-3.5" /> the last try failed
+          </span>
+        </Tip>
+      )}
+      {can("connectors.manage") && (
+        <Button variant="ghost" size="xs" disabled={refresh.isPending} onClick={() => refresh.mutate(undefined)}>
+          {refresh.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />} Refresh
+        </Button>
+      )}
     </div>
   );
 }
@@ -755,7 +890,8 @@ const capMeta: Record<ModelCap, { label: string; icon: typeof Wrench; has: (m: M
 };
 
 /** The detail of one connector, in the sheet: where it points, how it signs in, its status and its models. */
-function ConnectorDetail({ ws, r, prices, a }: { ws: string; r: ConnRow; prices: Record<string, ModelPrice>; a: ConnActions }) {
+function ConnectorDetail({ ws, r, data, a }: { ws: string; r: ConnRow; data: ConnectorsResponse; a: ConnActions }) {
+  const { prices, list_prices } = data;
   const can = useCan(ws);
   const bulk = useBulk(ws);
   const { c, preset, local, test } = r;
@@ -804,6 +940,9 @@ function ConnectorDetail({ ws, r, prices, a }: { ws: string; r: ConnRow; prices:
       })
       .then(clear);
 
+  /** The price without what someone typed. */
+  const listOf = (m: ModelRow) => m.list_price ?? list_prices[`${c.id}/${m.id}`];
+
   const columns: Column<ModelRow>[] = [
     { id: "model", header: "Model", sortValue: (m) => m.id, className: "w-full max-w-0 font-mono text-xs", cell: (m) => <ModelId id={m.id} /> },
     { id: "context", header: "Context", hideBelow: "@2xl", sortValue: (m) => m.context_window ?? null, className: "text-muted-foreground", cell: (m) => fmtCtx(m.context_window) },
@@ -813,8 +952,12 @@ function ConnectorDetail({ ws, r, prices, a }: { ws: string; r: ConnRow; prices:
       id: "price",
       header: "$ in / out per 1M",
       align: "right",
-      sortValue: (m) => prices[`${c.id}/${m.id}`]?.input ?? null,
-      cell: (m) => (local ? <span className="text-xs text-muted-foreground">free · local</span> : <PriceInputs key={JSON.stringify(prices[`${c.id}/${m.id}`] ?? null)} ws={ws} refId={`${c.id}/${m.id}`} price={prices[`${c.id}/${m.id}`]} />),
+      sortValue: (m) => (prices[`${c.id}/${m.id}`] ?? listOf(m)?.price)?.input ?? null,
+      cell: (m) => {
+        const ref = `${c.id}/${m.id}`;
+        const [typed, listed] = [prices[ref], listOf(m)];
+        return local ? <span className="text-xs text-muted-foreground">free · local</span> : <PriceInputs key={JSON.stringify([typed ?? null, listed ?? null])} ws={ws} refId={ref} typed={typed} listed={listed} disabled={!can("connectors.manage")} />;
+      },
     },
     {
       id: "probe",
@@ -898,6 +1041,7 @@ function ConnectorDetail({ ws, r, prices, a }: { ws: string; r: ConnRow; prices:
               {models.isFetching ? <Spinner data-icon="inline-start" /> : <List data-icon="inline-start" />} {listed && models.data ? `${models.data.length} models · refresh` : "List models"}
             </Button>
           </div>
+          {!local && <PriceListLine ws={ws} info={data.price_list} />}
           {rows.length > 0 ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
@@ -1421,7 +1565,7 @@ export default function ConnectorsPage() {
 
       <Sheet open={!!current} onOpenChange={(o) => !o && open(null)}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-          {current && q.data && <ConnectorDetail key={current.c.id} ws={ws} r={current} prices={q.data.prices} a={actions} />}
+          {current && q.data && <ConnectorDetail key={current.c.id} ws={ws} r={current} data={q.data} a={actions} />}
         </SheetContent>
       </Sheet>
 
