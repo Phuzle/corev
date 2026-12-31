@@ -49,6 +49,8 @@ import { hostMeta } from "../data";
 import { HostIcon, HostTile, PersonAvatar } from "../kit";
 import { useNav } from "../lib/nav";
 import { ageMins, type Check, ciMeta, hostGaps, nextMeta, type NextStep, people, type PR, prGroups, prRef, reviewMeta } from "../prs-data";
+import { reviewFor } from "./review-data";
+import { ReviewPanel } from "./review-panel";
 
 export function Help({ children }: { children: string }) {
   return (
@@ -336,6 +338,8 @@ export function PrRow({ pr, selected, onSelect, onOpen, compact }: { pr: PR; sel
 }
 
 export function PrSheet({ pr, onOpenChange }: { pr: PR | null; onOpenChange: (open: boolean) => void }) {
+  // The review panel says what it can't know about threads itself.
+  const gaps = (pr && hostGaps[pr.host]?.filter((g) => !g.includes("threads"))) || [];
   return (
     <Sheet open={!!pr} onOpenChange={onOpenChange}>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-lg">
@@ -397,46 +401,12 @@ export function PrSheet({ pr, onOpenChange }: { pr: PR | null; onOpenChange: (op
                 )}
               </section>
 
-              <section className="space-y-2">
-                <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                  <MessagesSquare className="size-4 text-muted-foreground" /> Reviews
-                </h3>
-                {pr.reviewers.length ? (
-                  <ul className="space-y-1.5">
-                    {pr.reviewers.map((r) => (
-                      <li key={r.login} className="flex items-center gap-2 text-sm">
-                        <PersonAvatar initials={r.initials} className="size-6 text-[10px]" />
-                        <span className="flex-1">@{r.login}</span>
-                        <span className="text-xs text-muted-foreground">{r.state === "requested" ? "asked" : r.state === "changes" ? "asked for changes" : r.state}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Nobody is asked to review yet.</p>
-                )}
-                <p className="text-sm text-muted-foreground">
-                  {pr.comments} comments · {pr.threads === null ? `${hostMeta[pr.host].name} doesn't report unresolved threads` : `${pr.threads} unresolved thread${pr.threads === 1 ? "" : "s"}`}
-                </p>
-              </section>
+              <ReviewPanel review={reviewFor(pr)} />
 
-              <section className="space-y-2">
-                <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                  <Sparkles className="size-4 text-primary" /> corev
-                </h3>
-                {pr.corev ? (
-                  <p className="text-sm">{pr.corev.state === "running" ? "Reviewing now." : `Reviewed ${pr.corev.when}: ${pr.corev.findings ? `${pr.corev.findings} findings` : "nothing found"}.`}</p>
-                ) : (
-                  <p className="text-sm text-muted-foreground">corev hasn't reviewed this PR.</p>
-                )}
-                <Button size="sm" onClick={() => toast("Opens New review")}>
-                  <Play /> {pr.corev ? "Review again" : "Review with corev"}
-                </Button>
-              </section>
-
-              {hostGaps[pr.host] && (
+              {gaps.length > 0 && (
                 <p className="rounded-md bg-muted/60 p-3 text-xs text-muted-foreground">
                   <Info className="mr-1 inline size-3.5" />
-                  {hostMeta[pr.host].name} doesn't tell corev {hostGaps[pr.host]!.join(" or ")}.
+                  {hostMeta[pr.host].name} doesn't tell corev {gaps.join(" or ")}.
                 </p>
               )}
 
