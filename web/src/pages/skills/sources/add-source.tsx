@@ -1,5 +1,7 @@
 // The Add source dialog: a git repo (https or ssh) or a private server, its sign-in, Test, then Add.
 // Built from the mockup's AddSourceBody in skill-sources.tsx. Nothing is saved until Add.
+// The same form edits a saved source: what's stored (sign-in, deploy key, host key, CA) is kept
+// while the address is the same, and has to be entered again for another one.
 import { type GitAccount, type HostKey, type SourceAuth, type SourceInput, sourceName, type SourceTest, type SourceType, type SourceView, urlHost } from "@shared/skill-sources";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -19,8 +21,10 @@ import {
   Lock,
   LockOpen,
   Plus,
+  Save,
   Server,
   ShieldCheck,
+  Tag,
   UserCheck,
   Users,
   Zap,
@@ -43,7 +47,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, qk, wsPath } from "@/lib/client";
-import { shortPin, useAccounts, type useSourcePolicy, useSources } from "./api";
+import { shortPin, SOURCE_AREAS, useAccounts, type useSourcePolicy, useSources } from "./api";
 import { GitHostIcon, isSsh, urlProblem } from "./marks";
 
 export type GitAuth = "none" | "account" | "token" | "deploy-key";
@@ -55,41 +59,53 @@ type TestState = { s: "idle" } | { s: "running" } | { s: "hostkey"; keys: HostKe
 /** A deploy key made for this form; the private half stays on the server. */
 export type KeyState = { s: "none" } | { s: "making" } | { s: "ready"; id: string; publicKey: string; scope: Scope } | { s: "error"; message: string };
 
+const KEEP = "Saved. Leave empty to keep it";
+const NEW_ADDRESS = "A new address. The saved sign-in, host key and CA stay with the old one.";
+
 const ACCOUNT_BRAND: Record<GitAccount["kind"], BrandId> = { github: "github", gitlab: "gitlab", gitea: "gitea", bitbucket: "bitbucket", azure: "azuredevops" };
 
-export function AddSourceDialog({ ws, open, onOpenChange, pol }: { ws: string; open: boolean; onOpenChange: (v: boolean) => void; pol: ReturnType<typeof useSourcePolicy> }) {
+/** Whether a typed URL is still the saved one. The server decides; this only picks what the form asks for. */
+const sameUrl = (a: string, b: string) => a.trim().replace(/\.git$/, "") === b.replace(/\.git$/, "");
+
+export function AddSourceDialog({ ws, open, onOpenChange, pol, editing }: { ws: string; open: boolean; onOpenChange: (v: boolean) => void; pol: ReturnType<typeof useSourcePolicy>; editing?: SourceView }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[calc(100svh-2rem)] flex-col gap-0 p-0 sm:max-w-xl">
         {/* Lives inside the content, so it resets on every open. */}
-        <AddSourceBody ws={ws} pol={pol} onClose={() => onOpenChange(false)} />
+        <AddSourceBody ws={ws} pol={pol} editing={editing} onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeof useSourcePolicy>; onClose: () => void }) {
+function AddSourceBody({ ws, pol, editing, onClose }: { ws: string; pol: ReturnType<typeof useSourcePolicy>; editing?: SourceView; onClose: () => void }) {
   const qc = useQueryClient();
   const enterprise = pol.enterprise;
   const accounts = useAccounts(ws);
-  const [type, setType] = useState<SourceType>("git");
-  const [gitUrl, setGitUrl] = useState("");
-  const [ref, setRef] = useState("");
-  const [folder, setFolder] = useState("");
-  const [gitAuth, setGitAuth] = useState<GitAuth>("none");
-  const [account, setAccount] = useState("");
+  const git = editing?.type === "git" ? editing : undefined;
+  const server = editing?.type === "server" ? editing : undefined;
+  const [type, setType] = useState<SourceType>(editing?.type ?? "git");
+  const [newName, setNewName] = useState(editing?.name ?? "");
+  const [gitUrl, setGitUrl] = useState(git?.url ?? "");
+  const [ref, setRef] = useState(git?.ref ?? "");
+  const [folder, setFolder] = useState(git?.subfolder ?? "");
+  const [gitAuth, setGitAuth] = useState<GitAuth>((git?.auth as GitAuth) ?? "none");
+  const [account, setAccount] = useState((git?.auth === "account" && git.auth_user) || "");
   const [hostKey, setHostKey] = useState<string | null>(null);
-  const [serverUrl, setServerUrl] = useState("");
-  const [serverAuth, setServerAuth] = useState<ServerAuth>("none");
-  const [headerName, setHeaderName] = useState("X-Api-Key");
+  const [serverUrl, setServerUrl] = useState(server?.url ?? "");
+  const [serverAuth, setServerAuth] = useState<ServerAuth>((server?.auth as ServerAuth) ?? "none");
+  const [headerName, setHeaderName] = useState((server?.auth === "header" && server.auth_user) || "X-Api-Key");
+  const [dropCa, setDropCa] = useState(false);
   const [ca, setCa] = useState<string | null>(null);
   const [caDraft, setCaDraft] = useState<string | null>(null);
   const [secret, setSecret] = useState("");
-  const [user, setUser] = useState("");
+  const [user, setUser] = useState((server?.auth === "basic" && server.auth_user) || "");
   const [scope, setScope] = useState<Scope>("workspace");
   const [test, setTest] = useState<TestState>({ s: "idle" });
   const [key, setKey] = useState<KeyState>({ s: "none" });
   const [adding, setAdding] = useState(false);
+  /** Anything but the name was changed: it has to be tested before it's saved. */
+  const [touched, setTouched] = useState(false);
 
   const base = scope === "instance" ? "/api/instance/skill-sources" : wsPath(ws, "/skill-sources");
   const url = type === "git" ? gitUrl : serverUrl;
@@ -102,9 +118,21 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
   const fits = accountList.filter((a) => a.host === urlHost(gitUrl) || (!a.host.includes(":") && urlHost(gitUrl) === a.host));
   const pickedAccount = account || fits[0]?.id || "";
   const sources = useSources(ws);
-  const name = sourceName(url, type, sources.data?.sources.map((s) => s.name));
+  const name = editing ? newName.trim() : sourceName(url, type, sources.data?.sources.map((s) => s.name));
 
-  const changed = () => setTest({ s: "idle" });
+  // What's stored stays with the address it was entered for.
+  const same = !!editing && sameUrl(url, editing.url);
+  const leaves = !!editing && !same && (editing.has_secret || editing.ca || editing.host_keys.length > 0);
+  const savedSecret = same && editing.has_secret && editing.auth === auth;
+  const savedHostKey = ssh && same && !hostKey && editing.host_keys.length > 0;
+  const savedCa = type === "server" && same && editing.ca && !dropCa && !ca;
+  const elsewhere = !!editing && (!same || (type === "git" && ((ref.trim() || "main") !== (editing.ref ?? "main") || folder.trim().replace(/^\/+|\/+$/g, "") !== (editing.subfolder ?? ""))));
+  const waits = !!editing && enterprise && pol.policy === "approved" && !pol.canManage && editing.approved && (elsewhere || !!ca || (editing.ca && !savedCa));
+
+  const changed = () => {
+    setTest({ s: "idle" });
+    setTouched(true);
+  };
 
   const makeKey = async (forScope: Scope) => {
     setKey({ s: "making" });
@@ -126,12 +154,12 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
     auth_user: auth === "account" ? pickedAccount : auth === "basic" ? user : auth === "header" ? headerName : null,
     secret: hasSecret && auth !== "deploy-key" ? secret : null,
     key_id: auth === "deploy-key" && key.s === "ready" ? key.id : null,
-    ca: type === "server" ? ca : null,
+    ca: type === "server" ? (savedCa ? undefined : ca) : null,
     host_key: ssh ? hostKey : null,
   });
 
-  const runTest = async () => {
-    if (ssh && !hostKey) {
+  const runTest = async (askHost = ssh && !hostKey && !savedHostKey) => {
+    if (askHost) {
       setTest({ s: "running" });
       try {
         const { keys } = await api<{ keys: HostKey[] }>(`${base}/host-keys`, { body: { url: gitUrl.trim() } });
@@ -146,7 +174,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
   const fetchTest = async (hk: string | null) => {
     setTest({ s: "running" });
     try {
-      const result = await api<SourceTest>(`${base}/test`, { body: { ...input(), host_key: ssh ? hk : null } });
+      const result = await api<SourceTest>(`${base}/test`, { body: { ...input(), host_key: ssh ? hk : null, id: editing?.id } });
       setTest({ s: "ok", result });
     } catch (e) {
       setTest({ s: "error", message: (e as Error).message });
@@ -176,56 +204,101 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
     }
   };
 
+  const save = async () => {
+    setAdding(true);
+    try {
+      const { source } = await api<{ source: SourceView }>(wsPath(ws, `/skill-sources/${encodeURIComponent(editing!.id)}`), { method: "PUT", body: input() });
+      for (const area of SOURCE_AREAS) void qc.invalidateQueries({ queryKey: qk(ws, ...area) });
+      toast.success(`Saved ${source.name}`, {
+        description:
+          editing!.approved && !source.approved
+            ? "Its skills stay hidden until an admin approves it again."
+            : source.updates
+              ? `${source.updates} installed ${source.updates === 1 ? "skill has an update" : "skills have updates"} to review.`
+              : undefined,
+      });
+      onClose();
+    } catch (e) {
+      toast.error("Couldn't save the source", { description: (e as Error).message });
+    } finally {
+      setAdding(false);
+    }
+  };
+
   const ready =
+    !!name &&
     !!url.trim() &&
     !problem &&
     (auth !== "account" || !!pickedAccount) &&
-    (auth !== "deploy-key" || (key.s === "ready" && key.scope === scope)) &&
-    (!hasSecret || auth === "deploy-key" || !!secret) &&
+    (auth !== "deploy-key" || savedSecret || (key.s === "ready" && key.scope === scope)) &&
+    (!hasSecret || auth === "deploy-key" || savedSecret || !!secret) &&
     (auth !== "basic" || !!user.trim()) &&
     (auth !== "header" || !!headerName.trim());
 
   return (
     <>
       <DialogHeader className="border-b p-4 pr-12">
-        <DialogTitle>Add a source</DialogTitle>
-        <DialogDescription>corev reads it, never writes to it, and checks it for updates once a day.</DialogDescription>
+        <DialogTitle>{editing ? `Edit ${editing.name}` : "Add a source"}</DialogTitle>
+        <DialogDescription>{editing ? "Installed skills keep their text and version until someone applies an update." : "corev reads it, never writes to it, and checks it for updates once a day."}</DialogDescription>
       </DialogHeader>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <FieldGroup className="gap-5">
-          <Field>
-            <FieldTitle id="src-type-label">Type</FieldTitle>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              spacing={0}
-              value={type}
-              onValueChange={(v) => {
-                if (!v) return;
-                setType(v as SourceType);
-                setSecret("");
-                changed();
-              }}
-              aria-labelledby="src-type-label"
-              className="w-full sm:w-fit"
-            >
-              <ToggleGroupItem value="git" className="flex-1 px-3 sm:flex-none">
-                <GitBranch /> Git repo
-              </ToggleGroupItem>
-              <ToggleGroupItem value="server" className="flex-1 px-3 sm:flex-none">
-                <Server /> Private server
-              </ToggleGroupItem>
-            </ToggleGroup>
-            <FieldDescription>
-              {type === "git" ? (
-                <>
-                  Any host. corev finds skills in <Code>skills/*/SKILL.md</Code>, <Code>.claude/skills</Code>, <Code>.corev/skills</Code>, a root <Code>SKILL.md</Code>, <Code>.claude-plugin/marketplace.json</Code>, or an <Code>index.json</Code> like corev-skills has.
-                </>
-              ) : (
-                <>An https server with an index.json and one zip per skill, the same layout as a corev-skills release.</>
-              )}
-            </FieldDescription>
-          </Field>
+          {editing ? (
+            <Field>
+              <FieldLabel htmlFor="src-name">Name</FieldLabel>
+              <InputGroup>
+                <InputGroupAddon>
+                  <Tag />
+                </InputGroupAddon>
+                <InputGroupInput id="src-name" className="font-mono text-xs md:text-xs" value={newName} disabled={editing.installed > 0} onChange={(e) => (setNewName(e.target.value), setTest({ s: "idle" }))} />
+              </InputGroup>
+              <FieldDescription>
+                {editing.installed > 0 ? (
+                  <>
+                    {editing.installed} {editing.installed === 1 ? "skill is" : "skills are"} installed as <Code>{editing.name}/…</Code>, so the name can't change. Uninstall {editing.installed === 1 ? "it" : "them"} first.
+                  </>
+                ) : (
+                  <>
+                    Its skills install as <Code>{name || "name"}/…</Code>
+                  </>
+                )}
+              </FieldDescription>
+            </Field>
+          ) : (
+            <Field>
+              <FieldTitle id="src-type-label">Type</FieldTitle>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                spacing={0}
+                value={type}
+                onValueChange={(v) => {
+                  if (!v) return;
+                  setType(v as SourceType);
+                  setSecret("");
+                  changed();
+                }}
+                aria-labelledby="src-type-label"
+                className="w-full sm:w-fit"
+              >
+                <ToggleGroupItem value="git" className="flex-1 px-3 sm:flex-none">
+                  <GitBranch /> Git repo
+                </ToggleGroupItem>
+                <ToggleGroupItem value="server" className="flex-1 px-3 sm:flex-none">
+                  <Server /> Private server
+                </ToggleGroupItem>
+              </ToggleGroup>
+              <FieldDescription>
+                {type === "git" ? (
+                  <>
+                    Any host. corev finds skills in <Code>skills/*/SKILL.md</Code>, <Code>.claude/skills</Code>, <Code>.corev/skills</Code>, a root <Code>SKILL.md</Code>, <Code>.claude-plugin/marketplace.json</Code>, or an <Code>index.json</Code> like corev-skills has.
+                  </>
+                ) : (
+                  <>An https server with an index.json and one zip per skill, the same layout as a corev-skills release.</>
+                )}
+              </FieldDescription>
+            </Field>
+          )}
 
           {type === "git" ? (
             <>
@@ -248,7 +321,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
                     }}
                   />
                 </InputGroup>
-                {problem ? <FieldError>{problem}</FieldError> : <FieldDescription>https or ssh.</FieldDescription>}
+                {problem ? <FieldError>{problem}</FieldError> : <FieldDescription>{leaves ? NEW_ADDRESS : "https or ssh."}</FieldDescription>}
               </Field>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field>
@@ -279,7 +352,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
                   setGitAuth(a);
                   setSecret("");
                   changed();
-                  if (a === "deploy-key" && !(key.s === "ready" && key.scope === scope)) void makeKey(scope);
+                  if (a === "deploy-key" && !(same && editing.auth === a) && !(key.s === "ready" && key.scope === scope)) void makeKey(scope);
                 }}
                 accounts={scope === "instance" ? null : { list: accountList, fits, loading: accounts.isLoading, ws }}
                 account={pickedAccount}
@@ -287,8 +360,23 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
                 secret={secret}
                 setSecret={(v) => (setSecret(v), changed())}
                 deployKey={key}
-                onRetryKey={() => void makeKey(scope)}
+                onRetryKey={() => (void makeKey(scope), changed())}
+                saved={savedSecret ? "kept" : editing?.auth === auth && !same ? "old" : undefined}
               />
+              {savedHostKey && test.s !== "hostkey" && (
+                <Field>
+                  <FieldTitle>Trusted host key</FieldTitle>
+                  {editing.host_keys.map((k) => (
+                    <Code key={k.fingerprint} className="rounded-lg border px-2.5 py-2 text-xs break-all">
+                      {k.type} {k.fingerprint}
+                    </Code>
+                  ))}
+                  <Button size="sm" variant="outline" className="w-fit self-start" disabled={!ready || test.s === "running"} onClick={() => (changed(), void runTest(true))}>
+                    <Fingerprint /> Read it again
+                  </Button>
+                  <FieldDescription>Only needed when the host has a new key.</FieldDescription>
+                </Field>
+              )}
               <CloneNote />
             </>
           ) : (
@@ -311,7 +399,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
                     }}
                   />
                 </InputGroup>
-                {problem ? <FieldError>{problem}</FieldError> : <FieldDescription>https only. Zips are fetched from the same host.</FieldDescription>}
+                {problem ? <FieldError>{problem}</FieldError> : <FieldDescription>{leaves ? NEW_ADDRESS : "https only. Zips are fetched from the same host."}</FieldDescription>}
               </Field>
               <Field>
                 <FieldTitle id="src-server-auth-label">Sign-in</FieldTitle>
@@ -346,7 +434,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
               {serverAuth === "bearer" && (
                 <Field>
                   <FieldLabel htmlFor="src-bearer">Token</FieldLabel>
-                  <Input id="src-bearer" type="password" autoComplete="off" placeholder="Sent as Authorization: Bearer …" value={secret} onChange={(e) => (setSecret(e.target.value), changed())} />
+                  <Input id="src-bearer" type="password" autoComplete="off" placeholder={savedSecret ? KEEP : "Sent as Authorization: Bearer …"} value={secret} onChange={(e) => (setSecret(e.target.value), changed())} />
                 </Field>
               )}
               {serverAuth === "basic" && (
@@ -357,7 +445,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="src-basic-pass">Password</FieldLabel>
-                    <Input id="src-basic-pass" type="password" autoComplete="off" value={secret} onChange={(e) => (setSecret(e.target.value), changed())} />
+                    <Input id="src-basic-pass" type="password" autoComplete="off" placeholder={savedSecret ? KEEP : undefined} value={secret} onChange={(e) => (setSecret(e.target.value), changed())} />
                   </Field>
                 </div>
               )}
@@ -369,7 +457,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="src-header-value">Value</FieldLabel>
-                    <Input id="src-header-value" type="password" autoComplete="off" value={secret} onChange={(e) => (setSecret(e.target.value), changed())} />
+                    <Input id="src-header-value" type="password" autoComplete="off" placeholder={savedSecret ? KEEP : undefined} value={secret} onChange={(e) => (setSecret(e.target.value), changed())} />
                   </Field>
                 </div>
               )}
@@ -377,11 +465,11 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
                 <FieldTitle>
                   CA certificate <span className="font-normal text-muted-foreground">(optional)</span>
                 </FieldTitle>
-                {ca ? (
+                {ca || savedCa ? (
                   <div className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
                     <FileBadge className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">PEM certificate · {ca.split("\n").length} lines</span>
-                    <Button variant="ghost" size="xs" onClick={() => (setCa(null), changed())}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs">{ca ? `PEM certificate · ${ca.split("\n").length} lines` : "Saved PEM certificate"}</span>
+                    <Button variant="ghost" size="xs" onClick={() => (setCa(null), setDropCa(true), changed())}>
                       Remove
                     </Button>
                   </div>
@@ -466,7 +554,7 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
             </Alert>
           )}
 
-          {enterprise && pol.instanceAdmin && (
+          {enterprise && pol.instanceAdmin && !editing && (
             <Field>
               <FieldTitle id="src-scope-label">Added for</FieldTitle>
               <RadioGroup
@@ -507,7 +595,17 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
           )}
 
           <SecretNote host={host} show={hasSecret} enterprise={enterprise} instance={scope === "instance"} />
-          {scope === "workspace" && enterprise && pol.policy === "approved" && !pol.canManage && (
+          {editing && editing.installed > 0 && elsewhere && (
+            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <CircleAlert className="mt-px size-3.5 shrink-0" /> Installed skills stay as they are. Where the new place has other text, you get an update to review.
+            </p>
+          )}
+          {waits && (
+            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <ShieldCheck className="mt-px size-3.5 shrink-0" /> Saving sends the source back to an admin. Its skills stay hidden until it's approved again.
+            </p>
+          )}
+          {!editing && scope === "workspace" && enterprise && pol.policy === "approved" && !pol.canManage && (
             <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
               <ShieldCheck className="mt-px size-3.5 shrink-0" /> New sources start unapproved. Their skills stay hidden until an admin approves the source.
             </p>
@@ -518,9 +616,15 @@ function AddSourceBody({ ws, pol, onClose }: { ws: string; pol: ReturnType<typeo
         <Button variant="outline" onClick={onClose}>
           Cancel
         </Button>
-        <Button onClick={() => void add()} disabled={test.s !== "ok" || adding}>
-          {adding ? <Spinner /> : <Plus />} Add source
-        </Button>
+        {editing ? (
+          <Button onClick={() => void save()} disabled={!ready || adding || (touched ? test.s !== "ok" : name === editing.name)}>
+            {adding ? <Spinner /> : <Save />} Save
+          </Button>
+        ) : (
+          <Button onClick={() => void add()} disabled={test.s !== "ok" || adding}>
+            {adding ? <Spinner /> : <Plus />} Add source
+          </Button>
+        )}
       </DialogFooter>
     </>
   );
@@ -552,6 +656,7 @@ export function GitSignIn({
   setSecret,
   deployKey,
   onRetryKey,
+  saved,
 }: {
   idPrefix: string;
   auth: GitAuth;
@@ -565,6 +670,8 @@ export function GitSignIn({
   /** null where a deploy key can't be used. */
   deployKey: KeyState | null;
   onRetryKey?: () => void;
+  /** Editing a source with a sign-in of this kind: kept while its field is empty, or left with the old address. */
+  saved?: "kept" | "old";
 }) {
   const labelId = `${idPrefix}-auth-label`;
   const copy = (text: string) =>
@@ -634,13 +741,21 @@ export function GitSignIn({
       {auth === "token" && (
         <Field>
           <FieldLabel htmlFor={`${idPrefix}-token`}>Access token</FieldLabel>
-          <Input id={`${idPrefix}-token`} type="password" autoComplete="off" placeholder="Read access to this repo only" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <Input id={`${idPrefix}-token`} type="password" autoComplete="off" placeholder={saved === "kept" ? KEEP : "Read access to this repo only"} value={secret} onChange={(e) => setSecret(e.target.value)} />
         </Field>
       )}
       {auth === "deploy-key" && deployKey && (
         <Field>
-          <FieldTitle>Public key</FieldTitle>
-          {deployKey.s === "ready" ? (
+          <FieldTitle>{saved && deployKey.s === "none" ? "Deploy key" : "Public key"}</FieldTitle>
+          {saved && deployKey.s === "none" ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+              <KeyRound className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">{saved === "kept" ? "The saved key is used" : "The saved key stays with the old address"}</span>
+              <Button variant="outline" size="xs" onClick={onRetryKey}>
+                Make a new key
+              </Button>
+            </div>
+          ) : deployKey.s === "ready" ? (
             <div className="flex items-start gap-2">
               <Code className="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs break-all">{deployKey.publicKey}</Code>
               <Tooltip>
@@ -668,7 +783,7 @@ export function GitSignIn({
               <Spinner /> Making a key…
             </span>
           )}
-          <FieldDescription>Add it to the repo as a read-only deploy key, then Test. corev keeps the private half and uses it over ssh.</FieldDescription>
+          {!(saved && deployKey.s === "none") && <FieldDescription>Add it to the repo as a read-only deploy key, then Test. corev keeps the private half and uses it over ssh.</FieldDescription>}
         </Field>
       )}
     </>

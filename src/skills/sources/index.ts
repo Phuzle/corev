@@ -7,6 +7,7 @@ import { type OutboundPolicy } from "../../policy/outbound";
 import { outboundPolicy } from "../../policy/outbound-fetch";
 import { resolve } from "../../policy/resolve";
 import { SETTINGS } from "../../policy/registry";
+import type { OrmDb } from "../../store/orm";
 import type { TenantStore } from "../../store/tenant";
 import { inWorker, policyLayers } from "../../worker/context";
 import { DEFAULT_PUBLISHER, RESERVED_PUBLISHERS, skillRef } from "../market";
@@ -33,7 +34,8 @@ export type { FileChange, GitAccount, ImportOffer, InstanceSourceInfo, Offered, 
 //
 // Sign-in secrets are sealed per tenant as skill-source:<id>, sent only to the source's own
 // host (sourceFetch drops them on a redirect elsewhere; git gets them scoped to its URL), and
-// never returned or logged. A git source can sign in with a git account the workspace already
+// never returned or logged. A source whose URL is edited keeps none of it: a new address needs its
+// own sign-in, host key and CA. A git source can sign in with a git account the workspace already
 // connected instead: its token is read when needed, never copied, and only for that account's host.
 //
 // Enterprise: an instance admin can offer sources to every org. The main process fetches them
@@ -76,6 +78,15 @@ export interface InstanceSources {
 
 export const INSTANCE_PREFIX = "inst-";
 const isInstance = (id: string) => id.startsWith(INSTANCE_PREFIX);
+
+/** Who is adding or editing a source. */
+export interface SourceActor {
+  name: string;
+  /** May approve (policy.manage). */
+  admin: boolean;
+  /** May lend a connected git account to a source. */
+  connectors?: boolean;
+}
 
 export interface SourceDeps {
   store: TenantStore;
@@ -219,6 +230,27 @@ export async function checkSourceInput(input: SourceInput, opts: { accounts?: Gi
 }
 
 const secretName = (id: string) => `skill-source:${id}`;
+
+/** Whether `url` is the address the source already has: scheme, host, port and repo (or index path). */
+function sameAddress(r: Pick<Row, "type" | "url">, url: string): boolean {
+  return (r.type === "git" ? parseGitUrl(url).url : checkSourceUrl(url).href) === r.url;
+}
+
+/** Where a source's content comes from. An edit to it makes it another source: new approval, new pin. */
+const PLACE = ["url", "ref", "subfolder"] as const;
+/** Who is trusted to answer for that address. */
+const TRUST = ["ca", "host_key"] as const;
+const EDITABLE = ["name", ...PLACE, ...TRUST, "auth", "auth_user"] as const;
+type Editable = (typeof EDITABLE)[number];
+const edits = (a: Pick<Row, Editable>, b: Pick<Row, Editable>): Editable[] => EDITABLE.filter((k) => (a[k] ?? null) !== (b[k] ?? null));
+
+/** The source was edited while it was being read: what was read isn't this source's any more. */
+class SourceEdited extends SourceError {
+  constructor(name: string) {
+    super(409, `"${name}" was edited while corev was reading it: try again`);
+  }
+}
+
 const bool = (v: unknown) => v === 1 || v === true;
 
 /** skills.sources and skills.require_approval for this workspace. */
@@ -373,11 +405,39 @@ export class SkillSources {
     });
   }
 
-  /** Fetches a source that isn't saved yet, to show what it offers. Stores nothing. */
-  async test(input: SourceInput, actor: { name: string; admin: boolean; connectors?: boolean }): Promise<SourceTest> {
+  /** Who may add or edit a source, and with what sign-in. */
+  private async assertMayAdd(input: SourceInput, actor: SourceActor) {
     const policy = await sourcesPolicy(this.deps);
     if (policy.sources === "marketplace") throw new SourceError(403, "skills.sources allows the marketplace only: an admin can change it in Policies");
+    // Lending a connected account to a source is for whoever manages the git connectors.
     if (input.auth === "account" && actor.connectors === false) throw new SourceError(403, "only people who manage git connectors can use a connected account for a source");
+    return policy;
+  }
+
+  /**
+   * An edit of a saved source as a whole input. What it leaves out is kept (the sign-in, the ssh
+   * host key, the CA), but only for the address it was given for: at a new one it has to be given again.
+   */
+  private async edited(r: Row, input: SourceInput): Promise<SourceInput> {
+    if (input.type && input.type !== r.type) throw new SourceError(400, "a source keeps its type: remove it and add the other one");
+    const same = sameAddress(r, input.url);
+    const auth = input.auth ?? "none";
+    const signsIn = auth !== "none" && auth !== "account";
+    let secret = input.secret || null;
+    if (signsIn && !secret && !input.key_id) {
+      if (same && auth === r.auth) secret = (await this.deps.store.secret(secretName(r.id))) ?? null;
+      if (!secret) {
+        const what = auth === "deploy-key" ? "make a new deploy key and add it to the repo" : "enter the sign-in again";
+        throw new SourceError(400, same ? what.replace(" again", "") : `the URL changed, and the saved sign-in stays with the old one: ${what}`);
+      }
+    }
+    return { ...input, type: r.type as SourceType, secret, host_key: input.host_key || (same ? r.host_key : null), ca: input.ca === undefined ? (same ? r.ca : null) : input.ca };
+  }
+
+  /** Fetches a source that isn't saved yet, or an edit (`id`) that isn't, to show what it offers. Stores nothing. */
+  async test(given: SourceInput, actor: SourceActor, id?: string): Promise<SourceTest> {
+    await this.assertMayAdd(given, actor);
+    const input = id ? await this.edited(await this.ownRow(id), given) : given;
     if (input.auth === "deploy-key" && !input.secret && !input.key_id) throw new SourceError(400, "make a deploy key and add it to the repo, then test");
     const accounts = this.deps.accounts ? await this.deps.accounts.list() : undefined;
     const { row, secret } = await checkSourceInput(input, { accounts, run: this.deps.run });
@@ -465,6 +525,17 @@ export class SkillSources {
     const [r] = await db.select().from(t.skill_sources).where(eq(t.skill_sources.id, id));
     if (!r) throw new SourceError(404, `no skill source "${String(id).slice(0, 64)}"`);
     return r as Row;
+  }
+
+  /** A source this workspace may change: an instance source belongs to the instance admin. */
+  private async ownRow(id: string): Promise<Row> {
+    if (isInstance(id)) throw new SourceError(403, "an instance source belongs to the instance admin: it can't be changed here");
+    return this.row(id);
+  }
+
+  /** Throws when the source was edited since `r` was read, so nothing read from one address is saved for another. */
+  private async assertUnedited(r: Row) {
+    if (!isInstance(r.id) && edits(r, await this.row(r.id)).length) throw new SourceEdited(r.name);
   }
 
   async list(): Promise<SourceView[]> {
@@ -560,18 +631,13 @@ export class SkillSources {
    * "marketplace" none can be added. A deploy key is made here when none is given: its public
    * half comes back once, to add to the repo. Nothing is fetched until a check or a preview.
    */
-  async add(input: SourceInput, actor: { name: string; admin: boolean; connectors?: boolean }): Promise<{ source: SourceView; public_key?: string }> {
-    const policy = await sourcesPolicy(this.deps);
-    if (policy.sources === "marketplace") throw new SourceError(403, "skills.sources allows the marketplace only: an admin can change it in Policies");
-    // Lending a connected account to a source is for whoever manages the git connectors.
-    if (input.auth === "account" && actor.connectors === false) throw new SourceError(403, "only people who manage git connectors can use a connected account for a source");
+  async add(input: SourceInput, actor: SourceActor): Promise<{ source: SourceView; public_key?: string }> {
+    const policy = await this.assertMayAdd(input, actor);
     const accounts = this.deps.accounts ? await this.deps.accounts.list() : undefined;
     const { row: checked, secret, publicKey } = await checkSourceInput(input, { accounts, run: this.deps.run, takeKey: true });
     const { name, type } = checked;
-    if ((await this.instanceList()).some((i) => i.name === name)) throw new SourceError(409, `"${name}" is an instance source's name: pick another`);
-    const rows = await this.rows();
-    if (rows.length >= MAX_SOURCES) throw new SourceError(400, `a workspace can follow up to ${MAX_SOURCES} sources`);
-    if (rows.some((r) => r.name === name)) throw new SourceError(409, `a source named "${name}" already exists`);
+    if ((await this.rows()).length >= MAX_SOURCES) throw new SourceError(400, `a workspace can follow up to ${MAX_SOURCES} sources`);
+    await this.assertNameFree(name);
     const id = randomBytes(8).toString("hex");
     const now = this.now();
     const row = {
@@ -595,13 +661,69 @@ export class SkillSources {
     return { source: await this.get(id), ...(publicKey ? { public_key: publicKey } : {}) };
   }
 
+  private async assertNameFree(name: string) {
+    if ((await this.instanceList()).some((i) => i.name === name)) throw new SourceError(409, `"${name}" is an instance source's name: pick another`);
+    if ((await this.rows()).some((r) => r.name === name)) throw new SourceError(409, `a source named "${name}" already exists`);
+  }
+
+  /**
+   * Edits a source: its name, address, ref, folder, sign-in or CA; the same rules as add. Installed
+   * skills keep their text and pin: what's different now is an update to review.
+   *
+   * - A new URL never gets the old sign-in, host key or CA (`edited`).
+   * - Under skills.sources "approved", a change of place or of who is trusted to answer for it sends
+   *   the source back for approval, unless an admin makes it. An admin's edit approves nothing by itself.
+   * - The name can't change while skills are installed from it: it is the first part of theirs.
+   */
+  async update(id: string, given: SourceInput, actor: SourceActor, opts: { deadline?: Deadline } = {}): Promise<{ source: SourceView }> {
+    const policy = await this.assertMayAdd(given, actor);
+    const r = await this.ownRow(id);
+    const name = checkName(given.name);
+    const { t } = this.o;
+    const assertNoneInstalled = async (db: OrmDb) => {
+      const n = (await db.select({ ref: t.skill_installs.ref }).from(t.skill_installs).where(eq(t.skill_installs.source_id, id))).length;
+      if (n) throw new SourceError(409, `"${r.name}" can't be renamed while skills from it are installed (${n}): they're named ${r.name}/…, so uninstall them first`);
+    };
+    if (name !== r.name) {
+      await assertNoneInstalled(this.o.db);
+      await this.assertNameFree(name);
+    }
+    const accounts = this.deps.accounts ? await this.deps.accounts.list() : undefined;
+    const input = await this.edited(r, given);
+    const { row: next, secret } = await checkSourceInput(input, { accounts, run: this.deps.run, takeKey: true });
+    const changed = edits(r, next);
+    const newSecret = !!(given.secret || given.key_id) && !!secret;
+    if (!changed.length && !newSecret) return { source: await this.get(id) };
+    const has = (keys: readonly Editable[]) => keys.some((k) => changed.includes(k));
+    const elsewhere = has(PLACE);
+    const approved = policy.sources === "approved" && !actor.admin && (elsewhere || has(TRUST)) ? 0 : r.approved;
+    await this.o.tx(async (db) => {
+      if (name !== r.name) await assertNoneInstalled(db);
+      await db
+        .update(t.skill_sources)
+        // What it offered was under the old name or from the old place.
+        .set({ ...next, approved, checked_at: null, check_error: null, ...(elsewhere || name !== r.name ? { offers: null, problems: null } : {}), ...(elsewhere ? { pin: null, ref_kind: null } : {}), updated_at: this.now() })
+        .where(eq(t.skill_sources.id, id));
+      // An update found at the old place isn't this source's any more: the next check finds the new ones.
+      if (elsewhere) await db.delete(t.skill_updates).where(inArray(t.skill_updates.ref, db.select({ ref: t.skill_installs.ref }).from(t.skill_installs).where(eq(t.skill_installs.source_id, id))));
+      await this.deps.store.setSecret(secretName(id), secret, db);
+    });
+    const detail = { changed: [...changed, ...(newSecret ? ["secret"] : [])], ...(name !== r.name ? { was: r.name } : {}), host: hostOf(next), auth: next.auth, approved: bool(approved) };
+    await this.deps.store.audit({ actor: actor.name, action: "skill_source.update", target: name, detail });
+    if (allowedBy(policy.sources, bool(approved))) {
+      // The edit is saved: a source that can't be read now says so in its status.
+      await this.check(id, actor.name, opts).catch((e) => (e instanceof SourceEdited ? undefined : this.recordCheck(id, { error: (e as Error).message })));
+    }
+    return { source: await this.get(id) };
+  }
+
   /** Reads a source for the first time. A failure is recorded as its status, not thrown. */
   private async firstCheck(id: string): Promise<void> {
     try {
       const snap = await this.snapshot(await this.row(id));
       await this.recordCheck(id, { pin: snap.pin, kind: snap.kind });
     } catch (e) {
-      await this.recordCheck(id, { error: (e as Error).message });
+      if (!(e instanceof SourceEdited)) await this.recordCheck(id, { error: (e as Error).message });
     }
   }
 
@@ -618,11 +740,17 @@ export class SkillSources {
     await this.deps.store.audit({ actor, action: "skill_source.remove", target: r.name });
   }
 
-  /** Lets the source be used, and fetches it if nothing has yet, so Browse lists its skills at once. */
-  async approve(id: string, actor: string): Promise<SourceView> {
+  /**
+   * Lets the source be used, and fetches it if nothing has yet, so Browse lists its skills at once.
+   * `seen` is the address the admin was shown: one edited since is refused, not approved unseen.
+   */
+  async approve(id: string, actor: string, seen?: Pick<SourceView, (typeof PLACE)[number]>): Promise<SourceView> {
     if (isInstance(id)) throw new SourceError(400, "an instance source needs no approval");
     const r = await this.row(id);
-    await this.o.db.update(this.o.t.skill_sources).set({ approved: 1, updated_at: this.now() }).where(eq(this.o.t.skill_sources.id, id));
+    const { db, t } = this.o;
+    const asSeen = !seen || PLACE.every((k) => (seen[k] ?? null) === (r[k] ?? null));
+    const done = asSeen && (await db.update(t.skill_sources).set({ approved: 1, updated_at: this.now() }).where(and(eq(t.skill_sources.id, id), eq(t.skill_sources.updated_at, r.updated_at))).returning({ id: t.skill_sources.id }));
+    if (!done || !done.length) throw new SourceError(409, `"${r.name}" was edited since you opened this page: look at it again, then approve it`);
     await this.deps.store.audit({ actor, action: "skill_source.approve", target: r.name });
     if (!r.checked_at && allowedBy((await sourcesPolicy(this.deps)).sources, true)) await this.firstCheck(id);
     return this.get(id);
@@ -642,7 +770,14 @@ export class SkillSources {
       return this.deps.instance.snapshot(r.id.slice(INSTANCE_PREFIX.length));
     }
     const deps = { fetch: this.deps.fetch, outbound: await this.outbound(), run: this.deps.run };
-    const snap = r.auth === "account" ? await fetchSnapshot(r, { account: await this.accountToken(r) }, deps) : await fetchSnapshot(r, { secret: await this.deps.store.secret(secretName(r.id)) }, deps);
+    const sign = r.auth === "account" ? { account: await this.accountToken(r) } : { secret: await this.deps.store.secret(secretName(r.id)) };
+    // Read after the row, the secret may already be an edited source's: it must not go to the old address.
+    await this.assertUnedited(r);
+    const snap = await fetchSnapshot(r, sign, deps).catch(async (e) => {
+      await this.assertUnedited(r); // the old address's error isn't the edited source's
+      throw e;
+    });
+    await this.assertUnedited(r);
     // Browse and Sources show these until the next fetch.
     const offers = JSON.stringify(snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null)));
     await this.o.db.update(this.o.t.skill_sources).set({ offers, problems: JSON.stringify(snap.errors.slice(0, MAX_PROBLEMS)) }).where(eq(this.o.t.skill_sources.id, r.id));
@@ -710,6 +845,7 @@ export class SkillSources {
     const clash = picked.find((f) => builtins.has(f.skill.ref));
     if (clash) throw new SourceError(409, `"${clash.skill.ref}" would replace a built-in skill`);
     const checked = await this.reviewMany(picked.map((f) => ({ ref: f.skill.ref, f })), opts.deadline);
+    await this.assertUnedited(r);
     for (const [n, f] of picked.entries()) {
       const review = checked[n];
       await this.write(f.skill.ref, f, { source_id: r.id, kind: r.type, pin: snap.pin, version: snap.versions[f.skill.ref] ?? f.skill.version ?? 1, approved: !policy.requireApproval || actor.admin, by: actor.name, review });
@@ -773,7 +909,7 @@ export class SkillSources {
     try {
       snap = await this.snapshot(r);
     } catch (e) {
-      if (!(e instanceof HttpError)) throw e;
+      if (!(e instanceof HttpError) || e instanceof SourceEdited) throw e;
       await this.recordCheck(id, { error: e.message });
       return { pin: r.pin ?? null, updates: [], moved: null, error: e.message };
     }
@@ -798,6 +934,7 @@ export class SkillSources {
       fresh.push({ i, f });
     }
     const reviews = await this.reviewMany(fresh.map(({ i, f }) => ({ ref: i.ref, f })), opts.deadline);
+    await this.assertUnedited(r);
     for (const [n, { i, f }] of fresh.entries()) {
       const { "SKILL.md": text, ...files } = f.files;
       const review = flagPublisher(reviews[n], i.path ?? "", f.path);

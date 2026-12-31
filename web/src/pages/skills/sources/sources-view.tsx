@@ -23,6 +23,7 @@ import {
   Layers,
   Lock,
   type LucideIcon,
+  Pencil,
   Pin,
   Plus,
   RefreshCw,
@@ -346,6 +347,7 @@ export function SourcesView({
   const [checking, setChecking] = useState<string[]>([]);
   const [removing, setRemoving] = useState<SourceRow[] | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState<SourceRow | null>(null);
 
   // An instance-wide source belongs to the instance admin: an org can use it but not change or remove it.
   const managed = (r: SourceRow) => r.scope === "instance";
@@ -365,8 +367,9 @@ export function SourcesView({
     setChecking((c) => c.filter((id) => !ids.includes(id)));
     if (failed.length < rs.length) toast.info("Updates show on the Skills page", { description: "Nothing changes until you review one." });
   };
+  // With the address on screen: one edited since is refused, not approved unseen.
   const approve = (rs: SourceRow[]) =>
-    void bulk.run(rs, (r) => api(wsPath(ws, `/skill-sources/${encodeURIComponent(r.id)}/approve`), { method: "POST" }), {
+    void bulk.run(rs, (r) => api(wsPath(ws, `/skill-sources/${encodeURIComponent(r.id)}/approve`), { body: { seen: { url: r.url, ref: r.ref, subfolder: r.subfolder } } }), {
       done: (n) => (n === 1 && rs.length === 1 ? `Approved ${rs[0]!.name}` : `Approved ${countOf(n, "source")}`),
       invalidate: SOURCE_AREAS,
       name: (r) => r.name,
@@ -435,7 +438,7 @@ export function SourcesView({
   const toRemove = picked.filter((r) => !managed(r));
 
   const menu = (r: SourceRow) => (
-    <SourceMenu r={r} managed={managed(r)} canManage={canManage} canApprove={pol.canManage} checking={checking.includes(r.id)} onCheck={() => void check([r])} onApprove={() => approve([r])} onRemove={() => setRemoving([r])} onCopy={() => copy(r)} />
+    <SourceMenu r={r} managed={managed(r)} canManage={canManage} canApprove={pol.canManage} checking={checking.includes(r.id)} onCheck={() => void check([r])} onApprove={() => approve([r])} onEdit={marketplaceOnly ? null : () => setEditing(r)} onRemove={() => setRemoving([r])} onCopy={() => copy(r)} />
   );
 
   const columns: Column<SourceRow>[] = [
@@ -656,6 +659,7 @@ export function SourcesView({
       </ConfirmBulk>
 
       <AddSourceDialog ws={ws} open={addOpen} onOpenChange={setAddOpen} pol={pol} />
+      {editing && <AddSourceDialog key={editing.id} ws={ws} open onOpenChange={(o) => !o && setEditing(null)} pol={pol} editing={editing} />}
     </div>
   );
 }
@@ -787,6 +791,7 @@ function SourceMenu({
   checking,
   onCheck,
   onApprove,
+  onEdit,
   onRemove,
   onCopy,
 }: {
@@ -797,6 +802,8 @@ function SourceMenu({
   checking: boolean;
   onCheck: () => void;
   onApprove: () => void;
+  /** Null where sources can't be edited (marketplace only). */
+  onEdit: (() => void) | null;
   onRemove: () => void;
   onCopy: () => void;
 }) {
@@ -822,6 +829,11 @@ function SourceMenu({
         {!r.approved && !managed && canApprove && (
           <DropdownMenuItem onSelect={onApprove}>
             <Check /> Approve
+          </DropdownMenuItem>
+        )}
+        {mine && onEdit && (
+          <DropdownMenuItem onSelect={onEdit}>
+            <Pencil /> Edit
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={onCopy}>
