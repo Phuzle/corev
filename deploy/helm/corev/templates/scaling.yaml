@@ -1,0 +1,69 @@
+{{- if eq .Values.mode "replicas" }}
+{{- range $role := list "web" "worker" }}
+{{- $v := index $.Values $role }}
+{{- $name := printf "%s-%s" (include "corev.name" $) $role }}
+{{- if $v.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "corev.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $v.autoscaling.min }}
+  maxReplicas: {{ $v.autoscaling.max }}
+  {{- $queue := $v.autoscaling.queuePerPod | default 0 | int }}
+  {{- if not (or $v.autoscaling.cpu $queue) }}{{ fail (printf "%s.autoscaling needs cpu%s" $role (eq $role "worker" | ternary " or queuePerPod" "")) }}{{ end }}
+  metrics:
+    {{- with $v.autoscaling.cpu }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ . }}
+    {{- end }}
+    {{- if $queue }}
+    {{- if not $.Values.metrics.enabled }}{{ fail "worker.autoscaling.queuePerPod needs metrics.enabled" }}{{ end }}
+    - type: Pods
+      pods:
+        metric:
+          name: corev_queue_depth
+        target:
+          type: AverageValue
+          averageValue: {{ $queue | quote }}
+    {{- end }}
+  behavior:
+    # A pod that goes makes its workspaces move: not at every dip.
+    scaleDown:
+      stabilizationWindowSeconds: {{ eq $role "worker" | ternary 900 300 }}
+      policies:
+        - { type: Pods, value: 1, periodSeconds: 120 }
+{{- end }}
+{{- $least := $v.autoscaling.enabled | ternary $v.autoscaling.min $v.replicas | int }}
+{{- if and $.Values.podDisruptionBudget.enabled (gt $least 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "corev.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "corev.selector" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $role }}
+{{- end }}
+{{- end }}
+{{- end }}

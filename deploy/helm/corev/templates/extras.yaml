@@ -1,0 +1,63 @@
+{{- if .Values.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "corev.serviceAccount" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+{{- end }}
+{{- $p := .Values.single.persistence }}
+{{- if and (eq .Values.mode "single") $p.enabled (not $p.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "corev.name" . }}-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+  annotations:
+    # Every review and setting is on it with SQLite: `helm uninstall` leaves it. Delete it yourself.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $p.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+{{- end }}
+{{- if and .Values.metrics.enabled .Values.metrics.podMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "corev.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+    {{- with .Values.metrics.podMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "corev.selector" . | nindent 6 }}
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.metrics.podMonitor.interval }}
+      {{- with .Values.metrics.tokenSecret.name }}
+      authorization:
+        credentials:
+          name: {{ . }}
+          key: {{ $.Values.metrics.tokenSecret.key }}
+      {{- end }}
+{{- end }}

@@ -31,6 +31,7 @@ corev is source-available, not open source. The core and the Personal edition ar
 | [Database](database.md) | SQLite today, PostgreSQL next |
 | [System page](system.md) | Capacity, workers and metrics for an instance |
 | [Several servers](scaling.md) | Web and worker replicas on PostgreSQL |
+| [Kubernetes](kubernetes.md) | The Helm chart |
 | [Upgrading](upgrading.md) | Moving to a new version |
 | [Backup](backup.md) | What to back up and how to restore |
 | [Threat model](threat-model.md) | Tenant isolation, secrets, sandboxing, what corev posts, webhook signing |

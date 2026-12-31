@@ -1,0 +1,2 @@
+image: { tag: test }
+masterKey: { existingSecret: corev-master-key }

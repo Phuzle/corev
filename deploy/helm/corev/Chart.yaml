@@ -1,0 +1,14 @@
+apiVersion: v2
+name: corev
+description: AI code review you run yourself, for GitHub, GitLab, Gitea, Bitbucket and Azure DevOps
+type: application
+version: 0.1.0
+# The image tag when image.tag is empty. 0.0.0: corev has no release yet, so set image.tag.
+appVersion: "0.0.0"
+kubeVersion: ">=1.27.0-0"
+home: https://corev.phuzle.com
+sources:
+  - https://github.com/phuzle/corev
+maintainers:
+  - name: Phuzle Labs
+    url: https://github.com/phuzle
