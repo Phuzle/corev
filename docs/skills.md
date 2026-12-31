@@ -118,6 +118,29 @@ An instance admin can also add sources for the whole instance. Organizations ins
 
 In Personal there is nobody to ask, so nothing waits. You can still limit skills to the marketplace.
 
+## Publish a skill
+
+You can offer a skill you wrote to everyone who uses corev. **Publish** in the skill's menu checks it, then opens a pull request to [corev-skills](https://github.com/phuzle/corev-skills) from your own GitHub account. Nothing is sent before you have seen every file and confirmed it.
+
+1. **Checks.** What corev-skills asks of every skill (three sections, 60 to 180 lines, text files only), anything that looks private (secrets, internal hosts, email addresses), and the [install review](#the-install-review). A failed check stops you here; fix it in the skill.
+2. **Details.** Whose name it goes under (your GitHub name, or an organization you are a public member of), the version, licence, category and what changed.
+3. **Eval fixtures.** Small made-up diffs: at least two with a problem the skill should find, and one where it should stay quiet. Write them, or let your model draft some from the skill's text and keep the good ones. corev never takes code from your repos for them, and neither should you: they become public.
+4. **Open PR.** Read what will be sent. corev makes a fork in your account if you have none, pushes one commit to a branch of its own, and opens the pull request.
+
+For your first skill, the index check on the pull request fails until a maintainer adds you as a publisher. To change an open pull request, publish again: corev brings its branch up to date with corev-skills, replaces the files with what it shows you, and leaves the description alone if you edited it on GitHub.
+
+Built-in skills, your edited copies of them, and skills installed from a source can't be published: they are someone else's.
+
+### Your GitHub account
+
+corev asks for a classic personal access token with only the `public_repo` scope. It is stored encrypted, belongs to you alone, and is used only when you publish. **Disconnect** deletes it. In Personal, corev uses the workspace's own GitHub sign-in if it has one that isn't an app.
+
+In Enterprise the organization's shared GitHub connection is never used. Your token is deleted when you leave the organization.
+
+### Who can publish (Enterprise)
+
+Publishing is off until an admin turns on **Publish skills to public registries** (`skills.publish_public`) under **Policies**. After that, maintainers and up can publish (`skills.publish`). While it is off, **Ask an admin** sends an alert to whoever subscribes to **Someone asks to publish a skill** on the [Alerts](integrations.md#alerts) page. Requests and pull requests are recorded in the audit log.
+
 ## Remove
 
 - **Uninstall** in a skill's menu deletes corev's copy of it.

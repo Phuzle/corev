@@ -166,6 +166,17 @@ What this doesn't stop: a model that is persuaded anyway can still write a misle
 - **Approval by default.** A review is posted only when a person clicks Post. Posting without approval (auto-post) needs the `posting.autopost_allowed` policy (off by default) and, in Enterprise, the `review.autopost` permission on that repo. Both are checked when the run starts and again before it posts, along with an admin's lock on `review.mode`. In a bundle, each pull request is checked and posted on its own.
 - **Posting policy.** Posting can be turned off per org, team or repo; findings below a minimum severity stay in corev; comments per PR are capped; repos outside `guardrails.repo_scope` can't be posted to.
 
+## Publishing a skill
+
+[Publishing](skills.md#publish-a-skill) is the only thing in corev that makes text from a workspace public, so it takes more than one yes:
+
+- **Off by default in Enterprise.** It needs the `skills.publish_public` policy, the `skills.publish` permission and a signed-in person; an API token, a chat user or a webhook can't do it. While the policy is off, corev doesn't contact GitHub for it at all.
+- **As the person, never as the organization.** It uses a token that person connected, sealed like every other secret and kept under their own id. The organization's GitHub App and shared token are never used. The token goes only to the GitHub API, isn't returned or logged, and is deleted when the person disconnects or leaves the organization.
+- **What you saw is what is sent.** Before the click corev only reads. The page shows every file, and the server refuses to send anything other than what it showed.
+- **A look for private text.** Secrets, links to internal hosts and hidden characters in the skill, the fixtures or the description stop it; private addresses, email addresses and names that may be internal are pointed out. This is a pattern check: it can't tell that a rule itself describes something confidential, so read it first.
+- **Fixtures aren't taken from repos.** The model that drafts them gets the skill's text and nothing else.
+- **No force-push.** It writes to a branch of its own in the person's fork. If someone else committed to that branch, corev says which files it replaces; their commit stays in the history, so anything private in it is still readable.
+
 ## Outbound requests
 
 A URL an org sets (a model connector's base URL, a git host or its host name, a Mattermost server, an alert webhook) makes corev send requests, with that org's key, wherever it points. Those requests go through a guard that:

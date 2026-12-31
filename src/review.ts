@@ -293,28 +293,27 @@ export async function detectRepo(ws: string, c: Change, force = false): Promise<
  * model under the model policies, with the same redaction and never-send paths as a run.
  * Null when no model is set up, so the review says it was skipped.
  */
-export function skillReviewer(): Reviewer {
-  return modelReviewer({
-    choose: async (): Promise<ReviewModel | null> => {
-      const w = await getWorkspace(tenant().id);
-      const values = await policyValues();
-      let m;
-      try {
-        m = (await picker(w, values))([(values["models.default"] as string) ?? ""]);
-      } catch (e) {
-        if (e instanceof HttpError && e.status === 400) return null;
-        throw e;
-      }
-      return {
-        cfg: m.cfg,
-        model: m.model,
-        ref: m.ref,
-        redact: { secrets: values["guardrails.redact_secrets"] !== false, emails: values["guardrails.redact_emails"] === true, custom: (values["guardrails.redact_patterns"] as string[] | undefined) ?? [] },
-        neverSend: (values["guardrails.never_send_paths"] as string[] | undefined) ?? [],
-        opts: { fetch: outboundFetch(values) },
-      };
-    },
-  });
+export const skillReviewer = (): Reviewer => modelReviewer({ choose: skillModel });
+
+/** The workspace's default model, set up to read a skill. Null when there is none. */
+export async function skillModel(): Promise<ReviewModel | null> {
+  const w = await getWorkspace(tenant().id);
+  const values = await policyValues();
+  let m;
+  try {
+    m = (await picker(w, values))([(values["models.default"] as string) ?? ""]);
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 400) return null;
+    throw e;
+  }
+  return {
+    cfg: m.cfg,
+    model: m.model,
+    ref: m.ref,
+    redact: { secrets: values["guardrails.redact_secrets"] !== false, emails: values["guardrails.redact_emails"] === true, custom: (values["guardrails.redact_patterns"] as string[] | undefined) ?? [] },
+    neverSend: (values["guardrails.never_send_paths"] as string[] | undefined) ?? [],
+    opts: { fetch: outboundFetch(values) },
+  };
 }
 
 /** Picks models for one run, from the connectors as they are when it starts. */

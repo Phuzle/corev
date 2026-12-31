@@ -15,7 +15,8 @@ import { cleanBudget } from "./teams";
 // - an org always keeps at least one active Owner;
 // - nobody changes their own role or suspends themselves (an Owner may step down
 //   while another Owner remains);
-// - removing or suspending someone revokes their API tokens in the org.
+// - removing or suspending someone revokes their API tokens in the org; removing also deletes
+//   the GitHub token they connected for publishing skills.
 
 interface MemberRow {
   user_id: string;
@@ -202,6 +203,14 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
       await db.delete(mem).where(ofMember(ws, t.user_id));
       return n;
     });
+    // Their GitHub token for publishing skills goes too. The org's worker holds it.
+    // It is theirs alone and nobody else can use it, but it shouldn't stay: a busy worker is asked again.
+    const forget = (again: number[]): Promise<unknown> =>
+      d.sup.call(ws, "skills.publish.forget", { user: t.user_id, by: a.name }).catch((e) => {
+        console.error("[members] forgetting a publish token:", (e as Error).message);
+        if (again.length) setTimeout(() => void forget(again.slice(1)), again[0]).unref();
+      });
+    void forget([2_000, 30_000, 300_000]);
     audit(c, self ? "member.left" : "member.removed", t.email, { role: t.role, ...(revoked ? { tokens_revoked: revoked } : {}) }, ws);
     return c.json({ ok: true });
   });

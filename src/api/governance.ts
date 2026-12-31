@@ -45,7 +45,7 @@ const RAISED = new Set([
   "limits.budget.100",
   "limits.rate_limited",
   // Approvals are Enterprise: Personal's one user is always the admin.
-  ...(EDITION === "enterprise" ? ["agents.skill.needs_approval"] : []),
+  ...(EDITION === "enterprise" ? ["agents.skill.needs_approval", "agents.skill.publish_asked"] : []),
 ]);
 
 const origin = (c: Context) => `http://${c.req.header("host")}`;

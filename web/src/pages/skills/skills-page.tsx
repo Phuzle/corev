@@ -62,7 +62,7 @@ import { useEnable, useExport } from "./hooks";
 import { FormatIcon, ImportSkillDialog } from "./import-dialog";
 import { DEFAULTS, KINDS, languageName, ORIGINS, plural, skillPath, SOURCES, sourceOf, triggerText, useWs } from "./lib";
 import { Marketplace } from "./market";
-import { AllowRevokedDialog, DeleteSkillDialog, Facets, LangIcon, MarketBadge, PublishDialog, SourceBadge } from "./parts";
+import { AllowRevokedDialog, DeleteSkillDialog, Facets, LangIcon, MarketBadge, SourceBadge } from "./parts";
 import { skillsRoute, type SkillsTab } from "./routes";
 import { shortPin, SOURCE_AREAS, useInstalls, useSourcePolicy, useSources, useUpdates } from "./sources/api";
 import { SourceChip, SourceMark } from "./sources/marks";
@@ -140,7 +140,6 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
   const [view, setView] = useViewMode("skills", "cards");
   const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
   const [deleting, setDeleting] = useState<SkillItem | null>(null);
-  const [publishing, setPublishing] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const exp = useExport(ws);
 
@@ -240,7 +239,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
 
   const open = (s: SkillItem) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.ref } });
   const actions = (s: SkillItem) => (
-    <SkillActions ws={ws} s={s} origin={originOf(s)} canApprove={pol.canManage} onDelete={() => setDeleting(s)} onExport={() => void exp.run(s.ref)} onPublish={() => setPublishing(s.ref)} exporting={exp.busy === s.ref} />
+    <SkillActions ws={ws} s={s} origin={originOf(s)} canApprove={pol.canManage} onDelete={() => setDeleting(s)} onExport={() => void exp.run(s.ref)} canPublish={!originOf(s)?.install.source_id && !s.forks_builtin && !s.ref.includes("/") && can("skills.publish")} exporting={exp.busy === s.ref} />
   );
 
   const columns: Column<SkillItem>[] = [
@@ -393,7 +392,6 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
       </ConfirmBulk>
 
       <DeleteSkillDialog ws={ws} skill={deleting} installed={!!deleting && instOf.has(deleting.ref)} open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)} />
-      <PublishDialog name={publishing ?? ""} open={publishing !== null} onOpenChange={(o) => !o && setPublishing(null)} onExport={() => publishing && void exp.run(publishing)} />
     </div>
   );
 }
@@ -520,7 +518,7 @@ function SkillActions({
   canApprove,
   onDelete,
   onExport,
-  onPublish,
+  canPublish,
   exporting,
 }: {
   ws: string;
@@ -529,7 +527,7 @@ function SkillActions({
   canApprove: boolean;
   onDelete: () => void;
   onExport: () => void;
-  onPublish: () => void;
+  canPublish: boolean;
   exporting: boolean;
 }) {
   const navigate = useNavigate();
@@ -578,8 +576,8 @@ function SkillActions({
           <DropdownMenuItem onSelect={onExport} disabled={exporting}>
             <Download /> Export as .md
           </DropdownMenuItem>
-          {!builtin && (
-            <DropdownMenuItem onSelect={onPublish}>
+          {!builtin && canPublish && (
+            <DropdownMenuItem onSelect={() => void navigate({ to: "/w/$ws/skills/$name/publish", params: { ws, name: s.ref } })}>
               <Store /> Publish
             </DropdownMenuItem>
           )}

@@ -193,6 +193,14 @@ function describe(e: AlertEvent, tenant: string): Described {
       add("Kind", d.kind), add("Name", d.name), add("Change", d.change);
       break;
     }
+    case "agents.skill.publish_asked": {
+      const d = e.data;
+      const who = e.actor?.name ?? "Someone";
+      title = `${who} asks to publish the skill ${d.skill}`;
+      summary = `Publishing skills to public registries is off. Nothing is published unless an admin turns it on in Policies and ${who} publishes it.`;
+      add("Skill", d.skill), add("Why", d.reason), add("By", e.actor?.name);
+      break;
+    }
     case "agents.skill.needs_approval": {
       const d = e.data;
       const who = e.actor?.name ?? "Someone";
@@ -322,6 +330,7 @@ export function defaultPath(e: AlertEvent): string {
   if (id && (e.type.startsWith("review.") || e.type.startsWith("agents.run.") || e.type === "limits.guardrail.triggered"))
     return `${ws(e.tenant)}/reviews/${encodeURIComponent(id)}`;
   if (e.type === "agents.connector.error") return `${ws(e.tenant)}/connectors`;
+  if (e.type === "agents.skill.publish_asked") return `${ws(e.tenant)}/policies`;
   if (e.type === "agents.skill.needs_approval") return `${ws(e.tenant)}/skills?${e.data.kind === "source" ? "tab=market&view=sources" : "state=approval"}`;
   if (e.type.startsWith("agents.")) return `${ws(e.tenant)}/agents`;
   if (e.type.startsWith("limits.")) return `${ws(e.tenant)}/usage`;

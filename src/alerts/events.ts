@@ -50,6 +50,7 @@ export interface EventDataMap {
   "agents.config.changed": { kind: "agent" | "group" | "skill" | "policy"; name: string; change: "created" | "updated" | "deleted" };
   /** `source` and `host` name where it comes from; never a URL, which can hold a token. */
   "agents.skill.needs_approval": { kind: "skill" | "source"; change: "new" | "changed"; skills?: string[]; source: string; host?: string; pin?: string };
+  "agents.skill.publish_asked": { skill: string; reason?: string };
   // Reviews
   "review.started": { review_id: string; title?: string; url?: string; changes?: number; agents?: number };
   "review.finished": {
@@ -105,6 +106,7 @@ export const EVENTS: { readonly [K in EventType]: EventInfo } = {
   "agents.connector.error": { group: "agents", severity: "warning", label: "Model connector error" },
   "agents.config.changed": { group: "agents", severity: "info", label: "Agent configuration changed" },
   "agents.skill.needs_approval": { group: "agents", severity: "warning", label: "Skill or source needs approval" },
+  "agents.skill.publish_asked": { group: "agents", severity: "info", label: "Someone asks to publish a skill" },
   "review.started": { group: "review", severity: "info", label: "Review started" },
   "review.finished": { group: "review", severity: "info", label: "Review finished" },
   "review.failed": { group: "review", severity: "warning", label: "Review failed" },

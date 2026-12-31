@@ -15,6 +15,7 @@ export const PERMS = [
   "repos.manage",
   "agents.manage",
   "skills.manage",
+  "skills.publish",
   "review.view",
   "review.run",
   "review.post",
@@ -33,7 +34,7 @@ export type Role = (typeof ROLES)[number];
 
 const VIEWER: Perm[] = ["review.view", "memory.view"];
 const REVIEWER: Perm[] = [...VIEWER, "review.run", "review.post", "mcp.use"];
-const MAINTAINER: Perm[] = [...REVIEWER, "review.autopost", "review.edit_description", "repos.manage", "agents.manage", "skills.manage", "memory.manage", "memory.approve"];
+const MAINTAINER: Perm[] = [...REVIEWER, "review.autopost", "review.edit_description", "repos.manage", "agents.manage", "skills.manage", "skills.publish", "memory.manage", "memory.approve"];
 const ADMIN: Perm[] = [...MAINTAINER, "members.manage", "policy.manage", "connectors.manage", "integrations.manage", "audit.view"];
 
 /** The default permissions of each org role. Owners can also delete the org and change owners. */

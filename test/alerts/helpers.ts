@@ -31,6 +31,7 @@ export const SAMPLE_DATA: { [K in EventType]: { data: EventDataMap[K]; repo?: st
   "agents.run.timeout": { data: { agent: "perf", review_id: "rv_42", after_ms: 600_000 }, repo: "acme/api" },
   "agents.connector.error": { data: { connector: "anthropic-prod", model: "claude-opus-5-5", error: "429 rate limited" } },
   "agents.config.changed": { data: { kind: "skill", name: "sql-injection", change: "updated" }, actor: true },
+  "agents.skill.publish_asked": { data: { skill: "money-rules", reason: "Other teams asked for it." }, actor: true },
   "agents.skill.needs_approval": { data: { kind: "skill", change: "new", skills: ["acme/pii-fields", "acme/k8s-baseline"], source: "acme", host: "skills.acme.dev", pin: `sha256:${"a1".repeat(32)}` }, actor: true },
   "review.started": { data: { review_id: "rv_42", title: "Add billing export (#123)", url: "https://github.com/acme/api/pull/123", changes: 1, agents: 4 }, repo: "acme/api" },
   "review.finished": {
