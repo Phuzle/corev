@@ -5,7 +5,7 @@ import { instanceFetch } from "../policy/outbound-fetch";
 import { inWorker, tenant } from "../worker/context";
 import { githubPulls, githubPullsByRef } from "./github-pulls";
 import { githubPanel } from "./github-panel";
-import { MAX_BRANCH_COMMITS, pool } from "./host";
+import { MAX_BRANCH_COMMITS, pool, writtenAt } from "./host";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 
 /**
@@ -754,12 +754,12 @@ export function parseGitHubWebhook(headers: Record<string, string>, body: string
     case "issue_comment": {
       if (action !== "created" || !p.issue?.pull_request) return null;
       const ref = hookRef(p, p.issue.number);
-      return ref ? { kind: "pr.comment", ref, comment: { body: p.comment?.body ?? "", author: p.comment?.user?.login ?? p.sender?.login ?? "" } } : null;
+      return ref ? { kind: "pr.comment", ref, comment: { body: p.comment?.body ?? "", author: p.comment?.user?.login ?? p.sender?.login ?? "", ...writtenAt(p.comment?.created_at) } } : null;
     }
     case "pull_request_review_comment": {
       if (action !== "created") return null;
       const ref = hookRef(p, p.pull_request?.number);
-      return ref ? { kind: "pr.comment", ref, comment: { body: p.comment?.body ?? "", author: p.comment?.user?.login ?? p.sender?.login ?? "" } } : null;
+      return ref ? { kind: "pr.comment", ref, comment: { body: p.comment?.body ?? "", author: p.comment?.user?.login ?? p.sender?.login ?? "", ...writtenAt(p.comment?.created_at) } } : null;
     }
     case "check_suite":
     case "workflow_run": {

@@ -341,13 +341,17 @@ describe("azure: service hooks", () => {
   test("a draft says so", () => {
     const p = JSON.parse(created);
     const body = JSON.stringify({ ...p, resource: { ...p.resource, isDraft: true } });
-    expect(azure.parseWebhook!(auth("corev", SECRET), body, SECRET)).toEqual({ kind: "pr.opened", ref: "dev.azure.com/acme/Storefront/widgets#42", draft: true });
+    expect(azure.parseWebhook!(auth("corev", SECRET), body, SECRET)).toMatchObject({ kind: "pr.opened", ref: "dev.azure.com/acme/Storefront/widgets#42", draft: true });
   });
 
   test("PR created / updated / commented", () => {
-    expect(azure.parseWebhook!(auth("corev", SECRET), created, SECRET)).toEqual({ kind: "pr.opened", ref: "dev.azure.com/acme/Storefront/widgets#42" });
+    expect(azure.parseWebhook!(auth("corev", SECRET), created, SECRET)).toMatchObject({ kind: "pr.opened", ref: "dev.azure.com/acme/Storefront/widgets#42" });
     const updated = JSON.stringify({ ...JSON.parse(created), eventType: "git.pullrequest.updated" });
     expect(azure.parseWebhook!(auth("corev", SECRET), updated, SECRET)?.kind).toBe("pr.updated");
+    // The commit tells a new title from a push; when the message says it was a push, that settles it.
+    const say = (text: string) => azure.parseWebhook!(auth("corev", SECRET), JSON.stringify({ ...JSON.parse(updated), message: { text }, resource: { ...JSON.parse(updated).resource, lastMergeSourceCommit: { commitId: "c".repeat(40) } } }), SECRET)?.head;
+    expect(say("Lee changed the title of pull request 42")).toBe("c".repeat(40));
+    expect(say("Lee updated the source branch of pull request 42")).toBeUndefined();
     const done = JSON.parse(updated);
     done.resource.status = "completed";
     expect(azure.parseWebhook!(auth("corev", SECRET), JSON.stringify(done), SECRET)).toBeNull();
@@ -356,7 +360,7 @@ describe("azure: service hooks", () => {
     expect(azure.parseWebhook!({ authorization: basic("", SECRET) }, comment, SECRET)).toEqual({
       kind: "pr.comment",
       ref: "dev.azure.com/acme/Storefront/widgets#42",
-      comment: { body: "@corev review deep", author: "alice@acme.example" },
+      comment: { body: "@corev review deep", author: "alice@acme.example", at: "2026-12-10T10:05:00.143Z" },
     });
   });
 

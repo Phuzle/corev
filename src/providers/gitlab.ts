@@ -3,7 +3,7 @@ import type { Workspace } from "../config";
 import { HttpError, run } from "../exec";
 import { instanceFetch } from "../policy/outbound-fetch";
 import { nextLink, tailText } from "./github";
-import { MAX_BRANCH_COMMITS, pool } from "./host";
+import { MAX_BRANCH_COMMITS, pool, writtenAt } from "./host";
 import { noQuickActions } from "./quick-actions";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 import { gitlabPulls, gitlabPullsByRef } from "./gitlab-pulls";
@@ -472,7 +472,9 @@ export const gitlab: Provider = {
 
   async updateDescription(w, ref, update: DescriptionUpdate) {
     const { ws, p } = forRef(w, ref);
-    const description = noQuickActions(update.body);
+    // corev saves the author's text too, and GitLab runs commands as whoever saves. Untouched when it has none.
+    const safe = noQuickActions(update.body);
+    const description = safe === update.body.replace(/\r/g, "") ? update.body : safe;
     const body = update.title === undefined ? { description } : { title: update.title, description };
     const mr = await api(ws, "PUT", p, { body });
     return { url: mr?.web_url ?? null };
@@ -622,7 +624,7 @@ export function parseGitLabWebhook(headers: Record<string, string>, body: string
   if (kind === "note") {
     if (a.noteable_type !== "MergeRequest" || a.system) return null;
     const ref = hookRef(p, p.merge_request?.iid);
-    return ref ? { kind: "pr.comment", ref, comment: { body: a.note ?? "", author: p.user?.username ?? "" } } : null;
+    return ref ? { kind: "pr.comment", ref, comment: { body: a.note ?? "", author: p.user?.username ?? "", ...writtenAt(a.created_at) } } : null;
   }
   if (kind === "pipeline") {
     if (!["success", "failed", "canceled", "skipped"].includes(a.status)) return null;

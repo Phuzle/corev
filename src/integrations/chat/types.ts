@@ -59,6 +59,8 @@ export interface ChatAction {
   /** For "describe": the PR, and which draft of it this message shows. */
   ref?: string;
   seen?: number;
+  /** It would take the place of words a person wrote there. */
+  replaces?: boolean;
 }
 
 export interface ChatReply {

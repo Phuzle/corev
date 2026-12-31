@@ -127,3 +127,9 @@ export function accountFor(accounts: HostAccount[], kind: HostKind, host: string
   const h = host.toLowerCase();
   return accounts.find((a) => a.kind === kind && a.host.toLowerCase() === h);
 }
+
+/** A comment's time from a payload, as ISO, when it makes sense. GitLab writes "2026-05-01 10:00:00 UTC", Data Center milliseconds. */
+export function writtenAt(v: unknown): { at?: string } {
+  const t = typeof v === "number" ? v : Date.parse(typeof v === "string" ? v.replace(" UTC", "Z") : "");
+  return Number.isFinite(t) && Math.abs(t) < 8e15 ? { at: new Date(t).toISOString() } : {};
+}

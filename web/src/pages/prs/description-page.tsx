@@ -143,7 +143,8 @@ function Draft({ ws, v }: { ws: string; v: DescriptionView }) {
   const busy = act.isPending || draft.isPending;
   const theirs = v.state === "edited" || v.state === "kept";
   const editing = v.state === "waiting" && !!edit;
-  const showPart = !!v.text && v.state !== "removed" && v.state !== "skipped" && !(v.state === "failed" && !v.on_pr) && !(v.state === "limit" && !v.on_pr) && !(v.state === "writing" && !v.on_pr);
+  const showPart = !!v.text && v.state !== "removed" && !((v.state === "skipped" || v.state === "failed" || v.state === "limit") && !v.on_pr) && !(v.state === "writing" && !v.on_pr && !v.replacing);
+  const personal = theirs || (v.state === "writing" && v.replacing);
 
   return (
     <Card>
@@ -195,11 +196,11 @@ function Draft({ ws, v }: { ws: string; v: DescriptionView }) {
         {v.before && <AuthorText>{v.before}</AuthorText>}
 
         {showPart && (
-          <section aria-label="corev's part" className={cn("rounded-lg border-l-4 bg-muted/30 px-4 py-4 sm:px-5", theirs ? "border-l-amber-500" : "border-l-primary")}>
+          <section aria-label="corev's part" className={cn("rounded-lg border-l-4 bg-muted/30 px-4 py-4 sm:px-5", personal ? "border-l-amber-500" : "border-l-primary")}>
             <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="inline-flex items-center gap-2 text-sm font-medium">
-                {theirs ? <UserPen className="size-4 text-amber-600 dark:text-amber-400" /> : <Sparkles className="size-4 text-primary" />}
-                {theirs ? "corev's part, edited by a person" : "corev's part"}
+                {personal ? <UserPen className="size-4 text-amber-600 dark:text-amber-400" /> : <Sparkles className="size-4 text-primary" />}
+                {personal ? "corev's part, edited by a person" : "corev's part"}
               </h2>
               <Hint about="corev's part" className="-ml-1">
                 corev only changes what's between these two markers.
@@ -239,8 +240,16 @@ function Draft({ ws, v }: { ws: string; v: DescriptionView }) {
           ) : (
             <>
               <span className="mr-auto inline-flex items-center text-xs text-muted-foreground">
-                Other ways to apply
-                <Hint about="other ways to apply">Press Apply in Slack, or comment @corev apply on the PR.</Hint>
+                {v.mode === "off" ? (
+                  <Link to="/w/$ws/repos" params={{ ws }} search={{ repo: v.key } as never} className="underline underline-offset-4">
+                    Descriptions are off for this repo
+                  </Link>
+                ) : (
+                  <>
+                    Other ways to apply
+                    <Hint about="other ways to apply">Press Apply in Slack, or comment @corev apply on the PR.</Hint>
+                  </>
+                )}
               </span>
               <Button variant="ghost" disabled={busy} onClick={() => act.mutate({ action: "dismiss" })}>
                 <X /> Dismiss
@@ -248,12 +257,12 @@ function Draft({ ws, v }: { ws: string; v: DescriptionView }) {
               <Button variant="outline" disabled={busy} onClick={() => setEdit({ text: v.body, seen: v.updated_at })}>
                 <Pencil /> Edit
               </Button>
-              <Button disabled={busy} onClick={() => act.mutate({ action: "apply", seen: v.updated_at })}>
+              <Button disabled={busy || v.mode === "off"} onClick={() => act.mutate({ action: "apply", seen: v.updated_at })}>
                 {act.isPending && act.variables.action === "apply" ? <Spinner /> : <FilePen />} Apply to the PR
               </Button>
             </>
           ))}
-        {v.on_pr && (v.state === "applied" || v.state === "limit" || v.state === "failed") && (
+        {v.on_pr && (v.state === "applied" || v.state === "skipped" || v.state === "limit" || v.state === "failed") && (
           <Button variant="ghost" disabled={busy} onClick={() => act.mutate({ action: "remove" })}>
             <Trash2 /> Remove corev's part
           </Button>
@@ -290,7 +299,7 @@ function StateBadge({ state }: { state: DescriptionState }) {
 /** What the person has to know before the text: who changed it, what's missing, what went wrong. */
 function Notice({ v, host, children }: { v: DescriptionView; host: string; children: ReactNode }) {
   const amber = "text-amber-600 dark:text-amber-400";
-  const still = v.on_pr ? "The last version is still on the PR." : "The description hasn't changed.";
+  const still = v.replacing ? "What the person wrote stays on the PR until someone applies it." : v.on_pr ? "The last version is still on the PR." : "The description hasn't changed.";
   return (
     <>
       {v.state === "writing" && (
@@ -305,6 +314,7 @@ function Notice({ v, host, children }: { v: DescriptionView; host: string; child
           <UserPen className={amber} />
           <AlertTitle>{v.edit_kind === "gone" ? "Someone took corev's part out" : "Someone edited corev's part"}</AlertTitle>
           <AlertDescription>
+            {v.error && <p>A new draft didn't work out: {v.error}</p>}
             <p>{v.edit_kind === "gone" ? "corev stopped updating it, so it stays out." : "corev stopped updating it, so their words stay."}</p>
             {children}
           </AlertDescription>
@@ -314,7 +324,9 @@ function Notice({ v, host, children }: { v: DescriptionView; host: string; child
         <Alert>
           <CircleSlash />
           <AlertTitle>No draft for this PR</AlertTitle>
-          <AlertDescription>{v.error}</AlertDescription>
+          <AlertDescription>
+            {v.error} {v.on_pr && still}
+          </AlertDescription>
         </Alert>
       )}
       {(v.state === "failed" || v.state === "limit") && (
@@ -324,6 +336,13 @@ function Notice({ v, host, children }: { v: DescriptionView; host: string; child
           <AlertDescription>
             {v.error} {still}
           </AlertDescription>
+        </Alert>
+      )}
+      {v.state === "waiting" && v.replacing && (
+        <Alert>
+          <UserPen className={amber} />
+          <AlertTitle>This replaces what a person did</AlertTitle>
+          <AlertDescription>Someone changed or took out corev's part. Applying this draft puts it in place of what they left.</AlertDescription>
         </Alert>
       )}
       {v.shortened && (v.state === "waiting" || v.state === "applied") && (

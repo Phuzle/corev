@@ -43,7 +43,7 @@ By default corev keeps everything. Two settings under **Governance → Limits & 
 
 | Setting | What it deletes | What it keeps |
 | --- | --- | --- |
-| **Keep reviews for (days)**, `data.retention_days` | Reviews created longer ago than that, with their diffs, findings, chat links and agent runs | A review that isn't finished, one that waits for your approval to post (or whose automatic post failed), one whose PR is in a PR group (archived groups count), and one with an issue filed from it. corev doesn't know whether that issue is still open, so any link counts |
+| **Keep reviews for (days)**, `data.retention_days` | Reviews created longer ago than that, with their diffs, findings, chat links and agent runs | A review that isn't finished, one that waits for your approval to post (or whose automatic post failed), one whose PR is in a PR group (archived groups count), and one with an issue filed from it. corev doesn't know whether that issue is still open, so any link counts. Descriptions corev wrote for PRs go too; where someone edited, kept or removed one, corev deletes the texts and remembers that answer for a year longer |
 | **Keep audit logs for (days)**, `data.audit_retention_days`, at least 90 | Audit log entries older than that | |
 
 - Both are empty unless someone sets them, and empty deletes nothing. When several layers set one, the shortest wins.

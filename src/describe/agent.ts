@@ -3,7 +3,7 @@ import type { RedactOptions } from "../policy/redact";
 import { type Skill, skillBody } from "../engine/skills";
 import { type PreparedChange, type ToolEnv, toolHandlers } from "../engine/tools";
 import type { CheckRun } from "../providers/types";
-import { type CiRun, clean, NOT_RUN, problems, type Sources, withChecks } from "./text";
+import { type CiRun, clean, NOT_RUN, problems, type Sources, withChecks, words } from "./text";
 
 // The agent that writes corev's part of a PR description with a team's own skill (T-22). It
 // gets read-only tools and hands its text to write_description, which checks it. The skill
@@ -158,7 +158,7 @@ export async function writeDescription(input: WriteInput, o: WriteOptions): Prom
   const finish = (r: Reply): Written => {
     const ran: CiRun[] = r.ci_checks.map((n) => byName.get(n)!).map((c) => ({ name: c.state === "failed" ? `${c.name} (failed)` : c.name, url: /^https?:\/\//.test(c.url ?? "") ? c.url : null, state: c.state }));
     const body = clean(withChecks(clean(r.body, sources), r.not_run.slice(0, 20).map((s) => s.slice(0, 300)), ran), sources);
-    return { body, left_out: input.tight ? r.left_out.trim() : "", model, usage, tool_calls: toolCalls };
+    return { body, left_out: input.tight ? words(r.left_out) : "", model, usage, tool_calls: toolCalls };
   };
   const count = async (u: Usage) => {
     usage = addUsage(usage, u);
@@ -232,7 +232,14 @@ export async function writeDescription(input: WriteInput, o: WriteOptions): Prom
         [WRITE_TOOL.name]: (i: Reply) => {
           if (accepted) return "already handed in";
           const ps = accept(i);
-          if (ps.length) throw new Error(ps.join("; "));
+          if (ps.length) {
+            // A rejected text is paid for too: no more tries once the money is gone.
+            if (spent >= o.left_usd) {
+              broke = true;
+              stop.abort();
+            }
+            throw new Error(ps.join("; "));
+          }
           stop.abort();
           return "accepted";
         },

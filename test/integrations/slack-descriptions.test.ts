@@ -35,7 +35,7 @@ const member = (id: string, role: keyof typeof ROLE_PERMS): Actor => ({ kind: "u
 
 async function rig() {
   const slack = await fakeSlack({ users: { U1: { name: "Ada" }, U2: { name: "Val" } } });
-  const d: ChatDescription = { ref: REF, provider: "github", state: "waiting", title: "Fix <the> cart", url: null, text: "corev's part\n<!channel>", updated_at: 1000, by: null };
+  const d: ChatDescription = { ref: REF, provider: "github", state: "waiting", title: "Fix <the> cart", url: null, text: "corev's part\n<!channel>", updated_at: 1000, replacing: false, by: null };
   let sent: SentMessage[] = [];
   const applied: { who: string; ref: string; seen: number }[] = [];
   const members: Record<string, Actor> = { U1: member("ada", "maintainer"), U2: member("val", "viewer") };
@@ -82,11 +82,16 @@ test("a waiting draft goes to the repo's channel, once, and stays current there"
   expect(blocks).toContain("&lt;!channel&gt;");
   expect(blocks).toContain(`"value":"1000|${REF}"`);
 
+  expect(blocks).toContain("The text around it stays as it is.");
+
   d.updated_at = 2000;
   d.text = "Rewritten";
+  // Now it would take a person's words away: the message and the button say so.
+  d.replacing = true;
   rt.described(REF);
   await rt.settle();
   expect(slack.sent("message").length).toBe(1);
+  expect(JSON.stringify(slack.view(msg!).blocks)).toContain("what they left there is replaced");
   expect(JSON.stringify(slack.view(msg!).blocks)).toContain(`2000|${REF}`);
 
   Object.assign(d, { state: "applied", by: "maya" });

@@ -11,6 +11,7 @@ export type DescriptionState = (typeof STATES)[number];
  *   edited     a person changed corev's part: corev stopped, and asks what to do
  *   kept       they chose to keep their words: corev leaves the PR alone until asked by hand
  *   dismissed  someone turned the draft down; the next commits bring a new one
+ *              (a draft that would replace a person's words goes back to edited instead)
  *   removed    someone had corev take its part out: left alone until asked by hand
  *   skipped    the PR changes the skill itself, so corev doesn't use it here
  *   limit      the PR's limit is spent; the last version stays
@@ -24,7 +25,7 @@ const NEXT: Record<DescriptionState, readonly DescriptionState[]> = {
   kept: ["writing"],
   dismissed: ["writing", "waiting", "removed", "edited"],
   removed: ["writing"],
-  skipped: ["writing", "edited"],
+  skipped: ["writing", "edited", "removed"],
   limit: ["writing", "edited", "removed"],
   failed: ["writing", "waiting", "edited", "removed"],
 };

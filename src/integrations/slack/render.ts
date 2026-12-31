@@ -99,7 +99,7 @@ export function renderSlack(r: ChatReply): SlackMessage {
         text: { type: "plain_text", text: cut(a.label, 70), emoji: true },
         confirm: {
           title: { type: "plain_text", text: "Apply to the PR?" },
-          text: { type: "mrkdwn", text: "corev adds this to the pull request's description. The author's own text stays as it is. Policies still apply." },
+          text: { type: "mrkdwn", text: `corev writes this into its part of the pull request's description. ${a.replaces ? "Someone changed that part: what they left there is replaced." : "The text around it stays as it is."} Policies still apply.` },
           confirm: { type: "plain_text", text: "Apply" },
           deny: { type: "plain_text", text: "Cancel" },
         },

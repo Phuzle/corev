@@ -5,7 +5,7 @@ import { actDescribe, decideDescribe, readsComments } from "../describe/triggers
 import type { DescribeConfig } from "../shared/describe";
 import { type RepoTriggers, TRIGGER_DEFAULTS, type TriggerHost } from "../shared/triggers";
 import { act, decide, type StartDeps, type TriggerInput } from "./engine";
-import { anyOn, isHost, type PrSeen, type TriggerStore } from "./store";
+import { anyOn, hooked, isHost, type PrSeen, type TriggerStore } from "./store";
 
 // Polling (plan §4): works on a laptop with no public address. Each repo is polled
 // on its own interval, with the host's ETag so an unchanged list costs nothing.
@@ -34,6 +34,8 @@ export interface PolledRepo {
   key: string;
   config: RepoTriggers;
   describe?: DescribeConfig;
+  /** False when only its descriptions are polled for: its reviews start some other way, or not at all. */
+  reviews?: boolean;
 }
 
 export interface PollResult {
@@ -47,8 +49,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 export async function pollRepo(store: TriggerStore, deps: PollDeps, r: PolledRepo): Promise<PollResult> {
   const now = deps.now();
-  const reviews = anyOn(r.config);
-  const comments = r.config.comment || readsComments(r.describe);
+  const reviews = anyOn(r.config) && r.reviews !== false;
+  const comments = (reviews && r.config.comment) || readsComments(r.describe);
   const st = await store.poll(r.key);
   const { etag: oldEtag, polled_at: lastPoll, ...data } = st;
   const interval = r.config.interval_min * 60_000;
@@ -64,6 +66,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: PolledRep
     // One line per new problem, not one per retry.
     if (data.error !== msg) await store.log({ repo: r.key, source: "poll", kind: "poll", outcome: "error", detail: unsupported ? `${msg}; polling again in an hour` : `polling failed: ${msg}` });
     data.error = msg;
+    data.prs = (await store.poll(r.key)).prs;
     await store.savePoll(r.key, data, oldEtag, lastPoll ?? 0);
     return { started: 0, error: msg };
   }
@@ -71,6 +74,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: PolledRep
   data.error = null;
   data.next_at = now + interval;
   if (res.notModified) {
+    data.prs = (await store.poll(r.key)).prs;
     await store.savePoll(r.key, data, oldEtag, now);
     return { started: 0, notModified: true };
   }
@@ -113,7 +117,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: PolledRep
         if (!(e instanceof HttpError && e.status === 501) && data.error === null) data.error = `reading comments failed: ${(e as Error).message.slice(0, 200)}`;
       }
       self ??= await deps.self(r.provider, it.ref).catch(() => null);
-      for (const c of newComments) events.push({ kind: "pr.comment", ref: it.ref, comment: { body: c.body, author: c.author } });
+      for (const c of newComments) if (!hooked(prev, c)) events.push({ kind: "pr.comment", ref: it.ref, comment: { body: c.body, author: c.author, at: c.at } });
     }
 
     // Over the cap: leave this PR as it was, so the next poll sees the same change again.
@@ -143,18 +147,28 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: PolledRep
       }
     }
 
-    const after = (await store.poll(r.key)).prs[it.ref];
     seen.head = it.head_sha;
     seen.labels = it.labels;
     seen.updated = commentsRead || !comments ? it.updated : seen.updated;
     seen.draft = it.draft;
-    if (after?.started_at) seen.started_at = after.started_at;
     if (newComments.length) {
       const last = newComments.reduce((m, c) => (c.at > m ? c.at : m), seen.comments_at);
       seen.comment_ids = [...(last === seen.comments_at ? seen.comment_ids : []), ...newComments.filter((c) => c.at === last).map((c) => c.id)].slice(-50);
       seen.comments_at = last;
     }
     prs[it.ref] = seen;
+  }
+  // What reviews and webhooks noted while this ran stays noted.
+  for (const [ref, after] of Object.entries((await store.poll(r.key)).prs)) {
+    const before = data.prs[ref];
+    const pr = prs[ref];
+    if (!pr) {
+      if (!before) prs[ref] = after;
+      continue;
+    }
+    if (after.started_at) pr.started_at = after.started_at;
+    if (after.hook) pr.hook = after.hook;
+    pr.labels = [...pr.labels, ...after.labels.filter((l) => !before?.labels.includes(l) && !pr.labels.includes(l))];
   }
   data.prs = prs;
   await store.savePoll(r.key, data, res.etag ?? null, now);
@@ -171,7 +185,7 @@ export async function polledRepos(store: TriggerStore, deps: Pick<PollDeps, "des
   const rows = await store.list();
   for (const { provider, repo, key, config } of rows) {
     const describe = describing.get(key);
-    if ((config.poll && (anyOn(config) || describe)) || (describe && !config.webhook)) out.push({ provider, repo, key, config, ...(describe ? { describe } : {}) });
+    if ((config.poll && (anyOn(config) || describe)) || (describe && !config.webhook)) out.push({ provider, repo, key, config, reviews: config.poll, ...(describe ? { describe } : {}) });
   }
   const known = new Set(rows.map((r) => r.key));
   for (const [key, describe] of describing) {

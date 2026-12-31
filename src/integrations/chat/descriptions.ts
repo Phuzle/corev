@@ -18,6 +18,8 @@ export interface ChatDescription {
   /** corev's part, as it goes on the PR. */
   text: string;
   updated_at: number;
+  /** It would take the place of what a person wrote. */
+  replacing: boolean;
   /** Who applied it, once it's on the PR. */
   by: string | null;
 }
@@ -45,7 +47,8 @@ export function descriptionReply(d: ChatDescription, url: string): ChatReply {
     return { text: `${what}: ${head}`, actions: [link] };
   }
   const text = d.text.length > MAX_TEXT ? `${d.text.slice(0, MAX_TEXT)}…\n(cut here: open it in corev to read the rest)` : d.text;
-  return { text: `Description draft for ${head}\n\n${text}`, actions: [{ kind: "describe", label: "Apply to the PR", ref: d.ref, seen: d.updated_at }, link] };
+  const over = d.replacing ? "\nSomeone changed corev's part of this description. This draft would replace what they left." : "";
+  return { text: `Description draft for ${head}${over}\n\n${text}`, actions: [{ kind: "describe", label: "Apply to the PR", ref: d.ref, seen: d.updated_at, replaces: d.replacing }, link] };
 }
 
 /** The channels whose repos include this PR's. A name without a host is GitHub's, as in commands. */
@@ -60,7 +63,7 @@ export function workerDescriptions(): DescriptionChat {
   return {
     async get(ref) {
       const row = await new DescriptionStore(tenant().store).get(ref);
-      return row && { ref: row.data.ref, provider: row.data.provider, state: row.state, title: row.data.title, url: row.data.url, text: row.data.text, updated_at: row.updated_at, by: row.data.on_pr?.by ?? null };
+      return row && { ref: row.data.ref, provider: row.data.provider, state: row.state, title: row.data.title, url: row.data.url, text: row.data.text, updated_at: row.updated_at, replacing: row.data.replacing, by: row.data.on_pr?.by ?? null };
     },
     apply: (who, ref, seen) => runAs(who, () => apply(ref, who.name, seen)),
     messages: async (ref) => (await tenant().store.get<SentMessage[]>(KEY + refKey(ref))) ?? [],

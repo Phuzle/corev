@@ -252,12 +252,14 @@ Events corev acts on:
 | GitLab | Merge request events (open, reopen, update with new commits, label added, draft to ready), Comments, Pipeline events |
 | Gitea, Forgejo | Pull request (opened, reopened, synchronized, label updated), Issue comment on a pull request |
 | Bitbucket Cloud | `pullrequest:created`, `pullrequest:updated`, `pullrequest:comment_created` |
-| Bitbucket Data Center | `pr:opened`, `pr:from_ref_updated`, `pr:comment:added` |
+| Bitbucket Data Center | `pr:opened`, `pr:from_ref_updated`, `pr:modified` (drafts marked ready), `pr:comment:added` |
 | Azure DevOps | Pull request created, Pull request updated, Pull request commented on |
 
 GitHub's check suite and workflow run events and GitLab's pipeline events end a [wait for CI](#ci-aware-reviews) early. On the other hosts polling covers it.
 
-Draft pull requests are skipped unless the drafts box is ticked. GitHub, GitLab and Gitea say when a draft is marked ready, and corev treats that as opening it. Bitbucket and Azure DevOps don't say so in a webhook: use polling there, or turn on new commits.
+Draft pull requests are skipped unless the drafts box is ticked. When a draft is marked ready, corev treats that as opening it. Bitbucket and Azure DevOps send the same event for that as for a new title, so corev has to have heard of the draft before: from its opened event, or from polling. A changed title or description alone starts nothing on any host.
+
+With polling and a webhook both on, a comment or label that came by webhook isn't acted on again when a poll finds it.
 
 ### Reply when fixed
 
@@ -275,13 +277,13 @@ corev can write a pull request's description with a skill: yours, or one from th
 
 Both modes need the **Allow Apply to PR** policy (`review.edit_description`).
 
-- **corev's part.** corev writes between two markers, `<!-- corev:start -->` and `<!-- corev:end -->`, and changes nothing else. The author's text before and after stays as it is.
+- **corev's part.** corev writes between two markers, `<!-- corev:start -->` and `<!-- corev:end -->`, and changes nothing else. The author's text before and after stays as it is. The one exception is GitLab: a line that starts like a command (`/merge`) gets a space in front, because GitLab runs commands as whoever saves the description.
 - **When it writes.** When a PR opens, on new commits, on a `@corev describe` comment, or on the `corev:describe` label. Pick any of them. Drafts are skipped for the first two. It uses the same polling or webhook as [triggers](#triggers), and starts with the next change, not with PRs that are already open.
-- **Applying a draft.** On its page in corev, with **Apply** in Slack (in channels whose default repos include this one), or with a `@corev apply` comment. Everyone needs `review.edit_description`; comments also follow the [allowlist](#who-may-use-corev-review). You can edit or dismiss a draft first.
-- **When a person edits corev's part.** corev stops updating that PR and asks: keep their words, or replace them with a new draft. The new draft waits for approval, in Automatic too.
+- **Applying a draft.** On its page in corev, with **Apply** in Slack (in channels whose default repos include this one), or with a `@corev apply` comment. Everyone needs `review.edit_description`; comments also follow the [allowlist](#who-may-use-corev-review), and never apply a draft that is newer than the comment. You can edit or dismiss a draft first.
+- **When a person edits corev's part.** corev stops updating that PR and asks: keep their words, or replace them with a new draft. The new draft waits for approval, in Automatic too. If it fails or you dismiss it, their words stay and corev asks again.
 - **The skill** is read from the base branch, never from the PR. A PR that changes the skill isn't described with it. The repo's PR template is followed when there is one.
 - **The limit.** Each PR has its own limit for all its drafts together, $0.50 by default. At the limit corev stops and leaves the last version. A model without a price counts at a high one.
-- **What it says.** The part opens with a line saying an AI model wrote it. corev runs no code, so what the skill asks to run is listed as not run, and CI checks are named with a link. Charts are marked as not model-checked. A link to a place the model wasn't shown is taken out, and new @names don't notify anyone.
+- **What it says.** The part opens with a line saying an AI model wrote it. corev runs no code, so what the skill asks to run is listed as not run, and CI checks are named with a link. Charts are marked as not model-checked. A link to a place the model wasn't shown is taken out, and new @names don't notify anyone. HTML other than plain formatting shows as text, and code blocks inside lists move to the margin.
 - **Host limits.** GitHub takes 65,536 characters, Bitbucket 32,768 and Azure DevOps 4,000. A longer draft is shortened, and says so.
 
 To read the repo's skills corev needs one open PR; until there is one, pick a skill from your library.

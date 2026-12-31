@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { blockOf, END, START } from "../../src/describe/block";
 import * as svc from "../../src/describe/service";
 import { checkConfig, describeConfig, describedRepos, saveDescribeConfig } from "../../src/describe/settings";
@@ -237,6 +238,51 @@ describe("a person's words win", () => {
     expect(pr.writes.length).toBe(1);
   });
 
+  test("a new draft that comes to nothing leaves their words, and nothing can remove them", async () => {
+    await applied();
+    pr.body = pr.body.replace("This changes one file.", "Ask Lee first.");
+    pr.head = "c";
+    await draft("push");
+    const theirs = pr.body;
+    // The replacement fails: back to asking, with the reason.
+    pr.files = {};
+    await svc.replace(REF);
+    await svc.settled();
+    let v = await svc.view(REF);
+    expect([v.state, v.edit_kind, v.replacing]).toEqual(["edited", "edited", false]);
+    expect(v.text).toContain("Ask Lee first.");
+    expect(v.error).toBeTruthy();
+    await expect(svc.remove(REF, "maya")).rejects.toThrow();
+    // Drafted, then dismissed: the same.
+    pr.files = { ".claude/skills/pr-story/SKILL.md": SKILL };
+    await svc.replace(REF);
+    await svc.settled();
+    v = await svc.view(REF);
+    expect([v.state, v.replacing, v.on_pr]).toEqual(["waiting", true, null]);
+    await expect(svc.remove(REF, "maya")).rejects.toThrow("nothing of its own");
+    await svc.dismiss(REF, "maya");
+    expect((await now()).state).toBe("edited");
+    // Automatic mode still doesn't take their text for its own.
+    await policy("review.auto_description", true);
+    await config({ mode: "auto" });
+    await svc.replace(REF);
+    await svc.settled();
+    expect((await now()).state).toBe("waiting");
+    expect(pr.body).toBe(theirs);
+  });
+
+  test("a comment read late changes nothing that was decided after it", async () => {
+    const before = Date.now() - 60_000;
+    await draft();
+    const at = (await now()).updated_at;
+    await expect(svc.apply(REF, "maya", undefined, before)).rejects.toThrow("newer draft");
+    await svc.apply(REF, "maya", undefined, at + 1000);
+    await svc.remove(REF, "maya");
+    expect(await svc.describe(REF, "comment", { at: before })).toMatchObject({ started: false, state: "removed" });
+    expect(await svc.describe(REF, "comment", { at: Date.now() + 1000 })).toEqual({ started: true });
+    await svc.settled();
+  });
+
   test("taken out by hand: gone, not put back", async () => {
     await applied();
     pr.body = AUTHOR;
@@ -270,6 +316,24 @@ describe("a person's words win", () => {
   });
 });
 
+test("corev stopped right after someone's Apply reached the host: it finds out from the PR", async () => {
+  await draft();
+  const { db, t } = store.orm;
+  const only = eq(t.pr_descriptions.ref, REF.toLowerCase());
+  const waiting = await now();
+  await svc.apply(REF, "maya");
+  const on = await now();
+  const half: DescriptionData = { ...waiting.data, writing_sig: on.data.sig, writing_by: "maya" };
+  await db.update(t.pr_descriptions).set({ state: "waiting", data: JSON.stringify(half) }).where(only);
+  await svc.recover();
+  expect(await svc.view(REF)).toMatchObject({ state: "applied", on_pr: { by: "maya" } });
+  // The host never took it: the draft waits, as before.
+  pr.body = AUTHOR;
+  await db.update(t.pr_descriptions).set({ state: "waiting", data: JSON.stringify(half) }).where(only);
+  await svc.recover();
+  expect(await now()).toMatchObject({ state: "waiting", data: { writing_sig: null } });
+});
+
 describe("automatic", () => {
   beforeEach(() => config({ mode: "auto" }));
 
@@ -277,6 +341,32 @@ describe("automatic", () => {
     await draft();
     expect((await now()).state).toBe("waiting");
     expect(pr.writes).toEqual([]);
+  });
+
+  test("the setting changed while it was written: the new one counts", async () => {
+    await policy("review.auto_description", true);
+    await svc.describe(REF, "open");
+    await config({ mode: "approval" });
+    await svc.settled();
+    expect((await now()).state).toBe("waiting");
+    await config({ mode: "auto" });
+    await svc.describe(REF, "person");
+    await config({ mode: "off" });
+    await svc.settled();
+    expect(await svc.view(REF)).toMatchObject({ state: "skipped" });
+    expect(pr.writes).toEqual([]);
+  });
+
+  test("off for the repo: a draft from before can't be applied, and corev's part can still go", async () => {
+    await config();
+    await draft();
+    await config({ mode: "off" });
+    await expect(svc.apply(REF, "maya")).rejects.toThrow("off for this repo");
+    await config();
+    await svc.apply(REF, "maya");
+    await config({ mode: "off" });
+    await svc.remove(REF, "maya");
+    expect(pr.body).toBe(AUTHOR);
   });
 
   test("allowed: corev writes its part, and says it did", async () => {

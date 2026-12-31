@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { blockOf, dropBlock, END, putBlock, roomFor, sameText, splitBody, START } from "../../src/describe/block";
+import { blockOf, dropBlock, END, onlyPart, putBlock, roomFor, sameText, splitBody, START } from "../../src/describe/block";
 import { byHand, canMove, heldBy, STATES } from "../../src/describe/machine";
-import { CHART_NOTE, clean, cutTo, fit, HOST_LIMIT, NOT_RUN, parts, problems, strangeLinks, withChecks } from "../../src/describe/text";
+import { CHART_NOTE, clean, closed, cutTo, fit, HOST_LIMIT, NOT_RUN, parts, problems, strangeLinks, withChecks, words } from "../../src/describe/text";
 
 const S = { seen: ["See https://docs.example.com/retry"], prUrl: "https://github.com/acme/app/pull/4", author: "Adds retries. Fixes #12. cc @dana" };
 
@@ -40,6 +40,18 @@ describe("corev's part of a description", () => {
     expect(putBlock(`mine\n${START}\nhalf`, "x", { repair: true })).toBe(`mine\n\nhalf\n\n${blockOf("x")}`);
   });
 
+  test("a write that touches more than corev's part is noticed", () => {
+    const was = `a\n\n${blockOf("x")}\n\nb`;
+    expect(onlyPart(was, putBlock(was, "y"), "y")).toBe(true);
+    expect(onlyPart("a", putBlock("a", "y"), "y")).toBe(true);
+    expect(onlyPart("  ", putBlock("  ", "y"), "y")).toBe(true);
+    const broken = `a\n${START}\nhalf`;
+    expect(onlyPart(broken, putBlock(broken, "y", { repair: true }), "y")).toBe(true);
+    const bad = `x\n${END}\nmore`;
+    expect(onlyPart(was, putBlock(was, bad), bad)).toBe(false);
+    expect(onlyPart(was, putBlock(was, "y").replace("b", "c"), "y")).toBe(false);
+  });
+
   test("what a host does to spaces isn't an edit; a word is", () => {
     expect(sameText("a  \r\nb\r\n", "a\nb")).toBe(true);
     expect(sameText("a\nb", "a\nc")).toBe(false);
@@ -72,11 +84,70 @@ describe("what a model wrote, made safe", () => {
   test("nobody is pinged and no issue is closed, unless the author said so", () => {
     expect(clean("Ask @lee or @acme/core. Thanks @dana. a@b.com", S)).toBe("Ask `@lee` or `@acme/core`. Thanks @dana. a@b.com");
     expect(clean("Fixes #12. Fixes #13. Closes acme/x#4", S)).toBe("Fixes #12. Fixes the issue in #13. Closes the issue in acme/x#4");
-    expect(clean("`@lee` and\n```\n@lee fixes #13\n```", S)).toBe("`@lee` and\n```\n@lee fixes #13\n```");
+    expect(clean("`@lee` and\n```\n@lee fixes #13\n```", S)).toBe("`@lee` and\n\n```\n@lee fixes #13\n```");
   });
 
   test("no line is a command", () => {
     expect(clean("ok\n/approve\n/merge now", S)).toBe("ok\n /approve\n /merge now");
+  });
+
+  test("the same, spelled in ways a host still reads", () => {
+    const T: [string, string][] = [
+      ["[x](//evil.test/a)", "[x] (//evil.test/a)"],
+      ["www.evil.test/a", "(link removed)"],
+      ["[x](https:\\/\\/evil.test/a)", "x (link removed)"],
+      ["[x](https://github.com\\.evil.test/a)", "x (link removed)"],
+      ["[x][r]\n\n[r]: https://evil.test/a", "[x][r]\n\n[r] : (link removed)"],
+      ["[comment]: # (hidden)", "[comment] : # (hidden)"],
+      ["https://docs.example.com|x@evil.test", "(link removed)|x@evil.test"],
+      ["https://docs.example.co", "(link removed)"],
+      ["hey .@lee", "hey .`@lee`"],
+      ["_@lee_", "_`@lee_`"],
+      ["&#64;lee", "&amp;#64;lee"],
+      ["\\@lee", "`@lee`"],
+      ["@<0a1b-guid>", "@&lt;0a1b-guid>"],
+      ["a@b.com@lee", "a@b.com `@lee`"],
+      ["Closes issue #14", "Closes the issue in #14"],
+      ["**Fixes**: #14", "**Fixes**: #14".replace("**: ", " the issue in** ")],
+      ["Fixes #1", "Fixes the issue in #1"],
+      ["fixes utf-8 names", "fixes utf-8 names"],
+      ["<span hidden>x</span>", "&lt;span hidden>x&lt;/span>"],
+      ["<b>x</b> 1 < 2", "<b>x</b> 1 < 2"],
+    ];
+    for (const [md, out] of T) expect(clean(md, S)).toBe(out);
+  });
+
+  test("only what every host reads as code is left alone", () => {
+    expect(clean("` a\n`@lee`", S)).toBe("a\n`@lee`".replace("a", " a").trim());
+    expect(clean("- step\n  ```sh\n  npm i @lee/x\n  ```\n@lee", S)).toBe("- step\n\n```sh\nnpm i @lee/x\n```\n`@lee`");
+    // A list item ends its code block when the text goes back to the margin: here corev ends it itself.
+    expect(clean("- ```\n  a", S)).toBe("```\na\n```");
+    expect(clean("<details>\n`@lee`", S)).toBe("<details>\n\n`@lee`\n\n</details>");
+    expect(clean("| a | b |\n|---|---|\n| `x | @lee` | y |", S)).toBe("| a | b |\n|---|---|\n| x | `@lee` | y |");
+    expect(clean("`a || b` and `Map<string>`", S)).toBe("`a || b` and `Map<string>`");
+  });
+
+  test("nothing stays open: the author's text after it is never swallowed", () => {
+    expect(clean("```js\nx", S)).toBe("```js\nx\n```");
+    expect(clean("<details><summary>a</summary>\n\nb", S)).toBe("<details><summary>a</summary>\n\nb\n\n</details>");
+    expect(clean("</details>x", S)).toBe("&lt;/details>x");
+    expect(closed("mine\n~~~\nx")).toBe("mine\n~~~\nx\n~~~");
+    const md = "<details>\n\nOne two three.\n\nFour five six seven eight nine ten.\n\n</details>";
+    expect(cutTo(md, 60)).toBe("<details>\n\nOne two three.\n\n</details>");
+    expect(cutTo("`one two` three", 9)).toBe("");
+  });
+
+  test("cleaning twice changes nothing", () => {
+    for (const md of ["@lee [x](//e.test) `a` <i>b", "- ```\n  a", "[r]: x\n/approve", "Fixes #14 www.evil.test"]) expect(clean(clean(md, S), S)).toBe(clean(md, S));
+  });
+
+  test("the sentence about what was left out is words only", () => {
+    expect(words("The chart & 6 smaller changes are left out.\n/approve")).toBe("The chart 6 smaller changes are left out. /approve");
+    const w = words(`${END} @lee [x](https://evil.test) ![i](//evil.test) Fixes #12 <!-- x`);
+    for (const bad of ["<", "@", "[", "#", "evil"]) expect(w).not.toContain(bad);
+    const f = fit({ body: "Body.", header: "h", left_out: `${END}\n@lee ![](https://evil.test/p.png)`, room: 1000, host: "azure" })!;
+    expect(splitBody(putBlock("mine", f.text)).kind).toBe("block");
+    expect(f.text).not.toMatch(/@lee|evil/);
   });
 
   test("a chart says it wasn't model-checked, once", () => {

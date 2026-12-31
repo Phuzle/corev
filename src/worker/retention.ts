@@ -1,5 +1,6 @@
-import { and, asc, eq, gt, inArray, lt, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, notInArray, or, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+import type { DescriptionData } from "../describe/store";
 import type { Job } from "../review";
 import type { Orm, OrmDb } from "../store/orm";
 import type { TenantStore } from "../store/tenant";
@@ -15,6 +16,10 @@ export const REVIEW_BATCH = 50;
 /** And at most this much of them in memory (one larger review goes alone): parsing blocks the worker. */
 const BATCH_CHARS = 4_000_000;
 export const AUDIT_BATCH = 500;
+
+/** Descriptions a person decided about (src/describe/machine.ts), and how much longer that is kept. */
+const ANSWERED = ["edited", "kept", "removed"];
+const ANSWER_MS = 365 * DAY;
 
 const ENDED = ["done", "error", "cancelled"];
 
@@ -159,7 +164,15 @@ async function pruneReviews(store: TenantStore, cutoff: number, out: Pruned, o: 
   }
   // What corev wrote for PRs nobody touched since. Its runs go below, with the other orphans.
   const d = store.orm.t.pr_descriptions;
-  await store.orm.db.delete(d).where(and(lt(d.updated_at, cutoff), ne(d.state, "writing")));
+  // Where a person said no, that answer outlives the texts: corev must not start again on a PR still open.
+  await store.orm.db.delete(d).where(and(lt(d.updated_at, cutoff), notInArray(d.state, ["writing", ...ANSWERED])));
+  await store.orm.db.delete(d).where(and(lt(d.updated_at, cutoff - ANSWER_MS), inArray(d.state, ANSWERED)));
+  for (const r of await store.orm.db.select({ ref: d.ref, state: d.state, data: d.data, updated_at: d.updated_at }).from(d).where(and(lt(d.updated_at, cutoff), inArray(d.state, ANSWERED)))) {
+    const data = JSON.parse(r.data) as DescriptionData;
+    if (!(data.body || data.text || data.found || data.before || data.after || data.on_pr)) continue;
+    const bare: DescriptionData = { ...data, body: "", text: "", found: "", before: "", after: "", on_pr: null, shortened: null };
+    await store.orm.db.update(d).set({ data: JSON.stringify(bare) }).where(and(eq(d.ref, r.ref), eq(d.updated_at, r.updated_at)));
+  }
   // Runs of reviews someone deleted by hand: they outlived their review, and are as old.
   for (;;) {
     const ids = await store.history.orphans(cutoff, REVIEW_BATCH);

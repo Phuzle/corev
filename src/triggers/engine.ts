@@ -14,7 +14,7 @@ export interface TriggerInput {
   ref: string;
   draft?: boolean;
   label?: string;
-  comment?: { body: string; author: string };
+  comment?: { body: string; author: string; at?: string };
   /** The PR's author, for the log. */
   author?: string;
 }
