@@ -35,6 +35,7 @@ import {
   SlidersHorizontal,
   Sun,
   UserCog,
+  UserRound,
   Users,
   UsersRound,
   Workflow,
@@ -112,6 +113,8 @@ const organization: NavItem[] = [
   { id: "tokens", label: "API tokens", icon: KeyRound },
   { id: "audit", label: "Audit log", icon: FileClock },
 ];
+
+const instance: NavItem[] = [{ id: "users", label: "Users", icon: UserRound }];
 
 function NavGroup({ label, items, active }: { label: string; items: NavItem[]; active?: string }) {
   const { href } = useNav();
@@ -311,6 +314,7 @@ function AppSidebar({ active }: { active?: string }) {
         <NavGroup label="Connections" items={connect} active={active} />
         <NavGroup label="Governance" items={govern} active={active} />
         {edition === "enterprise" && <NavGroup label="Organization" items={organization} active={active} />}
+        {edition === "enterprise" && <NavGroup label="Instance" items={instance} active={active} />}
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
