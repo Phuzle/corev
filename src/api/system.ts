@@ -20,7 +20,7 @@ import { getWorkspace } from "../config";
 import { canonicalRef } from "../prs/source";
 import { type Pruned, pruneTenant } from "../worker/retention";
 import { isRunning } from "../review";
-import type { Supervisor } from "../worker/supervisor";
+import type { Workers } from "../worker/supervisor";
 import type { ApiArea } from "./types";
 
 // System (Settings → System, plan §1a): facts about this corev process and the maintenance
@@ -112,7 +112,7 @@ const DEPLOY = detectDeploy();
 
 export interface SystemDeps {
   control: ControlStore;
-  sup: Supervisor;
+  sup: Workers;
   metrics: Metrics;
   audit: (c: Context, action: string, target?: string, detail?: unknown, tenant?: string) => void;
 }
@@ -231,7 +231,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
     if (typeof b.on !== "boolean") throw new HttpError(400, "say on: true or on: false");
     const a = requestActor(c);
     const actor = a?.email ?? a?.name ?? "user";
-    const s = sup.setDrain(b.on, actor);
+    const s = await sup.setDrain(b.on, actor);
     d.audit(c, "system.drain", undefined, { on: b.on });
     return c.json({ drain: s ? { ...s, jobs: sup.jobs } : null });
   });

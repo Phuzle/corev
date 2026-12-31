@@ -6,7 +6,10 @@ import { loadHostAccounts } from "../hosts/accounts";
 import { TenantStore } from "../store/tenant";
 import { setTenant } from "./context";
 import { withWho } from "../auth/worker";
+import { handOver } from "../review";
+import { takeOver } from "../triggers";
 import { handlers } from "./handlers";
+import { left } from "./queue";
 import { Endpoint, type Msg } from "./rpc";
 
 /**
@@ -26,10 +29,26 @@ export function runWorker(tenantId: string) {
   let ep: Endpoint | null = null;
   let started = false;
 
+  // One of several replicas: past this moment another one may run this workspace, so this worker must be gone.
+  // It watches the time itself, because its main process may be the one that hangs.
+  let ends = Infinity;
+  const renew = (ms: number) => {
+    ends = performance.now() + ms;
+  };
+  const current = () => {
+    if (performance.now() < ends) return;
+    console.error(`[worker] ${tenantId}: not renewed in time, so another replica may run it now: stopping`);
+    process.exit(4);
+  };
+
   /** Opens the tenant's store (its SQLite file, or its schema on PostgreSQL), then serves. */
   const start = async (m: Extract<Msg, { t: "init" }>) => {
     confineToTenant(tenantId, m.dir);
     useDbConfig(m.db ?? null);
+    if (m.lease) {
+      renew(m.lease);
+      setInterval(current, 1000).unref();
+    }
     const store = await TenantStore.open(tenantId, Buffer.from(m.key, "base64"));
     ep = new Endpoint(send, tenantId, {}, (req) => {
       if (req.tenant !== tenantId) {
@@ -46,18 +65,24 @@ export function runWorker(tenantId: string) {
       emit: (name, data) => send({ t: "evt", name, data }),
       setBusy: (jobs) => send({ t: "busy", jobs }),
       metric: (kind, data) => send({ t: "metric", kind, data }),
+      ...(m.lease ? { replicated: true, current } : {}),
     });
+    // Before the handlers: main must not hear "no background work" while reviews wait here.
+    const waiting = await left();
     ep.setHandlers(withWho(handlers()));
     setBackgroundSender((reasons) => send({ t: "bg", reasons }));
     // Before ready, so it never marks a review this worker started, or one a retention pass is looking at.
     await (async () => {
-      const n = await store.failUnfinished("interrupted by a restart");
+      const n = await store.failUnfinished("interrupted by a restart", waiting.map((w) => w.id));
       if (n) await store.audit({ actor: "system", action: "reviews.interrupted", detail: { count: n } });
     })().catch((e) => console.error("[worker] marking interrupted reviews:", (e as Error).message));
     // Git host accounts are parsed synchronously from a cache: fill it before saying ready.
     void loadHostAccounts(store)
       .catch((e) => console.error("[worker] reading git host accounts:", (e as Error).message))
-      .finally(() => send({ t: "ready", pid: process.pid }));
+      .finally(() => {
+        send({ t: "ready", pid: process.pid });
+        if (waiting.length) void takeOver(waiting).catch((e) => console.error("[worker] taking over reviews:", (e as Error).message));
+      });
   };
 
   process.on("message", (m: Msg) => {
@@ -65,11 +90,13 @@ export function runWorker(tenantId: string) {
       if (started || m.tenant !== tenantId) process.exit(3);
       started = true;
       start(m).catch((e) => {
-        console.error(`[worker] ${tenantId}: can't open its database:`, (e as Error).message);
+        console.error(`[worker] ${tenantId}: can't open its database:`, (e as Error).message, (e as { cause?: Error }).cause?.message ?? "");
         process.exit(1);
       });
       return;
     }
+    if (m.t === "lease") return renew(m.ms);
+    if (m.t === "handover") return handOver();
     void ep?.receive(m);
   });
 

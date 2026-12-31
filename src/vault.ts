@@ -1,3 +1,4 @@
+import { hkdfSync } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { checkVerifier, deriveKey, makeVerifier, newKey, openText, seal, unwrapKey, wrapKey } from "./crypto";
@@ -63,6 +64,11 @@ export class Vault {
 
   get locked() {
     return !this.kek;
+  }
+
+  /** The key replicas seal their messages to each other with (src/cluster/wire.ts): the same on all, as the master key is. */
+  replicaKey(): Buffer {
+    return Buffer.from(hkdfSync("sha256", this.need(), "", "corev replicas v1", 32));
   }
 
   get hasPassphrase() {

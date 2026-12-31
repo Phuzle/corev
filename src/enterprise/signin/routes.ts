@@ -19,6 +19,7 @@ import { clientIp } from "../../auth/client-ip";
 import { TokenError } from "./jwt";
 import { orgSignInPolicy } from "./policy";
 import { authorizeUrl, finish, isRedirect, newPending, type Pending } from "./providers";
+import { Flows } from "../../store/flows";
 import { limits } from "./ratelimit";
 import { deviceName, endSession, listSessions, pruneSessions, revokeOtherSessions, revokeSession, secureCookies, sessionHashOf, sessionMethod, sha256, startSession } from "./session";
 import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink, setupNeeded } from "./setup";
@@ -40,10 +41,7 @@ interface Flow {
   extras: FlowExtras;
   /** SHA-256 of the corev_flow cookie: the callback must come back to the browser that started. */
   binding: string;
-  created: number;
 }
-
-const flows = new Map<string, Flow>();
 
 const BRANDS: Record<string, string> = { google: "google", okta: "okta", entra: "microsoft", keycloak: "keycloak", authentik: "authentik", custom: "" };
 
@@ -73,6 +71,8 @@ const instanceName = async (control: ControlStore) => {
 
 export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
   const { control, vault } = deps;
+  // A flood of starts can't fill the table: past this many, new ones wait for old ones to end.
+  const flows = new Flows<Flow>(control, "signin", FLOW_MS, 10_000);
 
   /** An instance audit row; a failed write is logged, never thrown into the sign-in. */
   const log = (c: Context, action: string, actor: string, detail?: Record<string, unknown>, target?: string, tenant?: string) =>
@@ -168,8 +168,7 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
       if (e instanceof ProviderError) throw new HttpError(502, e.message);
       throw e;
     }
-    sweepFlows();
-    flows.set(state, { pending, extras, binding: sha256(binding), created: Date.now() });
+    if (!(await flows.put(state, { pending, extras, binding: sha256(binding) }))) throw new HttpError(429, "too many people are signing in right now: try again in a few minutes");
     setCookie(c, FLOW_COOKIE, binding, { httpOnly: true, sameSite: "Lax", path: "/api/auth", secure: await secureCookies(c, control), maxAge: FLOW_MS / 1000 });
     return c.json({ url });
   });
@@ -188,11 +187,10 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
       return back((e as Error).message);
     }
     const state = c.req.query("state") ?? "";
-    const flow = state ? flows.get(state) : undefined;
-    if (flow) flows.delete(state); // one use, whatever happens next
+    const flow = state && state.length <= 100 ? await flows.take(state) : undefined; // one use, whatever happens next
     const binding = getCookie(c, FLOW_COOKIE);
     deleteCookie(c, FLOW_COOKIE, { path: "/api/auth" });
-    if (!flow || Date.now() - flow.created > FLOW_MS || flow.pending.provider !== pid || !binding || sha256(binding) !== flow.binding) {
+    if (!flow || flow.pending.provider !== pid || !binding || sha256(binding) !== flow.binding) {
       await failed(c, pid, "bad state");
       return back("this sign-in expired or started in another browser: try again");
     }
@@ -344,7 +342,6 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
   const prune = async () => {
     await pruneSessions(control);
     await pruneCodes(control);
-    sweepFlows();
   };
   const pruneLogged = () => void prune().catch((e) => console.error("[signin] prune:", (e as Error).message));
   pruneLogged();
@@ -360,13 +357,6 @@ export function registerSignIn(app: Hono, deps: EnterpriseDeps) {
 }
 
 const portArg = () => process.argv.find((a) => a.startsWith("--port="))?.split("=")[1];
-
-function sweepFlows() {
-  const now = Date.now();
-  for (const [k, f] of flows) if (now - f.created > FLOW_MS) flows.delete(k);
-  // A flood of starts can't grow memory without bound.
-  if (flows.size > 10_000) for (const k of [...flows.keys()].slice(0, flows.size - 10_000)) flows.delete(k);
-}
 
 function parseData(s: string): Record<string, any> {
   try {

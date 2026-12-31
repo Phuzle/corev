@@ -4,6 +4,7 @@ import { tenantActor } from "../../auth/request";
 import { HttpError } from "../../exec";
 import type { McpGrantRow } from "../../shared/mcp";
 import type { IntegrationDeps } from "../main-routes";
+import { Flows } from "../../store/flows";
 import { jsonText } from "../../store/orm";
 import { and, count, desc, eq, gt, inArray, isNull, lt, min, notInArray, asc } from "drizzle-orm";
 import { clientAddress, esc, originOf, sameSecret, secret, sha256, sha256url, shortId } from "./util";
@@ -67,7 +68,6 @@ interface Pending {
   user?: string;
 }
 
-const pending = new Map<string, Pending>();
 const registrations: number[] = [];
 
 const parse = <T>(s: string, d: T): T => {
@@ -270,13 +270,9 @@ function redirectError(c: Context, p: { redirect_uri: string; state: string | nu
   return c.redirect(u.toString(), 302);
 }
 
-function prune() {
-  const now = Date.now();
-  for (const [k, v] of pending) if (v.created + PENDING_MS < now) pending.delete(k);
-}
-
 export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
   const { control } = deps;
+  const pending = new Flows<Pending>(control, "mcp", PENDING_MS, 2000);
 
   const resourceMeta = (c: Context) =>
     c.json({
@@ -346,15 +342,15 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
   // ---- authorization: check the request, then the signed-in member approves it
 
   app.get("/oauth/authorize", async (c: Context, next: Next) => {
-    prune();
     const q = c.req.query();
     if (q.request) {
-      const p = pending.get(q.request);
+      const p = await pending.get(q.request);
       if (!p) return errorPage(c, "This sign-in link expired or was already used.");
       const me = await deps.auth?.actorOf(c);
       // Not signed in: the corev page shows sign-in, then comes back to this short URL.
       if (!me || me.kind !== "user") return next();
       p.user = me.id;
+      await pending.put(q.request, p);
       const ip = clientAddress(c);
       const { t: tb } = control.orm;
       const mine = await control.orm.db
@@ -402,9 +398,9 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     if (!q.code_challenge || !/^[A-Za-z0-9_-]{43}$/.test(q.code_challenge)) return redirectError(c, back, "invalid_request", "PKCE is required: send code_challenge");
     if (q.code_challenge_method !== "S256") return redirectError(c, back, "invalid_request", "code_challenge_method must be S256");
     if (q.resource && !sameResource(q.resource, resourceOf(c))) return redirectError(c, back, "invalid_target", `this server's resource is ${resourceOf(c)}`);
-    if (pending.size > 2000) return redirectError(c, back, "temporarily_unavailable", "too many sign-ins in progress");
     const id = secret(16);
-    pending.set(id, { client_id: client.id, client_name: client.client_name, redirect_uri: redirect, state: q.state ?? null, challenge: q.code_challenge, scopes: scopesFrom(q.scope), created: Date.now(), csrf: secret(16) });
+    const kept = await pending.put(id, { client_id: client.id, client_name: client.client_name, redirect_uri: redirect, state: q.state ?? null, challenge: q.code_challenge, scopes: scopesFrom(q.scope), created: Date.now(), csrf: secret(16) });
+    if (!kept) return redirectError(c, back, "temporarily_unavailable", "too many sign-ins in progress");
     return c.redirect(`/oauth/authorize?request=${id}`, 302);
   });
 
@@ -414,11 +410,11 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
     const origin = c.req.header("origin");
     if (origin && origin !== "null" && origin !== originOf(c)) return errorPage(c, "This approval came from another site.", 403);
     const { f, all } = await formOf(c);
-    const p = pending.get(f.request ?? "");
-    if (!p || p.created + PENDING_MS < Date.now()) return errorPage(c, "This sign-in link expired or was already used.");
+    const p = await pending.get(f.request ?? "");
+    if (!p) return errorPage(c, "This sign-in link expired or was already used.");
     const me = await deps.auth.actorOf(c);
     if (!me || me.kind !== "user" || me.id !== p.user || !sameSecret(f.csrf ?? "", p.csrf)) return errorPage(c, "Sign in to corev and approve again.", 403);
-    pending.delete(f.request!);
+    if (!(await pending.take(f.request!))) return errorPage(c, "This sign-in link expired or was already used.");
     if (f.decision !== "approve") return redirectError(c, p, "access_denied", "the member didn't approve");
     const picked = (all.scope ?? []).filter((s): s is Perm => (PERMS as readonly string[]).includes(s));
     const scopes = [...new Set(picked.filter((s) => p.scopes.includes(s)))];

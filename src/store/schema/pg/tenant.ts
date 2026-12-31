@@ -516,3 +516,15 @@ export const usage_kept = table(
   },
   (t) => [index("usage_kept_at").on(t.at)],
 );
+
+/** Reviews not finished yet, so another worker replica can take them over (src/review.ts). */
+export const review_queue = table("review_queue", {
+  review_id: text().primaryKey(),
+  /** What was asked for: a fetched change's own ref can be written differently. */
+  refs: text().notNull(),
+  /** The member it runs as. */
+  who: text(),
+  /** Times it began to run. */
+  attempts: int().notNull().default(0),
+  created_at: int().notNull(),
+});

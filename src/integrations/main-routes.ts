@@ -3,7 +3,7 @@ import type { EnterpriseAuth } from "../edition-ext";
 import type { Perm } from "../auth/rbac";
 import type { ControlStore } from "../store/control";
 import type { Vault } from "../vault";
-import type { Supervisor } from "../worker/supervisor";
+import type { Workers } from "../worker/supervisor";
 import { registerChatMain } from "./chat/main";
 import { registerMcp } from "./mcp/http";
 
@@ -15,7 +15,7 @@ import { registerMcp } from "./mcp/http";
 export interface IntegrationDeps {
   control: ControlStore;
   vault: Vault;
-  sup: Supervisor;
+  sup: Workers;
   /** Enterprise sign-in and sessions; null in Personal. */
   auth: EnterpriseAuth | null;
   audit(c: Context, action: string, target?: string, detail?: unknown, tenant?: string): void;

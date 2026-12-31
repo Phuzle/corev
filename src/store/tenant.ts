@@ -192,12 +192,13 @@ export class TenantStore {
   }
 
   /** Reviews a crash or restart cut off; returns how many it marked. */
-  async failUnfinished(reason: string): Promise<number> {
+  async failUnfinished(reason: string, except: string[] = []): Promise<number> {
     const { db, t } = this.orm;
     const v = t.reviews;
     const rows = await db.select({ id: v.id, state: v.state, data: v.data }).from(v).where(notInArray(v.state, ["done", "error", "cancelled"]));
     let n = 0;
     for (const r of rows) {
+      if (except.includes(r.id)) continue;
       const data = JSON.stringify({ ...JSON.parse(r.data), state: "error", error: reason });
       // Only as it was read: deleted or finished meanwhile stays that way.
       n += (await db.update(v).set({ state: "error", data }).where(and(eq(v.id, r.id), eq(v.state, r.state))).returning({ id: v.id })).length;

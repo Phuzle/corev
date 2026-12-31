@@ -45,6 +45,36 @@ export interface SupervisorOptions {
   command?: string[];
   /** Prometheus metrics (src/metrics.ts): worker starts, restarts and what workers report. */
   metrics?: Metrics;
+  /** One of several replicas (src/cluster/), which decides what runs here. */
+  replica?: {
+    /** Longest a worker runs without a renewal. */
+    leaseMs: number;
+    /** Draining is for all replicas: read when asked. */
+    draining(): Promise<boolean>;
+  };
+}
+
+export interface Replica {
+  id: string;
+  role: string;
+  url: string;
+  version: string;
+  started_at: number;
+  silent_ms: number;
+  draining: boolean;
+  workers: number;
+  jobs: number;
+}
+
+/** What the rest of corev uses: this process's workers (Supervisor), or all replicas' (Cluster in src/cluster/). */
+export interface Workers extends Pick<Supervisor, "events" | "call" | "visit" | "status" | "useMetrics" | "drain" | "jobs" | "busy" | "restart" | "stop" | "stopAll" | "close"> {
+  setDrain(on: boolean, by: string): Promise<DrainState | null> | DrainState | null;
+  /** This process's own workers (status() has every replica's). */
+  own(): ReturnType<Supervisor["status"]>;
+  /** The servers corev runs on, when there are several. */
+  replicas(): Replica[];
+  /** Should this process do a job that must run once, however many replicas there are? */
+  sole(job: string): Promise<boolean>;
 }
 
 /** Draining: no new reviews start in any workspace; running and queued ones finish. */
@@ -56,7 +86,7 @@ export interface DrainState {
 /** Longest a worker's start waits for its database: a big migration goes on without it, and a later start finds it done. */
 const DB_READY_MS = 120_000;
 
-export class Supervisor {
+export class Supervisor implements Workers {
   readonly events = new EventEmitter();
   private workers = new Map<string, WorkerHandle>();
   private starting = new Map<string, Promise<WorkerHandle>>();
@@ -74,6 +104,7 @@ export class Supervisor {
     this.sweep = setInterval(() => this.stopIdle(), Math.min(60_000, this.idleMs)).unref();
     // After a restart: start the workers that have background duties (polling, chat bots).
     this.reviveSoon = setTimeout(() => void this.revive(), 3_000).unref();
+    if (o.replica) this.leaseEnds = performance.now() + o.replica.leaseMs;
     this.events.setMaxListeners(1000);
     o.capacity.onChange(() => this.wake());
   }
@@ -180,6 +211,58 @@ export class Supervisor {
     await Promise.all([...new Set([...this.workers.keys(), ...this.starting.keys()])].map((t) => this.stop(t)));
   }
 
+  async sole() {
+    return true;
+  }
+
+  own() {
+    return this.status();
+  }
+
+  replicas() {
+    return [];
+  }
+
+  // ---- as one of several replicas (src/cluster/)
+
+  private leaseEnds = 0;
+
+  /** Workspaces with a worker here, or one on its way. */
+  tenants(): string[] {
+    return [...new Set([...this.workers.keys(), ...this.starting.keys()])];
+  }
+
+  has(tenant: string) {
+    return this.workers.has(tenant) || this.starting.has(tenant);
+  }
+
+  idle(): string[] {
+    return [...this.workers.values()].filter((w) => this.isIdle(w)).map((w) => w.tenant);
+  }
+
+  /** Every worker may go on for `ms` more. */
+  renew(ms: number) {
+    this.leaseEnds = performance.now() + ms;
+    for (const w of this.workers.values()) if (!w.dead) this.tell(w, { t: "lease", ms });
+  }
+
+  /** Workers finish the reviews they run and begin no other. */
+  handOver() {
+    for (const w of this.workers.values()) if (!w.dead) this.tell(w, { t: "handover" });
+  }
+
+  /** At once, without waiting for what it does: its workspace may be running elsewhere. */
+  async kill(tenant: string) {
+    this.workers.get(tenant)?.proc.kill("SIGKILL");
+    await this.stop(tenant);
+  }
+
+  private tell(w: WorkerHandle, m: Msg) {
+    try {
+      w.proc.send(m);
+    } catch {} // it just exited
+  }
+
   get busy() {
     return [...this.workers.values()].some((w) => !this.isIdle(w));
   }
@@ -201,7 +284,7 @@ export class Supervisor {
    * Skipped while the vault is locked, and never past the cap.
    */
   async revive() {
-    if (this.reviving || this.closed) return;
+    if (this.reviving || this.closed || this.o.replica) return;
     this.reviving = true;
     try {
       for (const t of await this.o.control.tenants()) {
@@ -334,7 +417,7 @@ export class Supervisor {
       this.cleanup(w, `the ${tenant} worker exited`);
     });
     this.o.metrics?.workerStarts.inc();
-    proc.send({ t: "init", tenant, dir: paths.tenant(tenant), key: key.toString("base64"), host_credentials: t.host_credentials, db } satisfies Msg);
+    proc.send({ t: "init", tenant, dir: paths.tenant(tenant), key: key.toString("base64"), host_credentials: t.host_credentials, db, ...(this.o.replica ? { lease: Math.max(1, this.leaseEnds - performance.now()) } : {}) } satisfies Msg);
     key.fill(0);
     const timer = setTimeout(() => onFail(new HttpError(503, `the ${tenant} worker didn't start`)), 20_000);
     try {
@@ -388,7 +471,14 @@ export class Supervisor {
         return { ok: true };
       },
       /** Asked before each review starts (src/review.ts startReview). */
-      "system.draining": () => this.drainState !== null,
+      "system.draining": () => (this.o.replica ? this.o.replica.draining() : this.drainState !== null),
+      /** Saved before a review's start is answered, so another replica finds it if this one dies (src/review.ts). */
+      "background.save": async (p: any) => {
+        const reasons = (Array.isArray(p.reasons) ? p.reasons : []).map(String);
+        self().background = reasons;
+        await this.o.control.setSetting(`background.${self().tenant}`, reasons);
+        return { ok: true };
+      },
       "policy.upper": async (): Promise<Layer[]> => [{ name: "instance", entries: await this.o.control.policyLayer("instance") }],
       /** Enterprise: the org's members by host login, for comment commands (src/auth/hosts.ts). */
       "members.hosts": () => hostMembers(this.o.control, self().tenant),

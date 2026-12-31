@@ -56,5 +56,10 @@ export async function deleteTenant(control: ControlStore, id: string) {
 /** A fresh install starts with one workspace (Personal edition). */
 export async function ensureDefaultTenant(control: ControlStore, vault: Vault) {
   if ((await control.tenants()).length || vault.locked || EDITION !== "personal") return;
-  await createTenant(control, vault, "Personal", { id: "personal" });
+  try {
+    await createTenant(control, vault, "Personal", { id: "personal" });
+  } catch (e) {
+    // Another replica starting at the same moment made it first.
+    if (!(await control.tenant("personal"))) throw e;
+  }
 }

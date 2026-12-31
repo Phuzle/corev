@@ -9,9 +9,10 @@ import { METHOD_PERMS } from "./auth/methods";
 import { type Actor, budgetReaches, can, PERSONAL_ACTOR, requirePerm } from "./auth/rbac";
 import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/request";
 import { INTEGRATION_ROUTES, MACHINE_PATHS } from "./integrations/main-routes";
-import { clientIp, ipAllowed } from "./auth/client-ip";
+import { clientIp } from "./auth/client-ip";
 import { systemRoutes } from "./api/system";
-import { checkMetricsAccess, Metrics, metricsAccess } from "./metrics";
+import { healthRoutes } from "./health";
+import { Metrics } from "./metrics";
 import { assets } from "./assets.gen";
 import { type Capacity, CAPACITY_KINDS, type CapacityKind } from "./capacity";
 import { ANTHROPIC_MODELS, EFFORTS } from "./config";
@@ -26,7 +27,7 @@ import type { ControlStore } from "./store/control";
 import { createTenant, deleteTenant, ensureDefaultTenant } from "./store/tenants";
 import { updateRoutes, Updates } from "./update";
 import type { Vault } from "./vault";
-import type { Supervisor } from "./worker/supervisor";
+import type { Workers } from "./worker/supervisor";
 
 export interface ServeOptions {
   port: number;
@@ -38,12 +39,14 @@ export interface ServeOptions {
 export interface AppDeps {
   control: ControlStore;
   vault: Vault;
-  sup: Supervisor;
+  sup: Workers;
   capacity: Capacity;
   /** Prometheus metrics (src/metrics.ts); one is made when not given. */
   metrics?: Metrics;
   /** The check for a newer corev (src/update.ts); one is made when not given. */
   updates?: Updates;
+  /** False while it shouldn't get traffic (one of several replicas, src/cluster/). */
+  ready?: () => boolean;
 }
 
 /** Only the local UI may talk to corev: requests must name a known host (stops
@@ -66,7 +69,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   const ent = ext ? ext.auth(control) : null;
   const metrics = d.metrics ?? new Metrics();
   sup.useMetrics(metrics);
-  metrics.attach({ workers: () => sup.status(), workersMax: () => capacity.get("workers").value, capacity: () => capacity.stats(), draining: () => !!sup.drain });
+  metrics.attach({ workers: () => sup.own(), workersMax: () => capacity.get("workers").value, capacity: () => capacity.stats(), draining: () => !!sup.drain });
 
   // Personal edition with a passphrase: unlocking gives the browser a session.
   const sessions = new Map<string, number>();
@@ -119,20 +122,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     metrics.onHttp(METHODS.has(c.req.method) ? c.req.method : "OTHER", route, c.res.status);
   });
 
-  app.get("/healthz", (c) => c.json({ ok: true, version: VERSION }));
-
-  // Prometheus scrapes (src/metrics.ts): off unless COREV_METRICS=1. Before the Host check, which it
-  // does itself: a bearer token or an IP-literal Host can't come from a DNS-rebinding page.
-  app.get("/metrics", (c) => {
-    const access = metricsAccess();
-    const host = c.req.header("host") ?? "";
-    const ipHost = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])(:\d+)?$/i.test(host);
-    if (!access.token && !ipHost && !hosts.has(host)) return c.json({ error: `open corev at http://corev.localhost:${o.publicPort}` }, 403);
-    const denied = checkMetricsAccess(access, { authorization: c.req.header("authorization"), ip: clientIp(c) }, { enterprise: EDITION === "enterprise", ipAllowed });
-    if (denied) return c.json({ error: denied.error }, denied.status);
-    c.header("Cache-Control", "no-store");
-    return c.body(metrics.render(), 200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
-  });
+  healthRoutes(app, { metrics, ready: d.ready, hosts, publicPort: o.publicPort });
 
   app.use("*", async (c, next) => {
     // Git host webhooks come from the host's servers, on whatever public name points here.

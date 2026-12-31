@@ -2,7 +2,7 @@ import { resolve } from "./policy/resolve";
 import type { ControlStore } from "./store/control";
 import type { Vault } from "./vault";
 import { cutoffOf, type Pruned, pruneAudit } from "./worker/retention";
-import type { Supervisor } from "./worker/supervisor";
+import type { Workers } from "./worker/supervisor";
 
 // Once a day, main has every workspace's worker apply data.retention_days and
 // data.audit_retention_days to its own database, and prunes the instance audit log itself.
@@ -17,7 +17,7 @@ const PASS_MS = 60 * 60_000;
 export interface RetentionDeps {
   control: ControlStore;
   vault: Pick<Vault, "locked">;
-  sup: Pick<Supervisor, "visit">;
+  sup: Pick<Workers, "visit"> & Partial<Pick<Workers, "sole">>;
 }
 
 async function pruneInstance(control: ControlStore, now: number) {
@@ -64,6 +64,7 @@ export function startRetention(d: RetentionDeps, everyMs = 60 * 60_000): () => v
     if (busy || d.vault.locked) return;
     busy = true;
     try {
+      if ((await d.sup.sole?.("retention")) === false) return;
       await retentionPass(d);
     } catch (e) {
       console.error("[retention]", (e as Error).message);
