@@ -32,6 +32,11 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if or .Values.database.url .Values.database.urlSecret.name }}yes{{ end }}
 {{- end }}
 
+{{/* Whether corev may look after its own pods from the System page. */}}
+{{- define "corev.kubernetes" -}}
+{{- if and .Values.system.kubernetes (eq .Values.mode "replicas") }}yes{{ end }}
+{{- end }}
+
 {{/* Mistakes better found now than in a pod's log. */}}
 {{- define "corev.check" -}}
 {{- if and (eq .Values.edition "enterprise") (not .Values.masterKey.existingSecret) }}{{ fail "corev-enterprise needs a master key: make a Secret and set masterKey.existingSecret (values.yaml shows how)" }}{{ end }}
@@ -40,6 +45,17 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if eq .Values.mode "replicas" }}
 {{- if not (include "corev.postgres" .) }}{{ fail "mode: replicas needs PostgreSQL: set database.urlSecret, or database.url" }}{{ end }}
 {{- if not .Values.masterKey.existingSecret }}{{ fail "mode: replicas needs a master key all pods share: set masterKey.existingSecret" }}{{ end }}
+{{- end }}
+{{- if .Values.system.kubernetes }}
+{{- if ne .Values.mode "replicas" }}{{ fail "system.kubernetes needs mode: replicas: a single pod has nothing to scale" }}{{ end }}
+{{- if ne .Values.edition "enterprise" }}{{ fail "system.kubernetes needs edition: enterprise: Personal has no instance admins to keep it to" }}{{ end }}
+{{- range $role := list "web" "worker" }}
+{{- $l := index $.Values.system.limits $role }}
+{{- $v := index $.Values $role }}
+{{- if or (lt (int $l.min) 1) (lt (int $l.max) (int $l.min)) }}{{ fail (printf "system.limits.%s: min is at least 1, and max at least min" $role) }}{{ end }}
+{{- if and (not $v.autoscaling.enabled) (or (lt (int $v.replicas) (int $l.min)) (gt (int $v.replicas) (int $l.max))) }}{{ fail (printf "%s.replicas is outside system.limits.%s" $role $role) }}{{ end }}
+{{- end }}
+{{- if and (not .Values.serviceAccount.create) (has (.Values.serviceAccount.name | default "default") (list "default")) }}{{ fail "system.kubernetes needs an account of corev's own: set serviceAccount.create or serviceAccount.name, or every pod in the namespace gets its rights" }}{{ end }}
 {{- end }}
 {{- if and .Values.metrics.enabled (not .Values.metrics.tokenSecret.name) (not .Values.metrics.allow) }}{{ fail "metrics.enabled needs metrics.tokenSecret or metrics.allow: without one, corev refuses to show them" }}{{ end }}
 {{- if .Values.ingress.enabled }}
@@ -67,7 +83,7 @@ metadata:
   {{- end }}
 spec:
   serviceAccountName: {{ include "corev.serviceAccount" $ }}
-  automountServiceAccountToken: false
+  automountServiceAccountToken: {{ if and $web (include "corev.kubernetes" $) }}true{{ else }}false{{ end }}
   enableServiceLinks: false
   {{- with $.Values.imagePullSecrets }}
   imagePullSecrets:
@@ -118,6 +134,11 @@ spec:
         - name: COREV_TRUST_PROXY
           value: "1"
         {{- end }}
+        {{- end }}
+        {{- if and $web (include "corev.kubernetes" $) }}
+        {{- $l := $.Values.system.limits }}
+        - name: COREV_KUBERNETES
+          value: {{ dict "release" $.Release.Name "web" (dict "name" (printf "%s-web" $name) "min" (int $l.web.min) "max" (int $l.web.max)) "worker" (dict "name" (printf "%s-worker" $name) "min" (int $l.worker.min) "max" (int $l.worker.max)) | toJson | quote }}
         {{- end }}
         {{- if eq .role "worker" }}
         - name: COREV_DRAIN_SECONDS

@@ -270,7 +270,7 @@ export interface InstanceInfo {
     free_bytes: number | null;
     parts: { label: string; path: string; bytes: number; note?: string }[];
   };
-  /** Where corev runs, detected at startup. Kubernetes details come with the Helm chart. */
+  /** Where corev runs, detected at startup. On Kubernetes, the pods are a call of their own (shared/kubernetes.ts). */
   deploy: {
     kind: "binary" | "docker" | "kubernetes";
     /** Linux containers: limits from cgroups (null when unlimited or unreadable). */

@@ -11,6 +11,7 @@ import { requestActor, setActor, setTenantActor, tenantActor } from "./auth/requ
 import { INTEGRATION_ROUTES, MACHINE_PATHS } from "./integrations/main-routes";
 import { clientIp } from "./auth/client-ip";
 import { systemRoutes } from "./api/system";
+import { Kube } from "./system/kubernetes";
 import { healthRoutes } from "./health";
 import { Metrics } from "./metrics";
 import { assets } from "./assets.gen";
@@ -45,6 +46,8 @@ export interface AppDeps {
   metrics?: Metrics;
   /** The check for a newer corev (src/update.ts); one is made when not given. */
   updates?: Updates;
+  /** This corev's own pods; read from the environment when left out. */
+  kube?: Kube | null;
   /** False while it shouldn't get traffic (one of several replicas, src/cluster/). */
   ready?: () => boolean;
 }
@@ -516,7 +519,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   // ---------------------------------------------------------------- the page
 
   // System page: info, database, maintenance and drain (src/api/system.ts).
-  systemRoutes(app, { control, sup, metrics, audit });
+  systemRoutes(app, { control, sup, metrics, audit, kube: d.kube === undefined ? Kube.detect() : d.kube });
   updateRoutes(app, d.updates ?? new Updates({ control }), audit);
   for (const area of apiAreas()) area.routes(app, call);
 

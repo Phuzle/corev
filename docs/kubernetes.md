@@ -58,10 +58,22 @@ helm install corev deploy/helm/corev -n corev -f corev.yaml
 | **A workspace on one pod** | More worker pods help when several workspaces are busy. One busy workspace needs more `capacity` and memory instead |
 | **Database connections** | See [the limits](scaling.md#limits-together-or-per-replica) before adding pods |
 
+## Pods on the System page
+
+In Enterprise, with `mode: replicas` and `system.kubernetes: true`, instance admins see corev's pods and Deployments under **System → Kubernetes**, and can:
+
+- **Scale** the web and worker pods within `system.limits`. A `helm upgrade` goes by the chart's values, so set `web.replicas` or `worker.replicas` to the new number too. If Helm uses server-side apply (Helm 4 can), an upgrade with another number may stop with a field conflict until you do that or pass `--force-conflicts`. Pods the chart's autoscaler looks after are scaled only by it; corev doesn't know about an autoscaler you add yourself.
+- **Drain** a worker pod: it takes no new work, finishes its reviews (up to `worker.drainSeconds`) and stops, and Kubernetes starts a new one.
+- **Restart** a pod at once. Reviews on a worker pod then start again on another one; a review that was cut short three times ends with an error.
+
+Behind a proxy (`HTTPS_PROXY`), add the cluster's API address (`KUBERNETES_SERVICE_HOST`) to `NO_PROXY`. CPU and memory show when the cluster has metrics-server. To replace all pods with the same version, use `kubectl rollout restart`.
+
+It is off by default, because it gives the web pods a token with these rights in corev's namespace: read and scale this release's two Deployments, read their autoscalers, and list and delete pods. Kubernetes can't limit deleting to corev's own pods. corev only deletes those, but someone who took over a web pod could delete any pod there, so give corev a namespace of its own. The worker pods, which run git and read pull requests, get no token.
+
 ## Security
 
 - Every secret is the name of a Secret you made. The chart refuses a `database.url` with a password in it, and `corev-enterprise` without a master key.
-- The pods run as user 10001 with a read-only root filesystem, no capabilities and the runtime's seccomp profile. corev doesn't call the Kubernetes API, so no service account token is mounted.
+- The pods run as user 10001 with a read-only root filesystem, no capabilities and the runtime's seccomp profile. No service account token is mounted, unless you turn on [`system.kubernetes`](#pods-on-the-system-page), and then only in the web pods.
 - A network policy lets only the web pods, and what you list in `networkPolicy.metricsFrom`, reach the worker pods. It works only if your cluster's network plugin enforces policies.
 - corev Personal has no sign-in. The chart refuses to put it behind an ingress unless you set `personal.exposeWithoutSignIn`, for a proxy that signs people in.
 

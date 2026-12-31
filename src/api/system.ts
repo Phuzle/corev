@@ -6,6 +6,7 @@ import { requestActor } from "../auth/request";
 import { EDITION, VERSION } from "../edition";
 import { HttpError } from "../exec";
 import { metricsAccess, type Metrics } from "../metrics";
+import { type Kube, kubernetesRoutes } from "../system/kubernetes";
 import { paths } from "../paths";
 import type { InstanceDatabase, InstanceInfo, MaintenanceResult, TenantDbCheck } from "../shared/connections";
 import type { ControlStore } from "../store/control";
@@ -101,7 +102,7 @@ function containerLimits(): NonNullable<InstanceInfo["deploy"]["container"]> {
   return { hostname: hostname(), memory_limit_bytes: memLimit, memory_used_bytes: memUsed, cpus };
 }
 
-/** Where corev runs, detected once at startup. Kubernetes details come with the Helm chart (T-04). */
+/** Where corev runs, detected once at startup. Its pods: src/system/kubernetes.ts. */
 export function detectDeploy(env: Record<string, string | undefined> = process.env): InstanceInfo["deploy"] {
   if (env.KUBERNETES_SERVICE_HOST) return { kind: "kubernetes", container: process.platform === "linux" ? containerLimits() : null };
   if (env.COREV_IN_CONTAINER === "1" || existsSync("/.dockerenv") || existsSync("/run/.containerenv")) return { kind: "docker", container: process.platform === "linux" ? containerLimits() : null };
@@ -114,12 +115,14 @@ export interface SystemDeps {
   control: ControlStore;
   sup: Workers;
   metrics: Metrics;
+  kube: Kube | null;
   audit: (c: Context, action: string, target?: string, detail?: unknown, tenant?: string) => void;
 }
 
 /** Instance routes for the System page. Registered from src/server.ts. */
 export function systemRoutes(app: Hono, d: SystemDeps) {
   const { control, sup } = d;
+  kubernetesRoutes(app, d);
 
   app.get("/api/instance/info", async (c) => {
     const m = metricsAccess();

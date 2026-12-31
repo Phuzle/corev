@@ -1,8 +1,8 @@
 // System → This machine / Docker / Kubernetes: processes, the container, the data folder and runtime.
-// Built from the mockup's system/host.tsx (BinaryTab, DockerTab) and system/kubernetes.tsx.
+// Built from the mockup's system/host.tsx (BinaryTab, DockerTab).
 import type { InstanceCapacity, InstanceInfo } from "@shared/connections";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Activity, Container, Copy, Cpu, Gauge, HardDrive, Hourglass, MemoryStick, Play, RotateCw, Server } from "lucide-react";
+import { Activity, Copy, Cpu, HardDrive, Hourglass, MemoryStick, Play, RotateCw, Server } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
@@ -11,7 +11,7 @@ import { type Column, DataTable } from "@/components/data/data-table";
 import { MultiSelectFilter } from "@/components/data/multi-select-filter";
 import { useViewMode } from "@/components/data/use-view-mode";
 import { BulkBar, CardGrid, ViewToggle } from "@/components/data/view-toggle";
-import { Code, Kv, Monogram, StatusDot } from "@/components/kit";
+import { Kv, Monogram, StatusDot } from "@/components/kit";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,13 +26,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ago, api } from "@/lib/client";
 import { fmtBytes, fmtDuration } from "./format";
+import { KubernetesSection } from "./kubernetes";
 import { Section } from "./parts";
 import { capacityKey, infoKey, useCapacity, useInfo } from "./queries";
 
@@ -50,6 +50,8 @@ export function MachineTab({ onCapacity, error }: { onCapacity: () => void; erro
   const c = cap.data;
   const i = info.data;
   const enterprise = meta?.edition === "enterprise";
+  // With web and worker pods, they come first; the rest is about the pod that answered.
+  const cluster = i?.deploy.kind === "kubernetes";
 
   if (cap.error || info.error) return error((cap.error ?? info.error)!);
   if (!c || !i) {
@@ -64,9 +66,10 @@ export function MachineTab({ onCapacity, error }: { onCapacity: () => void; erro
   return (
     <div className="flex flex-col gap-4">
       {i.deploy.kind === "docker" && <ContainerSection info={i} onCapacity={onCapacity} />}
+      {enterprise && cluster && <KubernetesSection info={i} />}
       <Processes info={i} cap={c} />
       <DataFolder info={i} />
-      {enterprise && <KubernetesSection info={i} />}
+      {enterprise && !cluster && <KubernetesSection info={i} />}
       <Section title="Runtime" icon={<Server />}>
         <div className="divide-y">
           <Kv k="Version">{i.version}</Kv>
@@ -372,30 +375,6 @@ function DataFolder({ info }: { info: InstanceInfo }) {
           </li>
         ))}
       </ul>
-    </Section>
-  );
-}
-
-/** Enterprise: the Helm chart's pods and replicas (T-04). Until then, whether corev runs there at all. */
-function KubernetesSection({ info }: { info: InstanceInfo }) {
-  const on = info.deploy.kind === "kubernetes";
-  return (
-    <Section title="Kubernetes" icon={<BrandIcon brand="kubernetes" />} description="Pods by role, replicas, autoscaling on queue depth, rolling restarts and drain.">
-      <Empty className="border border-dashed py-8">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">{on ? <Gauge /> : <Container />}</EmptyMedia>
-          <EmptyTitle>{on ? "Running on Kubernetes" : "Not running on Kubernetes"}</EmptyTitle>
-          <EmptyDescription>
-            {on ? (
-              <>
-                corev found a cluster. Pods, replicas and autoscaling show here once it's installed with the Helm chart. Meanwhile <Code>/metrics</Code> serves the queue depth for an autoscaler.
-              </>
-            ) : (
-              <>corev runs {info.deploy.kind === "docker" ? "in a Docker container" : "as a single process on this machine"}. Install it with the Helm chart to manage pods and replicas here.</>
-            )}
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
     </Section>
   );
 }
