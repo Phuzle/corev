@@ -74,6 +74,21 @@ describe("gitlab", () => {
     await gitlab.updateDescription!(w, "acme/shop/api!5", { body: BODY });
     r.done();
   });
+
+  test("text goes as it is; only a line GitLab would run as a command changes", async () => {
+    const ok = { iid: 5, web_url: "https://gitlab.com/acme/shop/api/-/merge_requests/5" };
+    const r = replay(
+      [
+        { method: "PUT", url: MR, body: { description: "Two  \r\nlines\r\n" }, json: ok },
+        { method: "PUT", url: MR, body: { description: "Two\n /merge" }, json: ok },
+      ],
+      "Bearer oauth-test",
+    );
+    globalThis.fetch = r.fetch as typeof fetch;
+    await gitlab.updateDescription!(w, "acme/shop/api!5", { body: "Two  \r\nlines\r\n" });
+    await gitlab.updateDescription!(w, "acme/shop/api!5", { body: "Two\r\n/merge" });
+    r.done();
+  });
 });
 
 describe("gitea", () => {

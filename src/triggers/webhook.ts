@@ -49,6 +49,20 @@ export function guessRepo(body: string): string | null {
   }
 }
 
+const chains = new Map<string, Promise<unknown>>();
+async function noting<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const mine = (chains.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
+  chains.set(key, mine);
+  try {
+    return await mine;
+  } finally {
+    if (chains.get(key) === mine) chains.delete(key);
+  }
+}
+
+/** Some hosts shorten a commit's id in one place and not in another. */
+const sameCommit = (a: string, b: string) => a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
+
 export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, input: { provider: unknown; headers: Record<string, string>; body: string }): Promise<WebhookResult> {
   const provider = input.provider;
   if (!isHost(provider)) return { status: 404, outcome: "unknown host" };
@@ -99,8 +113,17 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
     }
   }
 
-  const self = event.kind === "pr.comment" ? await deps.self(provider, event.ref).catch(() => null) : null;
-  const ev = { kind: event.kind, ref: event.ref, label: event.label, comment: event.comment, draft: event.draft };
+  // One webhook at a time per repo here: a second one must see what the first noted.
+  const was = await noting(match.key, () => store.note(match.key, event.ref, deps.now(), { head: event.head, ...(event.kind === "pr.opened" || event.kind === "pr.updated" ? { draft: !!event.draft } : {}), label: event.kind === "pr.labeled" ? event.label : undefined, comment_at: event.comment?.at }));
+  let kind = event.kind;
+  if (kind === "pr.updated" && (event.edited || (event.head && was && sameCommit(was.head, event.head)))) {
+    // A new title or description, corev's own included. A draft made ready counts as opened.
+    if (!was?.draft || event.draft) return { status: 202, outcome: "ignored: no new commits" };
+    kind = "pr.opened";
+  }
+
+  const self = kind === "pr.comment" ? await deps.self(provider, event.ref).catch(() => null) : null;
+  const ev = { kind, ref: event.ref, label: event.label, comment: event.comment, draft: event.draft };
   if (ev.kind === "pr.comment") await deps.refresh?.().catch(() => {});
   const ctx = { provider, allow: await deps.allow(), self, repo: match.key };
   const said: string[] = [];

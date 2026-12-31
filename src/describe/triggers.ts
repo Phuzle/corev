@@ -15,10 +15,10 @@ import type { Cause } from "./machine";
 export interface Describer {
   /** Every repo where corev writes descriptions, by repo key. */
   repos(): Promise<Map<string, DescribeConfig>>;
-  /** Starts a draft. `why` says why not, when it didn't. */
-  describe(ref: string, cause: Cause, by?: HostUser): Promise<{ started: true } | { started: false; why: string }>;
-  /** Puts the waiting draft on the PR. */
-  apply(ref: string, by: HostUser): Promise<void>;
+  /** Starts a draft. `why` says why not, when it didn't. `at` is when a comment asked for it. */
+  describe(ref: string, cause: Cause, by?: HostUser, at?: number): Promise<{ started: true } | { started: false; why: string }>;
+  /** Puts the waiting draft on the PR, unless it is newer than the comment that asked. */
+  apply(ref: string, by: HostUser, at?: number): Promise<void>;
 }
 
 export type DescribeDecision = { source: TriggerSource; actor: string | null; detail: string } & (
@@ -71,12 +71,15 @@ export async function actDescribe(store: TriggerStore, d: Describer, key: string
     return { outcome, detail };
   };
   if (is.do === "nothing") return log(is.outcome, is.detail);
+  // The same comment can come by webhook and again from a poll, long after it was answered.
+  const written = Date.parse(ev.comment?.at ?? "");
+  const at = Number.isNaN(written) ? undefined : written;
   try {
     if (is.do === "apply") {
-      await d.apply(ev.ref, is.by);
+      await d.apply(ev.ref, is.by, at);
       return await log("started", `${is.detail}: the description is on the PR`);
     }
-    const r = await d.describe(ev.ref, is.cause, is.by);
+    const r = await d.describe(ev.ref, is.cause, is.by, at);
     return await log(r.started ? "started" : "skipped", r.started ? is.detail : `${is.detail}: ${r.why}`);
   } catch (e) {
     // Policy, limits and a draft that moved on are answers, not faults.

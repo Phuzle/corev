@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent, writtenAt } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
 import { azurePanel } from "./azure-panel";
@@ -967,13 +967,17 @@ export const azure: HostProvider = {
     const ref = hookRef(pr);
     if (!ref) return null;
     const draft = pr.isDraft === true ? { draft: true as const } : {};
-    if (type === "git.pullrequest.created") return { kind: "pr.opened", ref, ...draft };
-    if (type === "git.pullrequest.updated") return pr.status && pr.status !== "active" ? null : { kind: "pr.updated", ref, ...draft };
+    // "updated" is also a vote, a new title or a draft made ready. A push says so in its message.
+    const commit: string | undefined = pr.lastMergeSourceCommit?.commitId;
+    const pushed = /source branch/i.test(String(p.message?.text ?? ""));
+    const head = commit && !pushed ? { head: commit } : {};
+    if (type === "git.pullrequest.created") return { kind: "pr.opened", ref, ...draft, ...(commit ? { head: commit } : {}) };
+    if (type === "git.pullrequest.updated") return pr.status && pr.status !== "active" ? null : { kind: "pr.updated", ref, ...draft, ...head };
     if (type === "ms.vss-code.git-pullrequest-comment-event") {
       const c = p.resource?.comment ?? {};
       // System comments (votes, pushes) aren't commands.
       if (c.commentType && c.commentType !== "text") return null;
-      return { kind: "pr.comment", ref, comment: { body: c.content ?? "", author: c.author?.uniqueName ?? c.author?.displayName ?? "" } };
+      return { kind: "pr.comment", ref, comment: { body: c.content ?? "", author: c.author?.uniqueName ?? c.author?.displayName ?? "", ...writtenAt(c.publishedDate) } };
     }
     return null;
   },

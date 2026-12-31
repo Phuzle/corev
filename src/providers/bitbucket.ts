@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent, writtenAt } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
 import { bitbucketPanel } from "./bitbucket-panel";
@@ -752,11 +752,13 @@ export const bitbucket: HostProvider = {
       const parsed = parseBitbucketRef(pr.links?.html?.href ?? "") ?? (full && pr.id ? parseBitbucketRef(`${CLOUD_HOST}/${full}#${pr.id}`) : null);
       if (!parsed) return null;
       const draft = pr.draft === true ? { draft: true as const } : {};
-      if (key === "pullrequest:created") return { kind: "pr.opened", ref: parsed.ref, ...draft };
-      if (key === "pullrequest:updated") return { kind: "pr.updated", ref: parsed.ref, ...draft };
+      // "updated" is also a new title or description, and a draft made ready.
+      const head = pr.source?.commit?.hash ? { head: String(pr.source.commit.hash) } : {};
+      if (key === "pullrequest:created") return { kind: "pr.opened", ref: parsed.ref, ...draft, ...head };
+      if (key === "pullrequest:updated") return { kind: "pr.updated", ref: parsed.ref, ...draft, ...head };
       if (key === "pullrequest:comment_created") {
         const c = p.comment ?? {};
-        return { kind: "pr.comment", ref: parsed.ref, comment: { body: c.content?.raw ?? "", author: c.user?.nickname ?? c.user?.display_name ?? p.actor?.nickname ?? "" } };
+        return { kind: "pr.comment", ref: parsed.ref, comment: { body: c.content?.raw ?? "", author: c.user?.nickname ?? c.user?.display_name ?? p.actor?.nickname ?? "", ...writtenAt(c.created_on) } };
       }
       return null;
     }
@@ -773,11 +775,13 @@ export const bitbucket: HostProvider = {
       }
       if (!parsed) return null;
       const draft = pr.draft === true ? { draft: true as const } : {};
-      if (key === "pr:opened") return { kind: "pr.opened", ref: parsed.ref, ...draft };
+      const head = pr.fromRef?.latestCommit ? { head: String(pr.fromRef.latestCommit) } : {};
+      if (key === "pr:opened") return { kind: "pr.opened", ref: parsed.ref, ...draft, ...head };
       if (key === "pr:from_ref_updated") return { kind: "pr.updated", ref: parsed.ref, ...draft };
+      if (key === "pr:modified") return { kind: "pr.updated", ref: parsed.ref, ...draft, ...head, edited: true };
       if (key === "pr:comment:added") {
         const c = p.comment ?? {};
-        return { kind: "pr.comment", ref: parsed.ref, comment: { body: c.text ?? "", author: c.author?.slug ?? c.author?.name ?? p.actor?.slug ?? "" } };
+        return { kind: "pr.comment", ref: parsed.ref, comment: { body: c.text ?? "", author: c.author?.slug ?? c.author?.name ?? p.actor?.slug ?? "", ...writtenAt(c.createdDate) } };
       }
       return null;
     }

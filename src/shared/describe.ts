@@ -79,7 +79,9 @@ export interface DescriptionView {
   shortened: { left_out: string; limit: number } | null;
   /** The draft was rewritten for new commits. */
   refreshed: boolean;
-  /** On the PR now, and how it got there. */
+  /** It would take the place of words a person wrote, which are on the PR now. */
+  replacing: boolean;
+  /** corev's own text on the PR now, and how it got there. */
   on_pr: { at: number; by: string; auto: boolean } | null;
   error: string | null;
   /** Someone else's change to corev's part: "edited", or "gone" when the part was taken out. */

@@ -114,10 +114,16 @@ export interface WebhookEvent {
   kind: "pr.opened" | "pr.updated" | "pr.comment" | "pr.labeled" | "ci.finished";
   ref: string;
   /** For comments: the text and who wrote it (for `@corev review` commands). */
-  comment?: { body: string; author: string };
+  comment?: { body: string; author: string; /** When it was written, if the host says. */ at?: string };
   label?: string;
   /** The PR is a draft, for the hosts that say so. */
   draft?: true;
+  /**
+   * The PR's newest commit, from hosts that send one event for new commits and for a changed
+   * title, description or draft state. `edited`: this event is never about new commits.
+   */
+  head?: string;
+  edited?: true;
 }
 
 export interface PostComment {

@@ -36,7 +36,15 @@ const tidy = (s: string) => s.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").t
 export const blockOf = (text: string) => `${START}\n${text.trim()}\n${END}`;
 
 /** `text` can't open or close corev's part itself. */
-export const withoutMarkers = (text: string) => text.replace(START_RE, "").replace(END_RE, "");
+export function withoutMarkers(text: string): string {
+  let out = text;
+  // Again until none is left: taking one out can make another.
+  for (let was = ""; was !== out; ) {
+    was = out;
+    out = out.replace(START_RE, "").replace(END_RE, "");
+  }
+  return out;
+}
 
 /**
  * The description with corev's part set to `text`. The author's text stays exactly as it is:
@@ -54,6 +62,15 @@ export function putBlock(body: string, text: string, opts: { repair?: boolean } 
   if (!body.trim()) return blockOf(text);
   const gap = /\n[ \t]*\r?\n[ \t]*$/.test(body) ? "" : /\n$/.test(body) ? "\n" : "\n\n";
   return `${body}${gap}${blockOf(text)}`;
+}
+
+/** Did the change touch corev's part only? Asked right before every write, whatever made `text`. */
+export function onlyPart(was: string, now: string, text: string): boolean {
+  const n = splitBody(now);
+  if (n.kind !== "block" || !sameText(n.inner, text)) return false;
+  const w = splitBody(was);
+  if (w.kind === "block") return n.before === w.before && n.after === w.after;
+  return n.after === "" && (n.before.startsWith(withoutMarkers(was)) || !was.trim());
 }
 
 /** The description without corev's part, and without the blank line corev put before it. */

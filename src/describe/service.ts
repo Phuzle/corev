@@ -21,12 +21,12 @@ import type { TriggerHost } from "../shared/triggers";
 import { holdBackground } from "../worker/background";
 import { policyLayers, tenant } from "../worker/context";
 import { LimitReached, writeDescription } from "./agent";
-import { blockOf, dropBlock, putBlock, roomFor, sameText, signature, splitBody, withoutMarkers } from "./block";
+import { blockOf, dropBlock, onlyPart, putBlock, roomFor, sameText, signature, splitBody, withoutMarkers } from "./block";
 import { byHand, type Cause, type DescriptionState, heldBy } from "./machine";
 import { describeConfig } from "./settings";
 import { findSkill, findTemplate } from "./sources";
 import { type DescriptionData, type DescriptionRow, DescriptionStore, refKey } from "./store";
-import { DRAFT_MAX, fit, HOST_LIMIT, HOST_NAME } from "./text";
+import { closed, DRAFT_MAX, fit, HOST_LIMIT, HOST_NAME } from "./text";
 
 // corev's part of a PR's description (T-22): drafted with a team's skill, then put on the PR by
 // a person, or by corev itself where the repo's setting and the policy both allow it.
@@ -109,17 +109,27 @@ const facts = (c: Change) => ({ ref: c.ref, provider: c.provider as TriggerHost,
 function blank(c: Change, cfg: DescribeConfig, cause: Cause): DescriptionData {
   return {
     ...facts(c), head_sha: c.head_sha, skill: cfg.skill, mode: cfg.mode, cap_usd: cfg.cap_usd, cause, attempts: 0, model: null, spent_guess: false,
-    body: "", left_out: "", hand_edited: false, text: "", shortened: null, refreshed: false, sig: "none", writing_sig: null, replacing: false, on_pr: null, error: null, edit_kind: null, found: "",
+    body: "", left_out: "", hand_edited: false, text: "", shortened: null, refreshed: false, sig: "none", writing_sig: null, writing_by: null, replacing: false, over: null, decided_at: 0, on_pr: null, error: null, edit_kind: null, found: "",
   };
 }
 
 /** A person changed corev's part: stop here, and keep what they wrote to show it. */
 async function stop(row: DescriptionRow | null, c: Change, how: "edited" | "gone", cfg: DescribeConfig, key: string): Promise<DescriptionRow> {
-  const patch = { ...facts(c), edit_kind: how, found: around(c.body).inner, writing_sig: null, error: null };
+  const patch = { ...facts(c), ...before(row?.data), edit_kind: how, found: around(c.body).inner, writing_sig: null, error: null };
   const next = row ? await store().move(row, "edited", patch) : await store().create(c.ref, key, "edited", { ...blank(c, cfg, "person"), ...patch });
   await tenant().store.audit({ actor: "system", action: "description.edited_by_person", target: c.ref, detail: { how } });
   emit(next);
   return next;
+}
+
+/** What a row knew before a draft that was to replace a person's words: corev's own text, never theirs. */
+const before = (d: DescriptionData | undefined): Partial<DescriptionData> => (d?.over ? { sig: d.over.sig, replacing: false, over: null } : {});
+
+/** Ends a draft that didn't get anywhere. Over a person's words it goes back to asking them what to do. */
+function giveUp(row: DescriptionRow, to: "skipped" | "limit" | "failed" | "dismissed", error: string | null): Promise<DescriptionRow> {
+  const o = row.data.over;
+  if (!o) return store().move(row, to, { error });
+  return store().move(row, "edited", { ...before(row.data), found: o.found, edit_kind: o.edit_kind, error });
 }
 
 const EDITED = "someone edited corev's part of this description, so corev left it alone";
@@ -135,18 +145,28 @@ async function read(w: Workspace, ref: string): Promise<Change> {
 
 export type Started = { started: true } | { started: false; state: DescriptionState | null; why: string };
 
+export interface Ask {
+  /** Replace what a person wrote in corev's place. */
+  replace?: boolean;
+  /** A draft a stopped worker left: how often it was tried. */
+  attempt?: number;
+  /** When it was asked for, if that isn't now: a comment that is only read later. */
+  at?: number;
+}
+
 /** Starts a draft for one PR, when its repo's setting asks for one. The draft is written in the background. */
-export function describe(ref: string, cause: Cause, o: { replace?: boolean; attempt?: number } = {}): Promise<Started> {
+export function describe(ref: string, cause: Cause, o: Ask = {}): Promise<Started> {
   return locked(ref, () => begin(ref, cause, o));
 }
 
-async function begin(ref: string, cause: Cause, o: { replace?: boolean; attempt?: number }): Promise<Started> {
+async function begin(ref: string, cause: Cause, o: Ask): Promise<Started> {
   const t = tenant();
   const w = await getWorkspace(t.id);
   requireOn("review.run", refRepoKey(w, ref));
   const row = await store().get(ref);
   const held = heldBy(row?.state, cause);
   if (held) return { started: false, state: row!.state, why: held };
+  if (row && o.at !== undefined && o.at <= row.data.decided_at) return { started: false, state: row.state, why: "someone asked for a draft or decided on one after that" };
   if (row?.state === "writing" && o.attempt === undefined) return { started: false, state: "writing", why: "corev is writing it now, and looks for new commits when it's done" };
 
   const c = await read(w, ref);
@@ -171,8 +191,10 @@ async function begin(ref: string, cause: Cause, o: { replace?: boolean; attempt?
   const was = row?.data;
   const patch: Partial<DescriptionData> = {
     ...facts(c), head_sha: c.head_sha, skill: cfg.skill, mode: cfg.mode, cap_usd: cfg.cap_usd, cause, attempts: o.attempt ?? 0, error: null, edit_kind: null, found: "", writing_sig: null,
-    sig: signature(c.body),
+    sig: signature(c.body), writing_by: null, decided_at: Date.now(),
     replacing: stands !== "ours" || !!was?.replacing,
+    // The first words it replaces, unless they changed again meanwhile.
+    over: stands !== "ours" ? { sig: was?.over?.sig ?? was?.sig ?? "none", found: around(c.body).inner, edit_kind: stands } : (was?.over ?? null),
     refreshed: !!was?.body && was.head_sha !== c.head_sha,
     ...(landed ? { on_pr: { at: row!.updated_at, by: "corev", auto: was!.mode === "auto", body: was!.body, text: was!.text, head_sha: was!.head_sha } } : stands === "gone" ? { on_pr: null } : {}),
   };
@@ -213,7 +235,7 @@ async function work(row: DescriptionRow, first: Change, cfg: DescribeConfig): Pr
     console.error(`[describe] ${ref}:`, (e as Error).message);
     await locked(ref, async () => {
       const now = await store().get(ref);
-      if (now?.state === "writing") emit(await store().move(now, "failed", { error: plain(e) }));
+      if (now?.state === "writing") emit(await giveUp(now, "failed", plain(e)));
     }).catch((x) => console.error(`[describe] ${ref}:`, (x as Error).message));
   }
 }
@@ -296,7 +318,13 @@ async function finish(ref: string, seen: Change, d: Draft, cfg: DescribeConfig, 
   const row = await store().get(ref);
   if (row?.state !== "writing") return null;
   if (d.to !== "written") {
-    emit(await store().move(row, d.to, { error: d.error }));
+    emit(await giveUp(row, d.to, d.error));
+    return null;
+  }
+  // The setting may have changed while it was written.
+  const mode = (await describeConfig(tenant().store, row.repo)).mode;
+  if (mode === "off") {
+    emit(await giveUp(row, "skipped", "Descriptions were turned off for this repo while it was written."));
     return null;
   }
   const c = await read(await getWorkspace(tenant().id), ref);
@@ -317,7 +345,7 @@ async function finish(ref: string, seen: Change, d: Draft, cfg: DescribeConfig, 
   }
   const fitted = fitTo(next.data, c);
   const gate = await gateOf(row.repo);
-  if (cfg.mode === "auto" && gate.auto.allowed && gate.edit.allowed && !gate.blocked && !next.data.replacing) {
+  if (mode === "auto" && gate.auto.allowed && gate.edit.allowed && !gate.blocked && !next.data.replacing) {
     try {
       await put(row, c, { ...d.patch, ...facts(c), ...fitted }, "corev", true);
     } catch (e) {
@@ -343,13 +371,14 @@ async function put(from: DescriptionRow, c: Change, patch: Partial<DescriptionDa
   if (d.text.includes("«redacted:")) throw new HttpError(409, "the text still has a «redacted:…» placeholder: replace it or remove it first");
   const body = putBlock(c.body, d.text, { repair: d.replacing });
   if (body.length > HOST_LIMIT[d.provider]) throw new HttpError(409, `the description would be ${body.length} characters; ${HOST_NAME[d.provider]} takes ${HOST_LIMIT[d.provider]}`);
-  const before = around(c.body).inner;
+  if (!onlyPart(c.body, body, d.text)) throw new HttpError(409, "the draft can't be placed without touching the author's text: write a new one");
+  const was = around(c.body).inner;
   // Stored first: if corev stops right after the host took it, it still knows its own text.
-  let row = await store().move(from, from.state, { ...patch, writing_sig: signature(blockOf(d.text)) });
+  let row = await store().move(from, from.state, { ...patch, writing_sig: signature(blockOf(d.text)), writing_by: by });
   tenant().current?.();
   await providerFor(c.provider, c.ref)!.updateDescription!(await getWorkspace(tenant().id), c.ref, { body });
-  row = await store().move(row, "applied", { sig: signature(body), writing_sig: null, replacing: false, error: null, on_pr: { at: Date.now(), by, auto, body: d.body, text: d.text, head_sha: d.head_sha }, ...around2(body) });
-  await tenant().store.audit({ actor: by, action: "description.applied", target: c.ref, detail: { repo: from.repo, auto, before, after: d.text } });
+  row = await store().move(row, "applied", { sig: signature(body), writing_sig: null, writing_by: null, replacing: false, over: null, decided_at: Date.now(), error: null, on_pr: { at: Date.now(), by, auto, body: d.body, text: d.text, head_sha: d.head_sha }, ...around2(body) });
+  await tenant().store.audit({ actor: by, action: "description.applied", target: c.ref, detail: { repo: from.repo, auto, before: was, after: d.text } });
   emit(row);
   return row;
 }
@@ -370,12 +399,16 @@ const need = (row: DescriptionRow, ...states: DescriptionState[]) => {
   if (!states.includes(row.state)) throw new HttpError(409, row.state === "writing" ? "corev is writing a new draft" : `this description is ${row.state} now: look at it again`);
 };
 
-/** A person's click, comment or chat button. `seen` is the draft they looked at: a newer one isn't applied unread. */
-export const apply = (ref: string, by: string, seen?: number) =>
+/**
+ * A person's click, comment or chat button. `seen` is the draft they looked at, `at` when they
+ * wrote the comment: a newer draft isn't applied unread.
+ */
+export const apply = (ref: string, by: string, seen?: number, at?: number) =>
   locked(ref, async () => {
     const { row, w } = await mine(ref);
     need(row, "waiting");
-    if (seen !== undefined && seen !== row.updated_at) throw new HttpError(409, "there is a newer draft: look at it before you apply it");
+    if ((seen !== undefined && seen !== row.updated_at) || (at !== undefined && at < row.updated_at)) throw new HttpError(409, "there is a newer draft: look at it before you apply it");
+    if ((await describeConfig(tenant().store, row.repo)).mode === "off") throw new HttpError(409, "PR descriptions are off for this repo: turn them on under Repositories");
     assertMayEdit(await gateOf(row.repo));
     const c = await read(w, row.data.ref);
     const stands = standing(c.body, row);
@@ -392,7 +425,8 @@ export const edit = (ref: string, text: string, by: string, seen?: number) =>
     const { row } = await mine(ref);
     need(row, "waiting");
     if (seen !== undefined && seen !== row.updated_at) throw new HttpError(409, "there is a newer draft: look at it before you change it");
-    const body = noQuickActions(withoutMarkers(text)).trim();
+    // Trimmed first: a space at the very start is what keeps a line from being a command.
+    const body = closed(noQuickActions(withoutMarkers(text).trim()));
     if (!body) throw new HttpError(400, "the text is empty: dismiss the draft instead");
     if (body.length > HOST_LIMIT[row.data.provider]) throw new HttpError(400, `the text is longer than ${HOST_NAME[row.data.provider]} takes`);
     const d = { ...row.data, body, hand_edited: true, left_out: "" };
@@ -406,7 +440,7 @@ const step = (from: DescriptionState, to: DescriptionState, action: string, patc
   locked(ref, async () => {
     const { row } = await mine(ref);
     need(row, from);
-    const next = await store().move(row, to, patch);
+    const next = row.data.over && to === "dismissed" ? await giveUp(row, to, null) : await store().move(row, to, { ...patch, decided_at: Date.now() });
     await tenant().store.audit({ actor: by, action, target: row.data.ref });
     emit(next);
     return next;
@@ -428,8 +462,8 @@ export async function replace(ref: string): Promise<Started> {
 export const remove = (ref: string, by: string) =>
   locked(ref, async () => {
     const { row, w } = await mine(ref);
-    if (!row.data.on_pr) throw new HttpError(409, "corev has nothing on this PR");
-    need(row, "applied", "dismissed", "failed", "limit");
+    if (!row.data.on_pr || row.data.replacing) throw new HttpError(409, "corev has nothing of its own on this PR");
+    need(row, "applied", "dismissed", "skipped", "failed", "limit");
     assertMayEdit(await gateOf(row.repo));
     const c = await read(w, row.data.ref);
     const stands = standing(c.body, row);
@@ -438,17 +472,35 @@ export const remove = (ref: string, by: string) =>
       throw new HttpError(409, EDITED);
     }
     const body = dropBlock(c.body);
-    const before = around(c.body).inner;
+    const was = around(c.body).inner;
     tenant().current?.();
     await providerFor(c.provider, c.ref)!.updateDescription!(w, c.ref, { body });
-    const next = await store().move(row, "removed", { ...facts(c), ...around2(body), sig: signature(body), writing_sig: null, on_pr: null, error: null });
-    await tenant().store.audit({ actor: by, action: "description.removed", target: c.ref, detail: { repo: row.repo, before, after: "" } });
+    const next = await store().move(row, "removed", { ...facts(c), ...around2(body), sig: signature(body), writing_sig: null, writing_by: null, decided_at: Date.now(), on_pr: null, error: null });
+    await tenant().store.audit({ actor: by, action: "description.removed", target: c.ref, detail: { repo: row.repo, before: was, after: "" } });
     emit(next);
     return next;
   });
 
-/** Drafts a stopped worker left half-written: once more, then it says so. */
+/** A worker stopped between the host taking a draft and corev noting it: the PR says which it was. */
+async function settle(ref: string): Promise<void> {
+  await locked(ref, async () => {
+    const row = await store().get(ref);
+    if (row?.state !== "waiting" || !row.data.writing_sig) return;
+    const c = await read(await getWorkspace(tenant().id), row.data.ref);
+    const d = row.data;
+    if (signature(c.body) !== d.writing_sig) return void (await store().move(row, "waiting", { writing_sig: null, writing_by: null }));
+    const by = d.writing_by ?? "corev";
+    const next = await store().move(row, "applied", { ...facts(c), sig: signature(c.body), writing_sig: null, writing_by: null, replacing: false, over: null, error: null, on_pr: { at: row.updated_at, by, auto: false, body: d.body, text: d.text, head_sha: d.head_sha } });
+    await tenant().store.audit({ actor: by, action: "description.applied", target: c.ref, detail: { repo: row.repo, auto: false, after: d.text, recovered: true } });
+    emit(next);
+  });
+}
+
+/** What a stopped worker left: writes half-done on a PR, then drafts, once more before it says so. */
 export async function recover(): Promise<void> {
+  for (const row of await store().inState("waiting")) {
+    if (row.data.writing_sig) await runAs(SYSTEM_ACTOR, () => settle(row.ref)).catch((e) => console.error(`[describe] ${row.ref}:`, (e as Error).message));
+  }
   for (const row of await store().inState("writing")) {
     if (writing.has(row.ref)) continue;
     const attempt = row.data.attempts + 1;
@@ -459,7 +511,7 @@ export async function recover(): Promise<void> {
     } catch (e) {
       await locked(row.ref, async () => {
         const now = await store().get(row.ref);
-        if (now?.state === "writing") emit(await store().move(now, "failed", { error: plain(e) }));
+        if (now?.state === "writing") emit(await giveUp(now, "failed", plain(e)));
       });
     }
   }
@@ -477,12 +529,14 @@ export async function viewOf(row: DescriptionRow): Promise<DescriptionView> {
   const { data: d } = row;
   const gate = await gateOf(row.repo);
   const theirs = row.state === "edited" || row.state === "kept";
-  const old = !!d.on_pr && (row.state === "limit" || row.state === "failed" || row.state === "writing" || row.state === "applied");
+  // Over a person's words, what stands on the PR is theirs, not corev's last text.
+  const writingOver = row.state === "writing" && !!d.over;
+  const old = !!d.on_pr && !d.replacing && (row.state === "limit" || row.state === "skipped" || row.state === "failed" || row.state === "writing" || row.state === "applied");
   return {
     ref: d.ref, provider: d.provider, key: row.repo, number: d.number, title: d.title, url: d.url, state: row.state, updated_at: row.updated_at,
     skill: d.skill, base_label: d.base_label, head_sha: d.head_sha, model: d.model, spent_usd: row.spent_usd, cap_usd: d.cap_usd, spent_guess: d.spent_guess,
-    before: d.before, text: theirs ? d.found : old ? d.on_pr!.text : d.text, after: d.after, body: d.body,
-    shortened: theirs ? null : d.shortened, refreshed: d.refreshed, on_pr: d.on_pr ? { at: d.on_pr.at, by: d.on_pr.by, auto: d.on_pr.auto } : null,
+    before: d.before, text: theirs ? d.found : writingOver ? d.over!.found : old ? d.on_pr!.text : d.text, after: d.after, body: d.body,
+    shortened: theirs ? null : d.shortened, refreshed: d.refreshed, replacing: d.replacing, on_pr: d.on_pr && !d.replacing ? { at: d.on_pr.at, by: d.on_pr.by, auto: d.on_pr.auto } : null,
     error: d.error, edit_kind: d.edit_kind, mode: (await describeConfig(tenant().store, row.repo)).mode,
     edit_allowed: gate.edit.allowed && !gate.blocked && allowed("review.edit_description", row.repo),
   };

@@ -288,7 +288,7 @@ describe("gitea: webhooks", () => {
     expect(gitea.parseWebhook!({ "X-Gitea-Event": "issue_comment", "X-Gitea-Event-Type": "pull_request_comment", "X-Gitea-Signature": sign(body) }, body, SECRET)).toEqual({
       kind: "pr.comment",
       ref: "codeberg.org/acme/widgets#12",
-      comment: { body: "@corev review deep", author: "alice" },
+      comment: { body: "@corev review deep", author: "alice", at: "2026-12-10T09:58:03.000Z" },
     });
   });
 

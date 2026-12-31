@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { HttpError } from "../exec";
-import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, repoIdOf, type WebhookEvent } from "./host";
+import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, repoIdOf, type WebhookEvent, writtenAt } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
 import { giteaPanel } from "./gitea-panel";
@@ -576,7 +576,7 @@ export const gitea: HostProvider = {
     if (p.comment && onPull && action === "created") {
       const ref = hookRef(p, p.issue?.number ?? p.pull_request?.number);
       if (!ref) return null;
-      return { kind: "pr.comment", ref, comment: { body: p.comment.body ?? "", author: p.comment.user?.login ?? p.sender?.login ?? "" } };
+      return { kind: "pr.comment", ref, comment: { body: p.comment.body ?? "", author: p.comment.user?.login ?? p.sender?.login ?? "", ...writtenAt(p.comment.created_at) } };
     }
     return null;
   },

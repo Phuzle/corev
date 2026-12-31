@@ -62,10 +62,10 @@ export function workerDeps(): PollDeps & WebhookDeps {
     ciFinished: (ref, sha) => notifyCiFinished(ws, ref, sha),
     describer: {
       repos: () => describedRepos(tenant().store),
-      describe: (ref, cause, by) => runAs(by ? commenter(by) : SYSTEM_ACTOR, () => describe(ref, cause)),
-      apply: async (ref, by) => {
+      describe: (ref, cause, by, at) => runAs(by ? commenter(by) : SYSTEM_ACTOR, () => describe(ref, cause, { at })),
+      apply: async (ref, by, at) => {
         const who = commenter(by);
-        await runAs(who, () => apply(ref, who.kind === "system" ? `${by.provider}:${by.login}` : who.name));
+        await runAs(who, () => apply(ref, who.kind === "system" ? `${by.provider}:${by.login}` : who.name, undefined, at));
       },
     },
   };

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { randomBytes } from "node:crypto";
 import { usageHistory } from "../../src/api/governance";
 import { checkWrite } from "../../src/policy/resolve";
+import { type DescriptionData, DescriptionStore } from "../../src/describe/store";
 import { PrGroupStore } from "../../src/prs/store";
 import { retentionPass, startRetention } from "../../src/retention";
 import { type DbConfig, dbConfigFromEnv, useDbConfig } from "../../src/store/config";
@@ -79,6 +80,21 @@ function suite(name: string, cfg: () => DbConfig | null) {
       // Nothing left to do: no second entry.
       await pruneTenant(store, { reviews: 30, audit: null }, { now: NOW });
       expect((await store.auditLog()).length).toBe(1);
+    });
+
+    test("PR descriptions: old ones go, but a person's no outlives its texts", async () => {
+      const d = new DescriptionStore(store);
+      const data = { ref: "x", title: "T", body: "secret plan", text: "secret plan", found: "their words", before: "b", after: "", on_pr: null, shortened: null, sig: "block:1" } as unknown as DescriptionData;
+      for (const s of ["applied", "removed", "kept", "edited", "writing"] as const) await d.create(`github.com/acme/api#${s}`, "github:acme/api", s, data);
+      await sqlRun(store, "UPDATE pr_descriptions SET updated_at = ?", NOW - 40 * DAY);
+      await pruneTenant(store, { reviews: 30, audit: null }, { now: NOW });
+      const left = await d.list();
+      expect(left.map((r) => r.state).sort()).toEqual(["edited", "kept", "removed", "writing"]);
+      const kept = left.find((r) => r.state === "removed")!;
+      expect([kept.data.body, kept.data.text, kept.data.found, kept.data.before, kept.data.sig, kept.updated_at]).toEqual(["", "", "", "", "block:1", NOW - 40 * DAY]);
+      await sqlRun(store, "UPDATE pr_descriptions SET updated_at = ?", NOW - 500 * DAY);
+      await pruneTenant(store, { reviews: 30, audit: null }, { now: NOW });
+      expect((await d.list()).map((r) => r.state)).toEqual(["writing"]);
     });
 
     test("what is kept: unfinished, running, waiting for approval, linked and grouped reviews", async () => {

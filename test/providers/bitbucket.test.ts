@@ -322,21 +322,21 @@ describe("bitbucket: webhooks", () => {
 
   test("Cloud: pullrequest:created / updated / comment_created", () => {
     const created = fixture("bitbucket", "cloud-hook-created.json");
-    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pullrequest:created", "X-Hub-Signature": sig(created) }, created, SECRET)).toEqual({ kind: "pr.opened", ref: "bitbucket.org/acme/widgets#7" });
+    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pullrequest:created", "X-Hub-Signature": sig(created) }, created, SECRET)).toMatchObject({ kind: "pr.opened", ref: "bitbucket.org/acme/widgets#7", head: JSON.parse(created).pullrequest.source.commit.hash });
     expect(bitbucket.parseWebhook!({ "X-Event-Key": "pullrequest:updated", "X-Hub-Signature": sig(created) }, created, SECRET)?.kind).toBe("pr.updated");
     expect(bitbucket.parseWebhook!({ "X-Event-Key": "pullrequest:fulfilled", "X-Hub-Signature": sig(created) }, created, SECRET)).toBeNull();
     const comment = fixture("bitbucket", "cloud-hook-comment.json");
     expect(bitbucket.parseWebhook!({ "x-event-key": "pullrequest:comment_created", "x-hub-signature": sig(comment) }, comment, SECRET)).toEqual({
       kind: "pr.comment",
       ref: "bitbucket.org/acme/widgets#7",
-      comment: { body: "@corev review quick", author: "alice" },
+      comment: { body: "@corev review quick", author: "alice", at: "2026-12-10T10:05:00.000Z" },
     });
   });
 
   test("drafts say so, on Cloud and Data Center", () => {
     const cloud = JSON.parse(fixture("bitbucket", "cloud-hook-created.json"));
     const c = JSON.stringify({ ...cloud, pullrequest: { ...cloud.pullrequest, draft: true } });
-    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pullrequest:created", "X-Hub-Signature": sig(c) }, c, SECRET)).toEqual({ kind: "pr.opened", ref: "bitbucket.org/acme/widgets#7", draft: true });
+    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pullrequest:created", "X-Hub-Signature": sig(c) }, c, SECRET)).toMatchObject({ kind: "pr.opened", ref: "bitbucket.org/acme/widgets#7", draft: true });
     const dc = JSON.parse(fixture("bitbucket", "dc-hook-opened.json"));
     const d = JSON.stringify({ ...dc, pullRequest: { ...dc.pullRequest, draft: true } });
     expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:from_ref_updated", "X-Hub-Signature": sig(d) }, d, SECRET)).toEqual({ kind: "pr.updated", ref: "git.example.com/WID/widgets#7", draft: true });
@@ -344,14 +344,16 @@ describe("bitbucket: webhooks", () => {
 
   test("Data Center: pr:opened, pr:from_ref_updated, pr:comment:added", () => {
     const opened = fixture("bitbucket", "dc-hook-opened.json");
-    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:opened", "X-Hub-Signature": sig(opened) }, opened, SECRET)).toEqual({ kind: "pr.opened", ref: "git.example.com/WID/widgets#7" });
+    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:opened", "X-Hub-Signature": sig(opened) }, opened, SECRET)).toMatchObject({ kind: "pr.opened", ref: "git.example.com/WID/widgets#7" });
+    // A new title, description or draft state: never new commits.
+    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:modified", "X-Hub-Signature": sig(opened) }, opened, SECRET)).toMatchObject({ kind: "pr.updated", edited: true, head: JSON.parse(opened).pullRequest.fromRef.latestCommit });
     expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:from_ref_updated", "X-Hub-Signature": sig(opened) }, opened, SECRET)?.kind).toBe("pr.updated");
     // No PR link in this payload: the ref comes from the repo's browse link.
     const comment = fixture("bitbucket", "dc-hook-comment.json");
     expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:comment:added", "X-Hub-Signature": sig(comment) }, comment, SECRET)).toEqual({
       kind: "pr.comment",
       ref: "git.example.com/WID/widgets#7",
-      comment: { body: "@corev review", author: "alice" },
+      comment: { body: "@corev review", author: "alice", at: "2026-12-10T10:15:02.000Z" },
     });
     const ping = JSON.stringify({ test: true });
     expect(bitbucket.parseWebhook!({ "X-Event-Key": "diagnostics:ping", "X-Hub-Signature": sig(ping) }, ping, SECRET)).toBeNull();

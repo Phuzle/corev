@@ -42,8 +42,14 @@ export interface DescriptionData {
   sig: string;
   /** The signature of a write that is under way: after a crash either one can be on the PR. */
   writing_sig: string | null;
+  /** Who is writing it, for the same case. */
+  writing_by: string | null;
   /** This draft replaces words a person wrote, so it always waits for someone to apply it. */
   replacing: boolean;
+  /** Those words, and the signature from before: what the row goes back to when the draft comes to nothing. */
+  over: { sig: string; found: string; edit_kind: "edited" | "gone" } | null;
+  /** When someone last asked for a draft here or decided on one. An older comment has had its answer. */
+  decided_at: number;
   on_pr: { at: number; by: string; auto: boolean; body: string; text: string; head_sha: string } | null;
   error: string | null;
   edit_kind: "edited" | "gone" | null;

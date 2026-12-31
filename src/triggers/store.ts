@@ -65,7 +65,15 @@ export interface PrSeen {
   draft: boolean;
   /** When a trigger last started a review of this PR. */
   started_at?: number;
+  /** What webhooks said about it since, so neither a poll nor a second event acts on the same thing twice. */
+  hook?: { head: string; draft: boolean; /** Seconds in which handled comments were written. */ comments: number[] };
 }
+
+/** Webhooks alone never list a repo's open PRs, so what they noted is dropped oldest first. */
+const MAX_NOTED = 1000;
+const second = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+/** Did a webhook already bring this comment? */
+export const hooked = (pr: PrSeen | undefined, c: { at: string }) => !!pr?.hook?.comments.includes(second(c.at));
 
 export interface PollData {
   /** Set after the first poll: PRs already open then don't all get reviewed at once. */
@@ -194,6 +202,24 @@ export class TriggerStore {
     else p.prs[ref] = { head: "", labels: [], updated: "", draft: false, comments_at: new Date(at).toISOString(), comment_ids: [], started_at: at };
     const { etag, polled_at, ...data } = p;
     await this.savePoll(key, data, etag, polled_at ?? 0);
+  }
+
+  /** Notes what a webhook brought about a PR, and returns what was known about it before. */
+  async note(key: string, ref: string, at: number, n: { head?: string; draft?: boolean; label?: string; comment_at?: string }): Promise<{ head: string; draft: boolean } | null> {
+    const p = await this.poll(key);
+    const pr = (p.prs[ref] ??= { head: "", labels: [], updated: "", draft: false, comments_at: new Date(p.polled_at ?? at).toISOString(), comment_ids: [] });
+    const was = pr.hook?.head ? { head: pr.hook.head, draft: pr.hook.draft } : pr.head ? { head: pr.head, draft: pr.draft } : null;
+    const hook = (pr.hook ??= { head: "", draft: false, comments: [] });
+    if (n.head) hook.head = n.head;
+    if (n.draft !== undefined) hook.draft = n.draft;
+    if (n.label && !pr.labels.some((l) => l.toLowerCase() === n.label!.toLowerCase())) pr.labels.push(n.label);
+    const s = second(n.comment_at ?? "");
+    if (s) hook.comments = [...hook.comments, s].slice(-50);
+    const noted = Object.keys(p.prs).filter((r) => !p.prs[r]!.head);
+    for (const r of noted.slice(0, Math.max(0, noted.length - MAX_NOTED))) delete p.prs[r];
+    const { etag, polled_at, ...data } = p;
+    await this.savePoll(key, data, etag, polled_at ?? 0);
+    return was;
   }
 
   // ---- webhook dedupe

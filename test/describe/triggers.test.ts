@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { HttpError } from "../../src/exec";
 import { type Describer, decideDescribe, readsComments } from "../../src/describe/triggers";
-import { DESCRIBE_DEFAULTS, type DescribeConfig } from "../../src/shared/describe";
+import { DESCRIBE_LABEL, DESCRIBE_DEFAULTS, type DescribeConfig } from "../../src/shared/describe";
 import { duePolls, MAX_STARTS_PER_POLL, pollRepo, polledRepos } from "../../src/triggers/poller";
 import { handleWebhook } from "../../src/triggers/webhook";
 import { cfg, fakeHost, pr, tempStore } from "../triggers/helpers";
@@ -48,17 +48,20 @@ describe("polling and webhooks", () => {
   let t: ReturnType<typeof tempStore>;
   let h: ReturnType<typeof fakeHost>;
   let did: string[] = [];
+  let ats: number[] = [];
   let fail: Error | null = null;
   let configs = new Map<string, DescribeConfig>();
   const describer: Describer = {
     repos: async () => configs,
-    describe: async (ref, cause) => {
+    describe: async (ref, cause, _by, at) => {
       if (fail) throw fail;
+      if (at) ats.push(at);
       did.push(`${cause} ${ref.split("#")[1]}`);
       return { started: true };
     },
-    apply: async (ref, by) => {
+    apply: async (ref, by, at) => {
       if (fail) throw fail;
+      if (at) ats.push(at);
       did.push(`apply ${ref.split("#")[1]} ${by.login}`);
     },
   };
@@ -72,6 +75,7 @@ describe("polling and webhooks", () => {
     h = fakeHost(t.store);
     h.deps.describer = describer;
     did = [];
+    ats = [];
     fail = null;
     configs = new Map([[KEY, on()]]);
     await t.store.setAllow(["github:maya"]);
@@ -134,6 +138,72 @@ describe("polling and webhooks", () => {
     h.s.items = [pr(1, { updated: "2026-12-11T12:00:00Z" })];
     await poll();
     expect(did).toEqual(["apply 1 maya"]);
+  });
+
+  test("descriptions alone are polled for: reviews that listen to webhooks only don't start from it", async () => {
+    await t.store.save(KEY, cfg({ poll: false, webhook: false, on_open: true, on_push: true, comment: true }));
+    const [r] = await polledRepos(t.store, h.deps);
+    expect(r!.reviews).toBe(false);
+    const go = async () => {
+      h.s.clock += 10 * 60_000;
+      h.s.etag = `e${h.s.clock}`;
+      return pollRepo(t.store, h.deps, r!);
+    };
+    await go();
+    h.s.items = [pr(1)];
+    await go();
+    expect(did).toEqual(["open 1"]);
+    expect(h.s.started).toEqual([]);
+  });
+
+  test("what a webhook brought, a poll doesn't bring again", async () => {
+    const both = cfg({ webhook: true, poll: true, comment: true, label: "corev" });
+    configs = new Map([[KEY, on({ label: true })]]);
+    await t.store.save(KEY, both);
+    const secret = await t.store.rotateSecret(KEY);
+    h.s.items = [pr(1)];
+    await poll(both);
+    const at = new Date(h.s.clock + 5000).toISOString();
+    const say = (body: string) => handleWebhook(t.store, h.deps, h.deliver({ kind: "pr.comment", ref: REF, comment: { body, author: "maya", at } }, secret));
+    await say("@corev apply");
+    await say("@corev review");
+    await handleWebhook(t.store, h.deps, h.deliver({ kind: "pr.labeled", ref: REF, label: DESCRIBE_LABEL }, secret));
+    expect(did).toEqual(["apply 1 maya", "label 1"]);
+    expect(ats).toEqual([Date.parse(at)]);
+    expect(h.s.started.length).toBe(1);
+    h.s.comments[REF] = [
+      { id: "c1", at, author: "maya", body: "@corev apply" },
+      { id: "c2", at, author: "maya", body: "@corev review" },
+    ];
+    h.s.items = [pr(1, { updated: "2026-12-11T11:00:00Z", labels: [DESCRIBE_LABEL] })];
+    await poll(both);
+    expect(did.length).toBe(2);
+    expect(h.s.started.length).toBe(1);
+    // The next one still counts.
+    h.s.comments[REF]!.push({ id: "c3", at: new Date(h.s.clock + 5000).toISOString(), author: "maya", body: "@corev apply" });
+    h.s.items = [pr(1, { updated: "2026-12-11T12:00:00Z", labels: [DESCRIBE_LABEL] })];
+    await poll(both);
+    expect(did.length).toBe(3);
+  });
+
+  test("webhooks: a new title or description isn't new commits, and a draft made ready is an opened PR", async () => {
+    await t.store.save(KEY, cfg({ webhook: true, poll: false, on_open: true, on_push: true }));
+    const secret = await t.store.rotateSecret(KEY);
+    const send = (e: Parameters<typeof h.deliver>[0]) => handleWebhook(t.store, h.deps, h.deliver(e, secret));
+    const A = "a".repeat(40);
+    await send({ kind: "pr.opened", ref: REF, head: A.slice(0, 12), draft: true });
+    expect(await send({ kind: "pr.updated", ref: REF, head: A, draft: true })).toMatchObject({ outcome: "ignored: no new commits" });
+    expect(did).toEqual([]);
+    await send({ kind: "pr.updated", ref: REF, head: A });
+    expect(did).toEqual(["open 1"]);
+    // corev's own write to the description comes back as an update too.
+    await send({ kind: "pr.updated", ref: REF, head: A.slice(0, 12) });
+    expect(did.length).toBe(1);
+    expect(h.s.started.length).toBe(1);
+    await send({ kind: "pr.updated", ref: REF, head: "b".repeat(40) });
+    expect(did).toEqual(["open 1", "push 1"]);
+    // Data Center's pr:modified is never about commits, also for a PR corev hears of for the first time.
+    expect(await send({ kind: "pr.updated", ref: "github.com/acme/app#9", head: A, edited: true })).toMatchObject({ outcome: "ignored: no new commits" });
   });
 
   test("a refusal is logged as skipped, a fault as an error", async () => {
