@@ -205,6 +205,28 @@ export interface ResolvedSetting<T = unknown> {
 
 // ---- system
 
+/** What updates this corev, by how it was installed. */
+export interface UpdateInstall {
+  kind: "script" | "homebrew" | "scoop" | "docker" | "kubernetes";
+  /** A command to copy; for Kubernetes, the image. */
+  command: string;
+  hint: string;
+}
+
+/** GET /api/instance/update: is there a newer corev? */
+export interface UpdateInfo {
+  current: string;
+  enabled: boolean;
+  /** Why it can't be turned on here: COREV_UPDATE_URL=off, or not a released build. */
+  locked: "env" | "source" | null;
+  /** The last check that got an answer. */
+  checked_at: number | null;
+  /** Why the newest check failed. */
+  error: string | null;
+  host: string | null;
+  available: { version: string; url: string | null; security: boolean; dismissed: boolean; install: UpdateInstall } | null;
+}
+
 /** GET /api/instance/info: facts about this corev process. */
 export interface InstanceInfo {
   version: string;

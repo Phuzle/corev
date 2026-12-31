@@ -24,6 +24,7 @@ import { SETTINGS } from "./policy/registry";
 import { checkWrite, resolveAll } from "./policy/resolve";
 import type { ControlStore } from "./store/control";
 import { createTenant, deleteTenant, ensureDefaultTenant } from "./store/tenants";
+import { updateRoutes, Updates } from "./update";
 import type { Vault } from "./vault";
 import type { Supervisor } from "./worker/supervisor";
 
@@ -41,6 +42,8 @@ export interface AppDeps {
   capacity: Capacity;
   /** Prometheus metrics (src/metrics.ts); one is made when not given. */
   metrics?: Metrics;
+  /** The check for a newer corev (src/update.ts); one is made when not given. */
+  updates?: Updates;
 }
 
 /** Only the local UI may talk to corev: requests must name a known host (stops
@@ -515,6 +518,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   // System page: info, database, maintenance and drain (src/api/system.ts).
   systemRoutes(app, { control, sup, metrics, audit });
+  updateRoutes(app, d.updates ?? new Updates({ control }), audit);
   for (const area of apiAreas()) area.routes(app, call);
 
   app.get("*", async (c) => {

@@ -11,6 +11,7 @@ import { createApp } from "./server";
 import { ControlStore } from "./store/control";
 import { TenantStore } from "./store/tenant";
 import { ensureDefaultTenant } from "./store/tenants";
+import { Updates } from "./update";
 import { Vault } from "./vault";
 import { startRetention } from "./retention";
 import { runWorker } from "./worker/main";
@@ -238,13 +239,16 @@ async function serve(o: Opts) {
   else console.log("corev: locked; unlock it with your passphrase in the browser");
   const capacity = await Capacity.open(control, o.capacity);
   const sup = new Supervisor({ control, vault, capacity });
-  const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity });
+  const updates = new Updates({ control });
+  const app = createApp({ port: o.port, publicPort: o.publicPort, extraHosts: o.extraHosts }, { control, vault, sup, capacity, updates });
   startRetention({ control, vault, sup });
   const server = Bun.serve({ port: o.port, hostname: o.host, fetch: app.fetch, idleTimeout: 120 });
+  const stopUpdates = updates.start();
   const caps = capacity.all();
   console.log(`corev ${VERSION} (${EDITION}) listening on ${server.hostname}:${server.port}; open ${url(o)}`);
   console.log(`capacity: ${caps.workers.value} workers, ${caps.concurrency.value} model calls, ${caps.sandboxes.value} sandboxes at once`);
   const shutdown = async () => {
+    stopUpdates();
     server.stop();
     await sup.close();
     control.close();
