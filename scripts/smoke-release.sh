@@ -6,7 +6,8 @@ set -eu
 dir=$1
 plat=$2
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# Windows holds an .exe open for a moment after it ends; a leftover temp folder is no failure.
+trap 'rm -rf "$tmp" 2>/dev/null || { sleep 3; rm -rf "$tmp" || true; }' EXIT
 port=4990
 
 for bin in corev corev-enterprise; do
