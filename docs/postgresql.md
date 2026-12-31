@@ -17,7 +17,7 @@ A connection's `search_path` is its schema alone, so one workspace's queries can
 
 ## A login per workspace
 
-corev uses the login in `COREV_DATABASE_URL` for its own work: creating schemas, applying migrations, compacting, backups. A workspace's worker doesn't get that login. The first time it starts, corev creates a role for it, named after its schema (`corev_t_acme_1a2b3c4d`), which can read and write rows in that schema and nothing else. The role's password is random, kept sealed with the workspace's own key, and sent to the server only as a SCRAM hash. Deleting the workspace drops the role.
+corev uses the login in `COREV_DATABASE_URL` for its own work: creating schemas, applying migrations, compacting, backups. A workspace's worker doesn't get that login. The first time it starts, corev creates a role for it, named after its schema (`corev_t_acme_1a2b3c4d`), which can read and write rows in that schema and in no other. The role's password is random, kept sealed with the workspace's own key, and sent to the server only as a SCRAM hash. Deleting the workspace drops the role.
 
 For this the corev user needs `CREATEROLE`:
 
@@ -25,9 +25,17 @@ For this the corev user needs `CREATEROLE`:
 ALTER ROLE corev CREATEROLE;
 ```
 
-The admin user of RDS, Cloud SQL and Azure Database has it already. If the server refuses the role (no `CREATEROLE`, or a connection pooler that lets in only users it knows), the worker uses corev's own login, which can read every schema. **System → Database** shows each workspace's login as **Own** or **Shared**, with the server's reason, and the log says it too. corev tries again each time the worker starts, so nothing needs resetting after you grant the right.
+The admin user of RDS, Cloud SQL and Azure Database has it already. If the server refuses a workspace's role from the start (no `CREATEROLE`, or a connection pooler that lets in only users it knows), the worker uses corev's own login, which can read every schema. **System → Database** shows each workspace's login as **Own** or **Shared**, with the server's reason, and the log says it too. corev tries again each time the worker starts, so nothing needs resetting after you grant the right.
 
-Two things a role can't hide: any login can list the names of the database's schemas and tables, and a server whose `pg_hba.conf` says `trust` lets anyone who reaches it sign in as anyone.
+Once a workspace has had a login of its own, corev never goes back to the shared one by itself: if the role stops working (someone locked it, or it expired), the workspace doesn't start and the log says what to fix. `COREV_DATABASE_TENANT_ROLES` changes this:
+
+| Value | What happens |
+| --- | --- |
+| `auto` (default) | as above |
+| `require` | never shared: without a role of its own, a workspace doesn't start |
+| `off` | always corev's login. For servers that can't sign in a role corev creates, such as some hosted poolers that answer an unknown user with a dropped connection or an internal error |
+
+What a role doesn't stop, because PostgreSQL gives it to every login: listing the names of the database's schemas and tables, connecting to other databases on the server that let everyone in, making temporary tables and large objects, and, on PostgreSQL 14, making tables in `public`. A server whose `pg_hba.conf` says `trust` lets anyone who reaches it sign in as anyone. Give corev a database, or better a server, of its own.
 
 ## Settings
 
@@ -39,6 +47,7 @@ Two things a role can't hide: any login can list the names of the database's sch
 | `COREV_DATABASE_PASSWORD_FILE` | Read the password from this file (a Docker or Kubernetes secret) instead of the URL | |
 | `COREV_DATABASE_PREFIX` | Schema names start with this, so several installs can share a database | `corev` |
 | `COREV_DATABASE_POOL` | Connections each corev process keeps open at most | `10` |
+| `COREV_DATABASE_TENANT_ROLES` | `auto`, `require` or `off`: [a login per workspace](#a-login-per-workspace) | `auto` |
 | `COREV_DATABASE_CONNECT_TIMEOUT` | Seconds to wait for a connection | `10` |
 | `COREV_DATABASE_PREPARE` | `false` turns off named prepared statements, for PgBouncer older than 1.21 in transaction mode | `true` |
 

@@ -51,6 +51,9 @@ export interface DrainState {
   by: string;
 }
 
+/** Longest a worker's start waits for its database: a big migration goes on without it, and a later start finds it done. */
+const DB_READY_MS = 120_000;
+
 export class Supervisor {
   readonly events = new EventEmitter();
   private workers = new Map<string, WorkerHandle>();
@@ -147,6 +150,9 @@ export class Supervisor {
 
   /** Stops a tenant's worker (after a settings change that needs a fresh environment, or a delete). */
   async stop(tenant: string) {
+    // Still preparing its database: let it get to a worker that can be stopped.
+    const pending = this.starting.get(tenant);
+    if (pending && !this.workers.has(tenant)) await Promise.race([pending.catch(() => {}), Bun.sleep(10_000)]);
     const w = this.workers.get(tenant);
     if (!w) return;
     this.workers.delete(tenant);
@@ -158,7 +164,7 @@ export class Supervisor {
   }
 
   async stopAll() {
-    await Promise.all([...this.workers.keys()].map((t) => this.stop(t)));
+    await Promise.all([...new Set([...this.workers.keys(), ...this.starting.keys()])].map((t) => this.stop(t)));
   }
 
   get busy() {
@@ -254,7 +260,11 @@ export class Supervisor {
     this.checkBinary?.();
     let db: DbConfig | null;
     try {
-      db = await workerDbConfig(this.o.control, tenant, key);
+      // A copy of the key: past the deadline the work goes on without anyone waiting for it.
+      const dek = Buffer.from(key);
+      const work = workerDbConfig(this.o.control, tenant, dek).finally(() => dek.fill(0));
+      db = await Promise.race([work, Bun.sleep(DB_READY_MS).then(() => Promise.reject(new Error(`not ready after ${DB_READY_MS / 1000} seconds`)))]);
+      if (this.closed) throw new Error("corev is stopping");
     } catch (e) {
       key.fill(0);
       // The message can name the database server: it's for the log, not for whoever made the request.

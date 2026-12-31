@@ -83,9 +83,25 @@ function lockKey(schema: string): string {
   return BigInt.asIntN(64, BigInt(`0x${createHash("sha256").update(`corev:${schema}`).digest("hex").slice(0, 16)}`)).toString();
 }
 
-/** Runs `fn` while `sql` (a single connection) holds the schema's advisory lock. */
-export async function withSchemaLock<T>(sql: SQL, schema: string, fn: () => Promise<T>): Promise<T> {
-  await sql`SELECT pg_advisory_lock(${lockKey(schema)}::bigint)`;
+/** How long to wait for another corev that is migrating the same schema. */
+const LOCK_WAIT_MS = 30_000;
+
+/**
+ * Runs `fn` while `sql` (a single connection) holds the schema's advisory lock. Any login can
+ * take an advisory lock, so the wait has an end, and a workspace's role that holds one (they
+ * never need to) loses its session.
+ */
+export async function withSchemaLock<T>(sql: SQL, schema: string, fn: () => Promise<T>, waitMs = LOCK_WAIT_MS): Promise<T> {
+  const key = lockKey(schema);
+  const end = Date.now() + waitMs;
+  while (!(await sql`SELECT pg_try_advisory_lock(${key}::bigint) AS ok`)[0].ok) {
+    if (Date.now() >= end) throw new Error(`another session has held the lock on schema ${schema} for ${Math.round(waitMs / 1000)} seconds: another corev may still be migrating it`);
+    await sql`
+      SELECT pg_terminate_backend(a.pid) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 AND ((l.classid::bigint << 32) | l.objid::bigint) = ${key}::bigint
+        AND a.usename <> current_user AND a.usename ~ '_[0-9a-f]{8}$'`.catch(() => {});
+    await Bun.sleep(100);
+  }
   try {
     return await fn();
   } finally {
