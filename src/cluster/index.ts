@@ -86,6 +86,9 @@ export class Cluster implements Workers {
   /** The last time it complained about a refused request. */
   private refused = 0;
   private ticking: Promise<void> | null = null;
+  /** Resolves once the server that ran at this address before is out of the database. */
+  private replaced = Promise.withResolvers<void>();
+  private joined = false;
 
   constructor(private o: ClusterOptions) {
     this.nodes = new Nodes(o.control);
@@ -100,7 +103,9 @@ export class Cluster implements Workers {
   /** Joins the other replicas. Throws when the database refuses. */
   async start() {
     await this.nodes.replace(this.id, this.o.url);
+    this.replaced.resolve();
     await this.beat();
+    this.joined = true;
     this.timers.push(setInterval(() => void this.tick(), this.times.beat));
     if (this.o.local) this.timers.push(setInterval(() => this.fence(), Math.min(1000, this.times.fence / 4)));
   }
@@ -245,6 +250,9 @@ export class Cluster implements Workers {
     if (new URL(req.url).pathname !== REPLICA_PATH) return null;
     // Web replicas face the public and are never asked anything.
     if (req.method !== "POST" || !this.o.local) return new Response(null, { status: 404 });
+    // The port answers before the database knows this server. A call meant for the one before it waits:
+    // refused now, its sender would still find that one listed and give up instead of trying again.
+    await this.replaced.promise;
     let id: string;
     let r: Request;
     try {
@@ -461,7 +469,7 @@ export class Cluster implements Workers {
 
   /** Ready for traffic: it reached the database lately and isn't leaving. */
   get ready() {
-    return !this.leaving && !this.closed && performance.now() - this.renewed < this.times.fence;
+    return this.joined && !this.leaving && !this.closed && performance.now() - this.renewed < this.times.fence;
   }
 
   // ---------------------------------------------------------------- leaving
