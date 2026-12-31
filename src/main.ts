@@ -224,6 +224,8 @@ async function openStores() {
 async function serve(o: Opts) {
   privateDir(paths.dir);
   const { control, vault } = await openStores();
+  // The vault has it now. A subprocess, or a dump of this process's environment, shouldn't.
+  delete process.env.COREV_MASTER_KEY;
   if (EDITION === "personal" && !LOOPBACK.has(o.host) && !vault.hasPassphrase && !inContainer()) {
     die(`binding ${o.host} would let anyone on your network use your keys: set a passphrase first (Settings → Security), or keep --host=127.0.0.1`);
   }

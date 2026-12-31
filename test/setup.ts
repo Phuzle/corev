@@ -40,6 +40,9 @@ if (process.env.COREV_DATABASE_URL) {
     try {
       const rows = (await sql`SELECT nspname FROM pg_namespace WHERE nspname LIKE ${`${prefix}\\_%`}`) as { nspname: string }[];
       for (const r of rows) await sql.unsafe(`DROP SCHEMA IF EXISTS ${quoteIdent(r.nspname)} CASCADE`);
+      // The roles the tests' workers signed in with (src/store/roles.ts); their grants went with the schemas.
+      const roles = (await sql`SELECT rolname FROM pg_roles WHERE rolname LIKE ${`${prefix}\\_%`}`) as { rolname: string }[];
+      for (const r of roles) await sql.unsafe(`DROP ROLE IF EXISTS ${quoteIdent(r.rolname)}`);
     } finally {
       await sql.close();
     }

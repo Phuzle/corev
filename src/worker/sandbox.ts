@@ -5,7 +5,8 @@ import { paths } from "../paths";
 
 // The environment a tenant worker (and every git/gh/glab it runs) starts with.
 // Nothing from the host's environment gets through except what's listed here, and
-// every tool that keeps logins or config looks inside the tenant's own home.
+// every tool that keeps logins or config looks inside the tenant's own home. COREV_HOME
+// stays out: the init message names the tenant's own folder, the only one a worker needs.
 
 const PASS = [
   "PATH", "LANG", "LANGUAGE", "TZ", "TERM", "TMPDIR", "TEMP", "TMP",
@@ -14,7 +15,7 @@ const PASS = [
   // Windows needs these to start processes at all.
   "SystemRoot", "SYSTEMROOT", "windir", "ComSpec", "PATHEXT", "SystemDrive",
   // Build/dev flags corev itself reads.
-  "COREV_HOME", "COREV_DEV", "COREV_BUILD_EDITION",
+  "COREV_DEV", "COREV_BUILD_EDITION",
 ];
 
 /** Host credentials a Personal workspace may opt into ("use this computer's logins"). */
@@ -29,7 +30,6 @@ export function sandboxEnv(tenant: string, opts: { hostCredentials?: boolean; ho
   const env: Record<string, string> = {};
   for (const k of PASS) if (host[k] !== undefined) env[k] = host[k]!;
   for (const k of Object.keys(host)) if (k.startsWith("LC_")) env[k] = host[k]!;
-  env.COREV_HOME = host.COREV_HOME || paths.dir;
 
   const home = tenantHome(tenant);
   for (const d of [".config", ".cache", ".local/share", ".config/gh", ".config/glab-cli", ".config/anthropic"]) mkdirSync(join(home, d), { recursive: true, mode: 0o700 });

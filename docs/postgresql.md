@@ -2,7 +2,7 @@
 
 corev keeps its data in SQLite unless `COREV_DATABASE_URL` is set. With it, corev uses PostgreSQL 14 or newer through Bun's built-in client, so there is nothing extra to install.
 
-Starting corev with `COREV_DATABASE_URL` set applies pending migrations to the instance schema, and each workspace's when its worker starts. The System page's Database tab shows the server version and, per schema, its migration count, last migration, size and health; compacting runs `VACUUM (ANALYZE)` on each table. Deleting a workspace drops its schema.
+Starting corev with `COREV_DATABASE_URL` set applies pending migrations to the instance schema, and each workspace's before its worker starts. The System page's Database tab shows the server version and, per schema, its migration count, last migration, size and health; compacting runs `VACUUM (ANALYZE)` on each table. Deleting a workspace drops its schema.
 
 ## Layout
 
@@ -14,6 +14,20 @@ Each store gets its own schema in one database:
 | A workspace or organization | `tenants/<id>/tenant.db` | `corev_t_<id>` (`-` becomes `_`) |
 
 A connection's `search_path` is its schema alone, so one workspace's queries can't reach another's tables, the same as with separate files. Each schema has its own migrations table. Secrets stay sealed with the workspace's own key in either backend.
+
+## A login per workspace
+
+corev uses the login in `COREV_DATABASE_URL` for its own work: creating schemas, applying migrations, compacting, backups. A workspace's worker doesn't get that login. The first time it starts, corev creates a role for it, named after its schema (`corev_t_acme_1a2b3c4d`), which can read and write rows in that schema and nothing else. The role's password is random, kept sealed with the workspace's own key, and sent to the server only as a SCRAM hash. Deleting the workspace drops the role.
+
+For this the corev user needs `CREATEROLE`:
+
+```sql
+ALTER ROLE corev CREATEROLE;
+```
+
+The admin user of RDS, Cloud SQL and Azure Database has it already. If the server refuses the role (no `CREATEROLE`, or a connection pooler that lets in only users it knows), the worker uses corev's own login, which can read every schema. **System → Database** shows each workspace's login as **Own** or **Shared**, with the server's reason, and the log says it too. corev tries again each time the worker starts, so nothing needs resetting after you grant the right.
+
+Two things a role can't hide: any login can list the names of the database's schemas and tables, and a server whose `pg_hba.conf` says `trust` lets anyone who reaches it sign in as anyone.
 
 ## Settings
 
@@ -28,7 +42,7 @@ A connection's `search_path` is its schema alone, so one workspace's queries can
 | `COREV_DATABASE_CONNECT_TIMEOUT` | Seconds to wait for a connection | `10` |
 | `COREV_DATABASE_PREPARE` | `false` turns off named prepared statements, for PgBouncer older than 1.21 in transaction mode | `true` |
 
-The corev user needs `CREATE` on the database (it creates its schemas). RDS IAM authentication isn't supported yet.
+The corev user needs `CREATE` on the database (it creates its schemas), and `CREATEROLE` to give each workspace [a login of its own](#a-login-per-workspace). RDS IAM authentication isn't supported yet.
 
 When the server can't be reached, corev says why: refused, timed out, host not found, wrong password, missing database, or a TLS problem with the fix for it.
 

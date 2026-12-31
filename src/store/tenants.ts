@@ -6,6 +6,7 @@ import { paths } from "../paths";
 import type { Vault } from "../vault";
 import type { ControlStore } from "./control";
 import { dropTenantDb } from "./open";
+import { dropTenantRole } from "./roles";
 import { TenantStore } from "./tenant";
 
 // Creating and deleting tenants. Runs in the main process, which opens a
@@ -49,6 +50,7 @@ export async function deleteTenant(control: ControlStore, id: string) {
   await control.removeTenant(id);
   rmSync(paths.tenant(id), { recursive: true, force: true });
   await dropTenantDb(id);
+  await dropTenantRole(control, id);
 }
 
 /** A fresh install starts with one workspace (Personal edition). */

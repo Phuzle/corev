@@ -6,9 +6,10 @@ import type { DbConfig } from "../store/config";
 // asks main for capacity slots. Each side keeps its own request ids.
 
 export type Msg =
-  // db: the tenant's database (its Postgres schema), or null for its SQLite file. Database
+  // dir: the tenant's own folder, the only path of corev's data a worker knows.
+  // db: the tenant's PostgreSQL schema and login (src/store/roles.ts), or null for its SQLite file. Database
   // credentials come only this way, never in the worker's environment, which its git and gh inherit.
-  | { t: "init"; tenant: string; key: string; host_credentials: boolean; db?: DbConfig | null }
+  | { t: "init"; tenant: string; dir: string; key: string; host_credentials: boolean; db?: DbConfig | null }
   | { t: "ready"; pid: number }
   | { t: "req"; id: number; tenant: string; method: string; params: unknown }
   | { t: "res"; id: number; ok: true; result: unknown }

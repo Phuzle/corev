@@ -6,11 +6,12 @@ import { EventEmitter } from "node:events";
 import type { Capacity } from "../capacity";
 import type { AlertMetric, Metrics, ReviewMetric } from "../metrics";
 import { HttpError } from "../exec";
-import { safeId } from "../paths";
+import { paths, safeId } from "../paths";
 import type { Layer } from "../policy/resolve";
 import { selfBinaryGuard, selfCommand, userHome } from "../self";
-import { workerDbConfig } from "../store/config";
+import type { DbConfig } from "../store/config";
 import type { ControlStore } from "../store/control";
+import { workerDbConfig } from "../store/roles";
 import type { Vault } from "../vault";
 import { Endpoint, type Msg } from "./rpc";
 import { sandboxEnv, tenantHome } from "./sandbox";
@@ -251,6 +252,15 @@ export class Supervisor {
     if (!t) throw new HttpError(404, `no such workspace "${tenant}"`);
     const key = await this.o.vault.tenantKey(tenant); // throws 423 while locked
     this.checkBinary?.();
+    let db: DbConfig | null;
+    try {
+      db = await workerDbConfig(this.o.control, tenant, key);
+    } catch (e) {
+      key.fill(0);
+      // The message can name the database server: it's for the log, not for whoever made the request.
+      console.error(`[supervisor] ${tenant}: preparing its database:`, (e as Error).message);
+      throw new HttpError(503, "corev can't open this workspace's database; its log says why");
+    }
     const env = sandboxEnv(tenant, { hostCredentials: t.host_credentials });
     env.COREV_USER_HOME = userHome();
     let w!: WorkerHandle;
@@ -301,7 +311,7 @@ export class Supervisor {
       this.cleanup(w, `the ${tenant} worker exited`);
     });
     this.o.metrics?.workerStarts.inc();
-    proc.send({ t: "init", tenant, key: key.toString("base64"), host_credentials: t.host_credentials, db: workerDbConfig(tenant) } satisfies Msg);
+    proc.send({ t: "init", tenant, dir: paths.tenant(tenant), key: key.toString("base64"), host_credentials: t.host_credentials, db } satisfies Msg);
     key.fill(0);
     const timer = setTimeout(() => onFail(new HttpError(503, `the ${tenant} worker didn't start`)), 20_000);
     try {

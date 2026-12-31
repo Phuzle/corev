@@ -11,6 +11,8 @@ import type { InstanceDatabase, InstanceInfo, MaintenanceResult, TenantDbCheck }
 import type { ControlStore } from "../store/control";
 import { dbConfig, schemaName } from "../store/config";
 import { checkStore, migrationState, serverVersion, sqliteBytes, storeBytes, storeSchema, vacuumStore } from "../store/info";
+import { vacuumTenantDb } from "../store/open";
+import { tenantLogin } from "../store/roles";
 import { tenantDbFile } from "../store/tenant";
 import { and, lt, ne } from "drizzle-orm";
 import { tenant } from "../worker/context";
@@ -151,7 +153,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
     const tenants: InstanceDatabase["tenants"] = [];
     for (const t of await control.tenants()) {
       const path = tenantPath(t.id);
-      tenants.push({ id: t.id, name: t.name, path, bytes: await storeBytes(o, path, path) });
+      tenants.push({ id: t.id, name: t.name, path, bytes: await storeBytes(o, path, path), login: o.dialect === "postgres" ? await tenantLogin(control, t.id) : null });
     }
     const out: InstanceDatabase = {
       backend: o.dialect,
@@ -167,13 +169,13 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
   const picked = (b: { tenants?: unknown }) => (Array.isArray(b.tenants) ? new Set(b.tenants.map(String)) : null);
   const body = (c: Context) => c.req.json<{ tenants?: unknown; days?: number; on?: boolean }>().catch(() => ({}) as { tenants?: unknown; days?: number; on?: boolean });
 
-  /** Runs a system.* method in each workspace's worker, one at a time; a failure is reported, not thrown. */
-  const eachTenant = async <T>(method: string, params: Record<string, unknown> = {}, only: Set<string> | null = null) => {
+  /** Runs a system.* method in each workspace's worker (or `run` here), one at a time; a failure is reported, not thrown. */
+  const eachTenant = async <T>(method: string, params: Record<string, unknown> = {}, only: Set<string> | null = null, run?: (id: string) => Promise<T>) => {
     const out: { tenant: string; name: string; result?: T; error?: string }[] = [];
     for (const t of await control.tenants()) {
       if (only && !only.has(t.id)) continue;
       try {
-        out.push({ tenant: t.id, name: t.name, result: await sup.call<T>(t.id, method, { ...params, actor: "system" }, 10 * 60_000) });
+        out.push({ tenant: t.id, name: t.name, result: await (run ? run(t.id) : sup.call<T>(t.id, method, { ...params, actor: "system" }, 10 * 60_000)) });
       } catch (e) {
         out.push({ tenant: t.id, name: t.name, error: (e as Error).message });
       }
@@ -195,7 +197,7 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
     const before = await storeBytes(control.orm, paths.control);
     await vacuumStore(control.orm);
     const controlResult = { before, after: await storeBytes(control.orm, paths.control) };
-    const tenants = await eachTenant<{ before: number; after: number }>("system.vacuum", {}, only);
+    const tenants = await eachTenant<{ before: number; after: number }>("system.vacuum", {}, only, control.dialect === "postgres" ? vacuumTenantDb : undefined);
     const freed = [controlResult, ...tenants.map((t) => t.result).filter((r) => !!r)].reduce((n, r) => n + Math.max(0, r!.before - r!.after), 0);
     const result: MaintenanceResult = { freed_bytes: freed, control: controlResult, tenants };
     d.audit(c, "system.vacuum", undefined, { freed_bytes: freed, failed: tenants.filter((t) => t.error).length });
@@ -242,7 +244,7 @@ export const system: ApiArea = {
       const rows = await checkStore(o);
       return { ok: rows.join() === "ok", messages: rows.slice(0, 5), schema: (await migrationState(o)).schema, bytes: await storeBytes(o, tenantDbFile(tenant().id)) };
     },
-    /** Compacts this tenant's database (see vacuumStore), returning its size before and after. */
+    /** Compacts this tenant's SQLite file, returning its size before and after. On PostgreSQL main does it (vacuumTenantDb). */
     "system.vacuum": async () => {
       const o = tenant().store.orm;
       const file = tenantDbFile(tenant().id);
