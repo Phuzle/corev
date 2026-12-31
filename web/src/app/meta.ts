@@ -6,6 +6,8 @@ export interface Meta {
   version: string;
   edition: "personal" | "enterprise";
   copyright: string;
+  /** corev's site, with the docs under /docs/. */
+  site_url: string;
   tenant_word: string;
   config_dir: string | null;
   vault: { mode: "env" | "passphrase" | "file"; locked: boolean; passphrase: boolean; signed_in: boolean };

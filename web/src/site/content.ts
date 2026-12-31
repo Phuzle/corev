@@ -39,7 +39,7 @@ export const docs: Record<string, Doc> = Object.fromEntries(
 /** The docs sidebar. Pages not written yet are left out. */
 export const docGroups: { label: string; slugs: string[] }[] = [
   { label: "Get started", slugs: ["", "install", "running", "configuration", "editions"] },
-  { label: "Connect", slugs: ["git-hosts", "models", "integrations", "mcp", "ci"] },
+  { label: "Connect", slugs: ["git-hosts", "models", "skills", "integrations", "mcp", "ci"] },
   { label: "Run a team server", slugs: ["enterprise", "database", "system"] },
   { label: "Operate", slugs: ["upgrading", "backup", "threat-model"] },
 ].map((g) => ({ ...g, slugs: g.slugs.filter((s) => s in docs) }));

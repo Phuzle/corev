@@ -235,7 +235,7 @@ What each permission allows:
 | `memory.approve` | Approve or dismiss memory proposals |
 | `repos.manage` | Repo setup, local repos, triggers (webhooks and polling), delete reviews |
 | `agents.manage` | Agents and agent groups |
-| `skills.manage` | The org's skill library |
+| `skills.manage` | The org's [skill](skills.md) library and its sources |
 | `connectors.manage` | Org settings, model connectors and prices, git host accounts, the GitHub App |
 | `integrations.manage` | Alert channels and subscriptions, org email, chat apps, issue trackers, the MCP call log |
 | `policy.manage` | Policies at org, team and repo level; member budgets; MCP settings |

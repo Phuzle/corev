@@ -35,6 +35,7 @@ import {
   Zap,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { useMeta } from "@/app/meta";
 import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
 import { type Column, DataTable, type SortState } from "@/components/data/data-table";
 import { type FilterOption, MultiSelectFilter } from "@/components/data/multi-select-filter";
@@ -70,6 +71,7 @@ export default function SkillsPage() {
   const navigate = useNavigate({ from: skillsRoute.fullPath });
   const { tab = "library" } = skillsRoute.useSearch();
   const [importOpen, setImportOpen] = useState(false);
+  const meta = useMeta();
   const setTab = (t: SkillsTab) => void navigate({ search: (s) => ({ ...s, tab: t === "library" ? undefined : t, view: undefined }), replace: true });
 
   return (
@@ -79,6 +81,13 @@ export default function SkillsPage() {
         description="Checklists review agents follow. A review attaches the skills whose languages or paths match the change; agents read the full text only when they need it."
         actions={
           <>
+            {meta && (
+              <Button variant="ghost" asChild>
+                <a href={`${meta.site_url}/docs/skills/`} target="_blank" rel="noreferrer">
+                  <BookOpen /> Docs
+                </a>
+              </Button>
+            )}
             <Need ws={ws} perm="skills.manage">
               <Button variant="outline" onClick={() => setImportOpen(true)}>
                 <Upload /> Import
