@@ -6,6 +6,8 @@ name: Release
 # It builds the archives of corev and corev-enterprise for 5 platforms, creates the GitHub
 # release, pushes ghcr.io/phuzle/corev and ghcr.io/phuzle/corev-enterprise, and commits the
 # Homebrew formulas (Formula/) and Scoop manifests (bucket/) of both to main.
+# A security update: put the word "security" in the release's title (gh release edit v1.2.3 --title
+# "v1.2.3 (security)"); corev's update notice then says so (src/update.ts).
 # Build.yml runs the same build on every pull request without publishing anything.
 on:
   push:

@@ -1,6 +1,6 @@
 import { inWorker, policyLayers } from "../worker/context";
 import { guardedFetch, OUTBOUND_DEFAULTS, type OutboundPolicy } from "./outbound";
-import { resolve } from "./resolve";
+import { type Layer, resolve } from "./resolve";
 
 // The instance's outbound URL policy as a worker sees it, and a fetch that applies it. Git
 // hosts, chat servers and anything else whose address a tenant sets go out through
@@ -10,7 +10,11 @@ import { resolve } from "./resolve";
 /** The instance's outbound URL policy; the edition's defaults outside a worker. */
 export async function outboundPolicy(): Promise<OutboundPolicy> {
   if (!inWorker()) return OUTBOUND_DEFAULTS;
-  const layers = await policyLayers();
+  return outboundFrom(await policyLayers());
+}
+
+/** The same from given policy layers (main reads the instance's own). */
+export function outboundFrom(layers: Layer[]): OutboundPolicy {
   const value = <T>(key: string) => resolve<T>(layers, key).value;
   const ranges = value<string[] | undefined>("guardrails.outbound_private_ranges") ?? [];
   return {

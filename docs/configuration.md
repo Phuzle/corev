@@ -28,6 +28,7 @@ Without `--workers`, `--concurrency` and `--sandboxes`, the values come from the
 | `COREV_HOME` | the data folder. Default `~/.config/corev`, `$XDG_CONFIG_HOME/corev`, or `%APPDATA%\corev` on Windows; `/data` in the Docker image |
 | `COREV_MASTER_KEY` | the key that encrypts every tenant's keys: 32 bytes as base64 or 64 hex characters (`openssl rand -base64 32`). Required by `corev-enterprise`; optional in Personal, where it replaces `master.key` |
 | `COREV_MASTER_KEY_FILE` | a file holding the same, for Docker and Kubernetes secrets. Prefer it to `COREV_MASTER_KEY`: a key in the environment can be read by other processes of the same user and shows in `docker inspect` |
+| `COREV_UPDATE_URL` | where corev asks for the newest release: an address that answers like `https://api.github.com/repos/phuzle/corev/releases/latest` (the default), or `off` for never (see [upgrading](upgrading.md#new-version-notice)) |
 | `COREV_TRUST_PROXY=1` | trust `X-Forwarded-For` and `X-Forwarded-Proto` from a proxy in front (see [running](running.md#behind-a-proxy)) |
 
 Lose the master key, or the Personal passphrase, and the saved secrets can't be read. Back it up apart from the data; see [backup](backup.md).

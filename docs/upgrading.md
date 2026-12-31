@@ -1,6 +1,15 @@
 # Upgrading
 
-How to move corev to a new version with each install method, what happens to your data when it starts, and how to go back. There is no release yet: the commands for Homebrew, Scoop, the install scripts and Docker apply once corev is released. corev doesn't check for updates; you upgrade by hand.
+How to move corev to a new version with each install method, what happens to your data when it starts, and how to go back. There is no release yet: the commands for Homebrew, Scoop, the install scripts and Docker apply once corev is released. corev tells you about a new version and never installs one; you upgrade by hand.
+
+## New version notice
+
+When a newer release is out, corev shows a notice above every page with the release notes and the command for the way you installed it. It's only a notice: nothing is blocked, and an old version keeps working. Close it and it stays away until the next version. On an Enterprise server only instance admins see it.
+
+- **What is asked.** corev reads `https://api.github.com/repos/phuzle/corev/releases/latest` when it starts and once a day. The request says nothing about your install, not even its version; like any request, it shows GitHub your server's address.
+- **Turning it off.** System → Maintenance → Updates, or `COREV_UPDATE_URL=off` on the server. Then nothing is asked.
+- **Another address.** `COREV_UPDATE_URL` can name a mirror that answers in the same format. In Enterprise a private address also has to be allowed in the instance's outbound settings.
+- **Offline** is fine: corev says nothing and tries again the next day. Pre-releases aren't offered, and builds from source don't check.
 
 ## Before you upgrade
 

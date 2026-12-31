@@ -45,6 +45,7 @@ import { initials, type Meta, rememberWorkspace, useMeta } from "./meta";
 import { FOOTER_NAV, INSTANCE_NAV, NAV_GROUPS, type NavItem, ORG_NAV, QUEUE } from "./nav";
 import { NewReviewProvider } from "./new-review";
 import { useNewReview } from "./new-review-context";
+import { UpdateNotice } from "./update-notice";
 
 function NavLink({ item, active, ws }: { item: NavItem; active?: string; ws: string }) {
   return (
@@ -561,6 +562,7 @@ export function AppShell() {
         <AppSidebar meta={meta} ws={ws} active={active} activeReview={active === "review" ? activeReview : undefined} />
         <SidebarInset className="min-w-0">
           <Header meta={meta} ws={ws} />
+          <UpdateNotice />
           <div id="content" className="mx-auto w-full max-w-7xl flex-1 p-4 pb-24 md:p-6 md:pb-24">
             <Suspense fallback={<PageFallback />}>
               <Outlet />

@@ -1,11 +1,12 @@
 // System → Maintenance: drain, compact the databases, prune old logs, and /metrics.
 // Built from the mockup's system/maintenance.tsx.
-import type { InstanceInfo, MaintenanceResult, PerTenant } from "@shared/connections";
+import type { InstanceInfo, MaintenanceResult, PerTenant, UpdateInfo } from "@shared/connections";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Activity, Check, CircleCheck, CirclePause, Eraser, Hammer, Hourglass, Minimize2, ScrollText, Stethoscope } from "lucide-react";
+import { Activity, Check, CircleArrowUp, CircleCheck, CirclePause, CloudOff, Eraser, Hammer, Hourglass, Minimize2, RefreshCw, ScrollText, Stethoscope } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
+import { UpdateCommand, updateKey, useUpdate } from "@/app/update-notice";
 import { Code, Kv } from "@/components/kit";
 import {
   AlertDialog,
@@ -105,6 +106,8 @@ export function MaintenanceTab({ onDatabase, error }: { onDatabase: () => void; 
         )}
       </Section>
 
+      <UpdatesSection error={error} />
+
       <Section
         title="Housekeeping"
         icon={<Hammer />}
@@ -173,6 +176,85 @@ export function MaintenanceTab({ onDatabase, error }: { onDatabase: () => void; 
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function UpdatesSection({ error }: { error: (e: Error) => React.ReactNode }) {
+  const q = useUpdate();
+  const qc = useQueryClient();
+  const set = (r: UpdateInfo) => qc.setQueryData(updateKey, r);
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => api<UpdateInfo>("/api/instance/update", { method: "PUT", body: { enabled } }),
+    onSuccess: set,
+    onError: (e) => toast.error("Couldn't change update checks", { description: e.message }),
+  });
+  const check = useMutation({
+    mutationFn: () => api<UpdateInfo>("/api/instance/update/check", { method: "POST" }),
+    onSuccess: set,
+    onError: (e) => toast.error("Couldn't check for updates", { description: e.message }),
+  });
+  if (q.error) return error(q.error);
+  const u = q.data;
+  const busy = toggle.isPending || check.isPending;
+  const status = !u
+    ? null
+    : u.locked === "source"
+      ? "This corev is built from source, so it doesn't check. Update it with git."
+      : u.locked === "env"
+        ? "Turned off by COREV_UPDATE_URL on the server."
+        : !u.enabled
+          ? "Off. corev asks nobody about new versions."
+          : u.available
+            ? `corev ${u.available.version} is ${u.available.security ? "a security update" : "available"}.`
+            : u.checked_at
+              ? "No newer version found."
+              : "Not checked yet.";
+  return (
+    <Section
+      title="Updates"
+      icon={<CircleArrowUp />}
+      description={u ? `This is corev ${u.current}. It never updates itself, and old versions keep working.` : undefined}
+      action={
+        u?.enabled && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => check.mutate()}>
+            {check.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />} Check now
+          </Button>
+        )
+      }
+    >
+      {!u ? (
+        <Skeleton className="h-14" />
+      ) : (
+        <div className="space-y-4">
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor="updates">Tell me about new versions</FieldLabel>
+              <FieldDescription>
+                corev asks {u.host ?? "the release server"} for the newest release when it starts and once a day. The request says nothing about this install.
+              </FieldDescription>
+            </FieldContent>
+            <Switch id="updates" checked={u.enabled} disabled={busy || !!u.locked} onCheckedChange={(v) => toggle.mutate(v)} />
+          </Field>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span className="flex items-center gap-1.5">
+              {u.available ? <CircleArrowUp className="size-4 text-primary" /> : u.enabled ? <CircleCheck className="size-4 text-muted-foreground" /> : <CirclePause className="size-4 text-muted-foreground" />} {status}
+            </span>
+            {u.enabled && u.checked_at && <span className="text-xs text-muted-foreground">Checked {ago(u.checked_at)}</span>}
+            {u.available?.url && (
+              <a href={u.available.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs underline underline-offset-3">
+                <ScrollText className="size-3.5" /> Release notes
+              </a>
+            )}
+          </div>
+          {u.enabled && u.error && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CloudOff className="size-3.5 shrink-0" /> The last check of {u.host} didn't work: {u.error}. corev tries again tomorrow.
+            </p>
+          )}
+          {u.available && <UpdateCommand install={u.available.install} />}
+        </div>
+      )}
+    </Section>
   );
 }
 
