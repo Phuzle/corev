@@ -13,14 +13,14 @@ import type { Handler } from "../worker/rpc";
 import { actorOf, type ApiArea, str } from "./types";
 
 // Third-party skill sources (T-18): git repos and private servers, what they offer, installs,
-// updates and approvals. Adding, checking and installing need skills.manage; approving a source
+// updates and approvals. Adding, editing, checking and installing need skills.manage; approving a source
 // or a skill version needs policy.manage (an admin). Secrets go in, never out.
 
 const sources = () => new SkillSources({ store: tenant().store, reviewer: skillReviewer(), accounts: gitAccounts, instance: EDITION === "enterprise" ? instanceSources : undefined });
 
 // How long each route that runs model checks waits for the worker, and the deadline the checks get:
 // 30 s less, so the writes after them land before the route gives up.
-const LIMIT = { check: 180_000, review: 300_000, install: 300_000, save: 180_000, rereview: 180_000, apply: 180_000 };
+const LIMIT = { check: 180_000, review: 300_000, install: 300_000, save: 180_000, rereview: 180_000, apply: 180_000, update: 180_000 };
 const deadline = (route: keyof typeof LIMIT) => Date.now() + LIMIT[route] - 30_000;
 
 /** Who is calling, whether they may approve, and whether they may lend a git account. Personal's single user always may. */
@@ -119,6 +119,12 @@ function input(p: any): SourceInput {
   return { name: str(p.name), type: p.type, url: str(p.url), ref: s(p.ref), subfolder: s(p.subfolder), auth: p.auth, auth_user: s(p.auth_user), secret: s(p.secret), ca: s(p.ca), host_key: s(p.host_key), key_id: s(p.key_id) };
 }
 
+/** An edit: a CA that isn't given stays as it is; null removes it. */
+const editInput = (p: any): SourceInput => ({ ...input(p), ca: p.ca === undefined ? undefined : typeof p.ca === "string" ? p.ca : null });
+
+/** The address an admin was shown when they approved, when the page sent it. */
+const seen = (v: any) => (typeof v?.url === "string" ? { url: v.url, ref: typeof v.ref === "string" ? v.ref : null, subfolder: typeof v.subfolder === "string" ? v.subfolder : null } : undefined);
+
 export const skillSources: ApiArea = {
   routes(app, call) {
     app.get("/api/w/:ws/skill-sources", async (c) => c.json(await call(c, "skills.sources.list")));
@@ -128,8 +134,9 @@ export const skillSources: ApiArea = {
     app.post("/api/w/:ws/skill-sources/deploy-key", async (c) => c.json(await call(c, "skills.sources.deploykey", {}, 30_000)));
     app.post("/api/w/:ws/skill-sources", async (c) => c.json(await call(c, "skills.sources.add", await c.req.json<any>(), 180_000)));
     app.post("/api/w/:ws/skill-sources/host-keys", async (c) => c.json(await call(c, "skills.sources.hostkeys", await c.req.json<any>(), 30_000)));
+    app.put("/api/w/:ws/skill-sources/:id", async (c) => c.json(await call(c, "skills.sources.update", { ...(await c.req.json<any>()), id: c.req.param("id") }, LIMIT.update)));
     app.delete("/api/w/:ws/skill-sources/:id", async (c) => c.json(await call(c, "skills.sources.remove", { id: c.req.param("id") })));
-    app.post("/api/w/:ws/skill-sources/:id/approve", async (c) => c.json(await call(c, "skills.sources.approve", { id: c.req.param("id") }, 180_000)));
+    app.post("/api/w/:ws/skill-sources/:id/approve", async (c) => c.json(await call(c, "skills.sources.approve", { id: c.req.param("id"), seen: (await c.req.json<any>().catch(() => ({})))?.seen }, 180_000)));
     app.post("/api/w/:ws/skill-sources/:id/check", async (c) => c.json(await call(c, "skills.sources.check", { id: c.req.param("id") }, LIMIT.check)));
     app.post("/api/w/:ws/skill-sources/:id/preview", async (c) => c.json(await call(c, "skills.sources.preview", { id: c.req.param("id") }, 180_000)));
     app.post("/api/w/:ws/skill-sources/:id/review", async (c) => c.json(await call(c, "skills.sources.review", { id: c.req.param("id"), names: (await c.req.json<any>()).names }, LIMIT.review)));
@@ -165,17 +172,19 @@ const handlersOf = (): Record<string, Handler> => ({
   "skills.sources.list": async () => ({ sources: await sources().list() }),
   "skills.sources.accounts": async () => ({ accounts: await gitAccounts.list() }),
   "skills.sources.offers": async () => ({ sources: await sources().offers() }),
-  "skills.sources.test": (p) => sources().test(input(p), actor(p)),
+  // With an id it's an edit of that source: what the edit leaves out is kept, as in update.
+  "skills.sources.test": (p) => (p.id ? sources().test(editInput(p), actor(p), str(p.id)) : sources().test(input(p), actor(p))),
   "skills.sources.deploykey": () => sources().newDeployKey(),
   "skills.sources.review": (p) => sources().review(str(p.id), names(p.names), { deadline: deadline("review") }),
   "skills.sources.files": (p) => sources().reviewText(str(p.id), str(p.name), str(p.checksum)),
   "skills.sources.hostkeys": async (p) => ({ keys: await sources().hostKeys(str(p.url)) }),
   "skills.sources.add": (p) => sources().add(input(p), actor(p)),
+  "skills.sources.update": (p) => sources().update(str(p.id), editInput(p), actor(p), { deadline: deadline("update") }),
   "skills.sources.remove": async (p) => {
     await sources().remove(str(p.id), actorOf(p));
     return { ok: true };
   },
-  "skills.sources.approve": (p) => sources().approve(str(p.id), actorOf(p)),
+  "skills.sources.approve": (p) => sources().approve(str(p.id), actorOf(p), seen(p.seen)),
   "skills.sources.check": (p) => sources().check(str(p.id), actorOf(p), { deadline: deadline("check") }),
   "skills.sources.preview": (p) => sources().preview(str(p.id)),
   "skills.sources.install": (p) => sources().install(str(p.id), names(p.names), actor(p), { pin: typeof p.pin === "string" ? p.pin : undefined, deadline: deadline("install") }),

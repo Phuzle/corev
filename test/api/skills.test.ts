@@ -265,4 +265,22 @@ describe("skills through the API", () => {
     expect(clash.exists).toBe("builtin");
     expect((await req("/skills/import/preview", { method: "POST", body: { text: "" } })).status).toBe(400);
   });
+
+  test("a source is edited in place: its sign-in stays with its address and never comes back", async () => {
+    // Nothing listens there, so each check fails at once; the edits are saved all the same.
+    const url = "https://127.0.0.1:9/skills/index.json";
+    const secret = ["fake", "source", "token"].join("-");
+    const body = { name: "acme", type: "server", url, auth: "bearer" };
+    const { source } = (await (await req("/skill-sources", { method: "POST", body: { ...body, secret } })).json()) as any;
+    const r = await req(`/skill-sources/${source.id}`, { method: "PUT", body: { ...body, name: "platform" } });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ source: { id: source.id, name: "platform", has_secret: true, status: { state: "error" } } });
+    const moved = await req(`/skill-sources/${source.id}`, { method: "PUT", body: { ...body, name: "platform", url: "https://127.0.0.1:19/index.json" } });
+    expect(moved.status).toBe(400);
+    expect(((await moved.json()) as any).error).toContain("enter the sign-in again");
+    expect((await req("/skill-sources/nope", { method: "PUT", body })).status).toBe(404);
+    const all = JSON.stringify([await (await req("/skill-sources")).json(), await (await req("/audit")).json()]);
+    expect(all).toContain("skill_source.update");
+    expect(all).not.toContain(secret);
+  });
 });
