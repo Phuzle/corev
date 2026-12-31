@@ -1,0 +1,154 @@
+# corev on Kubernetes. docs/kubernetes.md has the steps; every secret here is the name of a Secret you made,
+# never the secret itself.
+
+# enterprise: people sign in. personal: no sign-in, so whoever reaches it can use it.
+edition: enterprise
+personal:
+  # Put corev Personal behind an ingress though it has no sign-in (say, behind a proxy that has one).
+  exposeWithoutSignIn: false
+
+image:
+  # Empty: ghcr.io/phuzle/corev-enterprise, or ghcr.io/phuzle/corev for personal.
+  repository: ""
+  # Empty: the chart's appVersion.
+  tag: ""
+  # sha256:…: pins the exact image; wins over tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# single: one pod does everything, with SQLite on a volume, or PostgreSQL when database.* is set.
+# replicas: web and worker pods, on PostgreSQL.
+mode: single
+
+# The key that encrypts every other key. Make it once, keep a copy elsewhere:
+#   kubectl create secret generic corev-master-key --from-literal=key="$(openssl rand -base64 32)"
+masterKey:
+  existingSecret: ""
+  key: key
+
+# PostgreSQL. Give the whole URL in a Secret, or the URL here without a password and the password in a Secret.
+database:
+  urlSecret:
+    name: ""
+    key: url
+  url: ""
+  passwordSecret:
+    name: ""
+    key: password
+  # The server's CA certificates (RDS, Cloud SQL and Azure publish theirs), in a ConfigMap.
+  caConfigMap:
+    name: ""
+    key: ca.pem
+  # Connections each process keeps at most. Empty: 10.
+  pool: ""
+
+# The name people open corev at. Requests for another name are refused.
+host: ""
+extraHosts: []
+
+ingress:
+  enabled: false
+  className: ""
+  # Live updates are a stream: turn response buffering off, and allow long reads, if your controller limits them.
+  annotations: {}
+  # The Secret with the certificate for `host`. Empty: no TLS here (it ends somewhere before).
+  tlsSecret: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+# mode: single
+single:
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 4Gi }
+  persistence:
+    # Off: with PostgreSQL nothing on the volume must be kept.
+    enabled: true
+    size: 10Gi
+    storageClass: ""
+    existingClaim: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# mode: replicas
+web:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  autoscaling:
+    enabled: false
+    min: 2
+    max: 6
+    cpu: 70
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  replicas: 2
+  # How long running reviews may finish when a pod is asked to stop. The pod gets a minute more than this.
+  drainSeconds: 600
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 4Gi }
+  autoscaling:
+    enabled: false
+    min: 2
+    max: 10
+    # Percent of the requested CPU. 0: not by CPU.
+    cpu: 70
+    # Reviews that wait, per pod. Needs an adapter that serves corev_queue_depth to the autoscaler
+    # (prometheus-adapter, say) and metrics.enabled. 0: not by queue.
+    queuePerPod: 0
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Empty: set on the System page.
+capacity:
+  # Workspaces running at once, per worker pod.
+  workers: ""
+  # Model calls at once, over all pods.
+  concurrency: ""
+  # git, gh and glab processes at once, per worker pod.
+  sandboxes: ""
+
+metrics:
+  enabled: false
+  # Scrapers send this as a bearer token. Without it, anyone who reaches a pod can read the metrics.
+  tokenSecret:
+    name: ""
+    key: token
+  # For the Prometheus operator.
+  podMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+networkPolicy:
+  # Worker pods take connections only from this release's web pods, and from metricsFrom.
+  enabled: true
+  # Who may scrape, as NetworkPolicy peers: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
+  metricsFrom: []
+
+serviceAccount:
+  # corev doesn't call the Kubernetes API, so its account has no rights and no token is mounted.
+  create: true
+  name: ""
+  annotations: {}
+
+podDisruptionBudget:
+  enabled: true
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+
+# More settings (docs/configuration.md), as Kubernetes env entries: name with value or valueFrom.
+extraEnv: []

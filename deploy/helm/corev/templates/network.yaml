@@ -1,0 +1,84 @@
+{{- $front := eq .Values.mode "replicas" | ternary "web" "all" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "corev.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "corev.selector" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $front }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "corev.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecret }}
+  tls:
+    - hosts: {{ concat (list $.Values.host) $.Values.extraHosts | toJson }}
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    {{- range concat (list .Values.host) .Values.extraHosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "corev.name" $ }}
+                port:
+                  name: http
+    {{- end }}
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (eq .Values.mode "replicas") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "corev.name" . }}-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "corev.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "corev.selector" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "corev.selector" . | nindent 14 }}
+              app.kubernetes.io/component: web
+        {{- with .Values.networkPolicy.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - port: http
+{{- end }}

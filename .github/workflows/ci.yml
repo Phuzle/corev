@@ -56,6 +56,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run skills
       - run: bun scripts/db-generate.ts --check
-      - run: bun test test/store test/ci
+      - run: bun test test/store test/ci test/cluster
 
   # The Docker images and the release binaries of both editions are built by build.yml.

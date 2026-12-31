@@ -1,0 +1,24 @@
+{{- $name := include "corev.name" . }}
+{{- $front := eq .Values.mode "replicas" | ternary "web" "all" }}
+{{- if .Values.ingress.enabled }}
+corev will be at {{ if .Values.ingress.tlsSecret }}https{{ else }}http{{ end }}://{{ .Values.host }}
+{{- else }}
+corev has no ingress. To open it from here:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $name }} 4985:{{ .Values.service.port }}
+
+then http://corev.localhost:4985
+{{- end }}
+{{- if eq .Values.edition "enterprise" }}
+
+The first person to open the setup link becomes the instance admin. It works for 24 hours, and only the newest pod has it:
+
+  kubectl -n {{ .Release.Namespace }} exec "$(kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component={{ $front }} --sort-by=.metadata.creationTimestamp -o name | tail -1)" -- cat /data/setup-link
+{{- else }}
+
+corev Personal has no sign-in: whoever reaches this service can use it and its keys.
+{{- end }}
+{{- if and (eq .Values.mode "single") (not (include "corev.postgres" .)) (not .Values.single.persistence.enabled) }}
+
+WARNING: SQLite without a volume: every review and setting is gone when the pod restarts. Turn single.persistence.enabled on.
+{{- end }}

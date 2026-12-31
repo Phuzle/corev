@@ -1,0 +1,35 @@
+{{- include "corev.check" . }}
+{{- $roles := eq .Values.mode "replicas" | ternary (list "web" "worker") (list "all") }}
+{{- range $role := $roles }}
+{{- $v := eq $role "all" | ternary $.Values.single (index $.Values $role) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "corev.name" $ }}{{ if ne $role "all" }}-{{ $role }}{{ end }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "corev.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  {{- if eq $role "all" }}
+  # One at a time: two would run every workspace twice, and SQLite can't be shared.
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  {{- if not $v.autoscaling.enabled }}
+  replicas: {{ $v.replicas }}
+  {{- end }}
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "corev.selector" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $role }}
+  template:
+    {{- include "corev.pod" (dict "root" $ "role" $role "v" $v) | nindent 4 }}
+{{- end }}

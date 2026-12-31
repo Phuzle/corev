@@ -1,0 +1,13 @@
+image: { tag: test }
+mode: replicas
+masterKey: { existingSecret: corev-master-key }
+database:
+  url: postgres://corev@db.example.com:5432/corev
+  passwordSecret: { name: corev-db }
+  caConfigMap: { name: db-ca }
+host: corev.example.com
+ingress: { enabled: true, className: nginx, tlsSecret: corev-tls }
+metrics: { enabled: true, tokenSecret: { name: corev-metrics }, podMonitor: { enabled: true } }
+web: { autoscaling: { enabled: true } }
+worker: { autoscaling: { enabled: true, queuePerPod: 4 } }
+capacity: { workers: 8, concurrency: 32 }

@@ -37,6 +37,8 @@ On the worker servers:
 corev-enterprise serve --role=worker --host=0.0.0.0
 ```
 
+On Kubernetes, the [Helm chart](kubernetes.md) sets this up.
+
 The load balancer needs no sticky sessions. Point its health check at `/readyz`: it answers 503 while a replica is leaving or can't reach the database. `/healthz` only says that the process is alive.
 
 ## How work is spread
