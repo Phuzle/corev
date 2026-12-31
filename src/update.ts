@@ -93,7 +93,7 @@ export function installOf(version: string, o: { exe?: string; platform?: string;
   const exe = o.exe ?? real(process.execPath);
   const bin = edition === "enterprise" ? "corev-enterprise" : "corev";
   const image = `ghcr.io/phuzle/${bin}:${version}`;
-  if (deploy === "kubernetes") return { kind: "kubernetes", command: image, hint: "Set this image in your deployment or Helm values, then roll it out." };
+  if (deploy === "kubernetes") return { kind: "kubernetes", command: image, hint: `With the Helm chart: helm upgrade with --set image.tag=${version}. Otherwise set this image in your deployment and roll it out.` };
   if (deploy === "docker") return { kind: "docker", command: `docker pull ${image}`, hint: "Then start the container again from this image, with the same volume and options." };
   if (/[\\/]scoop[\\/]/i.test(exe)) return { kind: "scoop", command: `${bin} down; scoop update ${bin}; ${bin}`, hint: "Add the options you start corev with." };
   if (/\/(Cellar|linuxbrew)\//.test(exe)) return { kind: "homebrew", command: `brew update && brew upgrade ${bin}`, hint: `Then restart it: brew services restart ${bin}, or ${bin} down and ${bin}.` };
