@@ -159,7 +159,7 @@ export const skills: ApiArea = {
         const may = await new SkillSources({ store: tenant().store }).mayEnable(name);
         if (!may.ok) throw new HttpError(403, `"${name}" can't be turned on: ${may.why}`);
         const e = (await libraryView(tenant().store)).entries.find((x) => x.skill.ref === name);
-        if (e?.market?.status === "revoked" && !e.state?.allow_revoked) throw new HttpError(409, `"${name}" was revoked${e.market.reason ? `: ${e.market.reason}` : ""}. An admin can turn it back on from the Skills page`);
+        if (e?.market?.status === "revoked" && !e.state?.allow_revoked) throw new HttpError(409, `"${name}" was revoked${e.market.reason ? `: ${e.market.reason.replace(/\.$/, "")}` : ""}. An admin can turn it back on from the Skills page`);
       }
       // Turned off, a revoked skill needs an admin again.
       await store().setState(name, { enabled: p.enabled, ...(p.enabled ? {} : { allow_revoked: false }) }, actorOf(p));
