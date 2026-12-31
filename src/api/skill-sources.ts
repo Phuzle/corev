@@ -1,3 +1,4 @@
+import { raise } from "../alerts/worker";
 import { type Actor, can } from "../auth/rbac";
 import { HttpError } from "../exec";
 import { skillReviewer } from "../review";
@@ -6,7 +7,7 @@ import { EDITION } from "../edition";
 import { hostAccount, listAccounts } from "../hosts/accounts";
 import { githubToken } from "../providers/github";
 import { token as gitlabToken } from "../providers/gitlab";
-import { type GitAccount, type GitAccounts, type InstanceSourceInfo, type InstanceSources, SkillSources, type Snapshot, type SourceInput, startSourceChecks } from "../skills/sources";
+import { type GitAccount, type GitAccounts, type InstanceSourceInfo, type InstanceSources, SkillSources, type Snapshot, type SourceInput, startSourceChecks, type WaitingForApproval } from "../skills/sources";
 import type { ImportInput } from "../skills/sources/import";
 import { tenant } from "../worker/context";
 import type { Handler } from "../worker/rpc";
@@ -16,7 +17,10 @@ import { actorOf, type ApiArea, str } from "./types";
 // updates and approvals. Adding, editing, checking and installing need skills.manage; approving a source
 // or a skill version needs policy.manage (an admin). Secrets go in, never out.
 
-const sources = () => new SkillSources({ store: tenant().store, reviewer: skillReviewer(), accounts: gitAccounts, instance: EDITION === "enterprise" ? instanceSources : undefined });
+const sources = () =>
+  new SkillSources({ store: tenant().store, reviewer: skillReviewer(), accounts: gitAccounts, ...(EDITION === "enterprise" ? { instance: instanceSources, onWaiting: alertAdmins } : {}) });
+
+const alertAdmins = ({ by, ...data }: WaitingForApproval) => raise("agents.skill.needs_approval", { data, actor: { name: by } });
 
 // How long each route that runs model checks waits for the worker, and the deadline the checks get:
 // 30 s less, so the writes after them land before the route gives up.

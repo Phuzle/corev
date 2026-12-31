@@ -6,6 +6,7 @@ import { secretKeys } from "../alerts/store";
 import { checkEdit, validateSubscription } from "../alerts/subscriptions";
 import { CHANNEL_TYPES, type ChannelType, isChannelType } from "../alerts/types";
 import { alerts, logTest, setBaseUrl, wireAlerts, withSmtp } from "../alerts/worker";
+import { EDITION } from "../edition";
 import { costOf, priceLookup } from "../engine/history";
 import { HttpError } from "../exec";
 import { redactText } from "../policy/redact";
@@ -42,6 +43,8 @@ const RAISED = new Set([
   "limits.budget.80",
   "limits.budget.100",
   "limits.rate_limited",
+  // Approvals are Enterprise: Personal's one user is always the admin.
+  ...(EDITION === "enterprise" ? ["agents.skill.needs_approval"] : []),
 ]);
 
 const origin = (c: Context) => `http://${c.req.header("host")}`;

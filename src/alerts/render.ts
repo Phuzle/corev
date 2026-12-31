@@ -193,6 +193,22 @@ function describe(e: AlertEvent, tenant: string): Described {
       add("Kind", d.kind), add("Name", d.name), add("Change", d.change);
       break;
     }
+    case "agents.skill.needs_approval": {
+      const d = e.data;
+      const who = e.actor?.name ?? "Someone";
+      const skills = d.skills ?? [];
+      const what = skills.length === 1 ? `the skill ${skills[0]}` : plural(skills.length, "skill");
+      if (d.kind === "source") {
+        title = `Skill source ${d.source} needs approval`;
+        summary = `${who} ${d.change === "new" ? "added" : "changed"} the skill source ${d.source}${d.host ? ` (${d.host})` : ""}. Its skills stay hidden until an admin approves it.`;
+      } else {
+        title = `${cap(what.replace(/^the /, ""))} ${skills.length === 1 ? "needs" : "need"} approval`;
+        summary = `${who} ${d.change === "new" ? "installed" : "updated"} ${what} from ${d.source}. ${skills.length === 1 ? "It stays" : "They stay"} off until an admin approves ${skills.length === 1 ? "it" : "them"}.`;
+      }
+      add("Skills", skills.length > 10 ? [...skills.slice(0, 10), `and ${skills.length - 10} more`] : skills);
+      add("Source", d.source), add("Host", d.host), add("Version", d.pin && d.pin.replace(/^sha256:/, "").slice(0, 12)), add("By", e.actor?.name);
+      break;
+    }
     case "review.started": {
       const d = e.data;
       title = `Review started${onRepo(e)}`;
@@ -306,6 +322,7 @@ export function defaultPath(e: AlertEvent): string {
   if (id && (e.type.startsWith("review.") || e.type.startsWith("agents.run.") || e.type === "limits.guardrail.triggered"))
     return `${ws(e.tenant)}/reviews/${encodeURIComponent(id)}`;
   if (e.type === "agents.connector.error") return `${ws(e.tenant)}/connectors`;
+  if (e.type === "agents.skill.needs_approval") return `${ws(e.tenant)}/skills?${e.data.kind === "source" ? "tab=market&view=sources" : "state=approval"}`;
   if (e.type.startsWith("agents.")) return `${ws(e.tenant)}/agents`;
   if (e.type.startsWith("limits.")) return `${ws(e.tenant)}/usage`;
   return `${ws(e.tenant)}/alerts`;

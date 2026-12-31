@@ -234,6 +234,8 @@ describe("governance API", () => {
     const c = (await get("/alerts/catalog")).body;
     expect(c.events.find((e: any) => e.type === "review.failed").raised).toBe(true);
     expect(c.events.find((e: any) => e.type === "auth.signin.failed").raised).toBe(false);
+    // Personal has nobody to approve a skill.
+    expect(c.events.find((e: any) => e.type === "agents.skill.needs_approval").raised).toBe(false);
     expect(c.channel_types.find((t: any) => t.type === "email").secret_fields).toEqual([]);
   });
 });

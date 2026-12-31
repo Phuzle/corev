@@ -4,7 +4,7 @@ import { wsRoute } from "@/app/root";
 export type SkillsTab = "library" | "market";
 /** Multi-value filters on the library, comma-joined in the address (rules: Data views). */
 const LISTS = ["source", "kind", "lang", "agent", "state"] as const;
-type SkillsSearch = { tab?: SkillsTab } & Partial<Record<(typeof LISTS)[number], string>>;
+type SkillsSearch = { tab?: SkillsTab; view?: "sources" } & Partial<Record<(typeof LISTS)[number], string>>;
 /** The single ?filter= links from before map onto the lists. */
 const LEGACY: Record<string, Partial<SkillsSearch>> = { builtin: { source: "builtin" }, yours: { source: "yours" }, language: { kind: "language" }, off: { state: "off" } };
 const list = (v: unknown) => (typeof v === "string" && v ? v : Array.isArray(v) && v.length ? v.join(",") : undefined);
@@ -17,6 +17,7 @@ export const skillsRoute = createRoute({
     ...(typeof s.filter === "string" ? LEGACY[s.filter] : undefined),
     ...Object.fromEntries(LISTS.map((k) => [k, list(s[k])]).filter(([, v]) => v)),
     tab: s.tab === "market" ? "market" : undefined,
+    view: s.tab === "market" && s.view === "sources" ? "sources" : undefined,
   }),
   component: lazyRouteComponent(() => import("./skills-page")),
 });

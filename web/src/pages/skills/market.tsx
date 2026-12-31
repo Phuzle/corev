@@ -1,8 +1,9 @@
 // The Marketplace tab: Browse (skills from every allowed source) and Sources. Built from the mockup's skill-market.tsx.
+import { useNavigate } from "@tanstack/react-router";
 import { LayoutGrid, Server } from "lucide-react";
-import { useState } from "react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useCan } from "@/lib/can";
+import { skillsRoute } from "./routes";
 import { useOffers, useInstalls, useSourcePolicy, useSources, useUpdates } from "./sources/api";
 import { Browse } from "./sources/browse";
 import { type SourceRow, SourcesView } from "./sources/sources-view";
@@ -10,7 +11,10 @@ import { type SourceRow, SourcesView } from "./sources/sources-view";
 type View = "browse" | "sources";
 
 export function Marketplace({ ws, onUpdates }: { ws: string; onUpdates: () => void }) {
-  const [view, setView] = useState<View>("browse");
+  // In the address, so an approval alert can open Sources.
+  const { view = "browse" } = skillsRoute.useSearch();
+  const navigate = useNavigate({ from: skillsRoute.fullPath });
+  const setView = (v: View) => void navigate({ search: (s) => ({ ...s, view: v === "sources" ? v : undefined }), replace: true });
   const can = useCan(ws);
   const pol = useSourcePolicy(ws);
   const sources = useSources(ws);
