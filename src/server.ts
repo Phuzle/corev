@@ -16,7 +16,7 @@ import { assets } from "./assets.gen";
 import { type Capacity, CAPACITY_KINDS, type CapacityKind } from "./capacity";
 import { ANTHROPIC_MODELS, EFFORTS } from "./config";
 import { randomToken } from "./crypto";
-import { COPYRIGHT, EDITION, TENANT_WORD, VERSION } from "./edition";
+import { COPYRIGHT, EDITION, SITE_URL, TENANT_WORD, VERSION } from "./edition";
 import { enterprise } from "./edition-ext";
 import { HttpError } from "./exec";
 import { paths } from "./paths";
@@ -205,6 +205,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       version: VERSION,
       edition: EDITION,
       copyright: COPYRIGHT,
+      site_url: SITE_URL,
       tenant_word: TENANT_WORD,
       config_dir: signedIn && (!ent || me?.instance_admin) ? paths.dir : null,
       me: ent && me ? { id: me.id, name: me.name, email: me.email ?? null, kind: me.kind, instance_admin: !!me.instance_admin, ...signin } : null,

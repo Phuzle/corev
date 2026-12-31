@@ -55,7 +55,7 @@ export default function UpdatePage() {
     try {
       await api(wsPath(ws, "/skill-updates/apply"), { body: { ref: u.ref } });
       toast.success(`Updated ${u.ref}${u.to.version !== u.from.version ? ` to v${u.to.version}` : ""}`, {
-        description: needsAdmin ? "It's off until an admin approves this version. corev doesn't notify them, so let them know." : `Pinned to ${shortPin(u.to.pin)}. It stays on or off as it was.`,
+        description: needsAdmin ? "It's off until an admin approves this version. corev tells them if there's an alert for it; otherwise, let them know." : `Pinned to ${shortPin(u.to.pin)}. It stays on or off as it was.`,
       });
       refresh();
       back();

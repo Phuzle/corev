@@ -599,7 +599,7 @@ function InstallReviewBody({ ws, request, onDone, onCancel }: { ws: string; requ
         toast.success(`${label} saved and on`, { description: `Agents can load ${it} from the next run.` });
       } else {
         toast.success(`Saved ${label}, off`, {
-          description: needsAdmin && !pol.canManage ? `An admin turns ${it} on from Skills: corev doesn't notify admins, so let them know.` : `No agent loads ${it} until someone turns ${it} on in Skills.`,
+          description: needsAdmin && !pol.canManage ? `An admin approves ${it} in Skills. corev tells them if there's an alert for it; otherwise, let them know.` : `No agent loads ${it} until someone turns ${it} on in Skills.`,
         });
       }
       for (const k of SOURCE_AREAS) void qc.invalidateQueries({ queryKey: qk(ws, ...k) });

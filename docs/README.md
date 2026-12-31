@@ -23,6 +23,7 @@ corev is source-available, not open source. The core and the Personal edition ar
 | [Editions](editions.md) | Personal and Enterprise, and their licences |
 | [Git hosts](git-hosts.md) | GitHub, GitLab, Gitea, Forgejo, Bitbucket, Azure DevOps, local git, triggers |
 | [Models](models.md) | Model connectors, local models, guardrails |
+| [Skills](skills.md) | Marketplace and repo skills, sources, imports, the install review, updates, approval |
 | [Integrations](integrations.md) | Chat apps, issue trackers, email, webhooks, alerts |
 | [MCP server](mcp.md) | corev's own MCP server for Claude Code and other agents |
 | [CI](ci.md) | `corev review`, the GitHub Action, the GitLab CI template |
