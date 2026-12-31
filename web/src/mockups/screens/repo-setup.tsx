@@ -32,6 +32,7 @@ import { useNav } from "../lib/nav";
 import { DetectedStack } from "../repo/detected";
 import { RedetectButton, RedetectStatus } from "../repo/parts";
 import { useRedetect } from "../repo/redetect";
+import { PrDescriptionCard } from "../repo/pr-description";
 import { ProposedSetup, type SetupMode } from "../repo/setup";
 import { autoSetup, detection, firstPr, folders, languages, type PartId, parts, plural, ruleFiles, seededEdits, setupAdmins, setupMember, stackGroups, updateSuggestions } from "../repo/stack";
 import { UpdateCard } from "../repo/updates";
@@ -371,6 +372,12 @@ function Page() {
           />
         )}
       </section>
+
+      {!update && (
+        <section className="mt-8">
+          <PrDescriptionCard readOnly={member} autoLocked={enterprise} />
+        </section>
+      )}
 
       {/* Sticky bars sit above the mock bar. */}
       {mode === "suggest" && (
