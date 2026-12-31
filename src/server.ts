@@ -478,10 +478,9 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.post("/api/w/:ws/connectors/:id/test", async (c) => c.json(await call(c, "connectors.test", { id: c.req.param("id") }, 60_000)));
   app.get("/api/w/:ws/connectors/:id/models", async (c) => c.json(await call(c, "connectors.models", { id: c.req.param("id") }, 60_000)));
   app.post("/api/w/:ws/connectors/:id/probe", async (c) => c.json(await call(c, "connectors.probe", { id: c.req.param("id"), model: (await c.req.json<any>()).model }, 60_000)));
-  app.put("/api/w/:ws/prices", async (c) => {
-    const b = await c.req.json<any>();
-    return c.json(await call(c, "prices.set", { model: b.model, price: b.price }));
-  });
+  app.get("/api/w/:ws/connectors/:id/prices", async (c) => c.json(await call(c, "prices.check", { id: c.req.param("id") }, 60_000)));
+  app.put("/api/w/:ws/connectors/:id/prices", async (c) => c.json(await call(c, "prices.set", { id: c.req.param("id"), rows: (await c.req.json<any>()).rows })));
+  app.get("/api/w/:ws/prices", async (c) => c.json(await call(c, "prices.entries")));
   app.post("/api/w/:ws/prices/refresh", async (c) => c.json(await call(c, "prices.refresh", {}, 60_000)));
   app.get("/api/w/:ws/reviews/:id", async (c) => c.json(await call(c, "reviews.get", { id: c.req.param("id") })));
   app.get("/api/w/:ws/reviews/:id/markdown", async (c) => c.text(await call<string>(c, "reviews.markdown", { id: c.req.param("id") })));

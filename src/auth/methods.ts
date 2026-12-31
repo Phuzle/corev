@@ -14,7 +14,7 @@ const of = (rule: MethodRule, names: string[]) => Object.fromEntries(names.map((
 
 export const METHOD_PERMS: Record<string, MethodRule> = {
   ...of("member", [
-    "identity", "lists", "list", "settings.get", "agents.list", "agents.history", "agents.stats", "connectors.list", "connectors.models",
+    "identity", "lists", "list", "settings.get", "agents.list", "agents.history", "agents.stats", "connectors.list", "connectors.models", "prices.check", "prices.entries",
     "skills.list", "skills.get", "skills.route", "repos.list", "policy.resolved", "policy.layer", "governance.registry", "governance.scopes",
     "usage.now", "governance.usage.history", "governance.alerts.catalog", "hosts.list", "hosts.resolve", "triggers.list", "triggers.events",
     "github.installations", "github.login.state", "governance.guardrails.try",

@@ -8,7 +8,7 @@ A connector is one provider account: a type, a base URL, and a key. Agents name 
 
 Keys are stored encrypted in the workspace and sent only to that provider. You can replace or remove a key, but corev never shows it again.
 
-To add one: **Models → Add connector**, pick a provider, fill in its fields, then **Test**.
+To add one: **Models → Add connector**, pick a provider, fill in its fields, test it, then [check the prices](#checking-the-matches).
 
 ## Providers
 
@@ -58,7 +58,7 @@ Change the base URL when the server runs elsewhere.
 ## Listing models, testing, probing
 
 - **Test** checks that corev can reach the provider and sign in. It lists the provider's models, or, for Bedrock, Vertex and Azure OpenAI, sends one 16-token request to the test model (or deployment). A failed test says what to check: the key, the base URL, the region and project, or a rate limit.
-- **List models** fetches the provider's model list (Ollama through its own API). Use it to set a price per model and to probe it.
+- **List models** fetches the provider's model list (Ollama through its own API). Use it to probe a model, or to open its price.
 - **Probe** checks what one model can do:
   - Claude models are known from the model id, so the probe costs nothing.
   - OpenAI-compatible models get two tiny live requests: one offering a tool, one asking for JSON that matches a schema.
@@ -76,15 +76,36 @@ OpenAI-compatible servers vary. When one refuses an optional request field (`jso
 
 A model's price per 1M tokens feeds the cost estimates and the monthly cost limit. corev looks for it in this order:
 
-1. **What you typed** on the connector's page, marked *Custom*. You need it only for a discount or another deal. The reset button (or empty boxes) goes back to the list price.
-2. **OpenRouter's public list**, marked *OpenRouter*. corev matches your model's name to an entry there: `claude-opus-5-5` is `anthropic/claude-opus-5.5`, and dates, regions and version suffixes are ignored. When two entries fit, or none does, the price stays empty: no price is better than a wrong one.
+1. **What you typed**, marked *Custom*. You need it only for a discount or another deal, or for a model that isn't on the list. **Reset** (or empty boxes) goes back to the list price.
+2. **OpenRouter's public list**: the entry you accepted or picked for the model, or else the one entry that clearly fits its name. `claude-opus-5-5` is `anthropic/claude-opus-5.5`; dates, regions and version suffixes are ignored.
 3. The few prices corev knows by itself.
 
-Local models are free.
+When several entries could fit, or none does, the model has no price until you give it one: no price is better than a wrong one. Runs still work, and show no cost for it. Local models are free.
+
+### Checking the matches
+
+**Check prices** is the last step when you add a connector. Later, open it from the connector's menu, from **N prices to check** on its card, or by clicking a price in the model table. It sorts the models into four groups:
+
+| Group | What it means |
+| --- | --- |
+| Please confirm | Several entries could fit. Pick one, or **None of these** |
+| Close matches | The names differ a little. A note says how, such as a date that was ignored |
+| No match | Nothing on the list fits. Type a price or search the list |
+| Exact matches | The same name. Folded away, with a search |
+
+- The search button on a row picks any other entry from the list. The undo button drops a match: the model then has no price, and corev doesn't suggest a match for it again.
+- Saving accepts the matches you left as they are. You can skip the step: what was filled in is kept, and the open questions stay without a price.
+- An accepted match follows the list as its price changes. If the entry leaves the list, the model keeps its last price and is marked.
+- **N prices to check** counts the models without a price, and those whose entry left the list. Models the provider adds later are counted too; corev looks for them about once a day.
+- If the list can't be loaded, the step is skipped and the card says so, with **Try again**.
+
+Changing prices needs `connectors.manage`. corev keeps who chose each match and when, and the audit log records every save (`prices.set`).
+
+### Good to know
 
 - For Groq, Together, Fireworks, Cerebras and other providers that run someone else's models, OpenRouter's price can differ from theirs. The page says so.
 - Some models cost more for long prompts or at certain hours. corev counts their base price and marks them.
-- **Cached tokens** have their own prices, behind the button next to the boxes. Without one, they follow the input price in the proportion the list has.
+- **Cached tokens** have their own prices, in the cache read and cache write boxes. Without one, they follow the input price in the proportion the list has.
 - A run's cost is fixed when it ends: a price that changes later doesn't change past spending or limits.
 
 corev asks openrouter.ai for the list about once a day, once for the whole instance; the request says nothing about your corev or its models. To turn it off, use the instance policy **Prices from OpenRouter** or set `COREV_PRICES_URL=off` ([configuration](configuration.md)). Without a connection the last list stays in use.

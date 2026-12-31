@@ -1,17 +1,16 @@
-import type { ConnectorInput, ConnectorModel, ConnectorPreset, ConnectorProbe, ConnectorsResponse, ConnectorTest, ListPrice, ModelPrice, PriceListInfo, SavedConnector, TypedPrice } from "@shared/connections";
+import type { ConnectorInput, ConnectorModel, ConnectorPreset, ConnectorProbe, ConnectorsResponse, ConnectorTest, SavedConnector } from "@shared/connections";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
+  ArrowRight,
   Ban,
   Braces,
   Check,
   ChevronLeft,
   CircleCheck,
+  CircleDollarSign,
   Cloud,
-  CloudOff,
   Cpu,
-  DatabaseZap,
-  Download,
   ExternalLink,
   FilterX,
   FlaskConical,
@@ -25,9 +24,7 @@ import {
   Pencil,
   Plug,
   Plus,
-  RefreshCw,
   Replace,
-  RotateCcw,
   Save,
   ScanSearch,
   Search,
@@ -38,7 +35,6 @@ import {
   Star,
   Trash2,
   TriangleAlert,
-  Upload,
   Wrench,
   X,
   Zap,
@@ -65,7 +61,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -74,8 +69,9 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Spinner } from "@/components/ui/spinner";
 import { useCan } from "@/lib/can";
 import { Need } from "@/lib/can-gate";
-import { ago, api, fmtTokens, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
-import { usePolicy, useSetPolicy, useWs } from "./hooks";
+import { api, fmtTokens, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
+import { CheckPrices, CheckPricesDialog, PriceCell, PricesLoading, PricesNote } from "./check-prices";
+import { listMissing, usePolicy, usePriceCheck, useSetPolicy, useWs } from "./hooks";
 import { CardsSkeleton, LoadError, Section, StatusIcon, Tip, Yes } from "./parts";
 
 // ───────────────────────── helpers ─────────────────────────
@@ -400,7 +396,7 @@ const foundColumns: Column<ConnectorModel>[] = [
 ];
 
 function AddConnectorDialog({ ws, open, onOpenChange, presets, taken, personal }: { ws: string; open: boolean; onOpenChange: (o: boolean) => void; presets: ConnectorPreset[]; taken: string[]; personal: boolean }) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [preset, setPreset] = useState<ConnectorPreset | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
   const [result, setResult] = useState<{ test: ConnectorTest; models?: ConnectorModel[] } | null>(null);
@@ -431,6 +427,15 @@ function AddConnectorDialog({ ws, open, onOpenChange, presets, taken, personal }
     },
   );
 
+  // Local models are free, so they have no prices step. Without the price list it is skipped, and the card says so.
+  const priced = step >= 3 && !!result?.test.ok && !!preset && !!form && !isLocal({ ...formToInput(preset, form), id: form.id, has_key: false }, preset);
+  const check = usePriceCheck(ws, form?.id ?? "", priced);
+  const noPrices = priced && (check.isError || (!!check.data && listMissing(check.data.list)));
+  const finish = (left = 0) => {
+    close(false);
+    toast.success(`Added ${form?.name || preset?.label}`, { description: left ? `${left} ${left === 1 ? "price" : "prices"} to check on its card` : undefined });
+  };
+
   const pick = (p: ConnectorPreset) => {
     setPreset(p);
     setForm(initialForm(p, undefined, taken));
@@ -439,21 +444,21 @@ function AddConnectorDialog({ ws, open, onOpenChange, presets, taken, personal }
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (preset && form) save.mutate({ p: preset, f: form });
+    if (step === 2 && preset && form) save.mutate({ p: preset, f: form });
   };
 
   const idOk = !!form && /^[a-z0-9][a-z0-9-]{0,47}$/.test(form.id) && form.id !== "workspace" && !taken.includes(form.id);
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="flex max-h-[90svh] flex-col sm:max-w-3xl">
+      <DialogContent className="flex max-h-[90svh] flex-col sm:max-w-3xl" onInteractOutside={(e) => step === 4 && e.preventDefault()}>
         <form onSubmit={submit} className="contents">
           <DialogHeader>
             <DialogTitle className="flex min-w-0 items-center gap-2">
               {step > 1 && <PresetIcon preset={preset ?? undefined} />}
-              <span className="min-w-0 truncate">{step === 1 ? "Add a model connector" : step === 2 ? `Connect ${preset?.label}` : `${form?.name || preset?.label}: test result`}</span>
+              <span className="min-w-0 truncate">{step === 1 ? "Add a model connector" : step === 2 ? `Connect ${preset?.label}` : step === 4 ? "Check prices" : `${form?.name || preset?.label}: test result`}</span>
             </DialogTitle>
-            <DialogDescription>{step === 1 ? "Pick a provider. It sets the base URL, how corev signs in and how models are listed." : step === 2 ? "corev saves the connector, then tests it and lists its models." : "Saved. Probe a model's capabilities and set prices on the connector."}</DialogDescription>
+            <DialogDescription>{step === 1 ? "Pick a provider. It sets the base URL, how corev signs in and how models are listed." : step === 2 ? "corev saves the connector, then tests it and lists its models." : step === 4 ? form?.name || preset?.label : "Saved. You can probe a model's capabilities on the connector."}</DialogDescription>
           </DialogHeader>
 
           <div className="-mx-4 min-h-0 flex-1 overflow-y-auto px-4">
@@ -491,9 +496,36 @@ function AddConnectorDialog({ ws, open, onOpenChange, presets, taken, personal }
             )}
             {step === 2 && preset && form && <ConnectorForm preset={preset} form={form} setForm={setForm} personal={personal} taken={taken} />}
             {step === 3 && result && <TestResultView test={result.test} models={result.models} url={form?.base_url || preset?.base_url} />}
+            {step === 3 && noPrices && (
+              <p role="status" className="mt-4 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                <TriangleAlert className="mt-px size-3.5 shrink-0" /> Couldn't load prices, so checking them is skipped. You can do it later from the connector's card.
+              </p>
+            )}
+            {step === 4 && !check.data && <PricesLoading />}
+            {step === 4 && preset && form && check.data && (
+              <CheckPrices
+                ws={ws}
+                connector={form.id}
+                seller={preset.label}
+                data={check.data}
+                onSaved={finish}
+                footer={({ left, save: savePrices, saving }) => (
+                  <div className="flex flex-col-reverse gap-2 border-t py-4 sm:flex-row sm:justify-end">
+                    <Button type="button" variant="outline" className="sm:mr-auto" disabled={saving} onClick={() => setStep(3)}>
+                      <ChevronLeft data-icon="inline-start" /> Back
+                    </Button>
+                    <Button type="button" variant={left ? "outline" : "default"} disabled={saving} onClick={savePrices}>
+                      {saving ? <Spinner data-icon="inline-start" /> : !left && <Check data-icon="inline-start" />}
+                      {left ? "Skip the rest and save" : "Save prices"}
+                      {left > 0 && <ArrowRight data-icon="inline-end" />}
+                    </Button>
+                  </div>
+                )}
+              />
+            )}
           </div>
 
-          {step > 1 && (
+          {(step === 2 || step === 3) && (
             <DialogFooter>
               {step === 2 ? (
                 <>
@@ -513,15 +545,15 @@ function AddConnectorDialog({ ws, open, onOpenChange, presets, taken, personal }
                       Keep it anyway
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      close(false);
-                      toast.success(`Added ${form?.name || preset?.label}`);
-                    }}
-                  >
-                    <Check data-icon="inline-start" /> Done
-                  </Button>
+                  {priced && !noPrices ? (
+                    <Button type="button" disabled={check.isPending} onClick={() => setStep(4)}>
+                      {check.isPending && <Spinner data-icon="inline-start" />} Check prices <ArrowRight data-icon="inline-end" />
+                    </Button>
+                  ) : (
+                    <Button type="button" onClick={() => finish()}>
+                      <Check data-icon="inline-start" /> Done
+                    </Button>
+                  )}
                 </>
               )}
             </DialogFooter>
@@ -634,6 +666,8 @@ interface ConnActions {
   onSetDefault: (r: ConnRow) => void;
   onEdit: (r: ConnRow) => void;
   onRemove: (r: ConnRow) => void;
+  /** One model's price, or all of them. */
+  onPrices: (r: ConnRow, model?: string) => void;
   defaultLocked: boolean;
 }
 
@@ -654,6 +688,11 @@ function ConnMenu({ r, a }: { r: ConnRow; a: ConnActions }) {
         <DropdownMenuItem disabled={!r.preset} onSelect={() => a.onEdit(r)}>
           <Pencil /> Edit
         </DropdownMenuItem>
+        {!r.local && (
+          <DropdownMenuItem onSelect={() => a.onPrices(r)}>
+            <CircleDollarSign /> Check prices
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => a.onRemove(r)}>
           <Trash2 /> Remove
@@ -681,7 +720,7 @@ function TestButton({ r, a, size = "sm" }: { r: ConnRow; a: ConnActions; size?: 
   );
 }
 
-function ConnectorCard({ r, a, selected, onSelect, onOpen }: { r: ConnRow; a: ConnActions; selected: boolean; onSelect: (v: boolean) => void; onOpen: () => void }) {
+function ConnectorCard({ ws, data, r, a, selected, onSelect, onOpen }: { ws: string; data: ConnectorsResponse; r: ConnRow; a: ConnActions; selected: boolean; onSelect: (v: boolean) => void; onOpen: () => void }) {
   const url = baseUrl(r);
   return (
     <Card size="sm" className={cn("relative transition-colors hover:border-primary/40", selected && "border-primary ring-1 ring-primary/30")}>
@@ -705,8 +744,9 @@ function ConnectorCard({ r, a, selected, onSelect, onOpen }: { r: ConnRow; a: Co
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <ConnBadges r={r} />
+          <PricesNote ws={ws} data={data} connector={r.c.id} name={r.c.name} onOpen={() => a.onPrices(r)} />
         </div>
         <dl className="grid gap-1 text-xs">
           <div className="flex min-w-0 gap-2">
@@ -726,158 +766,6 @@ function ConnectorCard({ r, a, selected, onSelect, onOpen }: { r: ConnRow; a: Co
         <TestButton r={r} a={a} size="xs" />
       </CardFooter>
     </Card>
-  );
-}
-
-type PriceKey = keyof ModelPrice;
-const priceText = (n: number | undefined) => (n === undefined ? "" : String(n));
-
-/** A model's price: OpenRouter's (or corev's own) until someone types one. Only what they typed is saved. */
-function PriceInputs({ ws, refId, typed, listed, disabled }: { ws: string; refId: string; typed?: TypedPrice; listed?: ListPrice | null; disabled?: boolean }) {
-  const list = listed?.price;
-  const [v, setV] = useState<Record<PriceKey, string>>({
-    input: priceText(typed?.input ?? list?.input),
-    output: priceText(typed?.output ?? list?.output),
-    cache_read: priceText(typed ? typed.cache_read : list?.cache_read),
-    cache_write: priceText(typed ? typed.cache_write : list?.cache_write),
-  });
-  const save = useWsMutation(ws, (price: TypedPrice | null) => api(wsPath(ws, "/prices"), { method: "PUT", body: { model: refId, price } }), {
-    invalidate: [["connectors"]],
-    onSuccess: (_, price) => void toast.success(price ? `Price saved for ${refId}` : list ? `${refId} uses the list price again` : `Price removed from ${refId}`),
-  });
-  const commit = () => {
-    const [i, o, cr, cw] = [v.input, v.output, v.cache_read, v.cache_write].map((x) => x.trim());
-    if (!i && !o) {
-      if (typed) save.mutate(null);
-      else if (list) setV({ input: priceText(list.input), output: priceText(list.output), cache_read: priceText(list.cache_read), cache_write: priceText(list.cache_write) });
-      return;
-    }
-    // Half a price isn't one: wait for the other box.
-    if (!i || !o) return;
-    const n = { input: Number(i), output: Number(o) };
-    // Cache prices follow the input price unless someone set them.
-    const cache = (key: "cache_read" | "cache_write", text: string) => (text && (typed || text !== priceText(list?.[key])) ? { [key]: Number(text) } : {});
-    const next: TypedPrice = { ...n, ...cache("cache_read", cr), ...cache("cache_write", cw) };
-    if (Object.values(next).some((x) => !Number.isFinite(x) || x < 0)) return void toast.error("A price is a number, 0 or more");
-    const same = (p: TypedPrice | undefined) => !!p && (["input", "output", "cache_read", "cache_write"] as const).every((k) => p[k] === next[k]);
-    if (typed ? same(typed) : list && list.input === n.input && list.output === n.output && next.cache_read === undefined && next.cache_write === undefined) return;
-    save.mutate(next);
-  };
-  // What an empty cache box costs: as the server works it out (src/prices/lookup.ts).
-  const followed = (key: "cache_read" | "cache_write") => {
-    const input = Number(v.input);
-    if (!v.input.trim() || !Number.isFinite(input)) return "";
-    return String(list && list.input > 0 ? Number(((list[key] * input) / list.input).toPrecision(4)) : input);
-  };
-  const box = (key: PriceKey, label: string, placeholder: string, className: string) => (
-    <Input aria-label={`${refId} ${label} price per 1M tokens`} type="number" min={0} step="any" placeholder={placeholder} value={v[key]} disabled={disabled || save.isPending} onChange={(e) => setV({ ...v, [key]: e.target.value })} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className={cn("text-right tabular-nums [appearance:textfield]", className)} />
-  );
-  const match = listed?.match;
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="inline-flex items-center gap-1">
-        {box("input", "input", "in", "h-7 w-16 px-1.5 text-xs")}
-        <span className="text-muted-foreground">/</span>
-        {box("output", "output", "out", "h-7 w-16 px-1.5 text-xs")}
-        <Popover>
-          <Tip label="Cache prices, and where this price is from">
-            <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`Cache prices of ${refId}`}>
-                <DatabaseZap />
-              </Button>
-            </PopoverTrigger>
-          </Tip>
-          <PopoverContent align="end" className="w-72 space-y-3 text-left">
-            <div className="space-y-1">
-              <p className="text-sm font-medium">Cached tokens, $ per 1M</p>
-              <p className="text-xs text-muted-foreground">Left empty, they follow the input price.</p>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1">
-                  <Download className="size-3" /> Read
-                </span>
-                {box("cache_read", "cache read", followed("cache_read"), "h-8")}
-              </label>
-              <label className="space-y-1 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1">
-                  <Upload className="size-3" /> Write
-                </span>
-                {box("cache_write", "cache write", followed("cache_write"), "h-8")}
-              </label>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {match ? (
-                <>
-                  OpenRouter lists it as <Code>{match.id}</Code>.{match.reseller && " This provider's own price may differ."}
-                  {match.varies && " It costs more for long prompts or at some hours; corev counts the base price."}
-                </>
-              ) : list ? (
-                "A price corev knows by itself."
-              ) : (
-                "No list has a price for this model."
-              )}
-            </p>
-          </PopoverContent>
-        </Popover>
-      </div>
-      {typed ? (
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <Pencil className="size-3" /> Custom
-          {list && (
-            <>
-              {" "}
-              · list {list.input} / {list.output}
-              {!disabled && (
-                <Tip label="Use the list price again">
-                  <Button variant="ghost" size="icon-xs" aria-label={`Use the list price of ${refId}`} disabled={save.isPending} onClick={() => save.mutate(null)}>
-                    <RotateCcw />
-                  </Button>
-                </Tip>
-              )}
-            </>
-          )}
-        </span>
-      ) : match ? (
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <BrandIcon brand="openrouter" className="size-3" /> OpenRouter{match.reseller && " · may differ"}
-          {match.varies && " · base price"}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-/** How old OpenRouter's list is, and a way to ask for it now. */
-function PriceListLine({ ws, info }: { ws: string; info: PriceListInfo }) {
-  const can = useCan(ws);
-  const refresh = useWsMutation(ws, () => api<PriceListInfo>(wsPath(ws, "/prices/refresh"), { method: "POST" }), {
-    invalidate: [["connectors"]],
-    onSuccess: (r) => void (r.error ? toast.error("Couldn't get OpenRouter's prices", { description: r.error }) : toast.success(`Prices of ${r.models} models updated`)),
-  });
-  if (!info.on)
-    return (
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <CloudOff className="size-3.5" /> Prices from OpenRouter are off here: type the ones you need.
-      </p>
-    );
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-      <BrandIcon brand="openrouter" className="size-3.5" />
-      <span>{info.at ? `Prices from OpenRouter, updated ${ago(info.at)}` : "No prices from OpenRouter yet"}</span>
-      {info.error && (
-        <Tip label={info.error}>
-          <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
-            <TriangleAlert className="size-3.5" /> the last try failed
-          </span>
-        </Tip>
-      )}
-      {can("connectors.manage") && (
-        <Button variant="ghost" size="xs" disabled={refresh.isPending} onClick={() => refresh.mutate(undefined)}>
-          {refresh.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />} Refresh
-        </Button>
-      )}
-    </div>
   );
 }
 
@@ -956,7 +844,7 @@ function ConnectorDetail({ ws, r, data, a }: { ws: string; r: ConnRow; data: Con
       cell: (m) => {
         const ref = `${c.id}/${m.id}`;
         const [typed, listed] = [prices[ref], listOf(m)];
-        return local ? <span className="text-xs text-muted-foreground">free · local</span> : <PriceInputs key={JSON.stringify([typed ?? null, listed ?? null])} ws={ws} refId={ref} typed={typed} listed={listed} disabled={!can("connectors.manage")} />;
+        return local ? <span className="text-xs text-muted-foreground">free · local</span> : <PriceCell model={m.id} typed={typed} listed={listed} onOpen={() => a.onPrices(r, m.id)} />;
       },
     },
     {
@@ -1037,11 +925,11 @@ function ConnectorDetail({ ws, r, data, a }: { ws: string; r: ConnRow; data: Con
             <h3 id="conn-models" className="mr-auto text-sm font-medium">
               Models
             </h3>
+            <PricesNote ws={ws} data={data} connector={c.id} name={c.name} onOpen={() => a.onPrices(r)} />
             <Button variant="ghost" size="sm" disabled={models.isFetching} onClick={() => (listed ? void models.refetch() : setListed(true))}>
               {models.isFetching ? <Spinner data-icon="inline-start" /> : <List data-icon="inline-start" />} {listed && models.data ? `${models.data.length} models · refresh` : "List models"}
             </Button>
           </div>
-          {!local && <PriceListLine ws={ws} info={data.price_list} />}
           {rows.length > 0 ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
@@ -1259,6 +1147,7 @@ export default function ConnectorsPage() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ConnRow | null>(null);
   const [removing, setRemoving] = useState<ConnRow | null>(null);
+  const [pricing, setPricing] = useState<{ r: ConnRow; model?: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [tests, setTests] = useState<Record<string, TestState>>({});
   const [query, setQuery] = useState("");
@@ -1347,6 +1236,7 @@ export default function ConnectorsPage() {
     },
     onEdit: setEditing,
     onRemove: setRemoving,
+    onPrices: (r, model) => setPricing({ r, model }),
     defaultLocked: defLocked,
   };
 
@@ -1532,7 +1422,7 @@ export default function ConnectorsPage() {
               ) : (
                 <CardGrid>
                   {sortRows(shown, columns, sort).map((r) => (
-                    <ConnectorCard key={r.c.id} r={r} a={actions} selected={selected.has(r.c.id)} onSelect={(v) => toggle(r.c.id, v)} onOpen={() => open(r)} />
+                    <ConnectorCard key={r.c.id} ws={ws} data={q.data} r={r} a={actions} selected={selected.has(r.c.id)} onSelect={(v) => toggle(r.c.id, v)} onOpen={() => open(r)} />
                   ))}
                 </CardGrid>
               )}
@@ -1570,6 +1460,7 @@ export default function ConnectorsPage() {
       </Sheet>
 
       {editing?.preset && <EditConnectorDialog key={editing.c.id} ws={ws} c={editing.c} preset={editing.preset} open onOpenChange={(o) => !o && setEditing(null)} personal={personal} />}
+      {pricing && <CheckPricesDialog ws={ws} connector={pricing.r.c.id} name={pricing.r.c.name} seller={pricing.r.preset?.label ?? pricing.r.c.name} only={pricing.model} onClose={() => setPricing(null)} />}
       <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
