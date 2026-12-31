@@ -1,4 +1,4 @@
-import { Ban, Braces, Building2, Check, CheckCircle2, ChevronLeft, CircleDashed, CircleX, Cloud, Copy, Cpu, ExternalLink, FilterX, FolderGit2, GitBranch, Globe, HardDrive, KeyRound, Layers, List, ListChecks, Lock, LogIn, MoreHorizontal, Pencil, Plug, Plus, RefreshCw, Replace, ScanSearch, Search, SearchX, Server, Settings2, ShieldCheck, SlidersHorizontal, Star, Trash2, User, Wrench, X, Zap } from "lucide-react";
+import { ArrowRight, Ban, Braces, Building2, Check, CheckCircle2, ChevronLeft, CircleDashed, CircleDollarSign, CircleX, Cloud, Copy, Cpu, ExternalLink, FilterX, FolderGit2, GitBranch, Globe, HardDrive, KeyRound, Layers, List, ListChecks, Lock, LogIn, MoreHorizontal, Pencil, Plug, Plus, RefreshCw, Replace, ScanSearch, Search, SearchX, Server, Settings2, ShieldCheck, SlidersHorizontal, Star, Trash2, User, Wrench, X, Zap } from "lucide-react";
 import { type ComponentProps, type ReactElement, type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -31,6 +31,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { allowedByPolicy, appInstallations, type GitConnector, gitConnectors, gitErrors, type HostOption, hostOptions, installationRepos, type HostId, hostMeta, type MethodKind, type ModelConnector, type ModelInfo, modelConnectors, modelPresets, policies, presetUrls, probeFor, runLocks } from "../data";
 import { Code, HostIcon, HostTile, Kv, LockBadge, Monogram, PageHeader } from "../kit";
 import { useNav } from "../lib/nav";
+import { CheckPrices, PricesBadge } from "../prices/check-prices";
+import { rowsForPreset, toCheck } from "../prices/data";
+import { CheckPricesDialog } from "../prices/dialog";
 
 // ───────────────────────── small helpers ─────────────────────────
 
@@ -184,6 +187,8 @@ interface ConnRow {
   live: LiveStatus;
   isDefault: boolean;
   allowed: boolean;
+  /** Prices somebody should look at. */
+  prices: number;
 }
 
 const connStatus: Record<LiveStatus["status"], { label: string; icon: typeof CheckCircle2; tone: string }> = {
@@ -223,6 +228,7 @@ interface ConnActions {
   test: (r: ConnRow) => void;
   setDefault: (r: ConnRow) => void;
   remove: (r: ConnRow) => void;
+  checkPrices: (r: ConnRow) => void;
 }
 
 function ConnMenu({ r, a }: { r: ConnRow; a: ConnActions }) {
@@ -242,6 +248,11 @@ function ConnMenu({ r, a }: { r: ConnRow; a: ConnActions }) {
         <DropdownMenuItem onSelect={() => toast.info("Editing opens the connector form", { description: r.c.name })}>
           <Pencil /> Edit
         </DropdownMenuItem>
+        {r.c.kind === "hosted" && (
+          <DropdownMenuItem onSelect={() => a.checkPrices(r)}>
+            <CircleDollarSign /> Check prices
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" disabled={r.isDefault} onSelect={() => a.remove(r)}>
           <Trash2 /> Remove
@@ -274,8 +285,11 @@ function ConnectorCard({ r, a, selected, onSelect, onOpen }: { r: ConnRow; a: Co
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <ConnBadges r={r} />
+          <span className="relative">
+            <PricesBadge count={r.prices} onOpen={() => a.checkPrices(r)} />
+          </span>
         </div>
         <dl className="grid gap-1 text-xs">
           <div className="flex min-w-0 gap-2">
@@ -405,6 +419,7 @@ function ConnectorDetail({ r, a }: { r: ConnRow; a: ConnActions }) {
             <h3 id="conn-models" className="mr-auto text-sm font-medium">
               Models
             </h3>
+            <PricesBadge count={r.prices} onOpen={() => a.checkPrices(r)} />
             <BusyButton variant="ghost" size="sm" icon={<List data-icon="inline-start" />} onDone={() => (c.status === "error" ? toast.error(`Couldn't list models on ${c.name}`, { description: c.error }) : toast.success(`${c.models.length} models on ${c.name}`))}>
               List models
             </BusyButton>
@@ -449,7 +464,7 @@ function ConnectorDetail({ r, a }: { r: ConnRow; a: ConnActions }) {
 
 function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { edition } = useNav();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [preset, setPreset] = useState(modelPresets[0]);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -470,6 +485,12 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
   const onLocalhost = /localhost|127\.0\.0\.1/.test(url);
   const probed = probeFor(preset.name, preset.kind);
+  // Models on your own hardware are free, so they have no prices step.
+  const priced = preset.kind === "hosted";
+  const save = (left = 0) => {
+    close(false);
+    toast.success(`Added ${name || preset.name}`, { description: left ? `${left} ${left === 1 ? "price" : "prices"} to check on its card` : undefined });
+  };
   const showKey = !(preset.name === "Anthropic" && edition === "personal" && antAuth === "profile");
 
   return (
@@ -478,10 +499,10 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         <DialogHeader>
           <DialogTitle className="flex min-w-0 items-center gap-2">
             {step > 1 && <PresetIcon preset={preset.name} />}
-            <span className="min-w-0 truncate">{step === 1 ? "Add a model connector" : step === 2 ? `Connect ${preset.name}` : `${name || preset.name}: probe result`}</span>
+            <span className="min-w-0 truncate">{step === 1 ? "Add a model connector" : step === 2 ? `Connect ${preset.name}` : step === 4 ? "Check prices" : `${name || preset.name}: probe result`}</span>
           </DialogTitle>
           <DialogDescription>
-            {step === 1 ? "Pick a preset. It sets the base URL, auth style, how models are listed and the capability probe." : step === 2 ? preset.note : "Capabilities are probed once. You can edit them later."}
+            {step === 1 ? "Pick a preset. It sets the base URL, auth style, how models are listed and the capability probe." : step === 2 ? preset.note : step === 4 ? name || preset.name : "Capabilities are probed once. You can edit them later."}
           </DialogDescription>
         </DialogHeader>
 
@@ -609,9 +630,31 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               <p className="text-xs text-muted-foreground">Agents explore with tools when a model supports tool calling. Without it, they get the files packed into the prompt.</p>
             </div>
           )}
+
+          {step === 4 && (
+            <CheckPrices
+              rows={rowsForPreset(preset.name, probed.map((m) => m.id))}
+              footer={(left) => (
+                <div className="flex flex-col-reverse gap-2 border-t py-4 sm:flex-row sm:justify-end">
+                  <Button variant="outline" className="sm:mr-auto" onClick={() => setStep(3)}>
+                    <ChevronLeft data-icon="inline-start" /> Back
+                  </Button>
+                  {left > 0 ? (
+                    <Button variant="outline" onClick={() => save(left)}>
+                      Skip the rest and save <ArrowRight data-icon="inline-end" />
+                    </Button>
+                  ) : (
+                    <Button onClick={() => save()}>
+                      <Check data-icon="inline-start" /> Save connector
+                    </Button>
+                  )}
+                </div>
+              )}
+            />
+          )}
         </div>
 
-        {step > 1 && (
+        {(step === 2 || step === 3) && (
           <DialogFooter>
             <Button variant="outline" onClick={() => setStep(step === 3 ? 2 : 1)}>
               <ChevronLeft data-icon="inline-start" /> Back
@@ -620,13 +663,12 @@ function AddConnectorDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               <BusyButton ms={1200} icon={<Zap data-icon="inline-start" />} disabled={!url && preset.name !== "Anthropic"} onDone={() => setStep(3)}>
                 Test & probe
               </BusyButton>
+            ) : priced ? (
+              <Button onClick={() => setStep(4)}>
+                Check prices <ArrowRight data-icon="inline-end" />
+              </Button>
             ) : (
-              <Button
-                onClick={() => {
-                  close(false);
-                  toast.success(`Added ${name || preset.name}`, { description: `${probed.length} models · set prices per model for cost estimates` });
-                }}
-              >
+              <Button onClick={() => save()}>
                 <Check data-icon="inline-start" /> Save connector
               </Button>
             )}
@@ -1601,8 +1643,10 @@ export default function Screen() {
   const [view, setView] = useViewMode("connectors", "cards");
   const [sort, setSort] = useState<SortState | null>({ id: "name", dir: "asc" });
   const [openId, setOpenId] = useState<string | null>(null);
+  const [pricing, setPricing] = useState<ConnRow | null>(null);
+  const [priceCount, setPriceCount] = useState<Record<string, number>>({ bedrock: toCheck(rowsForPreset("AWS Bedrock")) });
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const rows: ConnRow[] = list.map((c) => ({ c, live: live[c.id], isDefault: defaultId === c.id, allowed: !allowed || allowed.includes(c.id) }));
+  const rows: ConnRow[] = list.map((c) => ({ c, live: live[c.id], isDefault: defaultId === c.id, allowed: !allowed || allowed.includes(c.id), prices: priceCount[c.id] ?? 0 }));
   const text = query.trim().toLowerCase();
   const shown = rows.filter((r) => (!providers.length || providers.includes(r.c.preset)) && (!kinds.length || kinds.includes(r.c.kind)) && (!statuses.length || statuses.includes(r.live.status)) && [r.c.name, r.c.id, r.c.preset, r.c.baseUrl].some((x) => x.toLowerCase().includes(text)));
   const { selected, setSelected, toggle, clear } = useSelection(shown.map((r) => r.c.id));
@@ -1640,6 +1684,7 @@ export default function Screen() {
       toast.success(`${r.c.name} is now the default`, { description: "Agents set to “default” use it from the next run." });
     },
     remove: (r) => remove(r.c),
+    checkPrices: setPricing,
   };
   const testAll = () => {
     const bad = picked.filter((r) => r.c.status === "error");
@@ -1868,6 +1913,17 @@ export default function Screen() {
         </TabsContent>
       </Tabs>
 
+      {pricing && (
+        <CheckPricesDialog
+          key={pricing.c.id}
+          open
+          name={pricing.c.name}
+          preset={pricing.c.preset}
+          models={pricing.c.models.map((m) => m.id)}
+          onOpenChange={(o) => !o && setPricing(null)}
+          onSaved={(left) => setPriceCount((n) => ({ ...n, [pricing.c.id]: left }))}
+        />
+      )}
       <AddConnectorDialog open={addModel} onOpenChange={setAddModel} />
       <AddGitHostDialog key={pickHost ?? "any"} open={addHost} onOpenChange={setAddHost} initialHost={pickHost} />
     </>
