@@ -4,7 +4,7 @@ import { HttpError } from "../exec";
 import { requireOn, visible } from "../auth/worker";
 import { byAttention, overviewOf, progressOf, statusOf, suggestGroups } from "../prs/next";
 import type { PrGroupRecord } from "../prs/store";
-import { canonicalRef, gather, groupStore, hostGaps, parseRefs, prRepos, readRefs, trackableKey, views } from "../prs/source";
+import { canonicalRef, gather, groupStore, hostGaps, panelRef, parseRefs, prPanel, prRepos, readRefs, trackableKey, views } from "../prs/source";
 import { startReview } from "../review";
 import type {
   PrGroupDetail,
@@ -14,6 +14,7 @@ import type {
   PrGroupSummary,
   PrListResponse,
   PrOverviewResponse,
+  PrPanelResponse,
   PrReposResponse,
   PrState,
   PrView,
@@ -154,6 +155,7 @@ export const prs: ApiArea = {
     app.get("/api/w/:ws/prs", async (c) => c.json(await call(c, "prs.list", q(c), READ_MS)));
     app.get("/api/w/:ws/prs/overview", async (c) => c.json(await call(c, "prs.overview", q(c), READ_MS)));
     app.get("/api/w/:ws/prs/pr", async (c) => c.json(await call(c, "prs.get", q(c), READ_MS)));
+    app.get("/api/w/:ws/prs/pr/panel", async (c) => c.json(await call(c, "prs.panel", q(c), READ_MS)));
     app.get("/api/w/:ws/prs/repos", async (c) => c.json(await call(c, "prs.repos.list")));
     app.post("/api/w/:ws/prs/repos", async (c) => c.json(await call(c, "prs.repos.add", await body(c)), 201));
     app.delete("/api/w/:ws/prs/repos", async (c) => c.json(await call(c, "prs.repos.remove", { key: c.req.query("key") })));
@@ -199,6 +201,13 @@ export const prs: ApiArea = {
       if (!info) throw new HttpError(404, `can't read ${ref}: ${missing.get(ref.toLowerCase()) ?? "not found"}`);
       const { views: v } = await views([info]);
       return { pr: v[0], gaps: hostGaps([info]) };
+    },
+
+    /** The review panel of one PR (same access as prs.get): people, the host's rule, corev's runs, threads. Each part says itself when it can't be read. */
+    "prs.panel": async (p): Promise<PrPanelResponse> => {
+      const { ref, repo_key } = await panelRef(str(p.ref));
+      if (!visible(repo_key)) throw new HttpError(404, `${ref} isn't in your teams' repos`);
+      return prPanel(ref, repo_key, bool(p.refresh));
     },
 
     "prs.repos.list": async (): Promise<PrReposResponse> => ({ repos: await prRepos() }),

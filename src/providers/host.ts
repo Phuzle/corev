@@ -1,3 +1,4 @@
+import type { HostPanel } from "../prs/panel";
 import type { PrInfo } from "../shared/prs";
 import type { Change, ChangeComment, CheckRun, DescriptionUpdate, ListInfo, ListItem, OpenChange, PostInput, PostResult, PullQuery, WebhookEvent } from "./types";
 
@@ -70,6 +71,7 @@ export interface HostProvider {
   // ---- T-02 PR pages (optional; same meaning as on Provider in types.ts; read only)
   pulls?(acc: HostAccount, q: PullQuery, f: Fetch): Promise<PrInfo[]>;
   pullsByRef?(acc: HostAccount, refs: string[], f: Fetch): Promise<PrInfo[]>;
+  panel?(acc: HostAccount, pr: PrInfo, f: Fetch): Promise<HostPanel>;
   prGaps?: string[];
 }
 

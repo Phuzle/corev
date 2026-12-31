@@ -55,6 +55,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { missingReason, useAccess } from "@/lib/can";
 import { NewGroupDialog } from "./dialogs";
+import { ReviewPanel } from "./review-panel";
 import { ago, ciMeta, ciRank, copyText, hostLinks, hostName, initialsOf, nextMeta, nextRank, prRef, reviewMeta, reviewRank, took, useGroupActions, usePrGroups } from "./lib";
 
 // ---------------------------------------------------------------- context
@@ -590,7 +591,8 @@ function PrSheet({ pr, onOpenChange }: { pr: PrView | null; onOpenChange: (open:
   const { gaps, review, writeWhy, ws } = usePrCtx();
   const navigate = useNavigate();
   const links = pr ? hostLinks(pr) : { open: null };
-  const gap = pr ? gaps.get(pr.host) : undefined;
+  // The review panel says what it can't know about threads itself.
+  const gap = (pr && gaps.get(pr.host)?.filter((g) => !g.includes("threads"))) || [];
   return (
     <Sheet open={!!pr} onOpenChange={onOpenChange}>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-lg" onOpenAutoFocus={(e) => e.preventDefault()}>
@@ -651,81 +653,42 @@ function PrSheet({ pr, onOpenChange }: { pr: PrView | null; onOpenChange: (open:
                   <p className="text-sm text-muted-foreground">No checks ran on this commit.</p>
                 )}
                 {pr.ci.superseded > 0 && <p className="text-xs text-muted-foreground">{pr.ci.superseded} older runs of these checks aren't counted.</p>}
-              </section>
-
-              <section className="space-y-2">
-                <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                  <MessagesSquare className="size-4 text-muted-foreground" /> Reviews
-                </h3>
-                {pr.review.reviewers.length ? (
-                  <ul className="space-y-1.5">
-                    {pr.review.reviewers.map((r) => (
-                      <li key={r.login} className="flex items-center gap-2 text-sm">
-                        <PersonMark login={r.login} src={r.avatar} className="size-6" />
-                        <span className="flex-1 truncate">
-                          @{r.login}
-                          {r.team && <span className="text-muted-foreground"> (team)</span>}
-                        </span>
-                        <span className="text-xs text-muted-foreground">{r.state === "requested" ? "asked" : r.state === "changes" ? "asked for changes" : r.state}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Nobody is asked to review yet.</p>
-                )}
-                <p className="text-sm text-muted-foreground">
-                  {pr.comments === null ? `${hostName(pr.host)} doesn't report comments` : `${pr.comments} comments`} ·{" "}
-                  {pr.threads === null ? `${hostName(pr.host)} doesn't report unresolved threads` : `${pr.threads.unresolved} unresolved thread${pr.threads.unresolved === 1 ? "" : "s"}`}
-                </p>
-              </section>
-
-              <section className="space-y-2">
-                <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                  <Sparkles className="size-4 text-primary" /> corev
-                </h3>
-                {pr.corev ? (
-                  <p className="text-sm">
-                    {pr.corev.state === "running" || pr.corev.state === "queued"
-                      ? "Reviewing now."
-                      : pr.corev.state === "error"
-                        ? `The last review failed, ${ago(pr.corev.at)}.`
-                        : `Reviewed ${ago(pr.corev.at)}: ${pr.corev.findings ? `${pr.corev.findings} findings` : "nothing found"}.`}{" "}
-                    <Link to="/w/$ws/reviews/$id" params={{ ws, id: pr.corev.review_id }} className="text-primary hover:underline" onClick={() => onOpenChange(false)}>
-                      Open the review
-                    </Link>
-                  </p>
-                ) : (
-                  <p className="text-sm text-muted-foreground">corev hasn't reviewed this PR.</p>
-                )}
-                {pr.state === "open" && (
-                  <div className="flex flex-wrap gap-2">
+                {pr.state === "open" && pr.ci.state === "failed" && (
+                  <div className="space-y-2">
                     <Disabled why={writeWhy}>
-                      <Button size="sm" disabled={!!writeWhy} onClick={() => (onOpenChange(false), review([pr]))}>
-                        <Play /> {pr.corev ? "Review again" : "Review with corev"}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!!writeWhy}
+                        onClick={() => {
+                          onOpenChange(false);
+                          if (pr.corev) void navigate({ to: "/w/$ws/reviews/$id", params: { ws, id: pr.corev.review_id } });
+                          else review([pr]);
+                        }}
+                      >
+                        <Sparkles /> Ask corev's CI doctor
                       </Button>
                     </Disabled>
-                    {pr.ci.state === "failed" && (
-                      <Disabled why={writeWhy}>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!!writeWhy}
-                          onClick={() => {
-                            onOpenChange(false);
-                            if (pr.corev) void navigate({ to: "/w/$ws/reviews/$id", params: { ws, id: pr.corev.review_id } });
-                            else review([pr]);
-                          }}
-                        >
-                          <Sparkles /> Ask corev's CI doctor
-                        </Button>
-                      </Disabled>
-                    )}
+                    <p className="text-xs text-muted-foreground">The CI doctor reads the failed checks during a review and suggests fixes in its CI tab.</p>
                   </div>
                 )}
-                {pr.ci.state === "failed" && <p className="text-xs text-muted-foreground">The CI doctor reads the failed checks during a review and suggests fixes in its CI tab.</p>}
               </section>
 
-              {gap && (
+              <ReviewPanel
+                key={pr.ref}
+                ws={ws}
+                pr={pr}
+                onLeave={() => onOpenChange(false)}
+                action={(again) => (
+                  <Disabled why={writeWhy}>
+                    <Button size="xs" variant="outline" disabled={!!writeWhy} onClick={() => (onOpenChange(false), review([pr]))}>
+                      <Play /> {again ? "Review again" : "Review"}
+                    </Button>
+                  </Disabled>
+                )}
+              />
+
+              {gap.length > 0 && (
                 <p className="rounded-md bg-muted/60 p-3 text-xs text-muted-foreground">
                   <Info className="mr-1 inline size-3.5" />
                   {hostName(pr.host)} doesn't tell corev {gap.join(" or ")}.

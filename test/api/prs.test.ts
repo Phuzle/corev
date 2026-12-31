@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { seed } from "../../src/dev/seed";
-import type { PrGroupDetail, PrGroupsResponse, PrGroupSuggestionsResponse, PrListResponse, PrOverviewResponse, PrReposResponse } from "../../src/shared/prs";
+import type { PrGroupDetail, PrGroupsResponse, PrGroupSuggestionsResponse, PrListResponse, PrOverviewResponse, PrPanelResponse, PrReposResponse } from "../../src/shared/prs";
 import { HOST, tempHome, testInstance, W } from "../helpers";
 
 // The PR pages' API (src/api/prs.ts) through real workers, on the Demo workspace's PR
@@ -154,5 +154,25 @@ describe("PR pages through the API", () => {
   test("one PR by ref", async () => {
     const r = await get<{ pr: any }>("/prs/pr?ref=gitlab.com/acme/docs!77");
     expect(r.body.pr).toMatchObject({ number: 77, state: "merged", next: "merged", groups: [expect.any(String)] });
+  });
+
+  test("the review panel of a PR: people, rule, runs and threads; a refused part says why", async () => {
+    const { status, body } = await get<PrPanelResponse>("/prs/pr/panel?ref=acme/web%232291");
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ ref: "github.com/acme/web#2291", host: "github", open: true, rules: { state: "ok", data: { items: [{ state: "blocked", text: "Changes requested" }] } }, runs: { state: "ok", data: { items: [], total: 0 } } });
+    expect(body.people.state).toBe("ok");
+    expect(body.threads.state).toBe("ok");
+    const bb = (await get<PrPanelResponse>("/prs/pr/panel?ref=bitbucket.org/acme/mobile%23318")).body;
+    expect(bb.rules).toMatchObject({ state: "denied", why: expect.stringContaining("Repositories: Admin") });
+    expect(bb.threads.state).toBe("ok");
+    expect((await get("/prs/pr/panel?ref=nonsense")).status).toBe(400);
+  });
+
+  test("the review panel keeps corev's own runs when the host's part fails", async () => {
+    // Reviewed by corev, but not in the snapshot: reading it fails.
+    const { status, body } = await get<PrPanelResponse>("/prs/pr/panel?ref=acme/orders%2342");
+    expect(status).toBe(200);
+    expect([body.people.state, body.rules.state, body.threads.state]).toEqual(["failed", "failed", "failed"]);
+    expect(body.runs).toMatchObject({ state: "ok", data: { total: 1, cut: false, items: [{ review_id: "20261201-100000-demo1", n: 1, commit: "bbbbbbb", state: "done" }] } });
   });
 });

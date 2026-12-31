@@ -1,4 +1,5 @@
 import type { Workspace } from "../config";
+import type { HostPanel } from "../prs/panel";
 import type { PrInfo, PrState } from "../shared/prs";
 import type { HostKind } from "./host";
 
@@ -186,6 +187,8 @@ export interface Provider {
   pulls?(w: Workspace, q: PullQuery): Promise<PrInfo[]>;
   /** The same for PRs by corev ref, any state. Refs the host can't find, or the account can't see, are left out. */
   pullsByRef?(w: Workspace, refs: string[]): Promise<PrInfo[]>;
+  /** The review panel of one PR: people, the host's own rule, threads. Each part says itself when it can't be read. */
+  panel?(w: Workspace, pr: PrInfo): Promise<HostPanel>;
   /** What this host can't tell the PR pages ("unresolved review threads"); shown where the value would be. */
   prGaps?: string[];
 }

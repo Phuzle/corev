@@ -3,6 +3,7 @@ import { HttpError } from "../exec";
 import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
+import { bitbucketPanel } from "./bitbucket-panel";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
@@ -35,11 +36,12 @@ const AI_TAG = "🤖 _AI agent comment (corev)_";
 const MAX_PAGES = 5;
 /** Pages read for a base tree (Cloud: 100 entries a page; Data Center: 1,000). */
 const TREE_PAGES = { cloud: 200, dc: 60 };
-const SCOPE = {
+export const SCOPE = {
   cloud: {
     user: `"Account: Read" (account, or read:user:bitbucket for API tokens)`,
     read: `"Pull requests: Read" (pullrequest, or read:pullrequest:bitbucket for API tokens)`,
     src: `"Repositories: Read" (repository, or read:repository:bitbucket for API tokens)`,
+    admin: `"Repositories: Admin" (repository:admin, or admin:repository:bitbucket for API tokens)`,
     write: `"Pull requests: Write" (pullrequest:write, or write:pullrequest:bitbucket for API tokens)`,
   },
   dc: {
@@ -217,7 +219,7 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
   throw new HttpError(502, `${name} ${method} ${p} failed (${res.status})${tail}`);
 }
 
-async function call(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<any> {
+export async function call(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<any> {
   return body(await send(acc, f, path, o), path, o);
 }
 
@@ -266,7 +268,7 @@ function lineType(c: PostComment): "ADDED" | "REMOVED" | "CONTEXT" {
 const fullPath = (full: string) => full.split("/").map(enc).join("/");
 const dcRepoPath = (owner: string, repo: string) => `/projects/${enc(owner)}/repos/${enc(repo)}`;
 /** Web URL of a Data Center repo: personal repos (`~user`) live under /users/. */
-const dcRepoWeb = (acc: HostAccount, owner: string, repo: string) =>
+export const dcRepoWeb = (acc: HostAccount, owner: string, repo: string) =>
   owner.startsWith("~") ? `${dcRoot(acc)}/users/${enc(owner.slice(1))}/repos/${enc(repo)}` : `${dcRoot(acc)}/projects/${enc(owner)}/repos/${enc(repo)}`;
 
 const lower = (h: Record<string, string>) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
@@ -298,7 +300,7 @@ function dcItem(acc: HostAccount, pr: any): ListItem {
 }
 
 /** A PR ref of this account's host, or a 400. */
-function prRef(acc: HostAccount, ref: string): HostRef {
+export function prRef(acc: HostAccount, ref: string): HostRef {
   const r = parseBitbucketRef(ref, [acc]);
   if (!r) throw new HttpError(400, `not a Bitbucket pull request reference: ${ref}`);
   return r;
@@ -311,11 +313,11 @@ function repoRef(acc: HostAccount, repo: string): HostRef {
   return r;
 }
 
-const cloudRepo = (r: HostRef) => `/repositories/${enc(r.owner)}/${enc(r.repo)}`;
-const prPath = (acc: HostAccount, r: HostRef) => (isDataCenter(acc) ? `${dcRepoPath(r.owner, r.repo)}/pull-requests/${r.number}` : `${cloudRepo(r)}/pullrequests/${r.number}`);
+export const cloudRepo = (r: HostRef) => `/repositories/${enc(r.owner)}/${enc(r.repo)}`;
+export const prPath = (acc: HostAccount, r: HostRef) => (isDataCenter(acc) ? `${dcRepoPath(r.owner, r.repo)}/pull-requests/${r.number}` : `${cloudRepo(r)}/pullrequests/${r.number}`);
 
 /** A Cloud `next` link as a path under the API base; null when it points anywhere else. */
-function nextPath(acc: HostAccount, next: unknown): string | null {
+export function nextPath(acc: HostAccount, next: unknown): string | null {
   const base = cloudBase(acc);
   return typeof next === "string" && next.startsWith(`${base}/`) ? next.slice(base.length) : null;
 }
@@ -821,6 +823,7 @@ export const bitbucket: HostProvider = {
     return out.filter((x): x is PrInfo => !!x);
   },
 
+  panel: (acc, pr, f) => bitbucketPanel(acc, pr, f),
 };
 
 // ---------------------------------------------------------------- T-02 PR pages
@@ -851,7 +854,9 @@ async function bitbucketPr(acc: HostAccount, f: Fetch, r: HostRef, x: any, full:
   if (dc) {
     for (const v of pr.reviewers ?? []) {
       const login = v.user?.slug ?? v.user?.name;
-      if (login) reviewers.push({ login, state: v.status === "APPROVED" ? "approved" : v.status === "NEEDS_WORK" ? "changes" : "requested" });
+      const state = v.status === "APPROVED" ? "approved" : v.status === "NEEDS_WORK" ? "changes" : "requested";
+      const stale = state === "approved" && sha && v.lastReviewedCommit && v.lastReviewedCommit !== sha;
+      if (login) reviewers.push({ login, state, ...(stale ? { stale: true } : {}) });
     }
   } else {
     for (const v of pr.participants ?? []) {

@@ -1,7 +1,8 @@
 import { ciOf } from "../prs/next";
+import { cannot, type HostPanel, type HostThread, listOf, ok, rulesOf } from "../prs/panel";
 import { FIXTURE_KEY, type PrFixture } from "../prs/source";
 import { PrGroupStore } from "../prs/store";
-import type { PrCheck, PrHost, PrInfo, PrReviewer } from "../shared/prs";
+import type { PanelRule, PrCheck, PrHost, PrInfo, PrReviewer } from "../shared/prs";
 import type { TenantStore } from "../store/tenant";
 
 // `corev dev seed`: pull requests across five hosts and three PR groups for the PR pages
@@ -124,6 +125,46 @@ export function fixturePrs(now: number): PrInfo[] {
   return specs.map((s) => pr(now, s));
 }
 
+const NOTES: [file: string | null, line: number | null, text: string][] = [
+  ["src/webhooks/retry.ts", 42, "This retries on 4xx too, so a bad request is sent six times."],
+  ["src/webhooks/sign.ts", 18, "Compare the signature in constant time."],
+  ["src/jobs/digest.ts", 97, "What happens when the queue is empty here?"],
+  [null, null, "Can we split the refactor out of this? It hides the one line that matters."],
+  ["README.md", 12, "The new setting isn't in the docs yet."],
+];
+
+/** What the review panel shows for a PR: its reviewers and thread counts, with a rule its host could give. */
+export function fixturePanel(p: PrInfo): HostPanel {
+  const people = p.review.reviewers.map((r) => ({ ...r, ...(p.host === "azure" ? { required: true } : {}), ...(p.number === 1184 ? { stale: true } : {}) }));
+  const waiting = people.filter((r) => r.state !== "approved").length;
+  const done = p.review.state === "approved";
+  const rule: Record<PrHost, () => HostPanel["rules"]> = {
+    github: () => rulesOf("From GitHub's branch rules. GitHub says if a review is still required, not how many.", [GITHUB_RULE[p.review.state] ?? { state: "none", text: "No review rule on this branch" }]),
+    gitlab: () => rulesOf("From GitLab's approval rules.", [done ? { state: "met", text: "1 of 1 approval" } : { state: "needs", text: "1 more approval needed" }]),
+    azure: () =>
+      rulesOf("From the branch policies in Azure DevOps.", [
+        { state: waiting ? "needs" : "met", text: waiting ? `Waiting for ${waiting} required ${waiting === 1 ? "reviewer" : "reviewers"}` : "Required reviewers approved" },
+        { state: p.ci.state === "failed" ? "blocked" : "met", text: "Build pipeline" },
+      ]),
+    gitea: () => rulesOf("From Gitea's branch protection.", [{ state: "needs", text: `${people.length - waiting} of 2 approvals` }]),
+    bitbucket: () => ({ state: "denied", why: 'Bitbucket Cloud (bitbucket.org) refused the merge checks (403): the token is missing a permission; it needs "Repositories: Admin"' }),
+  };
+  const open = p.threads?.unresolved ?? 1;
+  const total = Math.min(NOTES.length, open + (p.comments ? 1 : 0));
+  const threads = NOTES.slice(0, total).map(([file, line, text], i): HostThread => ({ id: `seed-${p.number}-${i}`, author: people[i % Math.max(1, people.length)]?.login ?? "lee", file, line, text, state: i < open ? "open" : "resolved", url: p.url }));
+  return {
+    people: ok(listOf([...people, ...(p.number === 2291 ? [{ login: "lint-helper[bot]", state: "commented" as const, bot: true }] : [])])),
+    rules: p.state === "open" ? rule[p.host]() : rulesOf("", []),
+    threads: p.number === 2287 ? cannot("The dev snapshot leaves this one out, to show a part that can't be read.") : ok(listOf(threads)),
+  };
+}
+
+const GITHUB_RULE: Partial<Record<PrInfo["review"]["state"], PanelRule>> = {
+  approved: { state: "met", text: "Approved" },
+  changes: { state: "blocked", text: "Changes requested" },
+  required: { state: "needs", text: "A review is still required" },
+};
+
 const GROUPS = [
   { name: "Notification digests", description: "Hourly digests: API batching, the settings page, the webhooks and the docs.", prs: ["github.com/acme/api#1184", "github.com/acme/web#2291", "gitlab.com/acme/docs!77", "github.com/acme/payments#479"] },
   { name: "Self-hosting polish", description: "Database URL from a file and the rewritten guide.", prs: ["gitlab.com/acme/docs!74", "github.com/acme/api#1181", "github.com/acme/web#2275"] },
@@ -134,7 +175,7 @@ const GROUPS = [
 export async function seedPrs(store: TenantStore, now = Date.now()) {
   const prs = fixturePrs(now);
   const hosts = [...new Set(prs.map((p) => p.host))];
-  const fixture: PrFixture = { seeded_at: now, me: hosts.map((h) => `${h}:${ME}`), prs };
+  const fixture: PrFixture = { seeded_at: now, me: hosts.map((h) => `${h}:${ME}`), prs, panels: Object.fromEntries(prs.map((p) => [p.ref, fixturePanel(p)])) };
   await store.set(FIXTURE_KEY, fixture);
   const groups = new PrGroupStore(store);
   const have = new Set((await groups.list()).map((g) => g.name));

@@ -49,6 +49,10 @@ export interface PrReviewer {
   state: "approved" | "changes" | "commented" | "requested";
   /** A team asked for review (GitHub, Azure groups). */
   team?: boolean;
+  /** The host's rule names this person (Azure DevOps). */
+  required?: boolean;
+  /** Approved, then new commits came. Absent when the host doesn't say. */
+  stale?: boolean;
 }
 
 /** One pull/merge request as its host reports it, reduced to what the pages show. Read only. */
@@ -120,6 +124,92 @@ export interface PrView extends PrInfo {
   /** Ids of the PR groups it is in (that the asker can see). */
   groups: string[];
   corev: PrCorevState | null;
+}
+
+// ---- the review panel of one PR (prs.panel)
+
+/** One part of the panel: what was read, or why it can't be shown. Parts fail on their own. */
+export type PanelPart<T> =
+  | { state: "ok"; data: T }
+  /** The host has no way to say. */
+  | { state: "cannot"; why: string }
+  /** The account corev reads with isn't allowed to see it. */
+  | { state: "denied"; why: string }
+  /** The host didn't answer, or answered with an error: worth another try. */
+  | { state: "failed"; why: string };
+
+/** A list that may stop before the host's own end. */
+export interface PanelList<T> {
+  items: T[];
+  /** How many the host has; null when it doesn't say. */
+  total: number | null;
+  /** The host has more than `items`. */
+  cut: boolean;
+  /** Something about the list the host or the token couldn't give, in a sentence. */
+  note?: string;
+}
+
+export interface PanelReviewer {
+  login: string;
+  state: PrReviewer["state"];
+  team?: boolean;
+  bot?: boolean;
+  required?: boolean;
+  stale?: boolean;
+}
+
+export interface PanelRule {
+  /** "none": the branch has no such rule. "unknown": there is one, and corev can't tell if it is met. */
+  state: "met" | "needs" | "blocked" | "unknown" | "none";
+  text: string;
+}
+
+export interface PanelRules extends PanelList<PanelRule> {
+  /** Where the host keeps these rules, in a sentence. */
+  source: string;
+}
+
+export interface PanelThread {
+  id: string;
+  author: string;
+  /** Started by a comment corev posted. */
+  corev: boolean;
+  /** null: the thread is about the whole PR. */
+  file: string | null;
+  line: number | null;
+  /** The first comment as plain text, shortened. */
+  text: string;
+  /** "unknown": the host doesn't say whether it is resolved. */
+  state: "open" | "resolved" | "unknown";
+  /** On the PR's own host only. */
+  url: string | null;
+}
+
+/** One corev review that covered this PR. */
+export interface PanelRun {
+  review_id: string;
+  /** 1 is the oldest. */
+  n: number;
+  /** ms since epoch. */
+  at: number;
+  /** Short commit; null until corev has fetched the PR. */
+  commit: string | null;
+  state: "queued" | "running" | "done" | "failed" | "cancelled";
+  findings: Partial<Record<"critical" | "major" | "minor" | "nit", number>>;
+}
+
+/** prs.panel: who reviewed one PR, what its host still asks for, corev's runs, and its threads. */
+export interface PrPanelResponse {
+  ref: string;
+  host: PrHost;
+  /** An open PR: only then is there something left to wait for. */
+  open: boolean;
+  people: PanelPart<PanelList<PanelReviewer>>;
+  rules: PanelPart<PanelRules>;
+  runs: PanelPart<PanelList<PanelRun>>;
+  threads: PanelPart<PanelList<PanelThread>>;
+  /** ms since epoch: when the host was read. */
+  fetched_at: number;
 }
 
 /** What a host can't tell corev, shown wherever the missing value would be. */

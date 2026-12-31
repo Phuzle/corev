@@ -193,6 +193,24 @@ export async function listJobs(ws: string) {
   return out.sort((a, b) => b.created - a.created);
 }
 
+/**
+ * The reviews that covered one PR, newest first, with the PR's place in each: those of its own
+ * thread (however old), and bundles among the latest 200. Only ones the current actor may see.
+ */
+export async function reviewsOfPr(threads: string[], match: (c: Pick<JobChange, "ref" | "repo">) => boolean): Promise<{ job: Job; change: number }[]> {
+  const { store } = tenant();
+  const byId = new Map<string, Job>();
+  for (const t of threads) for (const j of await store.thread<Job>(t, 200)) byId.set(j.id, j);
+  for (const j of await store.reviews<Job>(200)) byId.set(j.id, j);
+  for (const r of running.values()) byId.set(r.job.id, r.job);
+  const hits = [...byId.values()].flatMap((job) => {
+    const change = job.changes.findIndex(match);
+    return change < 0 ? [] : [{ job, change }];
+  });
+  const w = await workspaceFor(hits.map((h) => h.job));
+  return hits.filter((h) => jobVisible(h.job, w)).sort((a, b) => b.job.created - a.job.created);
+}
+
 /** Is this review running, being posted or being edited in this worker now? (Its row can lag behind.) */
 export const isRunning = (id: string) => running.has(id) || inUse(id);
 

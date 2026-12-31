@@ -4,6 +4,7 @@ import { HttpError, run } from "../exec";
 import { instanceFetch } from "../policy/outbound-fetch";
 import { inWorker, tenant } from "../worker/context";
 import { githubPulls, githubPullsByRef } from "./github-pulls";
+import { githubPanel } from "./github-panel";
 import { MAX_BRANCH_COMMITS, pool } from "./host";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 
@@ -698,6 +699,7 @@ export const github: Provider = {
   // ---- T-02 PR pages (github-pulls.ts; read only)
   pulls: (w, q) => githubPulls(w, q),
   pullsByRef: (w, refs) => githubPullsByRef(w, refs),
+  panel: (w, pr) => githubPanel(w, pr),
   prGaps: [],
 };
 

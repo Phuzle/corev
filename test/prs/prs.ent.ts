@@ -5,7 +5,7 @@ import { withWho } from "../../src/auth/worker";
 import { seed } from "../../src/dev/seed";
 import { setHostTesting } from "../../src/hosts";
 import { forgetPrs } from "../../src/prs/source";
-import type { PrGroupDetail, PrGroupsResponse, PrListResponse, PrOverviewResponse } from "../../src/shared/prs";
+import type { PrGroupDetail, PrGroupsResponse, PrListResponse, PrOverviewResponse, PrPanelResponse } from "../../src/shared/prs";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { Vault } from "../../src/vault";
@@ -79,6 +79,26 @@ describe("PR pages in the worker: team repo scopes", () => {
     await expect(as(platform, "prs.get", { ref: "acme/payments#486" })).rejects.toThrow("isn't in your teams' repos");
     expect((await as(platform, "prs.get", { ref: "acme/api#1188" })).pr.number).toBe(1188);
     await as(platform, "prs.groups.delete", { id: g.id });
+  });
+
+  test("the review panel follows the PR's access: nothing of a repo outside the member's teams", async () => {
+    // The owner reads it first, so the host's answer is cached: the member still gets nothing.
+    expect((await as<PrPanelResponse>(member("owner"), "prs.panel", { ref: "acme/payments#486" })).people.state).toBe("ok");
+    await expect(as(platform, "prs.panel", { ref: "acme/payments#486" })).rejects.toMatchObject({ status: 404 });
+    await expect(as(platform, "prs.panel", { ref: "acme/orders#42" })).rejects.toMatchObject({ status: 404 });
+    expect((await as<PrPanelResponse>(platform, "prs.panel", { ref: "acme/api#1188" })).threads.state).toBe("ok");
+    // A run that also covers a repo the member can't see isn't listed, or counted.
+    const bundle = structuredClone((await store.review<any>("20261203-153000-demo2"))!);
+    bundle.id = "20261204-120000-bundle";
+    bundle.changes.push({ ...bundle.changes[0], ref: "github.com/acme/payments#486", repo: "acme/payments", number: 486 });
+    await store.saveReview(bundle);
+    const runs = async (who: Actor) => {
+      const p = (await as<PrPanelResponse>(who, "prs.panel", { ref: "acme/web#17" })).runs;
+      return p.state === "ok" ? [p.data.total, p.data.items.map((r) => r.review_id).sort()] : p;
+    };
+    expect(await runs(member("owner"))).toEqual([2, ["20261203-153000-demo2", "20261204-120000-bundle"]]);
+    expect(await runs(platform)).toEqual([1, ["20261203-153000-demo2"]]);
+    await store.deleteReview(bundle.id);
   });
 
   test("a PR on a host with no connection is refused; with one, its key keeps the host and team scopes match it", async () => {
