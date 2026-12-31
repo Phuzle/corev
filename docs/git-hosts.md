@@ -186,7 +186,7 @@ By default a review starts only when someone asks: from the queue, a review link
 | @corev comment | when someone allowed to (see below) comments `@corev review`, optionally `quick`, `standard` or `deep`, on a line of its own |
 | Label | when the label you name is added to a pull request |
 
-Each repo also sets the agent group, effort and mode for these runs: **Review only**, **Post after approval**, or **Auto-post**. Auto-post needs the **Auto-post allowed** policy; without it, triggered reviews wait for someone to post them.
+Each repo also sets the agent group, effort and mode for these runs: **Review only**, **Post after approval**, or **Auto-post**. Auto-post needs the **Auto-post allowed** policy; without it, or with the mode locked to something else, triggered reviews still run and wait for someone to post them.
 
 When triggers are first turned on, corev notes the pull requests already open and reviews only what changes after that. Every decision (started, skipped and why, or denied) goes in the repo's trigger log.
 

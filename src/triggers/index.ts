@@ -19,7 +19,7 @@ export { handleWebhook } from "./webhook";
 export { pollRepo } from "./poller";
 export { TriggerStore } from "./store";
 
-// Triggers in a tenant worker: the poller, auto-post for triggered runs, and
+// Triggers in a tenant worker: the poller, auto-post for runs that asked for it, and
 // "looks fixed" replies after follow-up runs. Started once, when the worker
 // installs its handlers (src/api/triggers.ts).
 
@@ -41,7 +41,7 @@ export function workerDeps(): PollDeps & WebhookDeps {
       const { by, ...opts } = options;
       const who = by ? hostMember(by) : SYSTEM_ACTOR;
       if (!who) throw new HttpError(403, `${by!.login} isn't a member any more`);
-      const job = await runAs(who, () => startReview(ws, [ref], { ...opts }, { postWhenDone: options.mode === "autopost" }));
+      const job = await runAs(who, () => startReview(ws, [ref], { ...opts }));
       return { id: job.id, fresh: job.created >= before };
     },
     open: async (provider, repo, opts) => openChanges(await w(), provider, repo, opts),
@@ -56,14 +56,15 @@ export function workerDeps(): PollDeps & WebhookDeps {
   };
 }
 
-/** After a run finishes: auto-post it if a trigger asked, then reply under comments it found fixed. */
+/** After a run finishes: auto-post it if that was asked for, then reply under comments it found fixed. */
 async function afterRun(id: string) {
   // Only a review that finished here, or was left by another replica: not an old one someone edits.
   if (!isFollowing(id)) return;
+  const notes: string[] = [];
   try {
-    await follow(id);
+    await follow(id, notes);
   } finally {
-    await settleReview(id);
+    await settleReview(id, notes);
   }
 }
 
@@ -77,21 +78,25 @@ export const takeOver = (waiting: Waiting[]) =>
 /** Finished reviews already acted on: each is saved again when it's posted or edited. */
 const done = new Set<string>();
 
-async function follow(id: string) {
+/** `notes` collects what the people reading the review should know: a post that didn't go out. */
+async function follow(id: string, notes: string[]) {
   const t = tenant();
   const job = await t.store.review<Job>(id);
   if (!job || job.state !== "done") return;
-  if (job.post_when_done && !job.changes[0]?.posted) {
-    const c = job.changes[0];
-    const findings = job.findings.filter((f) => f.change === 0 && f.state !== "rejected").map((f) => ({ id: f.id, body: f.body }));
-    const key = c ? `${c.provider}:${c.repo}` : "";
+  // Each change of a bundle is a pull request of its own: one that can't be posted doesn't stop the others.
+  for (const [change, c] of job.post_when_done ? job.changes.entries() : []) {
+    if (c.posted) continue;
+    const findings = job.findings.filter((f) => f.change === change && f.state !== "rejected").map((f) => ({ id: f.id, body: f.body }));
+    const key = `${c.provider}:${c.repo}`;
+    const summary = c.summary || job.summary;
     try {
-      if (!c?.can_post) throw new Error("this change can't be posted");
-      if (!findings.length && !job.summary.trim()) throw new Error("nothing to post");
-      await postReview(t.id, id, { change: 0, summary: job.summary, findings }, { auto: true });
+      if (!c.can_post) throw new Error("this change can't be posted");
+      if (!findings.length && !summary.trim()) throw new Error("nothing to post");
+      await postReview(t.id, id, { change, summary, findings }, { auto: true });
       await triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c.ref, outcome: "started", review_id: id, detail: `auto-posted ${findings.length} ${findings.length === 1 ? "finding" : "findings"}` });
     } catch (e) {
-      await triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c?.ref ?? null, outcome: "skipped", review_id: id, detail: `not auto-posted: ${(e as Error).message}` });
+      await triggerStore().log({ repo: key, source: "manual", kind: "autopost", ref: c.ref, outcome: "skipped", review_id: id, detail: `not auto-posted: ${(e as Error).message}` });
+      notes.push(`Not posted to ${c.ref} by itself: ${(e as Error).message}`);
     }
   }
   const latest = (await t.store.review<Job>(id)) ?? job;
