@@ -24,8 +24,9 @@ for (const k of ["COREV_MASTER_KEY", "COREV_MASTER_KEY_FILE", "COREV_WORKERS", "
 
 // Many suites start real worker processes in their hooks, and a Bun process takes about a
 // second to start on a Windows runner (more when it's busy), against ~0.2s elsewhere. Give
-// tests and hooks there the headroom the 5s default leaves on macOS and Linux.
-if (process.platform === "win32") setDefaultTimeout(15_000);
+// tests and hooks there the headroom the 5s default leaves on macOS and Linux. This holds for
+// the first file of a run (an Enterprise suite's own run has one); ci.yml sets it for all.
+if (process.platform === "win32") setDefaultTimeout(60_000);
 
 // With COREV_DATABASE_URL the suite runs on PostgreSQL. Each test home gets its own schemas,
 // named from its folder, so suites don't see each other's data; the run's schemas are dropped

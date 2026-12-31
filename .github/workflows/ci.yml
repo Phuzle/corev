@@ -27,7 +27,9 @@ jobs:
       - run: bun run skills --check
       - run: bun scripts/embed-skills.ts --check
       - run: bun run typecheck
-      - run: bun test
+      # Starting a process can take many seconds on a busy Windows runner. The limit is given here
+      # because one set in test/setup.ts holds for the first test file only.
+      - run: bun test ${{ runner.os == 'Windows' && '--timeout 60000' || '' }}
       - run: bun build src/main.ts --compile --outfile dist/corev
       - name: Smoke test the binary
         shell: bash
