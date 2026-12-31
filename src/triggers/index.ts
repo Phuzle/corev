@@ -1,5 +1,6 @@
 import { notifyCiFinished } from "../ci";
 import { getWorkspace } from "../config";
+import { EDITION } from "../edition";
 import { resolveAll } from "../policy/resolve";
 import { changeComments, openChanges, parseWebhook, providerFor, replyTo } from "../providers";
 import type { ProviderId } from "../providers/types";
@@ -7,9 +8,13 @@ import { isFollowing, type Job, postReview, resumeReviews, settleReview, startRe
 import type { TriggerHost } from "../shared/triggers";
 import { inWorker, policyLayers, tenant } from "../worker/context";
 import { hostMember, installHostHook, refreshHostMembers } from "../auth/hosts";
+import type { Actor } from "../auth/rbac";
 import { runAs, SYSTEM_ACTOR } from "../auth/worker";
+import { apply, describe } from "../describe/service";
+import { describedRepos } from "../describe/settings";
 import { HttpError } from "../exec";
 import type { Waiting } from "../worker/queue";
+import type { HostUser } from "./command";
 import { replyWhenFixed } from "./fixed";
 import { type PollDeps, startPoller } from "./poller";
 import { TriggerStore } from "./store";
@@ -55,7 +60,23 @@ export function workerDeps(): PollDeps & WebhookDeps {
     },
     allow: () => triggerStore().allow(),
     ciFinished: (ref, sha) => notifyCiFinished(ws, ref, sha),
+    describer: {
+      repos: () => describedRepos(tenant().store),
+      describe: (ref, cause, by) => runAs(by ? commenter(by) : SYSTEM_ACTOR, () => describe(ref, cause)),
+      apply: async (ref, by) => {
+        const who = commenter(by);
+        await runAs(who, () => apply(ref, who.kind === "system" ? `${by.provider}:${by.login}` : who.name));
+      },
+    },
   };
+}
+
+/** Who a comment command acts as: its author's account here, or corev in Personal, where the allowlist let them in. */
+function commenter(by: HostUser): Actor {
+  if (EDITION !== "enterprise") return SYSTEM_ACTOR;
+  const who = hostMember(by);
+  if (!who) throw new HttpError(403, `${by.login} isn't a member any more`);
+  return who;
 }
 
 /** After a run finishes: auto-post it if that was asked for, then reply under comments it found fixed. */

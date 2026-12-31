@@ -1,9 +1,11 @@
 import { HttpError } from "../exec";
 import { holdBackground } from "../worker/background";
 import type { ChangeComment, OpenChange } from "../providers/types";
-import type { RepoTriggers, TriggerHost } from "../shared/triggers";
+import { actDescribe, decideDescribe, readsComments } from "../describe/triggers";
+import type { DescribeConfig } from "../shared/describe";
+import { type RepoTriggers, TRIGGER_DEFAULTS, type TriggerHost } from "../shared/triggers";
 import { act, decide, type StartDeps, type TriggerInput } from "./engine";
-import { anyOn, type PrSeen, type TriggerStore } from "./store";
+import { anyOn, isHost, type PrSeen, type TriggerStore } from "./store";
 
 // Polling (plan §4): works on a laptop with no public address. Each repo is polled
 // on its own interval, with the host's ETag so an unchanged list costs nothing.
@@ -18,14 +20,24 @@ export interface PollDeps extends StartDeps {
   allow(): string[] | Promise<string[]>;
 }
 
-/** At most this many reviews start from one poll of one repo; the rest wait for the next poll. */
+/** At most this many reviews, and as many descriptions, start from one poll of one repo; the rest wait for the next poll. */
 export const MAX_STARTS_PER_POLL = 5;
 const MAX_PRS = 300;
 const MAX_BACKOFF_MS = 6 * 60 * 60_000;
 /** A host that can't list open changes yet (501) is asked again after this long. */
 const UNSUPPORTED_RETRY_MS = 60 * 60_000;
 
+/** A repo to poll: its triggers, and its description setting when that is on. */
+export interface PolledRepo {
+  provider: TriggerHost;
+  repo: string;
+  key: string;
+  config: RepoTriggers;
+  describe?: DescribeConfig;
+}
+
 export interface PollResult {
+  /** Reviews started. */
   started: number;
   notModified?: boolean;
   error?: string;
@@ -33,8 +45,10 @@ export interface PollResult {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provider: TriggerHost; repo: string; key: string; config: RepoTriggers }): Promise<PollResult> {
+export async function pollRepo(store: TriggerStore, deps: PollDeps, r: PolledRepo): Promise<PollResult> {
   const now = deps.now();
+  const reviews = anyOn(r.config);
+  const comments = r.config.comment || readsComments(r.describe);
   const st = await store.poll(r.key);
   const { etag: oldEtag, polled_at: lastPoll, ...data } = st;
   const interval = r.config.interval_min * 60_000;
@@ -68,33 +82,30 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     for (const it of items) prs[it.ref] = { head: it.head_sha, labels: it.labels, updated: it.updated, draft: it.draft, comments_at: iso(now), comment_ids: [] };
     data.baseline = true;
     data.prs = prs;
-    await store.log({ repo: r.key, source: "poll", kind: "poll", outcome: "skipped", detail: `watching ${items.length} open ${items.length === 1 ? "PR" : "PRs"}; reviews start on the next change` });
+    await store.log({ repo: r.key, source: "poll", kind: "poll", outcome: "skipped", detail: `watching ${items.length} open ${items.length === 1 ? "PR" : "PRs"}; ${reviews || !r.describe ? "reviews" : "descriptions"} start on the next change` });
     await store.savePoll(r.key, data, res.etag ?? null, now);
     return { started: 0 };
   }
 
-  if (r.config.comment) await deps.refresh?.().catch(() => {});
+  if (comments) await deps.refresh?.().catch(() => {});
   const allow = await deps.allow();
   let self: string | null | undefined;
   let started = 0;
+  let described = 0;
   for (const it of items) {
     const prev = data.prs[it.ref];
     const seen: PrSeen = prev ? { ...prev } : { head: "", labels: [], updated: "", draft: it.draft, comments_at: iso(lastPoll ?? now), comment_ids: [] };
     // A webhook (or a person) that started a review after the last poll already covers this head.
     const covered = !!prev?.started_at && prev.started_at > (lastPoll ?? 0);
     const events: TriggerInput[] = [];
-    if (!prev || !prev.head) {
-      if (!covered) events.push({ kind: "pr.opened", ref: it.ref, draft: it.draft, author: it.author });
-    } else if (prev.head !== it.head_sha) {
-      if (!covered) events.push({ kind: "pr.updated", ref: it.ref, draft: it.draft, author: it.author });
-    } else if (prev.draft && !it.draft && !covered) {
-      events.push({ kind: "pr.opened", ref: it.ref, draft: false, author: it.author });
-    }
+    if (!prev || !prev.head) events.push({ kind: "pr.opened", ref: it.ref, draft: it.draft, author: it.author });
+    else if (prev.head !== it.head_sha) events.push({ kind: "pr.updated", ref: it.ref, draft: it.draft, author: it.author });
+    else if (prev.draft && !it.draft) events.push({ kind: "pr.opened", ref: it.ref, draft: false, author: it.author });
     for (const l of it.labels) if (!seen.labels.some((x) => x.toLowerCase() === l.toLowerCase())) events.push({ kind: "pr.labeled", ref: it.ref, label: l, author: it.author });
 
     let newComments: ChangeComment[] = [];
     let commentsRead = false;
-    if (r.config.comment && (!prev || prev.updated !== it.updated)) {
+    if (comments && (!prev || prev.updated !== it.updated)) {
       try {
         newComments = (await deps.comments(it.ref, seen.comments_at)).filter((c) => c.at > seen.comments_at || (c.at === seen.comments_at && !seen.comment_ids.includes(c.id)));
         commentsRead = true;
@@ -106,15 +117,20 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     }
 
     // Over the cap: leave this PR as it was, so the next poll sees the same change again.
-    const wouldStart = events.some((ev) => decide(r.config, ev, { provider: r.provider, allow, self: self ?? null, repo: r.key })?.start);
-    if (wouldStart && started >= MAX_STARTS_PER_POLL) {
+    const ctx = { provider: r.provider, allow, self: self ?? null, repo: r.key };
+    const review = (ev: TriggerInput) => (reviews && !(covered && (ev.kind === "pr.opened" || ev.kind === "pr.updated")) ? decide(r.config, ev, ctx) : null);
+    const text = (ev: TriggerInput) => (deps.describer ? decideDescribe(r.describe, ev, ctx) : null);
+    const full = (started >= MAX_STARTS_PER_POLL && events.some((ev) => review(ev)?.start)) || (described >= MAX_STARTS_PER_POLL && events.some((ev) => text(ev)?.do === "describe"));
+    if (full) {
       if (prev) prs[it.ref] = prev;
       continue;
     }
 
     let startedHere = false;
     for (const ev of events) {
-      const d = decide(r.config, ev, { provider: r.provider, allow, self: self ?? null, repo: r.key });
+      const t = text(ev);
+      if (t && (await actDescribe(store, deps.describer!, r.key, ev, t, "poll")).outcome === "started" && t.do === "describe") described++;
+      const d = review(ev);
       if (!d) continue;
       if (d.start && startedHere) {
         await store.log({ repo: r.key, source: d.source === "poll" ? "poll" : d.source, kind: ev.kind, ref: ev.ref, actor: d.actor, outcome: "skipped", detail: `${d.detail}: a review of this PR just started` });
@@ -130,7 +146,7 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
     const after = (await store.poll(r.key)).prs[it.ref];
     seen.head = it.head_sha;
     seen.labels = it.labels;
-    seen.updated = commentsRead || !r.config.comment ? it.updated : seen.updated;
+    seen.updated = commentsRead || !comments ? it.updated : seen.updated;
     seen.draft = it.draft;
     if (after?.started_at) seen.started_at = after.started_at;
     if (newComments.length) {
@@ -145,11 +161,31 @@ export async function pollRepo(store: TriggerStore, deps: PollDeps, r: { provide
   return { started };
 }
 
+/**
+ * Every repo to poll: those with a trigger on and polling, and those where corev writes
+ * descriptions and hears of nothing by webhook. The latter need no triggers of their own.
+ */
+export async function polledRepos(store: TriggerStore, deps: Pick<PollDeps, "describer"> = {}): Promise<PolledRepo[]> {
+  const describing = (await deps.describer?.repos()) ?? new Map<string, DescribeConfig>();
+  const out: PolledRepo[] = [];
+  const rows = await store.list();
+  for (const { provider, repo, key, config } of rows) {
+    const describe = describing.get(key);
+    if ((config.poll && (anyOn(config) || describe)) || (describe && !config.webhook)) out.push({ provider, repo, key, config, ...(describe ? { describe } : {}) });
+  }
+  const known = new Set(rows.map((r) => r.key));
+  for (const [key, describe] of describing) {
+    const colon = key.indexOf(":");
+    const provider = key.slice(0, colon);
+    if (!known.has(key) && isHost(provider)) out.push({ provider, repo: key.slice(colon + 1), key, config: TRIGGER_DEFAULTS, describe });
+  }
+  return out;
+}
+
 /** Repos due for a poll now. */
-export async function duePolls(store: TriggerStore, now: number) {
+export async function duePolls(store: TriggerStore, now: number, deps: Pick<PollDeps, "describer"> = {}) {
   const due = [];
-  for (const r of await store.list()) {
-    if (!r.config.poll || !anyOn(r.config)) continue;
+  for (const r of await polledRepos(store, deps)) {
     const next = (await store.poll(r.key)).next_at;
     if (next === null || next <= now) due.push(r);
   }
@@ -163,13 +199,13 @@ export async function duePolls(store: TriggerStore, now: number) {
 export function startPoller(store: TriggerStore, deps: PollDeps, tickMs = 20_000) {
   let busy = false;
   // Repos with polling on keep this worker running (and bring it back after a restart).
-  const hold = async () => holdBackground("triggers.poll", (await store.list()).some((r) => !!r.config.poll && anyOn(r.config)));
+  const hold = async () => holdBackground("triggers.poll", (await polledRepos(store, deps)).length > 0);
   const tick = async () => {
     await hold();
     if (busy) return;
     busy = true;
     try {
-      for (const r of await duePolls(store, deps.now())) {
+      for (const r of await duePolls(store, deps.now(), deps)) {
         try {
           await pollRepo(store, deps, r);
         } catch (e) {

@@ -24,6 +24,7 @@ An AI code reviewer people run themselves, in two editions built from this one c
 | `src/providers/`, `src/hosts/` | git hosts: GitHub, GitLab, Gitea/Forgejo, Bitbucket, Azure DevOps, local |
 | `src/policy/` | policy registry, layers and locks, limits, guardrails, redaction |
 | `src/triggers/`, `src/ci/` | polling, webhooks, comment commands, CI-aware reviews |
+| `src/describe/` | PR descriptions: corev's own part of a PR's text, drafts, applying, the per-PR limit |
 | `src/integrations/`, `src/alerts/` | chat apps, issue trackers, email, webhooks, corev's MCP server; the alert bus |
 | `src/skills/builtin/` | the [corev-skills](https://github.com/Phuzle/corev-skills) release pinned in `skills.lock` (`bun run skills`); `builtin.gen.ts` embeds its preinstalled skills |
 | `src/enterprise/` | Enterprise only: sign-in, orgs, teams, members, invites, tokens, audit |

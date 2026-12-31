@@ -966,8 +966,9 @@ export const azure: HostProvider = {
     if (!pr?.pullRequestId) return null;
     const ref = hookRef(pr);
     if (!ref) return null;
-    if (type === "git.pullrequest.created") return { kind: "pr.opened", ref };
-    if (type === "git.pullrequest.updated") return pr.status && pr.status !== "active" ? null : { kind: "pr.updated", ref };
+    const draft = pr.isDraft === true ? { draft: true as const } : {};
+    if (type === "git.pullrequest.created") return { kind: "pr.opened", ref, ...draft };
+    if (type === "git.pullrequest.updated") return pr.status && pr.status !== "active" ? null : { kind: "pr.updated", ref, ...draft };
     if (type === "ms.vss-code.git-pullrequest-comment-event") {
       const c = p.resource?.comment ?? {};
       // System comments (votes, pushes) aren't commands.

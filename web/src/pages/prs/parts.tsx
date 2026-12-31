@@ -1,5 +1,6 @@
 // Pieces of the pull request pages: badges, a PR row, card and table columns, its ⋯ menu,
 // the detail sheet, and the context that gives every row the PR groups and group actions.
+import type { DescriptionListResponse } from "@shared/describe";
 import type { PrGroupSummary, PrHost, PrSourceError, PrView } from "@shared/prs";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -11,6 +12,7 @@ import {
   CircleX,
   Copy,
   ExternalLink,
+  FilePen,
   FileDiff,
   FolderPlus,
   GitBranch,
@@ -54,6 +56,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { missingReason, useAccess } from "@/lib/can";
+import { useWsQuery } from "@/lib/client";
 import { NewGroupDialog } from "./dialogs";
 import { ReviewPanel } from "./review-panel";
 import { ago, ciMeta, ciRank, copyText, hostLinks, hostName, initialsOf, nextMeta, nextRank, prRef, reviewMeta, reviewRank, took, useGroupActions, usePrGroups } from "./lib";
@@ -697,6 +700,7 @@ function PrSheet({ pr, onOpenChange }: { pr: PrView | null; onOpenChange: (open:
 
               <Separator />
               <div className="flex flex-wrap gap-2">
+                <DescriptionLink ws={ws} prRef={pr.ref} onLeave={() => onOpenChange(false)} />
                 {links.open && (
                   <Button size="sm" variant="outline" asChild>
                     <a href={links.open} target="_blank" rel="noreferrer">
@@ -716,6 +720,21 @@ function PrSheet({ pr, onOpenChange }: { pr: PrView | null; onOpenChange: (open:
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** To corev's draft of this PR's description, when there is one. */
+function DescriptionLink({ ws, prRef, onLeave }: { ws: string; prRef: string; onLeave: () => void }) {
+  const q = useWsQuery<DescriptionListResponse>(ws, "/descriptions");
+  const d = q.data?.items.find((i) => i.ref.toLowerCase() === prRef.toLowerCase());
+  if (!d) return null;
+  return (
+    <Button size="sm" variant="outline" asChild>
+      <Link to="/w/$ws/prs/description" params={{ ws }} search={{ ref: d.ref }} onClick={onLeave}>
+        <FilePen /> Description
+        {d.state === "waiting" && <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400">Waiting</Badge>}
+      </Link>
+    </Button>
   );
 }
 

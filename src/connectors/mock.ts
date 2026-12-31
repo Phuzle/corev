@@ -14,6 +14,7 @@ import { ciDoctorReply } from "./mock-ci";
 import { describeReply } from "./mock-describe";
 import { skillFixturesReply } from "./mock-skill-fixtures";
 import { skillReviewReply } from "./mock-skill-review";
+import { writerReply } from "./mock-writer";
 import { defaultCapabilities, presetFor } from "./presets";
 import {
   ConnectorError,
@@ -323,6 +324,12 @@ async function chat(cfg: ConnectorConfig, req: ChatRequest, opts: ChatOptions): 
   if (described !== null) {
     emitText(described, opts);
     return result(req, described, [], "end", model);
+  }
+  const writer = writerReply(req, turn);
+  if (writer?.call) return result(req, "", [writer.call], "tool_use", model);
+  if (writer?.text) {
+    emitText(writer.text, opts);
+    return result(req, writer.text, [], "end", model);
   }
   const skillReview = skillReviewReply(req) ?? skillFixturesReply(req);
   if (skillReview !== null) {

@@ -1,3 +1,4 @@
+import { recover } from "../describe/service";
 import { HttpError } from "../exec";
 import { setBackgroundSender } from "./background";
 import { confineToTenant, safeId } from "../paths";
@@ -92,6 +93,7 @@ export function runWorker(tenantId: string) {
       .catch((e) => console.error("[worker] reading git host accounts:", (e as Error).message))
       .finally(() => {
         send({ t: "ready", pid: process.pid });
+        void recover().catch((e) => console.error("[worker] unfinished descriptions:", (e as Error).message));
         if (waiting.length) void takeOver(waiting).catch((e) => console.error("[worker] taking over reviews:", (e as Error).message));
       });
   };

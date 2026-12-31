@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Job } from "../review";
 import type { Orm, OrmDb } from "../store/orm";
@@ -157,6 +157,9 @@ async function pruneReviews(store: TenantStore, cutoff: number, out: Pruned, o: 
       await breathe();
     }
   }
+  // What corev wrote for PRs nobody touched since. Its runs go below, with the other orphans.
+  const d = store.orm.t.pr_descriptions;
+  await store.orm.db.delete(d).where(and(lt(d.updated_at, cutoff), ne(d.state, "writing")));
   // Runs of reviews someone deleted by hand: they outlived their review, and are as old.
   for (;;) {
     const ids = await store.history.orphans(cutoff, REVIEW_BATCH);

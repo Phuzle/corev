@@ -558,8 +558,12 @@ export const gitea: HostProvider = {
     if (p.pull_request && !p.comment) {
       const ref = hookRef(p, p.number ?? p.pull_request.number);
       if (!ref) return null;
-      if (action === "opened" || action === "reopened") return { kind: "pr.opened", ref };
-      if (action === "synchronized") return { kind: "pr.updated", ref };
+      const draft = isDraft(p.pull_request) ? { draft: true as const } : {};
+      if (action === "opened" || action === "reopened") return { kind: "pr.opened", ref, ...draft };
+      if (action === "synchronized") return { kind: "pr.updated", ref, ...draft };
+      // A draft is a title that starts with "WIP:": taking that off marks it ready, as opening it would.
+      const from = p.changes?.title?.from;
+      if (action === "edited" && typeof from === "string" && isDraft({ title: from }) && !isDraft(p.pull_request)) return { kind: "pr.opened", ref };
       if (action === "label_updated") {
         // Gitea sends the whole label set, not the one added: the newest is last.
         const labels: any[] = p.pull_request.labels ?? p.labels ?? [];

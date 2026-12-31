@@ -175,6 +175,12 @@ export class TriggerStore {
     await db.insert(t.poll_state).values(r).onConflictDoUpdate({ target: t.poll_state.repo, set: { etag: r.etag, data: r.data, polled_at: r.polled_at } });
   }
 
+  /** Forgets what polling knew: the next poll only remembers what's open, and starts nothing. */
+  async forgetPoll(key: string) {
+    const { db, t } = this.o;
+    await db.delete(t.poll_state).where(eq(t.poll_state.repo, key));
+  }
+
   async pollStatus(key: string): Promise<PollStatus> {
     const p = await this.poll(key);
     return { polled_at: p.polled_at, next_at: p.next_at, failures: p.failures, error: p.error, open: Object.keys(p.prs).length };

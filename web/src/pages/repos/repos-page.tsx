@@ -1,8 +1,9 @@
 import type { RepoListItem, ReposResponse, WorkspaceSettings } from "@shared/connections";
+import type { DescriptionListResponse } from "@shared/describe";
 import type { TriggersResponse } from "@shared/triggers";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
-import { AlertTriangle, Building2, CircleCheck, CircleDot, FilterX, FolderGit2, FolderPlus, GitPullRequestArrow, History, Layers, type LucideIcon, MessageSquare, Plus, RotateCcw, ScanSearch, Search, SearchX, Tag, Trash2, Workflow, X, Zap } from "lucide-react";
+import { FilePen, AlertTriangle, Building2, CircleCheck, CircleDot, FilterX, FolderGit2, FolderPlus, GitPullRequestArrow, History, Layers, type LucideIcon, MessageSquare, Plus, RotateCcw, ScanSearch, Search, SearchX, Tag, Trash2, Workflow, X, Zap } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { CardCheck, ConfirmBulk, SortSelect } from "@/components/data/collection";
 import { type Column, DataTable, type SortState } from "@/components/data/data-table";
@@ -140,11 +141,12 @@ function AllowedOrgs({ ws, settings }: { ws: string; settings: WorkspaceSettings
 // ───────────────────────── triggers column ─────────────────────────
 
 /** The triggers that are on, as icons; "Manual" when none are. */
-function TriggerIcons({ config, local }: { config: TriggersResponse["repos"][number]["config"] | undefined; local: boolean }) {
+function TriggerIcons({ config, describe, local }: { config: TriggersResponse["repos"][number]["config"] | undefined; describe: DescriptionListResponse["repos"][number]["mode"] | undefined; local: boolean }) {
   const on = [
     config?.comment && { icon: MessageSquare, label: "@corev comment" },
     config?.label && { icon: Tag, label: `Label ${config.label}` },
     (config?.on_open || config?.on_push) && { icon: GitPullRequestArrow, label: config.on_open && config.on_push ? "On open and new commits" : config.on_open ? "When a PR opens" : "On new commits" },
+    describe && { icon: FilePen, label: describe === "auto" ? "PR description: automatic" : "PR description: after approval" },
   ].filter((x): x is { icon: typeof Zap; label: string } => !!x);
   if (local || !on.length) return <span className="text-muted-foreground">Manual</span>;
   return (
@@ -225,6 +227,7 @@ export default function ReposPage() {
   const settings = useWsQuery<WorkspaceSettings>(ws, "", { key: ["settings"] });
   const list = useWsQuery<ReposResponse>(ws, "/repos", { key: ["repos"] });
   const triggers = useTriggers(ws);
+  const described = useWsQuery<DescriptionListResponse>(ws, "/descriptions");
   const agents = useWsQuery<AgentsResponse>(ws, "/agents", { key: ["agents"], staleTime: 60_000 });
   const groupName = Object.fromEntries((agents.data?.groups ?? []).map((g) => [g.id, g.name]));
   const save = useSaveSettings(ws);
@@ -240,14 +243,15 @@ export default function ReposPage() {
   const [addingHosted, setAddingHosted] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
-  // Hosted repos with triggers but no review yet join the list.
+  // Hosted repos with triggers or PR descriptions but no review yet join the list.
   const listed = list.data?.repos ?? [];
+  const known = new Set(listed.map((r) => r.key));
+  const extra = new Set([...(triggers.data?.repos ?? []), ...(described.data?.repos ?? [])].map((r) => r.key).filter((k) => !known.has(k)));
   const all: RepoListItem[] = [
     ...listed,
-    ...(triggers.data?.repos ?? [])
-      .filter((t) => !listed.some((r) => r.key === t.key))
-      .map((t) => ({ key: t.key, provider: t.provider, name: t.repo, path: null, ref: null, listed: false, state: null })),
+    ...[...extra].map((key) => ({ key, provider: key.slice(0, key.indexOf(":")) as RepoListItem["provider"], name: key.slice(key.indexOf(":") + 1), path: null, ref: null, listed: false, state: null })),
   ];
+  const describeOf = new Map((described.data?.repos ?? []).map((d) => [d.key, d.mode]));
   const triggerOf = new Map((triggers.data?.repos ?? []).map((t) => [t.key, t.config]));
   const groupOf = (r: RepoListItem) => r.state?.setup.group ?? "";
   const groupLabel = (id: string) => (id ? (groupName[id] ?? id) : "Default");
@@ -324,7 +328,7 @@ export default function ReposPage() {
       cell: (r) => <Stack r={r} />,
     },
     { id: "group", header: "Group", hideBelow: "@3xl", sortValue: (r) => groupLabel(groupOf(r)), className: "text-muted-foreground", cell: (r) => groupLabel(groupOf(r)) },
-    { id: "triggers", header: "Triggers", hideBelow: "@3xl", cell: (r) => <TriggerIcons config={triggerOf.get(r.key)} local={r.provider === "local"} /> },
+    { id: "triggers", header: "Triggers", hideBelow: "@3xl", cell: (r) => <TriggerIcons config={triggerOf.get(r.key)} describe={describeOf.get(r.key)} local={r.provider === "local"} /> },
     { id: "detected", header: "Detected", hideBelow: "@xl", sortValue: (r) => (r.state ? -r.state.detected_at : null), className: "text-muted-foreground", cell: (r) => (r.state ? ago(r.state.detected_at) : "—") },
     { id: "setup", header: "Setup", align: "right", sortValue: (r) => ["suggestions", "none", "ready"].indexOf(setupStatus(r)), cell: (r) => <SetupBadge state={r.state} /> },
   ];
@@ -453,7 +457,7 @@ export default function ReposPage() {
               key={r.key}
               r={r}
               group={groupLabel(groupOf(r))}
-              triggers={<TriggerIcons config={triggerOf.get(r.key)} local={r.provider === "local"} />}
+              triggers={<TriggerIcons config={triggerOf.get(r.key)} describe={describeOf.get(r.key)} local={r.provider === "local"} />}
               selected={selected.has(r.key)}
               onSelect={(v) => toggle(r.key, v)}
               onOpen={() => open(r)}

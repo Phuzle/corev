@@ -26,7 +26,8 @@ import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitl
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ago, api } from "@/lib/client";
-import { IconAction, IconTip } from "./icon-tip";
+import { IconTip } from "@/components/tips";
+import { IconAction } from "./icon-action";
 import { copy, MemberAvatar, useWs } from "./lib";
 
 // Instance → Users: everyone with an account on this server, across organizations, for instance

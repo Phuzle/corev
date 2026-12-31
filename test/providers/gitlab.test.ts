@@ -345,6 +345,16 @@ describe("gitlab: webhooks", () => {
   const deliver = (event: string, name: string, token: string | null = SECRET) =>
     parseGitLabWebhook({ "X-Gitlab-Event": event, ...(token === null ? {} : { "X-Gitlab-Token": token }) }, fixture("gitlab", name), SECRET);
 
+  test("a draft says so until it's marked ready", () => {
+    const send = (attrs: Record<string, unknown>, changes = {}) => {
+      const p = JSON.parse(fixture("gitlab", "hook-mr-open.json"));
+      return parseGitLabWebhook({ "X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": SECRET }, JSON.stringify({ ...p, object_attributes: { ...p.object_attributes, ...attrs }, changes }), SECRET);
+    };
+    expect(send({ action: "open", draft: true })).toEqual({ kind: "pr.opened", ref: REF, draft: true });
+    expect(send({ action: "update", oldrev: "a1", work_in_progress: true, draft: undefined })).toEqual({ kind: "pr.updated", ref: REF, draft: true });
+    expect(send({ action: "update", draft: false }, { draft: { previous: true, current: false } })).toEqual({ kind: "pr.opened", ref: REF });
+  });
+
   test("merge request opened, pushed to, labelled; other updates are ignored", () => {
     expect(deliver("Merge Request Hook", "hook-mr-open.json")).toEqual({ kind: "pr.opened", ref: REF });
     expect(deliver("Merge Request Hook", "hook-mr-push.json")).toEqual({ kind: "pr.updated", ref: REF });

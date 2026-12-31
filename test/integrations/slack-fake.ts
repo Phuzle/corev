@@ -143,7 +143,7 @@ export async function fakeSlack(opts: { scopes?: string[]; users?: Record<string
     event,
     slash: (user: string, text: string, channel = "C0WEB") =>
       push("slash_commands", { command: "/corev", text, user_id: user, team_id: TEAM, channel_id: channel, channel_name: "web", response_url: `http://127.0.0.1:${port}/response/${channel}`, trigger_id: "t1" }),
-    click: (user: string, msg: Posted, reviewId: string) =>
+    click: (user: string, msg: Posted, value: string, action = "corev_post") =>
       push("interactive", {
         type: "block_actions",
         user: { id: user, team_id: TEAM, username: user.toLowerCase() },
@@ -151,7 +151,7 @@ export async function fakeSlack(opts: { scopes?: string[]; users?: Record<string
         channel: { id: msg.channel },
         container: { type: "message", message_ts: msg.ts, channel_id: msg.channel, thread_ts: msg.thread_ts },
         message: { ts: msg.ts, thread_ts: msg.thread_ts },
-        actions: [{ action_id: "corev_post", value: reviewId, block_id: "b1" }],
+        actions: [{ action_id: action, value, block_id: "b1" }],
         response_url: `http://127.0.0.1:${port}/response/${msg.channel}`,
       }),
     push,

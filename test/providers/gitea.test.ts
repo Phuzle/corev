@@ -252,6 +252,19 @@ describe("gitea: webhooks", () => {
   const sign = (body: string, secret = SECRET) => createHmac("sha256", secret).update(body).digest("hex");
   const opened = fixture("gitea", "hook-pull_request.json");
 
+  test("a draft says so until its title says it's ready", () => {
+    const send = (action: string, title: string, from?: string) => {
+      const p = JSON.parse(opened);
+      const body = JSON.stringify({ ...p, action, pull_request: { ...p.pull_request, title }, ...(from ? { changes: { title: { from } } } : {}) });
+      return gitea.parseWebhook!({ "X-Gitea-Event": "pull_request", "X-Gitea-Signature": sign(body) }, body, SECRET);
+    };
+    const ref = "codeberg.org/acme/widgets#12";
+    expect(send("opened", "WIP: later")).toEqual({ kind: "pr.opened", ref, draft: true });
+    expect(send("edited", "Later", "WIP: later")).toEqual({ kind: "pr.opened", ref });
+    expect(send("edited", "WIP: much later", "WIP: later")).toBeNull();
+    expect(send("edited", "Later", "Latr")).toBeNull();
+  });
+
   test("signed pull_request events (Gitea and Forgejo headers)", () => {
     expect(gitea.parseWebhook!({ "X-Gitea-Event": "pull_request", "X-Gitea-Event-Type": "pull_request", "X-Gitea-Signature": sign(opened) }, opened, SECRET)).toEqual({
       kind: "pr.opened",

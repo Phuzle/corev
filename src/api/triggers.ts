@@ -89,7 +89,9 @@ export const triggers: ApiArea = {
         const s = triggerStore();
         const config = await s.get(key);
         if (!config) throw new HttpError(404, "this repo has no triggers");
-        const r = await pollRepo(s, workerDeps(), { provider, repo, key, config });
+        const deps = workerDeps();
+        const describe = (await deps.describer?.repos())?.get(key);
+        const r = await pollRepo(s, deps, { provider, repo, key, config, ...(describe ? { describe } : {}) });
         return { ...r, poll: await s.pollStatus(key) };
       },
 

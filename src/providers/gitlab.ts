@@ -606,9 +606,10 @@ export function parseGitLabWebhook(headers: Record<string, string>, body: string
   if (kind === "merge_request") {
     const ref = hookRef(p, a.iid);
     if (!ref) return null;
-    if (a.action === "open" || a.action === "reopen") return { kind: "pr.opened", ref };
+    const draft = (a.draft ?? a.work_in_progress) === true ? { draft: true as const } : {};
+    if (a.action === "open" || a.action === "reopen") return { kind: "pr.opened", ref, ...draft };
     if (a.action !== "update") return null;
-    if (a.oldrev) return { kind: "pr.updated", ref };
+    if (a.oldrev) return { kind: "pr.updated", ref, ...draft };
     const ch = p.changes ?? {};
     if (ch.labels) {
       const before = new Set(titles(ch.labels.previous));

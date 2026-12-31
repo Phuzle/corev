@@ -8,6 +8,7 @@ import { inWorker, policy, tenant } from "../../worker/context";
 import type { IntegrationRecord } from "../types";
 import { CHAT_HELP, type ChatCommand, parseChatCommand } from "./commands";
 import { chatConfig, expandShortRefs } from "./config";
+import { type DescriptionChat, descriptionReply, inChannels, workerDescriptions } from "./descriptions";
 import { type ChatThread, ChatThreadStore } from "./threads";
 import type { ChatAction, ChatActionEvent, ChatAdapter, ChatPlace, ChatReply, ChatReviewCard, ChatUser } from "./types";
 
@@ -52,6 +53,8 @@ export interface ChatDeps {
   /** The tenant id, for links. */
   ws(): string;
   audit(actor: string, action: string, target?: string, detail?: unknown): void | Promise<void>;
+  /** Drafted PR descriptions (src/describe/). */
+  descriptions?: DescriptionChat;
 }
 
 export interface ChatRuntimeOptions {
@@ -314,6 +317,16 @@ export class ChatRuntime {
       if (wait) return void (await tell(`Slow down a little: try again in ${wait} s.`));
       const found = await this.who(record, adapter, user);
       if ("refuse" in found) return void (await tell(found.refuse));
+      if (ev.kind === "describe") {
+        try {
+          if (!this.deps.descriptions) throw new Error("this corev has no descriptions");
+          await this.deps.descriptions.apply(found.who, ev.ref, ev.seen);
+        } catch (e) {
+          await this.deps.audit(found.who.name, "chat.describe_refused", ev.ref, { integration: record.id, reason: message(e) });
+          return void (await tell(`I can't apply that description: ${message(e)}`));
+        }
+        return void (await adapter.send(place, { text: `Applied to the PR by ${user.name ?? found.who.name}.` }, user).catch(() => {}));
+      }
       let urls: string[];
       try {
         urls = await this.deps.post(found.who, ev.review_id);
@@ -332,6 +345,49 @@ export class ChatRuntime {
   /** The worker saved or advanced a review: edit the chat messages that follow it. */
   changed(reviewId: string) {
     this.watch(this.onChange(reviewId));
+  }
+
+  /**
+   * A PR's description moved on: a waiting draft goes to the Slack channels linked to its repo,
+   * with a button, and is kept current there until someone decides.
+   */
+  described(ref: string) {
+    const key = `describe:${ref.toLowerCase()}`;
+    const next = (this.chains.get(key) ?? Promise.resolve()).then(() => this.showDescription(ref)).catch((e) => console.error("[chat] description:", message(e)));
+    this.chains.set(key, next);
+    void next.then(() => {
+      if (this.chains.get(key) === next) this.chains.delete(key);
+    });
+  }
+
+  private async showDescription(ref: string) {
+    const src = this.deps.descriptions;
+    const d = await src?.get(ref);
+    if (!src || !d || d.state === "writing") return;
+    const reply = descriptionReply(d, await this.deps.url(`/w/${encodeURIComponent(this.deps.ws())}/prs/description?ref=${encodeURIComponent(d.ref)}`));
+    const sent = await src.messages(ref);
+    if (sent.length || d.state !== "waiting") {
+      for (const m of sent) {
+        await this.adapters
+          .get(m.integration)
+          ?.adapter.edit(m.place, m.message, reply)
+          .catch((e) => console.error(`[chat] ${m.integration}: edit failed:`, message(e)));
+      }
+      // Decided: the next draft gets a message of its own.
+      if (sent.length && d.state !== "waiting") await src.setMessages(ref, []);
+      return;
+    }
+    const out: { integration: string; place: ChatPlace; message: string }[] = [];
+    for (const { record, adapter } of this.adapters.values()) {
+      // The other chat apps have no such button.
+      if (record.kind !== "slack") continue;
+      for (const conversation of inChannels(chatConfig(record.config).channels, d)) {
+        const place: ChatPlace = { conversation, thread: "" };
+        const id = await adapter.send(place, reply, { provider: "slack", id: "" }).catch((e) => (console.error(`[chat] ${record.id}: description not sent:`, message(e)), null));
+        if (id) out.push({ integration: record.id, place, message: id });
+      }
+    }
+    if (out.length) await src.setMessages(ref, out);
   }
 
   private watch(p: Promise<unknown>) {
@@ -557,6 +613,7 @@ export function workerChatDeps(): ChatDeps {
     },
     url,
     ws,
+    descriptions: workerDescriptions(),
     audit: (actor, action, target, detail) => tenant().store.audit({ actor, action, target, detail }),
   };
 }
@@ -573,6 +630,7 @@ export function chatRuntime(): ChatRuntime {
     const emit = c.emit;
     c.emit = (name, data) => {
       emit(name, data);
+      if (name === "description") rt.described((data as { ref: string }).ref);
       if (name !== "review" && name !== "review.run") return;
       const id = name === "review" ? (data as { id?: string }).id : (data as { review?: string }).review;
       if (id) rt.changed(id);

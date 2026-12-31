@@ -262,7 +262,7 @@ What each permission allows:
 | `review.run` | Start, estimate and cancel reviews; preview a change; mark findings |
 | `review.post` | Post reviews, suggested descriptions and CI comments to the PR; file issues from findings |
 | `review.autopost` | Start runs that post without a person approving (the `posting.autopost_allowed` policy must allow it too) |
-| `review.edit_description` | Apply corev's suggested title and description to the PR (the `review.edit_description` policy must allow it too) |
+| `review.edit_description` | Apply corev's suggested title and description to the PR, and apply, edit, dismiss or remove [corev's part of a description](git-hosts.md#pr-descriptions) (the `review.edit_description` policy must allow it too) |
 | `memory.view` | Read and export memory |
 | `memory.manage` | Add, edit, delete and import memory |
 | `memory.approve` | Approve or dismiss memory proposals |

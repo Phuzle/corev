@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { HttpError } from "../exec";
+import { actDescribe, decideDescribe } from "../describe/triggers";
 import type { WebhookEvent } from "../providers/types";
 import type { TriggerHost } from "../shared/triggers";
 import { refInRepo, repoOfRef } from "./command";
 import { act, decide, type StartDeps } from "./engine";
-import { isHost, type TriggerStore } from "./store";
+import { anyOn, isHost, type TriggerStore } from "./store";
 
 // Webhook deliveries (POST /hooks/:ws/:provider → worker "triggers.webhook").
 // The URL names no repo, so the delivery is checked against the secret of each
@@ -99,10 +100,20 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
   }
 
   const self = event.kind === "pr.comment" ? await deps.self(provider, event.ref).catch(() => null) : null;
-  const ev = { kind: event.kind, ref: event.ref, label: event.label, comment: event.comment };
+  const ev = { kind: event.kind, ref: event.ref, label: event.label, comment: event.comment, draft: event.draft };
   if (ev.kind === "pr.comment") await deps.refresh?.().catch(() => {});
-  const d = decide(match.config, ev, { provider, allow: await deps.allow(), self, repo: match.key });
-  if (!d) return { status: 202, outcome: "ignored" };
-  const out = await act(store, deps, match.key, ev, d, "webhook");
-  return { status: 202, outcome: out.outcome === "started" ? `started review ${out.review_id}` : `${out.outcome}: ${out.detail}` };
+  const ctx = { provider, allow: await deps.allow(), self, repo: match.key };
+  const said: string[] = [];
+  const text = deps.describer && decideDescribe((await deps.describer.repos()).get(match.key), ev, ctx);
+  if (text) {
+    const out = await actDescribe(store, deps.describer!, match.key, ev, text, "webhook");
+    said.push(`${out.outcome}: ${out.detail}`);
+  }
+  // With no review trigger on, the event was for the description alone.
+  const d = text && !anyOn(match.config) ? null : decide(match.config, ev, ctx);
+  if (d) {
+    const out = await act(store, deps, match.key, ev, d, "webhook");
+    said.push(out.outcome === "started" ? `started review ${out.review_id}` : `${out.outcome}: ${out.detail}`);
+  }
+  return { status: 202, outcome: said.join("; ") || "ignored" };
 }

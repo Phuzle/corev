@@ -50,14 +50,14 @@ function refuse(u: HostUser, repo: string | undefined, reason: string) {
 /** Enterprise: comment commands are decided by membership, not the allowlist. */
 export function installHostHook() {
   if (EDITION !== "enterprise") return;
-  setCanRunHook((u, repo) => {
+  setCanRunHook((u, repo, perm = "review.run") => {
     const m = hostMember(u);
     if (!m) {
       refuse(u, repo, `no member has the ${u.provider} login ${u.login}`);
       return false;
     }
-    if (!can(m, "review.run", repo)) {
-      refuse(u, repo, `${m.name} may not run reviews on this repo`);
+    if (!can(m, perm, repo)) {
+      refuse(u, repo, perm === "review.run" ? `${m.name} may not run reviews on this repo` : `${m.name} may not change descriptions on this repo`);
       return false;
     }
     return true;
