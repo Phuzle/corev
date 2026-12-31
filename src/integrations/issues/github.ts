@@ -3,6 +3,7 @@ import type { JobChange } from "../../review";
 import type { IssueOption } from "../../shared/issues";
 import type { IntegrationRecord } from "../types";
 import { fitDoc, toMarkdown } from "./body";
+import { noQuickActions } from "../../providers/quick-actions";
 import { gitlabAuth, githubAuth } from "./githosts";
 import { request, TrackerError } from "./http";
 import { commonProblems, type IssueDriver, labelsFor, listOf, severityValue, strOf } from "./types";
@@ -137,7 +138,7 @@ export const gitlabIssues: IssueDriver = {
     const r = ctx.record;
     const a = await gitlabAuth(ctx);
     if (r.config.target !== "project" && change.provider === "gitlab" && host(change) !== a.host.toLowerCase()) throw new HttpError(400, `${r.name} acts on ${a.host}, and this change is on ${host(change)}`);
-    const body: Record<string, unknown> = { title: draft.title.slice(0, 255), description: toMarkdown(fitDoc(draft.doc, toMarkdown, 1_000_000)) };
+    const body: Record<string, unknown> = { title: draft.title.slice(0, 255), description: noQuickActions(toMarkdown(fitDoc(draft.doc, toMarkdown, 1_000_000))) };
     const labels = labelsFor(r, severityValue(r, "gitlab_issues", draft.severity));
     if (labels.length) body.labels = labels.join(",");
     const ids = (Array.isArray(r.config.assignee_ids) ? r.config.assignee_ids : []).map(Number).filter(Number.isInteger);

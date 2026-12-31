@@ -4,6 +4,7 @@ import { HttpError, run } from "../exec";
 import { instanceFetch } from "../policy/outbound-fetch";
 import { nextLink, tailText } from "./github";
 import { MAX_BRANCH_COMMITS, pool } from "./host";
+import { noQuickActions } from "./quick-actions";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 import { gitlabPulls, gitlabPullsByRef } from "./gitlab-pulls";
 
@@ -432,7 +433,7 @@ export const gitlab: Provider = {
       const position = glPosition(c, refs, fileFor(c));
       let d: any = null;
       try {
-        d = await api(ws, "POST", `${p}/discussions`, { body: { body: c.body, position } });
+        d = await api(ws, "POST", `${p}/discussions`, { body: { body: noQuickActions(c.body), position } });
       } catch (e) {
         if (e instanceof HttpError && (e.status === 401 || e.status === 403)) throw e;
       }
@@ -449,7 +450,7 @@ export const gitlab: Provider = {
       }
       // Refused as a line comment: post it as a general thread that says where it belongs.
       try {
-        const g = await api(ws, "POST", `${p}/discussions`, { body: { body: `${c.body}\n\n_On \`${c.path}\` line ${c.line}: GitLab didn't accept it as a line comment._` } });
+        const g = await api(ws, "POST", `${p}/discussions`, { body: { body: `${noQuickActions(c.body)}\n\n_On \`${c.path}\` line ${c.line}: GitLab didn't accept it as a line comment._` } });
         fellBack++;
         if (c.key && g?.id) ids[c.key] = String(g.id);
       } catch (e) {
@@ -459,7 +460,7 @@ export const gitlab: Provider = {
     }
     const lines = unplaced.map((c) => `- \`${c.path}:${c.line}\` ${c.body.replace(/\n+/g, " ")}`);
     const body = lines.length ? `${input.body}\n\n**Comments that couldn't be placed on a line:**\n${lines.join("\n")}` : input.body;
-    const note = await api(ws, "POST", `${p}/notes`, { body: { body } });
+    const note = await api(ws, "POST", `${p}/notes`, { body: { body: noQuickActions(body) } });
     return {
       url: note?.id ? noteUrl(r.host, r.project, r.iid, note.id) : null,
       inline,
@@ -470,7 +471,8 @@ export const gitlab: Provider = {
 
   async updateDescription(w, ref, update: DescriptionUpdate) {
     const { ws, p } = forRef(w, ref);
-    const body = update.title === undefined ? { description: update.body } : { title: update.title, description: update.body };
+    const description = noQuickActions(update.body);
+    const body = update.title === undefined ? { description } : { title: update.title, description };
     const mr = await api(ws, "PUT", p, { body });
     return { url: mr?.web_url ?? null };
   },
@@ -521,7 +523,7 @@ export const gitlab: Provider = {
   async reply(w, ref, commentId, body) {
     const { r, ws, p } = forRef(w, ref);
     if (!/^[\w-]+$/.test(commentId)) throw new HttpError(400, "not a GitLab discussion id");
-    const n = await api(ws, "POST", `${p}/discussions/${commentId}/notes`, { body: { body } });
+    const n = await api(ws, "POST", `${p}/discussions/${commentId}/notes`, { body: { body: noQuickActions(body) } });
     return { url: n?.id ? noteUrl(r.host, r.project, r.iid, n.id) : null };
   },
 

@@ -96,6 +96,8 @@ For self-managed GitLab, set **Host**. corev calls `https://<host>/api/v4`.
 
 GitLab has no review object. Each finding becomes a discussion thread on its line in the diff, and the summary is one note. Before posting, corev checks that the merge request's head, base and start commits still match the reviewed ones; if someone pushed in between, it posts nothing and asks you to re-run. A line comment GitLab refuses becomes a general thread saying where it belongs.
 
+GitLab runs a line that starts with a slash, such as `/approve`, as a command of whoever wrote it. corev puts a space before any such line in what it sends, so nothing it posts can approve, merge or assign.
+
 ## Gitea and Forgejo
 
 Under **Git hosts → Gitea / Forgejo**, add an account. Codeberg (`codeberg.org`) is known without setup; for your own server enter its **Host**.
