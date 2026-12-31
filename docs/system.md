@@ -14,7 +14,7 @@ It has five tabs:
 | --- | --- |
 | Overview | Version, uptime, the database, reviews running, the queue, workers alive and restarts this week; capacity in use; recent worker exits, restarts and drains; and the **Capacity** settings. |
 | This machine (or Docker, Kubernetes) | The server process and one worker per workspace or organization, with state, reviews, PID and uptime; restart one, several or all. Server memory, the data folder's size by part, and the runtime. |
-| Database | SQLite or PostgreSQL: each store's size, schema version, last migration and health, with **Check**. |
+| Database | SQLite or PostgreSQL: each store's size, schema version, last migration and health, with **Check**. On PostgreSQL also whether each workspace's worker has [a login of its own](postgresql.md#a-login-per-workspace). |
 | Maintenance | **Drain**, **Compact** (`VACUUM`, or `VACUUM (ANALYZE)` on PostgreSQL), **Prune** old logs, a link to the database check, and whether metrics are on. |
 | Audit log | The instance's own log: unlocks, passphrase and capacity changes, workspaces created and deleted, worker restarts, drains and maintenance. Each workspace keeps its own log too. |
 

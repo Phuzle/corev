@@ -129,7 +129,12 @@ describe("members", () => {
   });
 
   test("everything is in the org's audit log", async () => {
-    const actions = (await e.audit(ws)).map((a) => a.action);
+    // The row is written after the response goes out: on PostgreSQL the last one can still be on its way.
+    let actions: string[] = [];
+    for (let i = 0; i < 40 && !actions.includes("member.left"); i++) {
+      if (i) await Bun.sleep(25);
+      actions = (await e.audit(ws)).map((a) => a.action);
+    }
     expect(actions).toEqual(expect.arrayContaining(["member.role", "member.suspended", "member.restored", "member.budget", "member.removed", "member.left", "token.created", "token.rejected"]));
     const role = (await e.audit(ws)).find((a) => a.action === "member.role")!;
     expect(role.actor).toBe("ada");

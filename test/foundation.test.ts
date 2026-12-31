@@ -231,11 +231,11 @@ describe("isolation (real worker processes)", () => {
     const key = await inst.vault.tenantKey(a);
     const msgs: any[] = [];
     const proc = Bun.spawn([process.execPath, MAIN, "worker", `--tenant=${a}`], {
-      env: { ...sandboxEnv(a), COREV_HOME: home.dir },
+      env: sandboxEnv(a),
       stdio: ["ignore", "inherit", "inherit"],
       ipc: (m) => msgs.push(m),
     });
-    proc.send({ t: "init", tenant: a, key: key.toString("base64"), host_credentials: false });
+    proc.send({ t: "init", tenant: a, dir: paths.tenant(a), key: key.toString("base64"), host_credentials: false });
     for (let i = 0; i < 400 && !msgs.some((m) => m.t === "ready"); i++) await Bun.sleep(50);
     proc.send({ t: "req", id: 1, tenant: b, method: "settings.get", params: {} });
     for (let i = 0; i < 400 && !msgs.some((m) => m.t === "res"); i++) await Bun.sleep(50);

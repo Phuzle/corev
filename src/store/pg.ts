@@ -14,7 +14,7 @@ import { checkApplied, migrationMillis } from "./sqlite";
 
 export const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
-const MIGRATIONS_TABLE = "__drizzle_migrations";
+export const MIGRATIONS_TABLE = "__drizzle_migrations";
 
 /** Bun.sql's TLS option for an sslmode and an optional CA bundle. */
 export function tlsOption(cfg: DbConfig): ConstructorParameters<typeof SQL>[0] extends infer O ? (O extends { tls?: infer T } ? T : never) : never {
@@ -34,9 +34,10 @@ export function tlsOption(cfg: DbConfig): ConstructorParameters<typeof SQL>[0] e
 
 /** A Bun.sql client whose connections see only `schema`. */
 export function pgClient(cfg: DbConfig, schema: string, max = cfg.pool): SQL {
-  const password = readPassword(cfg);
+  const password = cfg.login?.password ?? readPassword(cfg);
   return new SQL({
     url: cfg.url,
+    ...(cfg.login ? { username: cfg.login.user } : {}),
     ...(password !== undefined ? { password } : {}),
     max,
     prepare: cfg.prepare,
@@ -82,6 +83,16 @@ function lockKey(schema: string): string {
   return BigInt.asIntN(64, BigInt(`0x${createHash("sha256").update(`corev:${schema}`).digest("hex").slice(0, 16)}`)).toString();
 }
 
+/** Runs `fn` while `sql` (a single connection) holds the schema's advisory lock. */
+export async function withSchemaLock<T>(sql: SQL, schema: string, fn: () => Promise<T>): Promise<T> {
+  await sql`SELECT pg_advisory_lock(${lockKey(schema)}::bigint)`;
+  try {
+    return await fn();
+  } finally {
+    await sql`SELECT pg_advisory_unlock(${lockKey(schema)}::bigint)`.catch(() => {});
+  }
+}
+
 export async function schemaExists(sql: SQL, schema: string): Promise<boolean> {
   return (await sql`SELECT 1 FROM pg_namespace WHERE nspname = ${schema}`).length > 0;
 }
@@ -102,8 +113,7 @@ export async function migratePg(cfg: DbConfig, schema: string, kind: StoreKind):
   const sql = await connectPg(cfg, schema, 1);
   const s = quoteIdent(schema);
   try {
-    await sql`SELECT pg_advisory_lock(${lockKey(schema)}::bigint)`;
-    try {
+    return await withSchemaLock(sql, schema, async () => {
       const before = new Set(await appliedPg(sql, schema));
       await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${s}`);
       const coll = await sql`SELECT 1 FROM pg_collation c JOIN pg_namespace n ON n.oid = c.collnamespace WHERE n.nspname = ${schema} AND c.collname = 'nocase'`;
@@ -123,9 +133,7 @@ export async function migratePg(cfg: DbConfig, schema: string, kind: StoreKind):
         throw new Error(`migrating schema ${schema} failed: ${(e as Error).message}`);
       });
       return { applied: (await appliedPg(sql, schema)).filter((n) => !before.has(n)) };
-    } finally {
-      await sql`SELECT pg_advisory_unlock(${lockKey(schema)}::bigint)`.catch(() => {});
-    }
+    });
   } finally {
     await sql.close();
   }

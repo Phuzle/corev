@@ -1,10 +1,21 @@
 import { chmodSync, fchmodSync, fstatSync, mkdirSync, openSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+
+let confined: { tenant: string; dir: string } | null = null;
+
+/**
+ * In a tenant worker: from now on only this tenant's folder has a path. Asking for the data
+ * folder, or another tenant's, throws, so worker code can't come to depend on either.
+ */
+export function confineToTenant(tenant: string, dir: string) {
+  confined = { tenant: safeId(tenant), dir };
+}
 
 /** ~/.config/corev, or $COREV_HOME, $XDG_CONFIG_HOME/corev, %APPDATA%\corev. */
 export function dataDir(): string {
-  if (process.env.COREV_HOME) return process.env.COREV_HOME;
+  if (confined) throw new Error("a workspace's worker has no path to corev's data folder");
+  if (process.env.COREV_HOME) return resolve(process.env.COREV_HOME);
   if (process.platform === "win32" && process.env.APPDATA) return join(process.env.APPDATA, "corev");
   return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "corev");
 }
@@ -20,7 +31,7 @@ export const paths = {
   get control() { return join(dataDir(), "control.db"); },
   get masterKey() { return join(dataDir(), "master.key"); },
   get tenants() { return join(dataDir(), "tenants"); },
-  tenant(id: string) { return join(dataDir(), "tenants", safeId(id)); },
+  tenant(id: string) { return confined && confined.tenant === id ? confined.dir : join(dataDir(), "tenants", safeId(id)); },
   get pid() { return join(dataDir(), "corev.pid"); },
   get log() { return join(dataDir(), "corev.log"); },
   /** Enterprise first run: the one-time setup link, kept out of the log (src/enterprise/signin/setup.ts). */

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { dbConfig, schemaName, type StoreKind } from "./config";
+import { storeBytes, vacuumStore } from "./info";
 import { type ControlTables, controlOrm, type Orm, type TenantTables, tenantOrm } from "./orm";
 import { connectPg, migratePg, pgClient, quoteIdent } from "./pg";
 import { openStoreDb } from "./sqlite";
@@ -20,11 +21,26 @@ async function open<T>(kind: StoreKind, id: string, file: string, wrap: (src: ne
     const db = openStoreDb(file, kind);
     return { orm: wrap(db as never), sqlite: db, close: async () => db.close() };
   }
-  // A worker is told its schema in the init message; everyone else derives it.
+  // A worker is told its schema in the init message, already migrated; everyone else derives it.
   const schema = kind === "tenant" && cfg.schema ? cfg.schema : schemaName(cfg, kind, id, file);
-  await migratePg(cfg, schema, kind);
+  if (!cfg.migrated) await migratePg(cfg, schema, kind);
   const sql = pgClient(cfg, schema);
   return { orm: wrap(sql as never), sqlite: null, close: () => sql.close() };
+}
+
+/** VACUUM ANALYZE of a tenant's tables on PostgreSQL, from main: only the tables' owner may, and a worker's role isn't. */
+export async function vacuumTenantDb(id: string): Promise<{ before: number; after: number }> {
+  const cfg = dbConfig();
+  if (!cfg) throw new Error("vacuumTenantDb is for PostgreSQL");
+  const sql = await connectPg(cfg, schemaName(cfg, "tenant", id), 1);
+  try {
+    const o = tenantOrm(sql as never);
+    const before = await storeBytes(o, "");
+    await vacuumStore(o);
+    return { before, after: await storeBytes(o, "") };
+  } finally {
+    await sql.close();
+  }
 }
 
 /** Drops a deleted tenant's schema on PostgreSQL (its SQLite folder is removed by the caller). */

@@ -28,6 +28,10 @@ export interface DbConfig {
   pool: number;
   /** Set only in a tenant worker: the one schema it may open. */
   schema?: string;
+  /** Set only in a tenant worker: its tenant's own role (src/store/roles.ts), used instead of the URL's user. */
+  login?: { user: string; password: string };
+  /** Set only in a tenant worker: main has applied the migrations, and the worker's role couldn't. */
+  migrated?: boolean;
 }
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "::1", "[::1]", ""]);
@@ -118,11 +122,4 @@ export function defaultSchema(prefix: string, kind: StoreKind, id: string): stri
   const name = `${prefix}_t_${id.replace(/-/g, "_")}`;
   // Postgres cuts identifiers at 63 bytes; a long id gets a hash so two never share a schema.
   return name.length <= 63 ? name : `${name.slice(0, 50)}_${createHash("sha256").update(id).digest("hex").slice(0, 12)}`;
-}
-
-/** The config a tenant worker gets: the same server, and only its own schema. */
-export function workerDbConfig(tenant: string): DbConfig | null {
-  const cfg = dbConfig();
-  if (!cfg) return null;
-  return { ...cfg, schema: schemaName(cfg, "tenant", tenant) };
 }

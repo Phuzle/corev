@@ -1,6 +1,6 @@
 import { HttpError } from "../exec";
 import { setBackgroundSender } from "./background";
-import { safeId } from "../paths";
+import { confineToTenant, safeId } from "../paths";
 import { useDbConfig } from "../store/config";
 import { loadHostAccounts } from "../hosts/accounts";
 import { TenantStore } from "../store/tenant";
@@ -28,6 +28,7 @@ export function runWorker(tenantId: string) {
 
   /** Opens the tenant's store (its SQLite file, or its schema on PostgreSQL), then serves. */
   const start = async (m: Extract<Msg, { t: "init" }>) => {
+    confineToTenant(tenantId, m.dir);
     useDbConfig(m.db ?? null);
     const store = await TenantStore.open(tenantId, Buffer.from(m.key, "base64"));
     ep = new Endpoint(send, tenantId, {}, (req) => {

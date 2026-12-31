@@ -1,8 +1,8 @@
 // System → Database: the stores as a collection (check, compact and prune them one by one or in
 // bulk): SQLite files, or schemas on PostgreSQL. Built from the mockup's system/database.tsx (Sqlite).
-import type { MaintenanceResult, PerTenant, TenantDbCheck } from "@shared/connections";
+import type { InstanceDatabase, MaintenanceResult, PerTenant, TenantDbCheck } from "@shared/connections";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, CircleDashed, Database, DatabaseZap, Eraser, Lock, Minimize2, ScrollText, Stethoscope } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, Database, DatabaseZap, Eraser, KeyRound, Lock, Minimize2, ScrollText, Stethoscope, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useMeta } from "@/app/meta";
@@ -19,6 +19,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/client";
 import { fmtBytes } from "./format";
 import { Section } from "./parts";
@@ -35,6 +36,28 @@ interface FileRow {
   detail?: string;
   schema?: number;
   freed?: number;
+  login: Login;
+}
+
+type Login = InstanceDatabase["tenants"][number]["login"];
+
+/** PostgreSQL: whether the worker signs in with a role that reaches only its schema, or with corev's own login. */
+function LoginMark({ login, word }: { login: Login; word: string }) {
+  const [Icon, label, tip] = !login
+    ? [CircleDashed, "Not started", `Set when this ${word}'s worker first starts.`]
+    : login.mode === "own"
+      ? [KeyRound, "Own", `Its worker signs in as a role that can use only this ${word}'s schema.`]
+      : [Users, "Shared", `Its worker uses corev's own login, which can read every schema. The server refused a separate role: ${login.reason}`];
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-sm text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <Icon className={login?.mode === "own" ? "size-4 text-emerald-600 dark:text-emerald-400" : login ? "size-4 text-amber-600 dark:text-amber-400" : "size-4 text-muted-foreground"} /> {label}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{tip}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 const HEALTH: { value: Health; label: string; icon: React.ReactNode }[] = [
@@ -110,6 +133,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
       detail: c?.error ?? (c?.result && !c.result.ok ? c.result.messages[0] : undefined),
       schema: c?.result?.schema,
       freed: freed.get(t.id),
+      login: t.login,
     };
   });
   const rows = health.length ? all.filter((r) => health.includes(r.health)) : all;
@@ -139,6 +163,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
         </span>
       ),
     },
+    ...(pg ? [{ id: "login", header: "Login", sortValue: (r: FileRow) => r.login?.mode ?? "", cell: (r: FileRow) => <LoginMark login={r.login} word={word} /> }] : []),
     { id: "schema", header: "Schema", align: "right", sortValue: (r) => r.schema ?? null, cell: (r) => <span className="tabular-nums text-muted-foreground">{r.schema ?? "—"}</span>, hideBelow: "@2xl" },
     { id: "freed", header: "Freed", align: "right", sortValue: (r) => r.freed ?? null, cell: (r) => <span className="tabular-nums text-muted-foreground">{r.freed === undefined ? "—" : fmtBytes(r.freed)}</span>, hideBelow: "@xl" },
     { id: "bytes", header: "Size", align: "right", sortValue: (r) => r.bytes, cell: (r) => <span className="tabular-nums">{fmtBytes(r.bytes)}</span> },
@@ -184,7 +209,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
 
             {view === "table" ? (
               <div className="-mx-4 overflow-x-auto sm:mx-0 sm:rounded-lg sm:border">
-                <DataTable label={`${word} databases`} rows={rows} columns={columns} rowId={(r) => r.id} selected={selected} onSelectedChange={setSelected} defaultSort={{ id: "name", dir: "asc" }} empty={`No s match.`} />
+                <DataTable label={`${word} databases`} rows={rows} columns={columns} rowId={(r) => r.id} selected={selected} onSelectedChange={setSelected} defaultSort={{ id: "name", dir: "asc" }} empty={`No ${unit}s match.`} />
               </div>
             ) : !rows.length ? (
               <p className="text-sm text-muted-foreground">No {unit}s match.</p>
@@ -216,6 +241,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
                       <span className="flex items-center gap-1.5">
                         {healthOf(r.health).icon} {r.detail ?? healthOf(r.health).label}
                       </span>
+                      {pg && <LoginMark login={r.login} word={word} />}
                       {r.schema !== undefined && <span>schema {r.schema}</span>}
                       {r.freed !== undefined && <span>freed {fmtBytes(r.freed)}</span>}
                     </CardContent>
@@ -227,7 +253,7 @@ export function DatabaseTab({ error }: { error: (e: Error) => React.ReactNode })
             <div className="divide-y">
               <Kv k="Migrations">
                 <span className="text-muted-foreground">
-                  corev applies them at startup, and each {word}'s when its worker starts.
+                  corev applies them at startup, and each {word}'s before its worker starts.
                 </span>
               </Kv>
             </div>

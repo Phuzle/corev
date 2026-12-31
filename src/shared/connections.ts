@@ -244,7 +244,8 @@ export interface InstanceDatabase {
   version: string;
   journal_mode: string;
   control: { path: string; bytes: number; schema: number; migrated_at: number | null };
-  tenants: { id: string; name: string; path: string; bytes: number }[];
+  /** login: how the worker signs in to PostgreSQL, with a role of its own or corev's (and why); null on SQLite and before its first start. */
+  tenants: { id: string; name: string; path: string; bytes: number; login: { mode: "own" | "shared"; reason?: string } | null }[];
 }
 
 /** One workspace database's check (system.check). */
