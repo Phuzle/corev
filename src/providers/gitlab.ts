@@ -7,6 +7,7 @@ import { MAX_BRANCH_COMMITS, pool } from "./host";
 import { noQuickActions } from "./quick-actions";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult, Provider, WebhookEvent } from "./types";
 import { gitlabPulls, gitlabPullsByRef } from "./gitlab-pulls";
+import { gitlabPanel } from "./gitlab-panel";
 
 /**
  * GitLab over its REST API (v4). The token is your `glab` login or a pasted
@@ -561,6 +562,7 @@ export const gitlab: Provider = {
   // ---- T-02 PR pages (gitlab-pulls.ts; read only)
   pulls: (w, q) => gitlabPulls(w, q),
   pullsByRef: (w, refs) => gitlabPullsByRef(w, refs),
+  panel: (w, pr) => gitlabPanel(w, pr),
   prGaps: ["lines added and removed (files changed only)", "whether a check is required"],
 };
 

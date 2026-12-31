@@ -3,6 +3,7 @@ import { HttpError } from "../exec";
 import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, repoIdOf, type WebhookEvent } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
+import { giteaPanel } from "./gitea-panel";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
@@ -28,7 +29,7 @@ const OPEN_PAGES = 5;
 const TREE_PAGES = 60;
 /** Public hosts corev recognises in short refs even before an account exists. */
 const KNOWN_HOSTS = ["codeberg.org"];
-const SCOPE = {
+export const SCOPE = {
   user: `the "read:user" scope`,
   issue: `the "read:issue" scope`,
   read: `the "read:repository" scope`,
@@ -190,7 +191,7 @@ async function send(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<R
   throw new HttpError(502, `${NAME} ${method} ${p} failed (${res.status})${tail}`);
 }
 
-async function call(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<any> {
+export async function call(acc: HostAccount, f: Fetch, path: string, o: Req): Promise<any> {
   return body(await send(acc, f, path, o), path, o);
 }
 
@@ -248,7 +249,7 @@ function hookRef(p: any, number: number): string | null {
 }
 
 /** A PR ref of this account's host, or a 400. */
-function prRef(acc: HostAccount, ref: string): HostRef {
+export function prRef(acc: HostAccount, ref: string): HostRef {
   const r = parseGiteaRef(ref, [acc]);
   if (!r) throw new HttpError(400, `not a Gitea pull request reference: ${ref}`);
   return r;
@@ -261,7 +262,7 @@ function repoRef(acc: HostAccount, repo: string): HostRef {
   return r;
 }
 
-const repoApi = (r: HostRef) => `/repos/${enc(r.owner)}/${enc(r.repo)}`;
+export const repoApi = (r: HostRef) => `/repos/${enc(r.owner)}/${enc(r.repo)}`;
 const tagged = (body: string) => (body.startsWith("🤖") ? body : `${AI_TAG}\n\n${body}`);
 
 /** Gitea commit status → CheckRun. Gitea Actions report here too ("workflow / job (event)"). */
@@ -314,7 +315,7 @@ async function tree(acc: HostAccount, f: Fetch, r: HostRef, sha: string): Promis
 }
 
 /** Review comments as Gitea stores them, to map posted comments to ids and to find where to reply. */
-async function reviewComments(acc: HostAccount, f: Fetch, r: HostRef, reviewId: string): Promise<any[]> {
+export async function reviewComments(acc: HostAccount, f: Fetch, r: HostRef, reviewId: string): Promise<any[]> {
   return (await call(acc, f, `${repoApi(r)}/pulls/${r.number}/reviews/${enc(reviewId)}/comments`, { scope: SCOPE.read, what: `review ${reviewId}` })) ?? [];
 }
 
@@ -607,6 +608,7 @@ export const gitea: HostProvider = {
     return out.filter((x): x is PrInfo => !!x);
   },
 
+  panel: (acc, pr, f) => giteaPanel(acc, pr, f),
 };
 
 // ---------------------------------------------------------------- T-02 PR pages

@@ -41,14 +41,23 @@ const FAIL = new Set(["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILUR
 
 const graphqlUrl = (host: string) => (host === "github.com" ? "https://api.github.com/graphql" : `https://${host}/api/graphql`);
 
-async function graphql<T>(host: string, auth: string, query: string, variables: Record<string, unknown>): Promise<T> {
+export interface GraphqlError {
+  message: string;
+  type?: string;
+  path?: (string | number)[];
+}
+
+/** One query, with the errors GitHub gave for parts of it. */
+export async function graphqlRaw<T>(host: string, auth: string, query: string, variables: Record<string, unknown>): Promise<{ data: T; errors: GraphqlError[] }> {
   const res = await send(host, auth, "POST", graphqlUrl(host), { body: { query, variables } });
   if (!res.ok) throw await failure(res, "POST", "/graphql");
-  const j = (await res.json()) as { data?: T; errors?: { message: string; type?: string }[] };
+  const j = (await res.json()) as { data?: T; errors?: GraphqlError[] };
   // Partial answers (one repo of many not found) still carry data: keep it.
   if (!j.data) throw new HttpError(502, `GitHub GraphQL: ${(j.errors ?? []).map((e) => e.message).join("; ") || "no data"}`);
-  return j.data;
+  return { data: j.data, errors: j.errors ?? [] };
 }
+
+const graphql = async <T>(host: string, auth: string, query: string, variables: Record<string, unknown>): Promise<T> => (await graphqlRaw<T>(host, auth, query, variables)).data;
 
 function checkOf(n: any): PrCheck {
   if (n.__typename === "StatusContext") {

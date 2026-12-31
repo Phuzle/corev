@@ -12,11 +12,12 @@ import { bitbucket } from "../providers/bitbucket";
 import { gitea } from "../providers/gitea";
 import { pool, repoIdOf } from "../providers/host";
 import type { Provider, PullQuery } from "../providers/types";
-import { listJobs } from "../review";
-import type { HostGap, PrCorevState, PrHost, PrInfo, PrRepo, PrSourceError, PrState, PrView } from "../shared/prs";
+import { listJobs, reviewsOfPr } from "../review";
+import type { HostGap, PanelList, PanelPart, PanelRun, PrCorevState, PrHost, PrInfo, PrPanelResponse, PrRepo, PrSourceError, PrState, PrView } from "../shared/prs";
 import { triggerStore } from "../triggers";
 import { tenant } from "../worker/context";
 import { loginKey, viewsOf } from "./next";
+import { cannot, type HostPanel, listOf, tidy } from "./panel";
 import { PrGroupStore } from "./store";
 
 // Where the PR pages' data comes from: the hosts, read through their providers (read only),
@@ -38,6 +39,8 @@ export interface PrFixture {
   seeded_at: number;
   me: string[];
   prs: PrInfo[];
+  /** What each PR's host would answer for the review panel, by ref. */
+  panels?: Record<string, HostPanel>;
 }
 
 export interface Gathered {
@@ -177,12 +180,17 @@ interface Cache {
 let cache: Cache | null = null;
 /** PRs read by ref (group members), with when. */
 const byRefCache = new Map<string, { at: number; pr: PrInfo }>();
+/** Host parts of review panels, by lower-cased ref: read once for every member who may see the PR. */
+const panelCache = new Map<string, { at: number; panel: HostParts }>();
+const panelReads = new Map<string, Promise<HostParts>>();
 let meCache: { at: number; me: string[] } | null = null;
 
 /** Tests: forget everything read. */
 export function forgetPrs() {
   cache = null;
   byRefCache.clear();
+  panelCache.clear();
+  panelReads.clear();
   meCache = null;
 }
 
@@ -210,6 +218,7 @@ export async function gather(opts: { refresh?: boolean; states?: PrState[] } = {
   if (!opts.refresh && cache && Date.now() - cache.at < TTL_MS && [...states].every((s) => cache!.states.has(s))) {
     return { ...cache.data, prs: cache.data.prs.filter((p) => states.has(p.state)) };
   }
+  if (opts.refresh) panelCache.clear();
   const w = await getWorkspace(tenant().id);
   const jobs: { where: string; run: () => Promise<PrInfo[]> }[] = [];
   // Every repo, not only the asker's: the cache is shared by the tenant's members.
@@ -314,6 +323,116 @@ export async function readRefs(refs: string[], opts: { refresh?: boolean } = {})
   });
   if (byRefCache.size > 2000) byRefCache.clear();
   return { found, missing };
+}
+
+// ---------------------------------------------------------------- the review panel of one PR
+
+type HostParts = Pick<PrPanelResponse, "open" | "fetched_at"> & Omit<HostPanel, "link_hosts">;
+
+/** What the PR's host says for its panel, from the cache when fresh. Never throws: each part carries its own error. */
+async function hostParts(ref: string, refresh: boolean): Promise<HostParts> {
+  const key = ref.toLowerCase();
+  const hit = panelCache.get(key);
+  if (!refresh && hit && Date.now() - hit.at < TTL_MS) return hit.panel;
+  // Two members opening the same PR share one read.
+  const going = panelReads.get(key);
+  if (going) return going;
+  const read = readParts(ref, refresh).finally(() => panelReads.delete(key));
+  panelReads.set(key, read);
+  const panel = await read;
+  // A part that failed may work a moment later: don't hold on to it.
+  if (![panel.people, panel.rules, panel.threads].some((p) => p.state === "failed")) {
+    if (panelCache.size >= 500) panelCache.clear();
+    panelCache.set(key, { at: Date.now(), panel });
+  }
+  return panel;
+}
+
+async function readParts(ref: string, refresh: boolean): Promise<HostParts> {
+  const all = (p: PanelPart<never>, open = true): HostParts => ({ open, people: p, rules: p, threads: p, fetched_at: Date.now() });
+  try {
+    const { found, missing } = await readRefs([ref], { refresh });
+    const pr = found.get(ref.toLowerCase());
+    if (!pr) return all({ state: "failed", why: missing.get(ref.toLowerCase()) ?? "not found" });
+    const open = pr.state === "open";
+    const fx = await fixture();
+    if (fx) {
+      const seeded = fx.panels?.[pr.ref];
+      return seeded ? { open, ...tidy(seeded, pr), fetched_at: Date.now() } : all(cannot("The dev snapshot has no reviews for this pull request: seed again."), open);
+    }
+    const w = await getWorkspace(tenant().id);
+    const { provider } = resolveRef(w, pr.ref);
+    if (!provider.panel) return all(cannot("corev can't read reviews from this host yet."), open);
+    return { open, ...tidy(await provider.panel(w, pr), pr), fetched_at: Date.now() };
+  } catch (e) {
+    return all({ state: "failed", why: (e as Error).message });
+  }
+}
+
+const RUN_STATE: Record<string, PanelRun["state"]> = { queued: "queued", fetching: "queued", waiting_ci: "queued", reviewing: "running", done: "done", error: "failed", cancelled: "cancelled" };
+/** Runs shown; the rest are counted. */
+const RUNS = 20;
+
+/** corev's reviews of a PR that the asker can see, and the host's ids and links of what they posted there. */
+async function corevRuns(ref: string, repoKey: string): Promise<{ runs: PanelList<PanelRun>; ids: Set<string>; urls: Set<string> }> {
+  const key = ref.toLowerCase();
+  const w = await getWorkspace(tenant().id);
+  const same = (typed: string) => {
+    try {
+      return canonicalRef(w, typed).ref.toLowerCase() === key;
+    } catch {
+      return false;
+    }
+  };
+  // Until corev has fetched it, a change carries the ref as someone typed it.
+  const hits = await reviewsOfPr([`${repoKey}#${ref.match(/\d+$/)?.[0]}`], (c) => c.ref.toLowerCase() === key || (!c.repo && same(c.ref)));
+  const ids = new Set<string>();
+  const urls = new Set<string>();
+  const items = hits.map(({ job, change }, i): PanelRun => {
+    const c = job.changes[change]!;
+    for (const id of Object.values(c.posted?.ids ?? {})) ids.add(id);
+    if (c.posted?.url) urls.add(c.posted.url);
+    const findings: PanelRun["findings"] = {};
+    for (const f of job.findings ?? []) if (f.change === change) findings[f.severity] = (findings[f.severity] ?? 0) + 1;
+    return { review_id: job.id, n: hits.length - i, at: job.created, commit: c.head_sha ? c.head_sha.slice(0, 7) : null, state: RUN_STATE[job.state] ?? "queued", findings };
+  });
+  return { runs: listOf(items.slice(0, RUNS), { total: items.length, cut: items.length > RUNS }), ids, urls };
+}
+
+/** canonicalRef for the panel. The dev snapshot has PRs of hosts the Demo workspace has no account for: those keep their own ref and key. */
+export async function panelRef(input: string): Promise<{ ref: string; repo_key: string }> {
+  const seeded = (await fixture())?.prs.find((p) => p.ref.toLowerCase() === input.trim().toLowerCase());
+  return seeded ? { ref: seeded.ref, repo_key: seeded.key } : canonicalRef(await getWorkspace(tenant().id), input);
+}
+
+/** The review panel of a PR. The caller has checked that the asker may see `repoKey`. */
+export async function prPanel(ref: string, repoKey: string, refresh: boolean): Promise<PrPanelResponse> {
+  const [host, corev] = await Promise.all([hostParts(ref, refresh), corevRuns(ref, repoKey).catch((e: Error) => e)]);
+  const own = corev instanceof Error ? { ids: new Set<string>(), urls: new Set<string>() } : corev;
+  const { people, rules, threads } = host;
+  return {
+    ref,
+    host: repoKey.slice(0, repoKey.indexOf(":")) as PrHost,
+    open: host.open,
+    // corev posts as the account it reads with: a comment-only review it wrote isn't a person's.
+    people:
+      people.state !== "ok"
+        ? people
+        : { state: "ok", data: { ...people.data, ...withoutOwn(people.data, own.urls) } },
+    rules,
+    runs: corev instanceof Error ? { state: "failed", why: "corev couldn't read its own reviews." } : { state: "ok", data: corev.runs },
+    threads: threads.state !== "ok" ? threads : { state: "ok", data: { ...threads.data, items: threads.data.items.map((t) => (own.ids.has(t.id) ? { ...t, corev: true, text: t.text.replace(AI_MARK, "") } : { ...t, corev: false })) } },
+    fetched_at: host.fetched_at,
+  };
+}
+
+/** The line corev puts before its own comments. */
+const AI_MARK = /^🤖\s*(?:_AI agent comment \(corev\)_\s*)?/u;
+
+function withoutOwn(list: Extract<HostParts["people"], { state: "ok" }>["data"], urls: Set<string>) {
+  const kept = list.items.filter((r) => !(r.state === "commented" && r.url && urls.has(r.url)));
+  const gone = list.items.length - kept.length;
+  return { items: kept.map(({ url: _url, ...r }) => r), total: list.total === null ? null : list.total - gone };
 }
 
 // ---------------------------------------------------------------- who is asking

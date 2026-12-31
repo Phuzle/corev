@@ -22,6 +22,25 @@ corev reads the change (title, description, diff, files at the base and head com
 
 A workspace's **Allowed orgs and groups** (on the **Repositories** page) apply on every host: corev refuses to fetch, review or post anything owned by someone else.
 
+### The review panel on a pull request
+
+Opening a pull request on the **Pull requests** page shows where its review stands: what the host's own rule still needs before a merge, who reviewed and how, corev's runs on it, and the review threads with their file, line and link. The panel only reads. It has no buttons to approve, request changes, reply or resolve; use the link to do that on the host.
+
+What each host can tell corev:
+
+| Host | Needed to merge | People | Threads |
+| --- | --- | --- | --- |
+| GitHub | whether a review is still required, not how many | yes | open and resolved |
+| GitLab | approvals left and the rules they belong to. Community Edition has no approval rules. | yes | open and resolved |
+| Gitea, Forgejo | approvals given and needed on the base branch | yes | open and resolved, from the first 10 reviews with comments. Older servers don't say which are resolved. |
+| Bitbucket Cloud | the repo's merge checks for the base branch. Reading them takes a token with **Repositories: Admin**. | yes | open and resolved, for comments on the diff |
+| Bitbucket Data Center | what the server says holds the merge back, for corev's account | yes | open and resolved. Older servers don't say which are resolved. |
+| Azure DevOps | the branch policies that block a merge | yes, with required reviewers | open and resolved |
+
+When a host doesn't offer something, or the token may not read it, that part of the panel says so and why, and the other parts still show. corev shows up to 50 people and 200 threads, and says when there are more. Links go only to the pull request's own host. The host's answer is kept for a minute, and closed or merged pull requests show no merge rule.
+
+The panel is open to whoever may see the pull request. In Enterprise that means members whose teams have the repo, and a run that also covers a repo they can't see isn't listed.
+
 ## GitHub
 
 Open **Git hosts → GitHub** and pick **Who acts on GitHub**:
@@ -115,7 +134,7 @@ Token scopes:
 | --- | --- |
 | `read:user` | the account check |
 | `read:issue` | the review lists |
-| `read:repository` | reading PRs and files |
+| `read:repository` | reading PRs, files and what the base branch requires |
 | `write:repository` | posting |
 
 corev posts one review with the `COMMENT` event. Gitea takes a review's comments all or none: if it refuses them, corev posts the summary with every comment listed in it.
@@ -131,7 +150,7 @@ Under **Git hosts → Bitbucket**, add an account. Leave **Server URL** empty fo
 | Access token | a workspace, project or repository access token with Pull requests: Write | an HTTP access token |
 | Basic auth | your Atlassian email and an API token, or user name and app password | user name and password or token |
 
-Cloud permissions corev uses: Account: Read, Repositories: Read, Pull requests: Read and Write. Data Center needs Repository read, and Repository write (or being the author) for **Apply to PR**.
+Cloud permissions corev uses: Account: Read, Repositories: Read, Pull requests: Read and Write. Repositories: Admin is optional and only lets the [review panel](#the-review-panel-on-a-pull-request) show the merge checks. Data Center needs Repository read, and Repository write (or being the author) for **Apply to PR**.
 
 Bitbucket has no review object. corev posts each inline comment on its own, then one summary comment. Each inline comment starts with an AI-agent marker, since it stands alone. Comments Bitbucket refuses are listed in the summary.
 
@@ -150,7 +169,7 @@ PAT scopes:
 
 | Scope | For |
 | --- | --- |
-| Code (Read) | reading PRs and files |
+| Code (Read) | reading PRs, files and branch policies |
 | Code (Read & write) | posting |
 | User Profile (Read) | the account check, when Organization URL is empty |
 | Build (Read) | CI-aware reviews (optional) |

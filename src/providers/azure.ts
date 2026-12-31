@@ -3,6 +3,7 @@ import { HttpError } from "../exec";
 import { type Fetch, type HostAccount, type HostProvider, type HostRef, MAX_BRANCH_COMMITS, MAX_TREE_FILES, pool, readTail, repoIdOf, type WebhookEvent } from "./host";
 import { ciOf, isBot } from "../prs/next";
 import type { PrInfo, PrReviewer } from "../shared/prs";
+import { azurePanel } from "./azure-panel";
 import type { BaseTree, Change, ChangeComment, CheckRun, DescriptionUpdate, ListItem, OpenChange, PostComment, PostInput, PostResult } from "./types";
 
 /**
@@ -28,9 +29,9 @@ const TIMEOUT_MS = 60_000;
 const MAX_JSON = 10 << 20;
 /** readHead/readBase answer null past this: guideline files are small. */
 const MAX_FILE = 1 << 20;
-const API = "api-version=7.1";
+export const API = "api-version=7.1";
 const AI_TAG = "🤖 _AI agent comment (corev)_";
-const SCOPE = {
+export const SCOPE = {
   read: `the "Code (Read)" scope (vso.code)`,
   write: `the "Code (Read & write)" scope (vso.code_write)`,
   profile: `the "User Profile (Read)" scope (vso.profile)`,
@@ -46,7 +47,7 @@ const CHANGES_PAGE = 1000;
 /** Azure DevOps refuses pull request descriptions over 4,000 characters. */
 const MAX_DESCRIPTION = 4000;
 
-const enc = encodeURIComponent;
+export const enc = encodeURIComponent;
 const encSegs = (p: string) => p.split("/").map(enc).join("/");
 const dec = (s: string) => {
   try {
@@ -287,7 +288,7 @@ async function send(acc: HostAccount, f: Fetch, url: string, o: Req): Promise<Re
   throw new HttpError(502, `${NAME} ${method} ${p} failed (${res.status})${tail}`);
 }
 
-async function call(acc: HostAccount, f: Fetch, url: string, o: Req): Promise<any> {
+export async function call(acc: HostAccount, f: Fetch, url: string, o: Req): Promise<any> {
   const res = await send(acc, f, url, o);
   const p = new URL(url).pathname;
   const bytes = await readCapped(res, MAX_JSON);
@@ -522,7 +523,7 @@ function checkBasic(header: string | undefined, secret: string) {
   if (got.length !== want.length || !timingSafeEqual(got, want)) throw new HttpError(401, "the service hook credentials don't match the secret");
 }
 
-function prParts(acc: HostAccount, r: HostRef) {
+export function prParts(acc: HostAccount, r: HostRef) {
   const { project } = splitOwner(r.owner);
   const coll = collectionFor(acc, r);
   const repoBase = `${coll}/${enc(project)}/_apis/git/repositories/${enc(r.repo)}`;
@@ -536,7 +537,7 @@ function prParts(acc: HostAccount, r: HostRef) {
 }
 
 /** A PR ref of this account's host, or a 400. */
-function prRef(acc: HostAccount, ref: string): HostRef {
+export function prRef(acc: HostAccount, ref: string): HostRef {
   const r = parseAzureRef(ref, [acc]);
   if (!r) throw new HttpError(400, `not an Azure DevOps pull request reference: ${ref}`);
   return r;
@@ -1008,6 +1009,7 @@ export const azure: HostProvider = {
     return out.filter((x): x is PrInfo => !!x);
   },
 
+  panel: (acc, pr, f) => azurePanel(acc, pr, f),
 };
 
 /** The ref of a service-hook PR resource, from its web link or its repository's URL. */
@@ -1056,7 +1058,7 @@ async function azurePr(hp: HostProvider, acc: HostAccount, f: Fetch, r: HostRef,
     if (!login) continue;
     const vote = Number(v.vote) || 0;
     const state: PrReviewer["state"] = vote >= 5 ? "approved" : vote <= -5 ? "changes" : "requested";
-    reviewers.push({ login, avatar: v.imageUrl ?? null, state, ...(v.isContainer ? { team: true } : {}) });
+    reviewers.push({ login, avatar: v.imageUrl ?? null, state, ...(v.isContainer ? { team: true } : {}), ...(v.isRequired ? { required: true } : {}) });
   }
   const required = (x.reviewers ?? []).filter((v: any) => v.isRequired);
   const review = reviewers.some((v) => v.state === "changes")
