@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { posix, win32 } from "node:path";
 import type { Context, Hono } from "hono";
 import { detectDeploy } from "./api/system";
 import { requestActor } from "./auth/request";
@@ -97,7 +97,9 @@ export function installOf(version: string, o: { exe?: string; platform?: string;
   if (deploy === "docker") return { kind: "docker", command: `docker pull ${image}`, hint: "Then start the container again from this image, with the same volume and options." };
   if (/[\\/]scoop[\\/]/i.test(exe)) return { kind: "scoop", command: `${bin} down; scoop update ${bin}; ${bin}`, hint: "Add the options you start corev with." };
   if (/\/(Cellar|linuxbrew)\//.test(exe)) return { kind: "homebrew", command: `brew update && brew upgrade ${bin}`, hint: `Then restart it: brew services restart ${bin}, or ${bin} down and ${bin}.` };
-  const dir = dirname(exe);
+  // The paths of the machine it describes, not of the one this runs on (tests).
+  const path = platform === "win32" ? win32 : posix;
+  const dir = path.dirname(exe);
   const env: string[] = [];
   if (platform === "win32") {
     if (edition === "enterprise") env.push(`$env:COREV_EDITION="enterprise"`);
@@ -105,7 +107,7 @@ export function installOf(version: string, o: { exe?: string; platform?: string;
     return { kind: "script", command: [`${bin} down`, ...env, `irm ${SITE_URL}/install.ps1 | iex`, bin].join("; "), hint: "In PowerShell. Add the options you start corev with; if it runs as a service, restart the service instead." };
   }
   if (edition === "enterprise") env.push("COREV_EDITION=enterprise");
-  if (dir !== join(home, ".local", "bin")) env.push(`COREV_INSTALL_DIR='${dir.replaceAll("'", `'\\''`)}'`);
+  if (dir !== path.join(home, ".local", "bin")) env.push(`COREV_INSTALL_DIR='${dir.replaceAll("'", `'\\''`)}'`);
   return { kind: "script", command: `${bin} down; curl -fsSL ${SITE_URL}/install.sh | ${[...env, "sh"].join(" ")} && ${bin}`, hint: "Add the options you start corev with; if it runs as a service, restart the service instead." };
 }
 
