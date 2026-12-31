@@ -1,7 +1,8 @@
 import { getWorkspace, type Workspace } from "./config";
 import { ConnectorError, type Effort, type Usage } from "./connectors";
 import { type Anchors, annotateDiff, findAnchor } from "./diff";
-import { costOf, estimate, type Estimate, type Price, priceLookup } from "./engine/history";
+import { costOf, costOfRun, costOfSpend, estimate, type Estimate, type Price } from "./engine/history";
+import { priceLookup } from "./prices/lookup";
 import { outboundFetch, pickModel } from "./engine/models";
 import { languagesOf } from "./engine/languages";
 import { forecast, redactFromPolicy, runEngine, safeDiff } from "./engine/run";
@@ -377,9 +378,9 @@ export async function usageNow(ws: string) {
   const priceOf = await priceLookup(t.store);
   const unpriced = new Set<string>();
   const costMonth = month.reduce((n, m) => {
-    const p = priceOf(m.model);
-    if (!p) unpriced.add(m.model);
-    return n + (p ? costOf(m, p) : 0);
+    const cost = costOfSpend(m, priceOf);
+    if (!cost.known) unpriced.add(m.model);
+    return n + cost.usd;
   }, 0);
   const limit = (k: string) => (typeof values[k] === "number" ? (values[k] as number) : null);
   return {
@@ -389,8 +390,9 @@ export async function usageNow(ws: string) {
     /** Enterprise: the signed-in member's own and their teams' budgets. */
     budgets: await budgetUsage(),
     by_model: month.map((m) => {
-      const p = priceOf(m.model);
-      return { ...m, cost_usd: p ? Math.round(costOf(m, p) * 10000) / 10000 : null };
+      const cost = costOfSpend(m, priceOf);
+      const { model, input, output, cache_read, cache_write, runs, reviews } = m;
+      return { model, input, output, cache_read, cache_write, runs, reviews, cost_usd: cost.known ? Math.round(cost.usd * 10000) / 10000 : null };
     }),
   };
 }
@@ -403,10 +405,7 @@ function membersUsage(jobs: Job[], members: string[], since: number, priceOf: (r
     if (j.created < since || !j.by || !who.has(j.by.id)) continue;
     out.reviews++;
     out.tokens += j.usage ? j.usage.input_tokens + j.usage.output_tokens : 0;
-    for (const r of j.runs ?? []) {
-      const p = r.model ? priceOf(r.model) : null;
-      if (p) out.cost += costOf({ input: r.usage.input_tokens, output: r.usage.output_tokens, cache_read: r.usage.cache_read_tokens, cache_write: r.usage.cache_write_tokens }, p);
-    }
+    for (const r of j.runs ?? []) out.cost += costOfRun(r, priceOf) ?? 0;
   }
   return out;
 }
@@ -422,8 +421,9 @@ export async function budgetUsage() {
     const day = membersUsage(jobs, b.members, startOfDay(), priceOf);
     const month = membersUsage(jobs, b.members, startOfMonth(), priceOf);
     for (const g of gone) {
-      const p = b.members.includes(g.member!) ? priceOf(g.model) : null;
-      if (p) month.cost += costOf(g, p);
+      if (!b.members.includes(g.member!)) continue;
+      const p = g.cost_usd === null ? priceOf(g.model) : null;
+      month.cost += g.cost_usd ?? (p ? costOf(g, p) : 0);
     }
     const lim = (v: unknown) => (typeof v === "number" ? v : null);
     return {
@@ -855,6 +855,9 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     if (redactions) await t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.id, detail: { count: redactions } });
     const kept = new Map<string, number>();
     for (const f of res.findings) for (const a of f.agents) kept.set(a, (kept.get(a) ?? 0) + 1);
+    // Fixed now: a price that changes later doesn't change what this review cost.
+    const priceOf = await priceLookup(t.store);
+    for (const r of res.runs) if (r.state !== "queued" && r.state !== "running") r.cost_usd = costOfRun(r, priceOf);
     await t.store.history.record(job.id, repo, res.runs, new Map([...agents.values()].map((a) => [a.id, a.version])), kept);
   } catch (e) {
     if (e instanceof ConnectorError && e.code === "aborted") {

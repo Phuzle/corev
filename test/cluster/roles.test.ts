@@ -49,7 +49,7 @@ describe.if(!!URL_)("corev on several replicas", () => {
     const dir = join(home.dir, `node-${++n}`);
     mkdirSync(dir, { recursive: true });
     const proc = Bun.spawn([process.execPath, MAIN, "serve", `--role=${role}`, `--port=${port}`], {
-      env: { PATH: process.env.PATH!, HOME: process.env.HOME!, COREV_HOME: dir, COREV_DATABASE_URL: URL_!, COREV_DATABASE_PREFIX: prefix, COREV_MASTER_KEY: key, COREV_DEV: "1", COREV_METRICS: "1", COREV_UPDATE_URL: "off", ...more },
+      env: { PATH: process.env.PATH!, HOME: process.env.HOME!, COREV_HOME: dir, COREV_DATABASE_URL: URL_!, COREV_DATABASE_PREFIX: prefix, COREV_MASTER_KEY: key, COREV_DEV: "1", COREV_METRICS: "1", COREV_UPDATE_URL: "off", COREV_PRICES_URL: "off", ...more },
       stdout: "pipe",
       stderr: "pipe",
     });

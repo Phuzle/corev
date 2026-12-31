@@ -8,7 +8,7 @@ import { checkLocalAllowed, fetchChange, providers } from "../providers";
 import { bindAccount, tenantAccounts, V2_KINDS } from "../hosts";
 import { githubHandlers } from "../providers/github-app";
 import { expandPath, repoRoot } from "../providers/local";
-import { listModels, listPresets, probe, testConnection } from "../connectors";
+import { type ConnectorConfig, isPresetId, listModels, listPresets, presetFor, probe, testConnection } from "../connectors";
 import { EDITION, IS_DEV } from "../edition";
 import type { AgentDef, GroupDef } from "../engine/types";
 import { outboundFetch } from "../engine/models";
@@ -21,6 +21,9 @@ import { policyLayers, tenant } from "./context";
 import { requireOn } from "../auth/worker";
 import { refRepoKey } from "../auth/repo";
 import type { Handler } from "./rpc";
+import { priceList, prices, refreshPrices, type TypedPrice } from "../prices/lookup";
+import type { PriceList } from "../prices/source";
+import type { ConnectorsResponse, PriceListInfo } from "../shared/connections";
 
 // What a tenant worker answers. Every handler works on this worker's tenant only;
 // `ws` in params is checked against it again (getWorkspace / assertTenant).
@@ -39,6 +42,11 @@ async function connector(id: string) {
   if (!c) throw new HttpError(404, `no connector "${id}"`);
   return c;
 }
+
+/** The model a connector runs on when none is named. */
+const modelOf = (c: Pick<ConnectorConfig, "type" | "extra">) => str(c.extra?.test_model || c.extra?.deployment || (isPresetId(c.type) && presetFor({ type: c.type }).default_model));
+
+const about = (l: PriceList): PriceListInfo => ({ on: l.on, at: l.at, error: l.error, models: l.models.length });
 
 async function guardedFor() {
   const values = Object.fromEntries(Object.entries(resolveAll(await policyLayers())).map(([k, v]) => [k, v.value]));
@@ -218,7 +226,19 @@ export function handlers(): Record<string, Handler> {
       })),
 
     // ---- model connectors (keys are never returned)
-    "connectors.list": async () => ({ connectors: await tenant().store.connectors.list(), presets: listPresets({ dev: IS_DEV }), prices: (await tenant().store.get("prices")) ?? {} }),
+    "connectors.list": async (): Promise<ConnectorsResponse> => {
+      const connectors = await tenant().store.connectors.list();
+      const { typed, listed } = await prices(tenant().store);
+      // Models the page shows before anyone lists a connector's: the ones it runs on, and those with a typed price.
+      const refs = new Set([...Object.keys(typed), ...connectors.map((c) => `${c.id}/${modelOf(c)}`)]);
+      return {
+        connectors: connectors as ConnectorsResponse["connectors"],
+        presets: listPresets({ dev: IS_DEV }) as ConnectorsResponse["presets"],
+        prices: typed,
+        list_prices: Object.fromEntries([...refs].flatMap((r) => (listed(r) ? [[r, listed(r)!]] : []))),
+        price_list: about(await priceList()),
+      };
+    },
     "connectors.save": async (p) => {
       const c = p.connector;
       if (!c || typeof c !== "object") throw new HttpError(400, "send the connector");
@@ -232,20 +252,30 @@ export function handlers(): Record<string, Handler> {
       return { ok: true };
     },
     "connectors.test": async (p) => testConnection(await connector(str(p.id)), { fetch: await guardedFor() }),
-    "connectors.models": async (p) => listModels(await connector(str(p.id)), { fetch: await guardedFor() }),
+    "connectors.models": async (p) => {
+      const models = await listModels(await connector(str(p.id)), { fetch: await guardedFor() });
+      const { listed } = await prices(tenant().store);
+      return models.map((m) => ({ ...m, list_price: listed(`${str(p.id)}/${m.id}`) }));
+    },
     "connectors.probe": async (p) => {
       const r = await probe(await connector(str(p.id)), str(p.model), { fetch: await guardedFor() });
       await tenant().store.connectors.saveCapabilities(str(p.id), str(p.model), r.capabilities);
       return r;
     },
+    "prices.refresh": async () => about(await refreshPrices()),
     "prices.set": async (p) => {
-      const prices = { ...((await tenant().store.get<Record<string, unknown>>("prices")) ?? {}) };
+      const prices = { ...((await tenant().store.get<Record<string, TypedPrice>>("prices")) ?? {}) };
       const ref = str(p.model);
       if (!ref.includes("/")) throw new HttpError(400, "name the model as connector/model");
       if (p.price === null) delete prices[ref];
       else {
-        const n = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
-        prices[ref] = { input: n(p.price?.input), output: n(p.price?.output), cache_read: n(p.price?.cache_read), cache_write: n(p.price?.cache_write) };
+        const n = (k: keyof TypedPrice) => {
+          const v = p.price?.[k];
+          if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new HttpError(400, `the ${k.replace("_", " ")} price must be a number, 0 or more`);
+          return v;
+        };
+        // Cache prices nobody typed follow the input price (completePrice): saved as 0, cached tokens would look free.
+        prices[ref] = { input: n("input"), output: n("output"), ...(p.price?.cache_read != null ? { cache_read: n("cache_read") } : {}), ...(p.price?.cache_write != null ? { cache_write: n("cache_write") } : {}) };
       }
       await tenant().store.set("prices", prices);
       return prices;

@@ -57,8 +57,31 @@ export interface ModelPrice {
 export interface ConnectorsResponse {
   connectors: SavedConnector[];
   presets: ConnectorPreset[];
-  /** Keyed by "connector/model", USD per 1M tokens. */
-  prices: Record<string, ModelPrice>;
+  /** Typed by someone here. Keyed by "connector/model", USD per 1M tokens. */
+  prices: Record<string, TypedPrice>;
+  /** For the models known without asking the connector; the rest come with its models. */
+  list_prices: Record<string, ListPrice>;
+  price_list: PriceListInfo;
+}
+
+/** Without cache prices, those follow the input price. */
+export type TypedPrice = Pick<ModelPrice, "input" | "output"> & Partial<ModelPrice>;
+
+/** A price nobody typed. */
+export interface ListPrice {
+  price: ModelPrice;
+  /** OpenRouter's entry; absent for a price corev knows by itself. */
+  match?: { id: string; varies?: true; reseller?: true };
+}
+
+/** OpenRouter's price list, as the instance has it. */
+export interface PriceListInfo {
+  on: boolean;
+  /** When it was fetched. */
+  at: number | null;
+  /** Why the last try failed. */
+  error: string | null;
+  models: number;
 }
 
 /** What the Add / Edit form sends. `api_key`: a string replaces it, null removes it, omitted keeps it. */
@@ -86,6 +109,7 @@ export interface ConnectorModel {
   context_window?: number;
   max_output_tokens?: number;
   capabilities: ConnectorCapabilities;
+  list_price?: ListPrice | null;
 }
 
 export interface ConnectorProbe {

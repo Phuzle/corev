@@ -33,6 +33,8 @@ function describeSchema(mod: Record<string, unknown>, dialect: "sqlite" | "pg") 
     const type = (col: any) => {
       const sqlType = String(col.getSQLType()).toLowerCase();
       if (/^(integer|bigint)/.test(sqlType)) return "int";
+      // SQLite's REAL is 64-bit; PostgreSQL's is 32.
+      if (sqlType === (dialect === "sqlite" ? "real" : "double precision")) return "float";
       if (/collate nocase/.test(sqlType)) return "text nocase";
       return sqlType;
     };

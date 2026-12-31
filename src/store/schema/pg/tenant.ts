@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, index, primaryKey, pgTable as table, text, unique } from "drizzle-orm/pg-core";
+import { bigint, check, doublePrecision, index, primaryKey, pgTable as table, text, unique } from "drizzle-orm/pg-core";
 
 /** INTEGER in SQLite: 64-bit, read as a JS number. */
 const int = () => bigint({ mode: "number" });
@@ -97,6 +97,8 @@ export const agent_runs = table(
     tool_calls: int().notNull(),
     findings: int().notNull(),
     kept: int().notNull(),
+    /** USD at the prices of the day it finished, so a new price list changes no past cost; null when no price was known. */
+    cost_usd: doublePrecision(),
   },
   (t) => [index("agent_runs_agent").on(t.agent, t.at.desc()), index("agent_runs_review").on(t.review_id)],
 );
@@ -513,6 +515,8 @@ export const usage_kept = table(
     ms: int().notNull(),
     findings: int().notNull(),
     kept: int().notNull(),
+    /** The runs' agent_runs.cost_usd added up; null for a row of runs that had none. */
+    cost_usd: doublePrecision(),
   },
   (t) => [index("usage_kept_at").on(t.at)],
 );

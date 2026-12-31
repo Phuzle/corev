@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "132563c7-66f3-4f54-bd12-8c5098c3ceff",
+  "prevIds": [
+    "afbaba51-989b-4357-b635-7ee5e4c58cba"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_runs",
+        "cost_usd"
+      ],
+      "writes": [
+        "s|col|public.agent_runs.cost_usd",
+        "n|col|public.agent_runs.cost_usd",
+        "e|col|public.agent_runs.cost_usd"
+      ],
+      "reads": [
+        "n|tbl|public.agent_runs",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "usage_kept",
+        "cost_usd"
+      ],
+      "writes": [
+        "s|col|public.usage_kept.cost_usd",
+        "n|col|public.usage_kept.cost_usd",
+        "e|col|public.usage_kept.cost_usd"
+      ],
+      "reads": [
+        "n|tbl|public.usage_kept",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_runs",
+        "name": "cost_usd",
+        "type": "double precision",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "usage_kept",
+        "name": "cost_usd",
+        "type": "double precision",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -12,6 +12,8 @@ import { connectPg, quoteIdent } from "../src/store/pg";
 // Preloaded before every test file (bunfig.toml): tests never touch the real
 // ~/.config/corev, even before a test makes its own temp home.
 process.env.COREV_HOME = mkdtempSync(join(tmpdir(), "corev-test-"));
+// No test asks openrouter.ai for its prices, nor do the servers tests start.
+process.env.COREV_PRICES_URL = "off";
 // The outbound guard resolves every host name before a request. Host tests replace fetch and use
 // names that don't exist (git.acme.dev): call them all public, so no test needs DNS. Tests of the
 // guard pass their own resolver; private addresses are tested as IP literals.

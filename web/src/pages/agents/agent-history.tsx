@@ -35,6 +35,8 @@ const failed = (r: HistoryRow) => r.state === "failed";
 
 function costOf(r: HistoryRow, prices: Record<string, ModelPrice | null>): number | null {
   if (!r.model) return 0;
+  // Fixed when it ended: today's price doesn't change it.
+  if (r.cost_usd != null) return r.cost_usd;
   const p = prices[r.model];
   if (!p) return null;
   return (r.input_tokens * p.input + r.output_tokens * p.output + r.cache_read_tokens * p.cache_read + r.cache_write_tokens * p.cache_write) / 1_000_000;
