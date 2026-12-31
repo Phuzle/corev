@@ -8,6 +8,7 @@ import { resolveAll } from "../../policy/resolve";
 import { type Finding, getJob, type Job, type JobChange } from "../../review";
 import type { IssueFileResult, IssueKind, IssueLink } from "../../shared/issues";
 import { policyLayers, tenant } from "../../worker/context";
+import { using } from "../../worker/in-use";
 import { contextFor, integrations } from "../runtime";
 import type { IntegrationRecord } from "../types";
 import { type DraftEnv, draftMany, draftOne, type IssueDraft, toMarkdown } from "./body";
@@ -185,7 +186,7 @@ export async function previewIssues(req: FileRequest) {
 
 /** Files issues for findings; ones that already have an issue in this tracker get their link back. */
 export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
-  return serial(`${req.review}|${req.integration}`, async () => {
+  return serial(`${req.review}|${req.integration}`, () => using(req.review, async () => {
     const { rec, driver } = await trackerOf(req.integration);
     const { job, picked } = await loadFindings(req.review, req.findings, !!req.rule);
     const linked = await linksFor(job.id, rec.id);
@@ -211,15 +212,17 @@ export function fileIssues(req: FileRequest): Promise<IssueFileResult> {
     if (rec.status.state !== "connected" && result.filed.length) await integrations().setStatus(rec.id, { state: "connected", detail: `filed ${result.filed.at(-1)!.key}` });
     if (result.failed.length && !result.filed.length) await integrations().setStatus(rec.id, { state: "error", detail: result.failed[0]!.error });
     return result;
-  });
+  }));
 }
 
 /** Adds lines to a finished review's notes (rules say what they filed there). */
 export async function noteOnReview(id: string, lines: string[]) {
   if (!lines.length) return;
   const store = tenant().store;
-  const job = await store.review<Job>(id);
-  if (!job) return;
-  job.notes = [...job.notes, ...lines];
-  await store.saveReview(job);
+  await using(id, async () => {
+    const job = await store.review<Job>(id);
+    if (!job) return;
+    job.notes = [...job.notes, ...lines];
+    await store.updateReview(job);
+  });
 }

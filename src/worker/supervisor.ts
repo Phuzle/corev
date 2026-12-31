@@ -29,6 +29,8 @@ interface WorkerHandle {
   ready: Promise<void>;
   jobs: number;
   lastUsed: number;
+  /** Calls so far. */
+  calls: number;
   held: { model: number; sandbox: number };
   dead: boolean;
   startedAt: number;
@@ -81,12 +83,23 @@ export class Supervisor {
     if (!await this.o.control.tenant(tenant)) throw new HttpError(404, `no workspace "${tenant}"`);
     const w = await this.get(tenant);
     w.lastUsed = Date.now();
+    w.calls++;
     try {
       return await w.ep.call<T>(method, params, timeoutMs);
     } finally {
       w.lastUsed = Date.now();
       if (this.isIdle(w)) this.idleNow(w);
     }
+  }
+
+  /** A call from corev itself, not a person: a worker started just for it stops again instead of holding a slot. */
+  async visit<T = unknown>(tenant: string, method: string, params: unknown, timeoutMs: number): Promise<T> {
+    const was = this.workers.has(tenant) || this.starting.has(tenant);
+    const r = await this.call<T>(tenant, method, params, timeoutMs);
+    const w = this.workers.get(tenant);
+    // Someone else called it meanwhile: it may still be posting what their review found. The idle timer stops it later.
+    if (!was && w?.calls === 1 && this.isIdle(w) && !w.background.length) await this.stop(tenant);
+    return r;
   }
 
   status() {
@@ -303,7 +316,7 @@ export class Supervisor {
       },
     });
     w = {
-      tenant, proc, ready, jobs: 0, background: [], lastUsed: Date.now(), startedAt: Date.now(), held: { model: 0, sandbox: 0 }, dead: false,
+      tenant, proc, ready, jobs: 0, background: [], lastUsed: Date.now(), calls: 0, startedAt: Date.now(), held: { model: 0, sandbox: 0 }, dead: false,
       ep: new Endpoint((m) => proc.send(m), tenant, this.mainHandlers(() => w), (req) => {
         if (req.tenant !== tenant) throw new HttpError(403, "a worker may only speak for its own tenant");
       }),

@@ -381,6 +381,8 @@ export default function Page() {
               <AccordionContent className="h-auto pb-4 [&_p:not(:last-child)]:mb-0">
                 <SettingRow ws={ws} def={def("data.retention_days")} />
                 <Separator />
+                <SettingRow ws={ws} def={def("data.audit_retention_days")} />
+                <Separator />
                 <SettingRow ws={ws} def={def("data.store_code")} />
               </AccordionContent>
             </AccordionItem>

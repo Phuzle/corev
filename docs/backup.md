@@ -73,6 +73,10 @@ done
 
 This needs the `sqlite3` command-line tool. Each copy is consistent on its own; the set is not one snapshot, which is fine for corev (see [the key you need](#the-key-you-need-to-restore)). Copy `tenants/<id>/home/` and, in Personal, `master.key` as files.
 
+## Old reviews
+
+With [a retention setting](configuration.md#how-long-corev-keeps-data), corev deletes old reviews and audit entries for good. A backup from before still has them, so keep or delete old backups to match how long you mean to keep the data. After restoring such a backup, the next daily pass deletes them again.
+
 ## Restore
 
 1. Stop corev.

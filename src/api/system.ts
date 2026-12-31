@@ -15,7 +15,11 @@ import { vacuumTenantDb } from "../store/open";
 import { tenantLogin } from "../store/roles";
 import { tenantDbFile } from "../store/tenant";
 import { and, lt, ne } from "drizzle-orm";
-import { tenant } from "../worker/context";
+import { policy, tenant } from "../worker/context";
+import { getWorkspace } from "../config";
+import { canonicalRef } from "../prs/source";
+import { type Pruned, pruneTenant } from "../worker/retention";
+import { isRunning } from "../review";
 import type { Supervisor } from "../worker/supervisor";
 import type { ApiArea } from "./types";
 
@@ -235,6 +239,20 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
 
 // ---------------------------------------------------------------- worker side
 
+let retention: Promise<Pruned> | undefined;
+
+async function retentionPass(): Promise<Pruned> {
+  const w = await getWorkspace(tenant().id);
+  const canon = (ref: string) => {
+    try {
+      return canonicalRef(w, ref).ref;
+    } catch {
+      return null;
+    }
+  };
+  return pruneTenant(tenant().store, { reviews: await policy<number | null>("data.retention_days"), audit: await policy<number | null>("data.audit_retention_days") }, { isRunning, canon });
+}
+
 export const system: ApiArea = {
   routes() {},
   handlers: () => ({
@@ -252,6 +270,8 @@ export const system: ApiArea = {
       await vacuumStore(o);
       return { before, after: await storeBytes(o, file) };
     },
+    /** One pass of data.retention_days and data.audit_retention_days (src/retention.ts calls it daily). A second call joins a pass still going. */
+    "system.retention": () => (retention ??= retentionPass().finally(() => (retention = undefined))),
     /**
      * Deletes log rows older than `days`: trigger history, webhook ids seen, CI check history,
      * alert delivery log and MCP call log. Reviews, findings, memory and audit logs stay.

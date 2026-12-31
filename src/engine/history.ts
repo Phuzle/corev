@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { and, asc, count, countDistinct, desc, eq, gte, like, ne, sql } from "drizzle-orm";
-import { type Orm, type TenantTables, tenantOrm } from "../store/orm";
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, like, lt, ne, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { randomBytes } from "node:crypto";
+import { type Orm, type OrmDb, type TenantTables, tenantOrm } from "../store/orm";
 import type { agent_runs } from "../store/schema/sqlite/tenant";
 import type { Effort } from "../connectors";
 import type { ForecastRun } from "./run";
@@ -57,6 +59,12 @@ export async function priceLookup(store: { get<T>(key: string): Promise<T | unde
   const prices = (await store.get<Record<string, Price>>("prices")) ?? {};
   return (ref) => prices[ref] ?? DEFAULT_PRICES[ref.slice(ref.indexOf("/") + 1)] ?? (ref.startsWith("mock/") ? { input: 0, output: 0, cache_read: 0, cache_write: 0 } : null);
 }
+
+/** Local midnight of the day `t` is in: usage is shown per day of the server's time zone. */
+export const dayOf = (t: number) => {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+};
 
 export class HistoryStore {
   private o: Orm<TenantTables>;
@@ -125,11 +133,67 @@ export class HistoryStore {
     return (await this.o.db.select().from(r).where(eq(r.review_id, review)).orderBy(asc(r.id))).map(row);
   }
 
+  /**
+   * Deletes some reviews' runs, first folding them into usage_kept so usageSince, statsSince and
+   * runsSince still count them. Works on the rows the DELETE returns, inside the caller's
+   * transaction, so no run is ever counted twice or lost. `about`: who started each review, and when.
+   */
+  async retire(reviews: string[], about: Map<string, { member: string | null; created: number }>, db: OrmDb): Promise<number> {
+    if (!reviews.length) return 0;
+    const { agent_runs: r, usage_kept: k } = this.o.t;
+    const gone = await db.delete(r).where(inArray(r.review_id, reviews)).returning();
+    const keys = new Map<string, string>();
+    const rows = new Map<string, typeof k.$inferInsert>();
+    for (const x of gone) {
+      const id = JSON.stringify([x.review_id, dayOf(x.at), x.model, x.agent, x.repo]);
+      const review = keys.get(x.review_id) ?? keys.set(x.review_id, randomBytes(9).toString("base64url")).get(x.review_id)!;
+      const a = rows.get(id) ?? rows.set(id, { review, member: about.get(x.review_id)?.member ?? null, created: about.get(x.review_id)?.created ?? null, at: x.at, last: x.at, model: x.model, agent: x.agent, repo: x.repo, runs: 0, failed: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, ms: 0, findings: 0, kept: 0 }).get(id)!;
+      a.at = Math.min(a.at, x.at);
+      a.last = Math.max(a.last, x.at);
+      a.runs++;
+      if (x.state === "failed") a.failed++;
+      for (const c of ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "ms", "findings", "kept"] as const) a[c] += x[c];
+    }
+    const all = [...rows.values()];
+    for (let i = 0; i < all.length; i += 500) await db.insert(k).values(all.slice(i, i + 500));
+    return gone.length;
+  }
+
+  /** Runs from before `cutoff` whose review was deleted by hand. */
+  async orphans(cutoff: number, limit: number): Promise<string[]> {
+    const { agent_runs: r, reviews: v } = this.o.t;
+    return (await this.o.db.selectDistinct({ id: r.review_id }).from(r).leftJoin(v, eq(v.id, r.review_id)).where(and(lt(r.at, cutoff), isNull(v.id))).limit(limit)).map((x) => x.id);
+  }
+
+  /** What members used in deleted reviews created since `at`, for their budgets (which count a review by its creation). */
+  async keptByMember(at: number): Promise<{ member: string | null; model: string; input: number; output: number; cache_read: number; cache_write: number }[]> {
+    const k = this.o.t.usage_kept;
+    return this.o.db
+      .select({ member: k.member, model: k.model, input: k.input_tokens, output: k.output_tokens, cache_read: k.cache_read_tokens, cache_write: k.cache_write_tokens })
+      .from(k)
+      .where(and(gte(k.created, at), isNotNull(k.member)));
+  }
+
+  /** Forgets who started reviews created before `at`: budgets only look at the current month. */
+  async forgetMembers(at: number) {
+    const k = this.o.t.usage_kept;
+    await this.o.db.update(k).set({ member: null }).where(and(lt(k.created, at), isNotNull(k.member)));
+  }
+
   /** Tokens per model since `at`, for limits and the usage page. */
   async usageSince(at: number): Promise<{ model: string; input: number; output: number; cache_read: number; cache_write: number; runs: number; reviews: number }[]> {
+    const k = this.o.t.usage_kept;
+    const kept = await this.o.db
+      .select({ model: k.model, input: totalOf(k.input_tokens), output: totalOf(k.output_tokens), cache_read: totalOf(k.cache_read_tokens), cache_write: totalOf(k.cache_write_tokens), runs: totalOf(k.runs), reviews: countDistinct(k.review) })
+      .from(k)
+      .where(and(gte(k.at, at), ne(k.model, "")))
+      .groupBy(k.model);
+    return merge(await this.liveUsageSince(at), kept, (x) => x.model, ["input", "output", "cache_read", "cache_write", "runs", "reviews"]).sort((a, b) => order(a.model, b.model));
+  }
+
+  private async liveUsageSince(at: number) {
     const r = this.o.t.agent_runs;
-    // SUM of a bigint is numeric on Postgres (a string through the driver): map to numbers.
-    const total = (c: typeof r.input_tokens) => sql<number>`COALESCE(SUM(${c}), 0)`.mapWith(Number);
+    const total = totalOf;
     return this.o.db
       .select({
         model: r.model,
@@ -148,8 +212,32 @@ export class HistoryStore {
 
   /** Totals per agent and model since `at`, for the agent cards. */
   async statsSince(at: number): Promise<{ agent: string; model: string; runs: number; failed: number; findings: number; kept: number; input: number; output: number; cache_read: number; cache_write: number; ms: number; last: number }[]> {
+    const k = this.o.t.usage_kept;
+    const kept = await this.o.db
+      .select({
+        agent: k.agent,
+        model: k.model,
+        runs: totalOf(k.runs),
+        failed: totalOf(k.failed),
+        findings: totalOf(k.findings),
+        kept: totalOf(k.kept),
+        input: totalOf(k.input_tokens),
+        output: totalOf(k.output_tokens),
+        cache_read: totalOf(k.cache_read_tokens),
+        cache_write: totalOf(k.cache_write_tokens),
+        ms: totalOf(k.ms),
+        last: sql<number>`MAX(${k.last})`.mapWith(Number),
+      })
+      .from(k)
+      .where(gte(k.at, at))
+      .groupBy(k.agent, k.model);
+    const live = await this.liveStatsSince(at);
+    return merge(live, kept, (x) => JSON.stringify([x.agent, x.model]), ["runs", "failed", "findings", "kept", "input", "output", "cache_read", "cache_write", "ms"], (a, b) => (a.last = Math.max(a.last, b.last))).sort((a, b) => order(a.agent, b.agent) || order(a.model, b.model));
+  }
+
+  private async liveStatsSince(at: number) {
     const r = this.o.t.agent_runs;
-    const total = (c: typeof r.input_tokens) => sql<number>`COALESCE(SUM(${c}), 0)`.mapWith(Number);
+    const total = totalOf;
     return this.o.db
       .select({
         agent: r.agent,
@@ -171,21 +259,50 @@ export class HistoryStore {
       .orderBy(asc(r.agent), asc(r.model));
   }
 
-  /** Every run since `at`, oldest first, with only what the usage page needs. */
-  async runsSince(at: number): Promise<{ at: number; review_id: string; model: string; agent: string; repo: string; input: number; output: number; cache_read: number; cache_write: number }[]> {
-    const r = this.o.t.agent_runs;
-    return this.o.db
+  /** Every run since `at`, oldest first, with only what the usage page needs. Runs of deleted reviews come added up (`runs` of them). */
+  async runsSince(at: number): Promise<{ at: number; review_id: string; model: string; agent: string; repo: string; runs: number; input: number; output: number; cache_read: number; cache_write: number }[]> {
+    const { agent_runs: r, usage_kept: k } = this.o.t;
+    const kept = await this.o.db
+      .select({ at: k.at, review_id: k.review, model: k.model, agent: k.agent, repo: k.repo, runs: k.runs, input: k.input_tokens, output: k.output_tokens, cache_read: k.cache_read_tokens, cache_write: k.cache_write_tokens })
+      .from(k)
+      .where(gte(k.at, at))
+      .orderBy(asc(k.at), asc(k.id));
+    const live = await this.o.db
       .select({ at: r.at, review_id: r.review_id, model: r.model, agent: r.agent, repo: r.repo, input: r.input_tokens, output: r.output_tokens, cache_read: r.cache_read_tokens, cache_write: r.cache_write_tokens })
       .from(r)
       .where(gte(r.at, at))
       .orderBy(asc(r.at), asc(r.id));
+    const all = live.map((x) => ({ ...x, runs: 1 }));
+    return kept.length ? [...kept, ...all].sort((a, b) => a.at - b.at) : all;
   }
 
   /** Repos agents have run on, sorted. */
   async repos(): Promise<string[]> {
-    const r = this.o.t.agent_runs;
-    return (await this.o.db.selectDistinct({ repo: r.repo }).from(r).where(ne(r.repo, "")).orderBy(asc(r.repo))).map((x) => x.repo);
+    const { agent_runs: r, usage_kept: k } = this.o.t;
+    const live = await this.o.db.selectDistinct({ repo: r.repo }).from(r).where(ne(r.repo, ""));
+    const kept = await this.o.db.selectDistinct({ repo: k.repo }).from(k).where(ne(k.repo, ""));
+    return [...new Set([...live, ...kept].map((x) => x.repo))].sort(order);
   }
+}
+
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** SUM of a bigint is numeric on Postgres (a string through the driver): map to numbers. */
+const totalOf = (c: SQLiteColumn) => sql<number>`COALESCE(SUM(${c}), 0)`.mapWith(Number);
+
+/** Adds `b`'s rows to `a`'s: the same key adds up its `sums`. */
+function merge<T extends object, K extends keyof T>(a: T[], b: T[], key: (x: T) => string, sums: K[], also?: (into: T, from: T) => void): T[] {
+  const out = new Map(a.map((x) => [key(x), { ...x }]));
+  for (const x of b) {
+    const y = out.get(key(x));
+    if (!y) {
+      out.set(key(x), { ...x });
+      continue;
+    }
+    for (const c of sums) (y[c] as number) += x[c] as number;
+    also?.(y, x);
+  }
+  return [...out.values()];
 }
 
 /** Estimated USD for some usage at a price (per million tokens). */

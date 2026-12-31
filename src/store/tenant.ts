@@ -160,6 +160,13 @@ export class TenantStore {
     await db.insert(t.reviews).values(row).onConflictDoUpdate({ target: t.reviews.id, set: { state: row.state, title: row.title, data: row.data, thread: row.thread } });
   }
 
+  /** Saves a review that exists already. False when it was deleted meanwhile: an edit never brings one back. */
+  async updateReview(job: { id: string; state: string; title: string; thread?: string | null }): Promise<boolean> {
+    const { db, t } = this.orm;
+    const set = { state: job.state, title: job.title, data: JSON.stringify(job), thread: job.thread ?? null };
+    return (await db.update(t.reviews).set(set).where(eq(t.reviews.id, job.id)).returning({ id: t.reviews.id })).length > 0;
+  }
+
   /** Earlier reviews of the same PR, newest first. */
   async thread<T>(thread: string, limit = 20): Promise<T[]> {
     const { db, t } = this.orm;
@@ -187,9 +194,15 @@ export class TenantStore {
   /** Reviews a crash or restart cut off; returns how many it marked. */
   async failUnfinished(reason: string): Promise<number> {
     const { db, t } = this.orm;
-    const rows = await db.select({ data: t.reviews.data }).from(t.reviews).where(notInArray(t.reviews.state, ["done", "error"]));
-    for (const r of rows) await this.saveReview({ ...JSON.parse(r.data), state: "error", error: reason });
-    return rows.length;
+    const v = t.reviews;
+    const rows = await db.select({ id: v.id, state: v.state, data: v.data }).from(v).where(notInArray(v.state, ["done", "error", "cancelled"]));
+    let n = 0;
+    for (const r of rows) {
+      const data = JSON.stringify({ ...JSON.parse(r.data), state: "error", error: reason });
+      // Only as it was read: deleted or finished meanwhile stays that way.
+      n += (await db.update(v).set({ state: "error", data }).where(and(eq(v.id, r.id), eq(v.state, r.state))).returning({ id: v.id })).length;
+    }
+    return n;
   }
 
   // ---- policies (tenant layer: scope ""; repo layer: scope = repo key)
