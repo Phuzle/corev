@@ -100,10 +100,16 @@ export interface SourceDeps {
   policy?: { sources: SourcesPolicy; requireApproval: boolean };
   /** The model check of the install review; without one it is skipped. */
   reviewer?: Reviewer;
+  /** Enterprise: tells the admins that a skill or source waits for them. Called once per version. */
+  onWaiting?: (w: WaitingForApproval) => void;
   now?: () => number;
 }
 
+/** Something a non-admin did that an admin has to approve. Names and hosts only: a URL can hold a token. */
+export type WaitingForApproval = { by: string; change: "new" | "changed"; host?: string } & ({ kind: "source"; source: string } | { kind: "skill"; skills: string[]; source: string; pin: string });
+
 type Row = typeof import("../../store/schema/sqlite/tenant").skill_sources.$inferSelect;
+type InstallRow = typeof import("../../store/schema/sqlite/tenant").skill_installs.$inferSelect;
 /** What fetching a source needs from its row. */
 export type SourceRow = Pick<Row, "name" | "type" | "url" | "ref" | "subfolder" | "auth" | "auth_user" | "ca" | "host_key">;
 
@@ -251,6 +257,14 @@ class SourceEdited extends SourceError {
   }
 }
 
+/** What an approval of a source covers: its place, and who answers for it. */
+const sourceVersion = (r: Pick<Row, Editable>) => new Bun.CryptoHasher("sha256").update(JSON.stringify([...PLACE, ...TRUST].map((k) => r[k] ?? null))).digest("hex");
+
+/** The version of a skill or source the admins were last told about. */
+const toldKey = (subject: string) => `skill-approval-told:${subject}`;
+// One at a time, so two installs at once don't both find a version nobody was told about.
+let telling: Promise<unknown> = Promise.resolve();
+
 const bool = (v: unknown) => v === 1 || v === true;
 
 /** skills.sources and skills.require_approval for this workspace. */
@@ -332,6 +346,31 @@ export type Deadline = number | undefined;
 
 export class SkillSources {
   constructor(private deps: SourceDeps) {}
+
+  /**
+   * Tells the admins about what waits, unless they were told about the same version already.
+   * `versions`: skill ref → pin, or source id → sourceVersion. Never fails what raised it.
+   */
+  private async tell(versions: [string, string][], make: (subjects: string[]) => WaitingForApproval) {
+    const { onWaiting, store } = this.deps;
+    if (!onWaiting) return;
+    const run = async () => {
+      const fresh: string[] = [];
+      for (const [subject, version] of versions) {
+        if ((await store.get<string>(toldKey(subject))) === version) continue;
+        await store.set(toldKey(subject), version);
+        fresh.push(subject);
+      }
+      if (fresh.length) onWaiting(make(fresh));
+    };
+    telling = telling.then(run).catch((e) => console.error("[skills] approval alert:", (e as Error).message));
+    await telling;
+  }
+
+  /** Once approved, the same version waiting again is news again. */
+  private async untell(subject: string) {
+    if (this.deps.onWaiting) await this.deps.store.delete(toldKey(subject));
+  }
 
   private async cachedReview(ref: string, f: Pick<Found, "files" | "checksum">, deadline?: Deadline): Promise<InstallReview> {
     const key = `${this.deps.store.id}\u0000${ref}\u0000${f.checksum}\u0000${this.deps.reviewer ? "model" : "static"}`;
@@ -655,6 +694,7 @@ export class SkillSources {
     });
     // The audit names the source and its sign-in kind, never the secret.
     await this.deps.store.audit({ actor: actor.name, action: "skill_source.add", target: name, detail: { type, host: hostOf(row), auth: row.auth, approved: !!row.approved } });
+    if (!row.approved) await this.tell([[id, sourceVersion(row)]], () => ({ kind: "source", source: name, host: hostOf(row), by: actor.name, change: "new" }));
     // Fetch once now, so Browse lists its skills. Not a source waiting for approval (nothing is
     // fetched before an admin approves it), nor one whose deploy key was made just now.
     if (!publicKey && allowedBy(policy.sources, !!row.approved)) await this.firstCheck(id);
@@ -710,6 +750,9 @@ export class SkillSources {
     });
     const detail = { changed: [...changed, ...(newSecret ? ["secret"] : [])], ...(name !== r.name ? { was: r.name } : {}), host: hostOf(next), auth: next.auth, approved: bool(approved) };
     await this.deps.store.audit({ actor: actor.name, action: "skill_source.update", target: name, detail });
+    if (!approved && policy.sources === "approved" && !actor.admin) {
+      await this.tell([[id, sourceVersion(next)]], () => ({ kind: "source", source: name, host: hostOf(next), by: actor.name, change: "changed" }));
+    }
     if (allowedBy(policy.sources, bool(approved))) {
       // The edit is saved: a source that can't be read now says so in its status.
       await this.check(id, actor.name, opts).catch((e) => (e instanceof SourceEdited ? undefined : this.recordCheck(id, { error: (e as Error).message })));
@@ -737,6 +780,7 @@ export class SkillSources {
       await db.delete(t.skill_sources).where(eq(t.skill_sources.id, id));
       await this.deps.store.setSecret(secretName(id), null, db);
     });
+    await this.untell(id);
     await this.deps.store.audit({ actor, action: "skill_source.remove", target: r.name });
   }
 
@@ -751,6 +795,7 @@ export class SkillSources {
     const asSeen = !seen || PLACE.every((k) => (seen[k] ?? null) === (r[k] ?? null));
     const done = asSeen && (await db.update(t.skill_sources).set({ approved: 1, updated_at: this.now() }).where(and(eq(t.skill_sources.id, id), eq(t.skill_sources.updated_at, r.updated_at))).returning({ id: t.skill_sources.id }));
     if (!done || !done.length) throw new SourceError(409, `"${r.name}" was edited since you opened this page: look at it again, then approve it`);
+    await this.untell(id);
     await this.deps.store.audit({ actor, action: "skill_source.approve", target: r.name });
     if (!r.checked_at && allowedBy((await sourcesPolicy(this.deps)).sources, true)) await this.firstCheck(id);
     return this.get(id);
@@ -854,6 +899,9 @@ export class SkillSources {
     }
     await this.recordCheck(r.id, { pin: snap.pin, kind: snap.kind });
     await this.deps.store.audit({ actor: actor.name, action: "skill.install", target: r.name, detail: { skills: installed, pin: snap.pin, model_check: Object.fromEntries(Object.entries(reviews).map(([k, v]) => [k, v.model.state])) } });
+    if (policy.requireApproval && !actor.admin) {
+      await this.tell(installed.map((ref) => [ref, snap.pin]), (skills) => ({ kind: "skill", skills, source: r.name, host: hostOf(r), pin: snap.pin, by: actor.name, change: "new" }));
+    }
     return { installed, pin: snap.pin, reviews };
   }
 
@@ -885,6 +933,7 @@ export class SkillSources {
       await db.delete(t.skill_updates).where(eq(t.skill_updates.ref, ref));
     });
     await skills.setState(ref, { source: "source", installed: true, enabled }, m.by);
+    if (m.approved) await this.untell(ref);
   }
 
   private async recordCheck(id: string, r: { pin?: string; kind?: RefKind | null; error?: string }) {
@@ -1001,16 +1050,17 @@ export class SkillSources {
     if (!u) throw new SourceError(404, `no update for "${ref}"`);
     const i = (await this.installs()).get(ref)!;
     // A source that's gone (removed, or no longer offered by the instance) doesn't block its stored update.
-    if (i.source_id) {
-      const r = await this.row(i.source_id).catch((e) => (e instanceof SourceError && e.status === 404 ? null : Promise.reject(e)));
-      if (r) await this.assertAllowed(r);
-    }
+    const r = i.source_id ? await this.row(i.source_id).catch((e) => (e instanceof SourceError && e.status === 404 ? null : Promise.reject(e))) : null;
+    if (r) await this.assertAllowed(r);
     const extra = JSON.parse(u.files) as { files: Record<string, string>; path: string; licence: string | null; author: string | null };
     const policy = await sourcesPolicy(this.deps);
     const files = { "SKILL.md": u.text, ...extra.files };
     const review = u.review ? (JSON.parse(u.review) as InstallReview) : await this.cachedReview(ref, { files, checksum: u.checksum }, opts.deadline);
     await this.write(ref, { files, checksum: u.checksum, licence: extra.licence, author: extra.author, path: extra.path }, { source_id: i.source_id, kind: i.kind, pin: u.pin, version: u.version, approved: !policy.requireApproval || actor.admin, by: actor.name, review, keepEnabled: true });
     await this.deps.store.audit({ actor: actor.name, action: "skill.update", target: ref, detail: { from: i.pin, to: u.pin, moved: u.moved ? JSON.parse(u.moved) : null } });
+    if (policy.requireApproval && !actor.admin) {
+      await this.tell([[ref, u.pin]], (skills) => ({ kind: "skill", skills, source: r?.name ?? ref.split("/")[0], ...(r ? { host: hostOf(r) } : {}), pin: u.pin, by: actor.name, change: "changed" }));
+    }
   }
 
   async dismissUpdate(ref: string, actor: string) {
@@ -1026,6 +1076,7 @@ export class SkillSources {
     const [i] = await db.select().from(t.skill_installs).where(eq(t.skill_installs.ref, ref));
     if (!i) throw new SourceError(404, `"${ref}" isn't an installed third-party skill`);
     await db.update(t.skill_installs).set({ approved_pin: i.pin }).where(eq(t.skill_installs.ref, ref));
+    await this.untell(ref);
     await this.deps.store.audit({ actor, action: "skill.approve", target: ref, detail: { pin: i.pin } });
   }
 
@@ -1042,12 +1093,9 @@ export class SkillSources {
       if (r && !allowedBy(policy.sources, bool(r.approved))) return { ok: false, why: `its source "${r.name}" isn't allowed by skills.sources` };
     }
     const policy = await sourcesPolicy(this.deps);
-    if (policy.requireApproval && i.approved_pin !== i.pin) return { ok: false, why: "an admin has to approve this version first (skills.require_approval)" };
-    if (!i.source_id && IMPORT_KINDS.includes(i.kind as ImportKind)) {
-      if (policy.sources === "marketplace") return { ok: false, why: "skills.sources allows the marketplace only" };
-      if (policy.sources === "approved" && i.approved_pin !== i.pin) return { ok: false, why: "imports need an admin's approval (skills.sources)" };
-    }
-    return { ok: true };
+    if (policy.sources === "marketplace" && isImport(i)) return { ok: false, why: "skills.sources allows the marketplace only" };
+    if (!versionWaits(i, policy)) return { ok: true };
+    return { ok: false, why: policy.requireApproval ? "an admin has to approve this version first (skills.require_approval)" : "imports need an admin's approval (skills.sources)" };
   }
 
   /** Where each installed third-party skill came from, by ref. */
@@ -1066,7 +1114,7 @@ export class SkillSources {
       version: i.version,
       licence: i.licence ?? null,
       author: i.author ?? null,
-      approved: !policy.requireApproval || i.approved_pin === i.pin,
+      approved: !versionWaits(i, policy),
       review: i.review ? (JSON.parse(i.review) as InstallReview) : null,
     }));
   }
@@ -1201,6 +1249,10 @@ export class SkillSources {
       reviews[f.skill.ref] = review;
     }
     await this.deps.store.audit({ actor: actor.name, action: "skill.import", target: read.label, detail: { kind: input.kind, skills: installed, pin: read.pin, replaced: installed.filter((n) => replace.has(n)), model_check: Object.fromEntries(Object.entries(reviews).map(([k, v]) => [k, v.model.state])) } });
+    if (!approved) {
+      const from = input.kind === "zip" ? "an uploaded zip" : input.kind === "folder" ? "an uploaded folder" : input.kind === "git" ? parseGitUrl(input.url!).host : new URL(input.url!).host;
+      await this.tell(installed.map((ref) => [ref, read.pin]), (skills) => ({ kind: "skill", skills, source: from, pin: read.pin, by: actor.name, change: "new" }));
+    }
     return { installed, pin: read.pin, reviews };
   }
 
@@ -1219,6 +1271,11 @@ export class SkillSources {
     await this.deps.store.audit({ actor, action: "skill.uninstall", target: ref });
   }
 }
+
+const isImport = (i: Pick<InstallRow, "source_id" | "kind">) => !i.source_id && IMPORT_KINDS.includes(i.kind as ImportKind);
+
+/** Whether an admin still has to approve the installed version: every skill under skills.require_approval, imports under "approved". */
+const versionWaits = (i: InstallRow, policy: { sources: SourcesPolicy; requireApproval: boolean }) => i.approved_pin !== i.pin && (policy.requireApproval || (policy.sources === "approved" && isImport(i)));
 
 /**
  * An update whose publisher isn't the installed copy's: someone else's skill took the name in the

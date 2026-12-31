@@ -70,7 +70,7 @@ export default function SkillsPage() {
   const navigate = useNavigate({ from: skillsRoute.fullPath });
   const { tab = "library" } = skillsRoute.useSearch();
   const [importOpen, setImportOpen] = useState(false);
-  const setTab = (t: SkillsTab) => void navigate({ search: (s) => ({ ...s, tab: t === "library" ? undefined : t }), replace: true });
+  const setTab = (t: SkillsTab) => void navigate({ search: (s) => ({ ...s, tab: t === "library" ? undefined : t, view: undefined }), replace: true });
 
   return (
     <>
@@ -105,7 +105,7 @@ export default function SkillsPage() {
           <LibraryTab ws={ws} onImport={() => setImportOpen(true)} />
         </TabsContent>
         <TabsContent value="market">
-          <Marketplace ws={ws} onUpdates={() => void navigate({ search: (s) => ({ ...s, tab: undefined, state: "update" }), replace: true })} />
+          <Marketplace ws={ws} onUpdates={() => void navigate({ search: (s) => ({ ...s, tab: undefined, view: undefined, state: "update" }), replace: true })} />
         </TabsContent>
       </Tabs>
       <ImportSkillDialog ws={ws} open={importOpen} onOpenChange={setImportOpen} />
@@ -147,7 +147,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
     const install = instOf.get(s.ref);
     if (!install) return null;
     const src = install.source_id ? srcOf.get(install.source_id) : undefined;
-    return { install, update: updOf.get(s.ref), label: install.source ?? `${install.kind} import`, type: src ? src.type : install.source_id || install.kind === "git" ? "git" : "zip", url: src?.url, needsApproval: pol.enterprise && pol.requireApproval && !install.approved };
+    return { install, update: updOf.get(s.ref), label: install.source ?? `${install.kind} import`, type: src ? src.type : install.source_id || install.kind === "git" ? "git" : "zip", url: src?.url, needsApproval: pol.enterprise && !install.approved };
   };
   const keyOf = (s: SkillItem) => {
     const o = originOf(s);
@@ -223,7 +223,7 @@ function LibraryTab({ ws, onImport }: { ws: string; onImport: () => void }) {
     { value: "on", label: "On", icon: <Power />, count: stateCount.get("on") ?? 0 },
     { value: "off", label: "Off", icon: <PowerOff />, count: stateCount.get("off") ?? 0 },
     { value: "update", label: "Update available", icon: <CircleArrowUp />, count: stateCount.get("update") ?? 0 },
-    ...(pol.enterprise && pol.requireApproval ? [{ value: "approval", label: "Needs approval", icon: <UserCheck />, count: stateCount.get("approval") ?? 0 }] : []),
+    ...(pol.enterprise && (pol.requireApproval || pol.policy === "approved") ? [{ value: "approval", label: "Needs approval", icon: <UserCheck />, count: stateCount.get("approval") ?? 0 }] : []),
   ];
 
   const open = (s: SkillItem) => void navigate({ to: "/w/$ws/skills/$name", params: { ws, name: s.ref } });

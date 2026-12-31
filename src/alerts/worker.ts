@@ -9,7 +9,7 @@ import { usageNow } from "../review";
 import type { AlertSeverity } from "../shared/governance";
 import { inWorker, policyLayers, tenant } from "../worker/context";
 import { type AlertBus, createAlertBus } from "./bus";
-import { type AlertEvent, createEvent, type EventDataMap, type EventType, newId } from "./events";
+import { type Actor, type AlertEvent, createEvent, type EventDataMap, type EventType, newId } from "./events";
 import { SqlAlertStore } from "./store";
 import type { Channel, SmtpConfig } from "./types";
 
@@ -113,7 +113,7 @@ export function alerts(): Alerts {
 }
 
 /** Publishes an event; a failure is logged, never thrown into the code that raised it. */
-export function raise<T extends EventType>(type: T, init: { data: EventDataMap[T]; repo?: string; severity?: AlertSeverity; id?: string }) {
+export function raise<T extends EventType>(type: T, init: { data: EventDataMap[T]; repo?: string; severity?: AlertSeverity; id?: string; actor?: Actor }) {
   const { bus } = alerts();
   const event = createEvent(type, { tenant: tenant().id, ...init });
   bus.publish(event as AlertEvent).catch((e) => console.error(`[alerts] ${type}:`, (e as Error).message));

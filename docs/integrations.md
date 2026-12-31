@@ -130,7 +130,7 @@ A rule files issues automatically when a review finishes. It matches on a lowest
 
 ## Alerts
 
-Alerts tell you about events: reviews started, finished, failed or posted, critical findings, blocked posts, agent and connector errors, guardrails and rate limits, sign-ins and member changes (Enterprise), worker crashes and updates. Set them on the **Alerts** page:
+Alerts tell you about events: reviews started, finished, failed or posted, critical findings, blocked posts, agent and connector errors, guardrails and rate limits, sign-ins, member changes, and skills or skill sources waiting for an admin (Enterprise), worker crashes and updates. Set them on the **Alerts** page:
 
 - **Channels**: where alerts go: an email list, an outgoing webhook, or Slack, Microsoft Teams, Discord, Google Chat or Mattermost through their incoming webhooks.
 - **Subscriptions**: which events go to which channel, with a lowest severity and repo filters. With a repo filter, events that aren't about a repo (like budgets) are skipped.

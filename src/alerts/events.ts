@@ -48,6 +48,8 @@ export interface EventDataMap {
   "agents.run.timeout": { agent: string; review_id?: string; after_ms: number };
   "agents.connector.error": { connector: string; model?: string; error: string };
   "agents.config.changed": { kind: "agent" | "group" | "skill" | "policy"; name: string; change: "created" | "updated" | "deleted" };
+  /** `source` and `host` name where it comes from; never a URL, which can hold a token. */
+  "agents.skill.needs_approval": { kind: "skill" | "source"; change: "new" | "changed"; skills?: string[]; source: string; host?: string; pin?: string };
   // Reviews
   "review.started": { review_id: string; title?: string; url?: string; changes?: number; agents?: number };
   "review.finished": {
@@ -102,6 +104,7 @@ export const EVENTS: { readonly [K in EventType]: EventInfo } = {
   "agents.run.timeout": { group: "agents", severity: "warning", label: "Agent run timed out" },
   "agents.connector.error": { group: "agents", severity: "warning", label: "Model connector error" },
   "agents.config.changed": { group: "agents", severity: "info", label: "Agent configuration changed" },
+  "agents.skill.needs_approval": { group: "agents", severity: "warning", label: "Skill or source needs approval" },
   "review.started": { group: "review", severity: "info", label: "Review started" },
   "review.finished": { group: "review", severity: "info", label: "Review finished" },
   "review.failed": { group: "review", severity: "warning", label: "Review failed" },
