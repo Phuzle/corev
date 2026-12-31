@@ -19,6 +19,8 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
     "usage.now", "governance.usage.history", "governance.alerts.catalog", "hosts.list", "hosts.resolve", "triggers.list", "triggers.events",
     "github.installations", "github.login.state", "governance.guardrails.try",
     "skills.sources.list", "skills.sources.offers", "skills.installs.list", "skills.updates.list",
+    // One skill's text, for a checksum the workspace lists already (src/skills/sources, marketText).
+    "skills.sources.text",
   ]),
   ...of("review.view", ["reviews.list", "reviews.get", "reviews.diff", "reviews.cost", "reviews.markdown", "governance.guardrails.events"]),
   // T-02 PR pages: reads need review.view (the worker keeps members to their teams' repos);

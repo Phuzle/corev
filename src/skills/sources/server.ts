@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { SKILL_LIMITS } from "../../engine/skills";
 import { DEFAULT_ZIP_LIMITS, readZip, ZipError } from "../zip";
 import { type MarketEntry, parseMarketIndex, skillChecksum } from "../market";
-import { discoverSkills, type Found, stripTopFolder, textFiles } from "./discover";
+import { discoverSkills, type Found, stripTopFolder, tagsOf, textFiles } from "./discover";
 import { type Fetch, SourceError, sourceFetch } from "./fetch";
 
 // Private servers: an https index.json in the corev-skills format, and one zip per skill, so
@@ -78,6 +78,7 @@ export async function fetchServerSkill(e: ServerEntry, indexUrl: string, auth: S
     publisher: e.entry.publisher,
     licence: skill.licence ?? (e.entry.licence || null),
     author: skill.author ?? (e.entry.author || null),
+    ...tagsOf(skill.skill, e.entry),
     pin: `sha256:${sha256Hex(bytes)}`,
     version: e.entry.version,
   };

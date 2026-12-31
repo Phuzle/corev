@@ -1,7 +1,6 @@
 // Install review: the static checks and the model check of skills picked from a source or an import,
 // before anything is saved. New skills are saved off unless you turn them on. Built from the mockup's
 // skill-install-review.tsx; the update review (update-page.tsx) reuses the parts here.
-import { spellHidden, splitHidden } from "@shared/hidden-text";
 import { type FileChange, type Finding, type FindingLevel, type InstallReview, type InstallReviewResponse, partlyChecked, type ReviewedFiles, type ReviewedOffer, reviewFlags, type SourceType } from "@shared/skill-sources";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -25,6 +24,7 @@ import {
   PowerOff,
   RotateCcw,
   Scale,
+  TriangleAlert,
   UserCheck,
   ShieldCheck,
   ShieldExclamationPoint,
@@ -56,12 +56,13 @@ import { api, qk, wsPath } from "@/lib/client";
 import { skillPath } from "../lib";
 import { shortPin, SOURCE_AREAS, useSourcePolicy } from "./api";
 import { initials, SourceMark } from "./marks";
+import { PlainText } from "./plain-text";
 
 // ───────────── what is reviewed ─────────────
 
 /** What the dialog reviews: skills picked from a source, or from a one-time import. */
 export type ReviewRequest =
-  | { kind: "source"; sourceId: string; source: { name: string; type: SourceType; url: string }; names: string[] }
+  | { kind: "source"; sourceId: string; source: { name: string; type: SourceType; url: string }; names: string[]; /** The checksum of the text already read on the skill's page. */ seen?: string }
   | { kind: "import"; input: Record<string, unknown>; label: string; names: string[]; pin: string; replace: string[] };
 
 const LIMIT = 5 * 1024 * 1024;
@@ -258,19 +259,6 @@ export function CheckStatus({ ws, review, files }: { ws: string; review: Install
         )}
       </div>
     </div>
-  );
-}
-
-/** Text with hidden characters spelled out, so what's read here is what an agent gets. */
-function PlainText({ text }: { text: string }) {
-  return splitHidden(text).map((part, i) =>
-    part.hidden ? (
-      <mark key={i} className="rounded-sm bg-destructive/15 px-0.5 text-destructive">
-        {spellHidden(part.text)}
-      </mark>
-    ) : (
-      part.text
-    ),
   );
 }
 
@@ -685,6 +673,13 @@ function ReviewedSkill({ ws, request, s, pin, source }: { ws: string; request: R
   return (
     <div className="space-y-5">
       <SkillSummary name={s.ref} version={s.version} source={source} author={s.author} publisher={s.publisher} licence={s.licence} pin={pin} />
+      {request.kind === "source" && request.seen && request.seen !== s.checksum && (
+        <Alert className="border-amber-500/30 bg-amber-500/5 dark:bg-amber-500/10">
+          <TriangleAlert className="text-amber-600 dark:text-amber-400" />
+          <AlertTitle>It changed since you opened its page</AlertTitle>
+          <AlertDescription>The files below are the new ones, and they are what gets saved. Read them again.</AlertDescription>
+        </Alert>
+      )}
       <CheckStatus ws={ws} review={s.review} files={s.files} />
       <Files ws={ws} request={request} skill={s} />
       <Findings review={s.review} />

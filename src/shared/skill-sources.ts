@@ -128,12 +128,20 @@ export interface Offer {
   checksum: string;
   /** A server's whole-number version; null for git. */
   version: number | null;
+  /** metadata.category in SKILL.md, else the index's; null when neither says. The publisher's word, shown as text. */
+  category: string | null;
+  /** Language ids (src/engine/languages.ts) from SKILL.md, else the index's. */
+  languages: string[];
+  /** What the source's index.json says of it. A revoked skill is listed without files and can't be installed. */
+  status: "active" | "deprecated" | "revoked";
+  /** The index's reason for that status. */
+  reason: string | null;
   /** Its files and their sizes, without the text. */
   files: { path: string; bytes: number }[];
 }
 
 /** An offer as a preview shows it, with how it compares to the installed copy. */
-export interface Offered extends Omit<Offer, "files"> {
+export interface Offered extends Omit<Offer, "files" | "category" | "languages" | "status" | "reason"> {
   installed: "no" | "same" | "different";
   /** The static checks. */
   findings: Finding[];
@@ -165,6 +173,24 @@ export interface ReviewedOffer {
 export interface ReviewedFiles {
   checksum: string;
   files: { path: string; text: string }[];
+}
+
+/** When a skill's SKILL.md says it attaches, for its page in the marketplace. */
+export interface SkillFacts {
+  description: string;
+  kind: "review" | "language";
+  default: "auto" | "on" | "off";
+  languages: string[];
+  paths: string[];
+  agents: string[];
+}
+
+/** One marketplace skill's whole text, for exactly the checksum asked for. */
+export interface MarketSkillText extends ReviewedFiles {
+  /** The installed copy, the waiting update's, or a fetch of the source. */
+  from: "installed" | "update" | "source";
+  /** Null when its SKILL.md doesn't read as a skill any more. */
+  facts: SkillFacts | null;
 }
 
 export interface InstallReviewResponse {
@@ -202,6 +228,8 @@ export interface InstallInfo {
   source_id: string | null;
   kind: string;
   pin: string;
+  checksum: string;
+  installed_at: number;
   version: number;
   licence: string | null;
   author: string | null;

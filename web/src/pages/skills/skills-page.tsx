@@ -73,7 +73,7 @@ export default function SkillsPage() {
   const { tab = "library" } = skillsRoute.useSearch();
   const [importOpen, setImportOpen] = useState(false);
   const meta = useMeta();
-  const setTab = (t: SkillsTab) => void navigate({ search: (s) => ({ ...s, tab: t === "library" ? undefined : t, view: undefined }), replace: true });
+  const setTab = (t: SkillsTab) => void navigate({ search: { tab: t === "library" ? undefined : t }, replace: true });
 
   return (
     <>
@@ -115,7 +115,7 @@ export default function SkillsPage() {
           <LibraryTab ws={ws} onImport={() => setImportOpen(true)} />
         </TabsContent>
         <TabsContent value="market">
-          <Marketplace ws={ws} onUpdates={() => void navigate({ search: (s) => ({ ...s, tab: undefined, view: undefined, state: "update" }), replace: true })} />
+          <Marketplace ws={ws} onUpdates={() => void navigate({ search: { state: "update" }, replace: true })} />
         </TabsContent>
       </Tabs>
       <ImportSkillDialog ws={ws} open={importOpen} onOpenChange={setImportOpen} />
@@ -561,6 +561,11 @@ function SkillActions({
           {o?.update && (
             <DropdownMenuItem onSelect={() => void navigate({ to: "/w/$ws/skills/$name/update", params: { ws, name: s.ref } })}>
               <CircleArrowUp /> Review update
+            </DropdownMenuItem>
+          )}
+          {o?.install.source && (
+            <DropdownMenuItem onSelect={() => void navigate({ to: "/w/$ws/skills/market/$source/$name", params: { ws, source: o.install.source!, name: s.name } })}>
+              <Store /> Open in Marketplace
             </DropdownMenuItem>
           )}
           {o?.needsApproval && canApprove && (

@@ -8,7 +8,7 @@ import { HttpError, run } from "../../exec";
 import { guardedFetch, type OutboundPolicy } from "../../policy/outbound";
 import { resolve, type Layer } from "../../policy/resolve";
 import { paths } from "../../paths";
-import { checkSourceInput, type FetchDeps, fetchSnapshot, type InstanceSourceInfo, offerOf, type Snapshot, type SourceInput, type SourceStatus, type SourceType } from "../../skills/sources";
+import { checkSourceInput, type FetchDeps, fetchSnapshot, type InstanceSourceInfo, offersOf, type Snapshot, type SourceInput, type SourceStatus, type SourceType } from "../../skills/sources";
 import type { InstanceSourceView, SourceAuth, SourceTest } from "../../shared/skill-sources";
 import { parseGitUrl, parseKeyscan, type RefKind, scanHostKeys } from "../../skills/sources/git";
 import { SourceError } from "../../skills/sources/fetch";
@@ -97,7 +97,7 @@ export class InstanceSkillSources {
     const found = (r: Row): Pick<InstanceSourceInfo, "offers" | "errors"> => {
       if (!r.snapshot) return { offers: [], errors: [] };
       const snap = JSON.parse(r.snapshot) as Snapshot;
-      return { offers: snap.found.map((f) => offerOf(f, snap.versions[f.skill.ref] ?? null)), errors: snap.errors };
+      return { offers: offersOf(snap, r.name), errors: snap.errors };
     };
     return (await this.rows()).map((r) => ({
       ...found(r),

@@ -326,6 +326,26 @@ describe("the text of a reviewed skill", () => {
     await expect(s.reviewText(source.id, "pr-size", checksum)).rejects.toThrow(/api\.github\.com/);
   });
 
+  test("for a skill's page comes from one fetch of the repo, and a moved branch shows as changed", async () => {
+    const files = { "skills/pr-size/SKILL.md": skillMd("pr-size", "One."), "skills/tone/SKILL.md": skillMd("tone") };
+    const state = { sha: SHA("a"), files };
+    const net = github(state);
+    const s = make(newStore(), net.fetch);
+    const { source } = await s.add(SOURCE, ME);
+    const sum = async (name: string) => (await s.offers())[0].offers.find((o) => o.name === name)!.checksum;
+    const [size, tone] = [await sum("pr-size"), await sum("tone")];
+    forgetReviewedText();
+    expect((await s.marketText(source.id, "pr-size", size)).files).toEqual([{ path: "SKILL.md", text: files["skills/pr-size/SKILL.md"] }]);
+    // The commit came whole, so the next skill of it needs no fetch.
+    const calls = net.calls();
+    expect((await s.marketText(source.id, "tone", tone)).files[0].text).toBe(files["skills/tone/SKILL.md"]);
+    expect(net.calls()).toBe(calls);
+    Object.assign(state, { sha: SHA("b"), files: { ...files, "skills/pr-size/SKILL.md": skillMd("pr-size", "Two.") } });
+    forgetReviewedText();
+    await expect(s.marketText(source.id, "pr-size", size)).rejects.toMatchObject({ status: 409 });
+    expect((await s.marketText(source.id, "pr-size", await sum("pr-size"))).files[0].text).toContain("Two.");
+  });
+
   test("stays in its workspace, and follows the source policy", async () => {
     const state = { sha: SHA("a"), files: { "skills/pr-size/SKILL.md": skillMd("pr-size", "One.") } };
     const store = newStore();

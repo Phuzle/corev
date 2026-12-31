@@ -148,6 +148,11 @@ export const skillSources: ApiArea = {
       const b = await c.req.json<any>();
       return c.json(await call(c, "skills.sources.files", { id: c.req.param("id"), name: b.name, checksum: b.checksum }, 180_000));
     });
+    // What a skill's page shows. POST, since it may fetch the source.
+    app.post("/api/w/:ws/skill-sources/:id/text", async (c) => {
+      const b = await c.req.json<any>();
+      return c.json(await call(c, "skills.sources.text", { id: c.req.param("id"), name: b.name, checksum: b.checksum }, 180_000));
+    });
     app.post("/api/w/:ws/skill-sources/:id/install", async (c) => {
       const b = await c.req.json<any>();
       return c.json(await call(c, "skills.sources.install", { id: c.req.param("id"), names: b.names, pin: b.pin }, LIMIT.install));
@@ -181,6 +186,7 @@ const handlersOf = (): Record<string, Handler> => ({
   "skills.sources.deploykey": () => sources().newDeployKey(),
   "skills.sources.review": (p) => sources().review(str(p.id), names(p.names), { deadline: deadline("review") }),
   "skills.sources.files": (p) => sources().reviewText(str(p.id), str(p.name), str(p.checksum)),
+  "skills.sources.text": (p) => sources().marketText(str(p.id), str(p.name), str(p.checksum)),
   "skills.sources.hostkeys": async (p) => ({ keys: await sources().hostKeys(str(p.url)) }),
   "skills.sources.add": (p) => sources().add(input(p), actor(p)),
   "skills.sources.update": (p) => sources().update(str(p.id), editInput(p), actor(p), { deadline: deadline("update") }),
