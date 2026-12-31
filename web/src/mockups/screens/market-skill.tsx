@@ -419,7 +419,7 @@ function SkillDetail({ skill: s, canInstall }: { skill: RegistrySkill; canInstal
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
         <Tabs defaultValue="skill" className="min-w-0 gap-4">
-          <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+          <div className="no-scrollbar -mx-4 overflow-x-auto overflow-y-hidden px-4 md:mx-0 md:px-0">
             <TabsList>
               <TabsTrigger value="skill" className="px-2.5">
                 <BookOpen /> Text
