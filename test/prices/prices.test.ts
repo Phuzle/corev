@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { HistoryStore, costOfRun, costOfSpend } from "../../src/engine/history";
-import { completePrice, prices, priceList } from "../../src/prices/lookup";
+import { prices, priceList } from "../../src/prices/lookup";
 import { type ListedModel, matchPrice, readList } from "../../src/prices/openrouter";
 import { LIST_SETTING, PriceSource } from "../../src/prices/source";
+import { completePrice } from "../../src/shared/prices";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
 import { clearTenant, setTenant } from "../../src/worker/context";

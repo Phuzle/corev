@@ -87,15 +87,20 @@ describe("connections, settings and system API", () => {
     expect((await send("POST", `/api/w/${ws}/connectors/missing/test`, {})).status).toBe(404);
   });
 
-  test("prices are set per connector/model and cleared with null", async () => {
-    let r = await send("PUT", `/api/w/${ws}/prices`, { model: "mock/mock", price: { input: 3, output: 15 } });
-    expect(r.body["mock/mock"]).toEqual({ input: 3, output: 15 });
-    expect((await get(`/api/w/${ws}/connectors`)).body.prices["mock/mock"].output).toBe(15);
-    r = await send("PUT", `/api/w/${ws}/prices`, { model: "mock/mock", price: null });
-    expect(r.body["mock/mock"]).toBeUndefined();
-    expect((await send("PUT", `/api/w/${ws}/prices`, { model: "no-slash", price: { input: 1, output: 1 } })).status).toBe(400);
+  test("prices are set per model of a connector, and cleared with null", async () => {
+    const put = (rows: unknown, id = "mock") => send("PUT", `/api/w/${ws}/connectors/${id}/prices`, { rows });
+    const typed = async () => (await get(`/api/w/${ws}/connectors`)).body.prices["mock/mock"];
+    expect((await put([{ model: "mock", match: null, price: { input: 3, output: 15 } }])).status).toBe(200);
+    expect(await typed()).toEqual({ input: 3, output: 15 });
+    // Saving without a price leaves it alone.
+    await put([{ model: "mock", match: null }]);
+    expect(await typed()).toEqual({ input: 3, output: 15 });
+    await put([{ model: "mock", match: null, price: null }]);
+    expect(await typed()).toBeUndefined();
+    expect((await put([], "nope")).status).toBe(404);
     // Half a price, or not a number: refused, not saved as 0.
-    for (const price of [{ input: 1 }, { input: 1, output: -1 }, { input: "1", output: 2 }]) expect((await send("PUT", `/api/w/${ws}/prices`, { model: "mock/mock", price })).status).toBe(400);
+    for (const price of [{ input: 1 }, { input: 1, output: -1 }, { input: "1", output: 2 }]) expect((await put([{ model: "mock", match: null, price }])).status).toBe(400);
+    for (const rows of [undefined, "x", [{}], [{ model: "" }], [null]]) expect((await put(rows)).status).toBe(400);
   });
 
   test("the workspace default model and effort are tenant policy", async () => {

@@ -62,6 +62,8 @@ export interface ConnectorsResponse {
   /** For the models known without asking the connector; the rest come with its models. */
   list_prices: Record<string, ListPrice>;
   price_list: PriceListInfo;
+  /** Models without a price, or whose list entry is gone, per connector. */
+  prices_to_check: Record<string, number>;
 }
 
 /** Without cache prices, those follow the input price. */
@@ -71,7 +73,7 @@ export type TypedPrice = Pick<ModelPrice, "input" | "output"> & Partial<ModelPri
 export interface ListPrice {
   price: ModelPrice;
   /** OpenRouter's entry; absent for a price corev knows by itself. */
-  match?: { id: string; varies?: true; reseller?: true };
+  match?: { id: string; varies?: true; reseller?: true; gone?: number };
 }
 
 /** OpenRouter's price list, as the instance has it. */

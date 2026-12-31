@@ -13,6 +13,8 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** The list is about 1 MB. */
 const MAX_BYTES = 10_000_000;
+/** Entries kept after they left the list, for the models that use them. */
+const MAX_GONE = 1000;
 const KEY = "prices.list";
 export const LIST_SETTING = "models.openrouter_prices";
 
@@ -36,6 +38,13 @@ export interface PriceSourceOptions {
   url?: string;
   timeoutMs?: number;
   now?: () => number;
+}
+
+/** The new list, and the entries it no longer has with their last price. */
+function withGone(now: ListedModel[], before: ListedModel[], at: number): ListedModel[] {
+  const listed = new Set(now.map((m) => m.id));
+  const gone = before.filter((m) => !listed.has(m.id)).map((m) => ({ ...m, gone: m.gone ?? at }));
+  return [...now, ...gone.sort((a, b) => b.gone - a.gone).slice(0, MAX_GONE)];
 }
 
 export class PriceSource {
@@ -93,7 +102,7 @@ export class PriceSource {
     await this.control.setSetting(KEY, { ...before, tried });
     let next: Saved;
     try {
-      next = { tried, at: tried, models: readList(await this.read()), error: null };
+      next = { tried, at: tried, models: withGone(readList(await this.read()), before.models, tried), error: null };
     } catch (e) {
       next = { ...before, tried, error: (e as Error).message };
     }
