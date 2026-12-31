@@ -1,0 +1,236 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "dc383289-7401-407b-8814-67e86adac1eb",
+  "prevIds": [
+    "132563c7-66f3-4f54-bd12-8c5098c3ceff"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "pr_descriptions"
+      ],
+      "writes": [
+        "s|tbl|public.pr_descriptions",
+        "n|tbl|public.pr_descriptions",
+        "e|tbl|public.pr_descriptions",
+        "n|rel|public.pr_descriptions",
+        "n|type|public.pr_descriptions",
+        "n|rel|public.pr_descriptions_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "pr_descriptions",
+        "pr_descriptions_repo"
+      ],
+      "writes": [
+        "s|idx|public.pr_descriptions_repo",
+        "n|idx|public.pr_descriptions_repo",
+        "e|idx|public.pr_descriptions_repo",
+        "n|rel|public.pr_descriptions_repo"
+      ],
+      "reads": [
+        "n|tbl|public.pr_descriptions",
+        "n|sch|public",
+        "n|col|public.pr_descriptions.repo"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "pr_descriptions",
+        "pr_descriptions_at"
+      ],
+      "writes": [
+        "s|idx|public.pr_descriptions_at",
+        "n|idx|public.pr_descriptions_at",
+        "e|idx|public.pr_descriptions_at",
+        "n|rel|public.pr_descriptions_at"
+      ],
+      "reads": [
+        "n|tbl|public.pr_descriptions",
+        "n|sch|public",
+        "n|col|public.pr_descriptions.updated_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "pr_descriptions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "ref",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "repo",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "state",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "spent_usd",
+        "type": "double precision",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "data",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "updated_at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "pr_descriptions_repo",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "repo",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "pr_descriptions_at",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "updated_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pr_descriptions",
+        "name": "pr_descriptions_pkey",
+        "columns": [
+          "ref"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

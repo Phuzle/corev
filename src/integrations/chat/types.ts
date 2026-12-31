@@ -48,11 +48,17 @@ export interface ChatReviewCard {
 }
 
 export interface ChatAction {
-  /** "post": post the review to the PR (needs review.post). "link": open a URL. */
-  kind: "post" | "link";
+  /**
+   * "post": post the review to the PR (needs review.post). "link": open a URL.
+   * "describe": put a drafted PR description on the PR (needs review.edit_description).
+   */
+  kind: "post" | "link" | "describe";
   label: string;
   review_id?: string;
   url?: string;
+  /** For "describe": the PR, and which draft of it this message shows. */
+  ref?: string;
+  seen?: number;
 }
 
 export interface ChatReply {
@@ -85,10 +91,7 @@ export interface ChatAdapter {
 }
 
 /** A button press on one of the bot's messages. */
-export interface ChatActionEvent {
-  kind: "post";
-  review_id: string;
-}
+export type ChatActionEvent = { kind: "post"; review_id: string } | { kind: "describe"; ref: string; seen: number };
 
 /**
  * The settings every chat integration shares (`record.config`); an app may add its own.

@@ -7,6 +7,14 @@ import type { ChatReply, ChatReviewCard } from "../chat/types";
 /** The Post to PR button's action id (block_actions). */
 export const POST_ACTION = "corev_post";
 export const OPEN_ACTION = "corev_open";
+/** The Apply to the PR button of a drafted description. */
+export const DESCRIBE_ACTION = "corev_describe";
+
+/** That button's value: which draft, and of which PR. */
+export function describeValue(v: string): { ref: string; seen: number } | null {
+  const m = /^(\d{1,16})\|(\S{1,600})$/.exec(v);
+  return m ? { seen: Number(m[1]), ref: m[2]! } : null;
+}
 
 const SECTION_MAX = 2900;
 
@@ -79,6 +87,20 @@ export function renderSlack(r: ChatReply): SlackMessage {
           title: { type: "plain_text", text: "Post to the PR?" },
           text: { type: "mrkdwn", text: "corev posts this review's findings to the pull request, as you. Policies still apply." },
           confirm: { type: "plain_text", text: "Post" },
+          deny: { type: "plain_text", text: "Cancel" },
+        },
+      });
+    } else if (a.kind === "describe" && a.ref && a.seen) {
+      buttons.push({
+        type: "button",
+        action_id: DESCRIBE_ACTION,
+        value: `${a.seen}|${a.ref}`,
+        style: "primary",
+        text: { type: "plain_text", text: cut(a.label, 70), emoji: true },
+        confirm: {
+          title: { type: "plain_text", text: "Apply to the PR?" },
+          text: { type: "mrkdwn", text: "corev adds this to the pull request's description. The author's own text stays as it is. Policies still apply." },
+          confirm: { type: "plain_text", text: "Apply" },
           deny: { type: "plain_text", text: "Cancel" },
         },
       });

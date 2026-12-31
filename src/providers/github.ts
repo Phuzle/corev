@@ -745,8 +745,9 @@ export function parseGitHubWebhook(headers: Record<string, string>, body: string
     case "pull_request": {
       const ref = hookRef(p, p.number ?? p.pull_request?.number);
       if (!ref) return null;
-      if (action === "opened" || action === "reopened" || action === "ready_for_review") return { kind: "pr.opened", ref };
-      if (action === "synchronize") return { kind: "pr.updated", ref };
+      const draft = p.pull_request?.draft === true ? { draft: true as const } : {};
+      if (action === "opened" || action === "reopened" || action === "ready_for_review") return { kind: "pr.opened", ref, ...draft };
+      if (action === "synchronize") return { kind: "pr.updated", ref, ...draft };
       if (action === "labeled" && p.label?.name) return { kind: "pr.labeled", ref, label: p.label.name };
       return null;
     }

@@ -381,6 +381,17 @@ describe("github: webhooks", () => {
     return parseGitHubWebhook({ "X-GitHub-Event": event, "X-Hub-Signature-256": sign(body), ...headers }, body, SECRET);
   };
 
+  test("a draft says so until it's marked ready", () => {
+    const send = (action: string, draft: boolean) => {
+      const p = JSON.parse(fixture("github", "hook-pull_request-opened.json"));
+      const body = JSON.stringify({ ...p, action, pull_request: { ...p.pull_request, draft } });
+      return parseGitHubWebhook({ "X-GitHub-Event": "pull_request", "X-Hub-Signature-256": sign(body) }, body, SECRET);
+    };
+    expect(send("opened", true)).toEqual({ kind: "pr.opened", ref: REF, draft: true });
+    expect(send("synchronize", true)).toEqual({ kind: "pr.updated", ref: REF, draft: true });
+    expect(send("ready_for_review", false)).toEqual({ kind: "pr.opened", ref: REF });
+  });
+
   test("pull_request opened, synchronize and labeled", () => {
     expect(deliver("pull_request", "hook-pull_request-opened.json")).toEqual({ kind: "pr.opened", ref: REF });
     expect(deliver("pull_request", "hook-pull_request-synchronize.json")).toEqual({ kind: "pr.updated", ref: REF });

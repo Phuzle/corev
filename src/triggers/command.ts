@@ -20,6 +20,15 @@ export function parseCommand(body: string): { group?: CommandGroup } | null {
   return null;
 }
 
+/** `@corev describe` and `@corev apply`, on a line of their own like `@corev review`: the PR's description (src/describe/). */
+export function parseDescribeCommand(body: string): "describe" | "apply" | null {
+  for (const raw of body.split(/\r?\n/).slice(0, 200)) {
+    const m = /^@corev\s+(describe|apply)[\s.!]*$/i.exec(raw.trim());
+    if (m) return m[1]!.toLowerCase() as "describe" | "apply";
+  }
+  return null;
+}
+
 /** Ref → its host and repo: `github.com/acme/app#4` → acme/app, `gitlab.com/g/p!7` → g/p. */
 export function repoOfRef(ref: string): { host: string; repo: string } | null {
   const m = /^(?:https?:\/\/)?([^/]+)\/(.+?)(?:#|!)\d+$/.exec(ref.trim());
@@ -34,6 +43,9 @@ export function refInRepo(ref: string, repo: string): boolean {
   return r.repo.toLowerCase() === want || `${r.host}/${r.repo}`.toLowerCase() === want;
 }
 
+/** What a comment command needs: reviews and drafts, or changing the PR's description. */
+export type CommandPerm = "review.run" | "review.edit_description";
+
 export interface HostUser {
   provider: TriggerHost;
   login: string;
@@ -41,16 +53,16 @@ export interface HostUser {
 
 /**
  * Enterprise sets this (src/auth/hosts.ts): map the host login to a member through
- * their sign-in identities and answer `can(member, "review.run", repo)`. In Personal
+ * their sign-in identities and answer `can(member, perm, repo)`. In Personal
  * the workspace's allowlist decides.
  */
-export let canRunHook: ((who: HostUser, repo?: string) => boolean) | null = null;
+export let canRunHook: ((who: HostUser, repo?: string, perm?: CommandPerm) => boolean) | null = null;
 export const setCanRunHook = (fn: typeof canRunHook) => {
   canRunHook = fn;
 };
 
-/** May this host user start a review with a comment command? */
-export function canRun(who: HostUser, allow: string[], repo?: string): boolean {
-  if (EDITION === "enterprise" && canRunHook) return canRunHook(who, repo);
+/** May this host user do this with a comment command? */
+export function canRun(who: HostUser, allow: string[], repo?: string, perm: CommandPerm = "review.run"): boolean {
+  if (EDITION === "enterprise" && canRunHook) return canRunHook(who, repo, perm);
   return allow.includes(`${who.provider}:${who.login.toLowerCase().replace(/^@/, "")}`);
 }

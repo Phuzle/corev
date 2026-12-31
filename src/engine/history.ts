@@ -79,6 +79,9 @@ export const dayOf = (t: number) => {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 };
 
+/** The runs that write PR descriptions (src/describe/): they cost, and aren't reviews. */
+export const DESCRIBE_AGENT = "pr-description";
+
 export class HistoryStore {
   private o: Orm<TenantTables>;
   constructor(db: Database | Orm<TenantTables>) {
@@ -199,7 +202,7 @@ export class HistoryStore {
   async usageSince(at: number): Promise<({ model: string; runs: number; reviews: number } & Spend)[]> {
     const k = this.o.t.usage_kept;
     const kept = await this.o.db
-      .select({ model: k.model, ...spend(k), runs: totalOf(k.runs), reviews: countDistinct(k.review) })
+      .select({ model: k.model, ...spend(k), runs: totalOf(k.runs), reviews: countDistinct(sql`case when ${k.agent} <> ${DESCRIBE_AGENT} then ${k.review} end`) })
       .from(k)
       .where(and(gte(k.at, at), ne(k.model, "")))
       .groupBy(k.model);
@@ -213,7 +216,7 @@ export class HistoryStore {
         model: r.model,
         ...spend(r),
         runs: count(),
-        reviews: countDistinct(r.review_id),
+        reviews: countDistinct(sql`case when ${r.agent} <> ${DESCRIBE_AGENT} then ${r.review_id} end`),
       })
       .from(r)
       .where(and(gte(r.at, at), ne(r.model, "")))

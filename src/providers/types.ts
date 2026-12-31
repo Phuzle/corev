@@ -116,6 +116,8 @@ export interface WebhookEvent {
   /** For comments: the text and who wrote it (for `@corev review` commands). */
   comment?: { body: string; author: string };
   label?: string;
+  /** The PR is a draft, for the hosts that say so. */
+  draft?: true;
 }
 
 export interface PostComment {
@@ -156,7 +158,7 @@ export interface DescriptionUpdate {
 
 export interface Provider {
   id: ProviderId;
-  /** Who acts for this workspace, e.g. "shivam-lyzr" or "corev-lyzr[bot]"; null when not set up. */
+  /** Who acts for this workspace, e.g. "alice" or "corev-acme[bot]"; null when not set up. */
   whoami(w: Workspace): Promise<{ login: string; via: string } | null>;
   lists(w: Workspace): ListInfo[];
   list(w: Workspace, list: string): Promise<ListItem[]>;

@@ -366,7 +366,7 @@ export interface PrRepo {
   host: PrHost;
   repo: string;
   /** Why corev reads it. */
-  sources: ("tracked" | "setup" | "triggers")[];
+  sources: ("tracked" | "setup" | "triggers" | "descriptions")[];
 }
 
 /** prs.repos.list */

@@ -287,6 +287,7 @@ export interface PostRequest {
 export type ServerEvent =
   | { event: "review"; data: ReviewSummary }
   | { event: "review.run"; data: RunEvent }
+  | { event: "description"; data: { ref: string; state: string; updated_at: number; repos: string[] } }
   | { event: "limit.warning"; data: { key: string; used: number; limit: number; scope?: "team" | "member"; id?: string } }
   | { event: "ping"; data: Record<string, never> };
 

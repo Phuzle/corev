@@ -272,7 +272,7 @@ function summaryOf(j: Job, w: Workspace | null) {
 const threadOf = (c: Pick<Change, "provider" | "repo" | "number" | "ref">) => (c.provider === "local" ? c.ref : c.number !== null ? `${c.provider}:${c.repo}#${c.number}` : null);
 
 /** Resolved policy values for a repo, without a run layer. */
-async function policyValues(repo?: string): Promise<Record<string, unknown>> {
+export async function policyValues(repo?: string): Promise<Record<string, unknown>> {
   return Object.fromEntries(Object.entries(resolveAll(await policyLayers(repo))).map(([k, v]) => [k, v.value]));
 }
 
@@ -335,7 +335,7 @@ export async function skillModel(): Promise<ReviewModel | null> {
 }
 
 /** Picks models for one run, from the connectors as they are when it starts. */
-async function picker(w: Workspace, values: Record<string, unknown>) {
+export async function picker(w: Workspace, values: Record<string, unknown>) {
   const t = tenant();
   const store = await t.store.connectors.view();
   return (refs: string[]) =>
@@ -454,15 +454,18 @@ export async function budgetUsage() {
   });
 }
 
-/** Refuses a run over a hard limit and warns at 80%. Returns the tokens left for today, or null with no daily limit. */
-async function checkLimits(ws: string): Promise<number | null> {
+/**
+ * Refuses a run over a hard limit and warns at 80%. Returns the tokens left for today, or null with no daily limit.
+ * A PR description isn't a review: it counts tokens and cost, not reviews.
+ */
+export async function checkLimits(ws: string, what: "review" | "description" = "review"): Promise<number | null> {
   const u = await usageNow(ws);
   let left: number | null = null;
   // Enterprise: the member's own budget and each of their teams' budgets, beside the org's.
   for (const b of await budgetUsage()) {
     const whose = b.scope === "member" ? "you" : `the ${b.name} team`;
     const over = (x: { used: number; limit: number | null }) => x.limit !== null && x.used >= x.limit;
-    if (over(b.reviews_today)) throw new HttpError(429, `${whose} reached the limit of ${b.reviews_today.limit} reviews today`);
+    if (what === "review" && over(b.reviews_today)) throw new HttpError(429, `${whose} reached the limit of ${b.reviews_today.limit} reviews today`);
     if (over(b.tokens_today)) throw new HttpError(429, `${whose} used all ${b.tokens_today.limit} tokens allowed today`);
     if (over(b.cost_month_usd)) throw new HttpError(429, `${whose} reached the monthly budget of ${b.cost_month_usd.limit} USD`);
     for (const [k, x] of [["reviews_per_day", b.reviews_today], ["daily_tokens", b.tokens_today], ["monthly_cost_usd", b.cost_month_usd]] as const) {
@@ -471,7 +474,7 @@ async function checkLimits(ws: string): Promise<number | null> {
     if (b.tokens_today.limit !== null) left = Math.min(left ?? Infinity, b.tokens_today.limit - b.tokens_today.used);
   }
   const over = (x: { used: number; limit: number | null }) => x.limit !== null && x.used >= x.limit;
-  if (over(u.reviews_today)) throw new HttpError(429, `this workspace reached its limit of ${u.reviews_today.limit} reviews today (limits.reviews_per_day)`);
+  if (what === "review" && over(u.reviews_today)) throw new HttpError(429, `this workspace reached its limit of ${u.reviews_today.limit} reviews today (limits.reviews_per_day)`);
   if (over(u.tokens_today)) throw new HttpError(429, `this workspace used all ${u.tokens_today.limit} tokens it may use today (limits.daily_tokens)`);
   if (over(u.cost_month_usd)) throw new HttpError(429, `this workspace reached its monthly budget of ${u.cost_month_usd.limit} USD (limits.monthly_cost_usd)`);
   const checks = [["limits.reviews_per_day", u.reviews_today], ["limits.daily_tokens", u.tokens_today], ["limits.monthly_cost_usd", u.cost_month_usd]] as const;

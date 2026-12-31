@@ -751,8 +751,9 @@ export const bitbucket: HostProvider = {
       const full: string | undefined = pr.destination?.repository?.full_name ?? p.repository?.full_name;
       const parsed = parseBitbucketRef(pr.links?.html?.href ?? "") ?? (full && pr.id ? parseBitbucketRef(`${CLOUD_HOST}/${full}#${pr.id}`) : null);
       if (!parsed) return null;
-      if (key === "pullrequest:created") return { kind: "pr.opened", ref: parsed.ref };
-      if (key === "pullrequest:updated") return { kind: "pr.updated", ref: parsed.ref };
+      const draft = pr.draft === true ? { draft: true as const } : {};
+      if (key === "pullrequest:created") return { kind: "pr.opened", ref: parsed.ref, ...draft };
+      if (key === "pullrequest:updated") return { kind: "pr.updated", ref: parsed.ref, ...draft };
       if (key === "pullrequest:comment_created") {
         const c = p.comment ?? {};
         return { kind: "pr.comment", ref: parsed.ref, comment: { body: c.content?.raw ?? "", author: c.user?.nickname ?? c.user?.display_name ?? p.actor?.nickname ?? "" } };
@@ -771,8 +772,9 @@ export const bitbucket: HostProvider = {
         parsed = base && pr.id ? parseBitbucketRef(`${base}/pull-requests/${pr.id}`) : null;
       }
       if (!parsed) return null;
-      if (key === "pr:opened") return { kind: "pr.opened", ref: parsed.ref };
-      if (key === "pr:from_ref_updated") return { kind: "pr.updated", ref: parsed.ref };
+      const draft = pr.draft === true ? { draft: true as const } : {};
+      if (key === "pr:opened") return { kind: "pr.opened", ref: parsed.ref, ...draft };
+      if (key === "pr:from_ref_updated") return { kind: "pr.updated", ref: parsed.ref, ...draft };
       if (key === "pr:comment:added") {
         const c = p.comment ?? {};
         return { kind: "pr.comment", ref: parsed.ref, comment: { body: c.text ?? "", author: c.author?.slug ?? c.author?.name ?? p.actor?.slug ?? "" } };

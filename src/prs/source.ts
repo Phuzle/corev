@@ -17,13 +17,14 @@ import type { HostGap, PanelList, PanelPart, PanelRun, PrCorevState, PrHost, PrI
 import { triggerStore } from "../triggers";
 import { tenant } from "../worker/context";
 import { loginKey, viewsOf } from "./next";
+import { describedRepos } from "../describe/settings";
 import { cannot, type HostPanel, listOf, tidy } from "./panel";
 import { PrGroupStore } from "./store";
 
 // Where the PR pages' data comes from: the hosts, read through their providers (read only),
 // with a short cache in this tenant worker. Which PRs: every open PR (and the latest merged
-// ones) of the repositories corev reads (Repositories page setups, repos with triggers, repos
-// added to the PR pages), plus the host accounts' own PRs and review requests. PR group
+// ones) of the repositories corev reads (Repositories page setups, repos with triggers or PR
+// descriptions, repos added to the PR pages), plus the host accounts' own PRs and review requests. PR group
 // members are read by ref, any state, any repo. Enterprise: what a member sees is cut down to
 // their teams' repos when views are built (`visible`), never at fetch time.
 
@@ -90,6 +91,7 @@ export async function prRepos(): Promise<PrRepo[]> {
   for (const key of await groupStore().trackedRepos()) add(key, "tracked");
   for (const k of await t.store.keys("repo_setup:")) add(k.slice("repo_setup:".length), "setup");
   for (const r of await triggerStore().list()) add(r.key, "triggers");
+  for (const key of (await describedRepos(t.store)).keys()) add(key, "descriptions");
   return [...out.values()].filter((r) => visible(r.key)).sort((a, b) => a.key.localeCompare(b.key));
 }
 

@@ -20,6 +20,8 @@ Links can be full URLs or short forms (`owner/repo#123`, `group/project!7`). The
 
 `post` posts the findings when the review is done, as the person who asked. It needs `review.post` on every repo in the review and the **Auto-post allowed** policy; without them the card says why and the review still runs. **Post to PR** shows only to people who may post.
 
+Slack also shows drafts of [PR descriptions](git-hosts.md#pr-descriptions) that wait for someone, in the channels whose default repos include the PR's repo, with an **Apply** button for people who have `review.edit_description`.
+
 Each person may send 8 commands a minute. Text from pull requests is escaped in every card, and the bot never pings anyone.
 
 ### Channel defaults

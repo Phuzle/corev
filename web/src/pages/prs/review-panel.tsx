@@ -13,7 +13,6 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
-  CircleQuestionMark,
   CircleX,
   Clock,
   ExternalLink,
@@ -29,10 +28,11 @@ import {
   TriangleAlert,
   UsersRound,
 } from "lucide-react";
-import { type MouseEvent, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { PersonAvatar, severityDot } from "@/components/kit";
+import { Hint, IconTip } from "@/components/tips";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -191,9 +191,9 @@ function Section({ icon: Icon, title, count, hint, action, children }: { icon: L
           {count !== undefined && <span className="font-normal text-muted-foreground tabular-nums">{count}</span>}
         </h3>
         {hint && (
-          <IconTip label={hint} name={`Help: ${title.toLowerCase()}`} className="-ml-1.5 text-muted-foreground hover:text-foreground">
-            <CircleQuestionMark className="size-3.5" />
-          </IconTip>
+          <Hint about={title.toLowerCase()} className="-ml-1.5">
+            {hint}
+          </Hint>
         )}
         {action && <span className="ml-auto">{action}</span>}
       </div>
@@ -205,32 +205,6 @@ function Section({ icon: Icon, title, count, hint, action, children }: { icon: L
 const Nothing = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
 /** An error message as a sentence ("corev" keeps its small c). */
 const sentence = (s: string) => `${s.startsWith("corev") ? "c" : s.slice(0, 1).toUpperCase()}${s.slice(1)}${/[.!?…]$/.test(s) ? "" : "."}`;
-
-/** An icon whose meaning is in its tooltip. Opens on hover, focus and tap. */
-function IconTip({ label, children, className, name }: { label: ReactNode; children: ReactNode; className?: string; name?: string }) {
-  const [open, setOpen] = useState(false);
-  // Radix closes a tooltip on click; preventDefault keeps it open so a tap shows it too.
-  const show = (e: MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setOpen(true);
-  };
-  return (
-    <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          onClick={show}
-          aria-label={name ?? (typeof label === "string" ? label : undefined)}
-          className={cn("inline-flex min-h-6 min-w-6 shrink-0 cursor-help items-center justify-center gap-1 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50", className)}
-        >
-          {children}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-64">{label}</TooltipContent>
-    </Tooltip>
-  );
-}
 
 function Failed({ title, retry, busy, children }: { title: string; retry: () => void; busy: boolean; children: ReactNode }) {
   return (

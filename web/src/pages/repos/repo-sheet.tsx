@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { type AgentsResponse, ago, api, qk, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { describeItem, hostOf, langLabel } from "./lib";
 import { EditedBadge, LangIcon, LanguageBar, TechChip, Tip } from "./parts";
+import { PrDescriptionCard } from "./description";
 import { TriggersSection } from "./triggers";
 import { Need } from "@/lib/can-gate";
 
@@ -85,9 +86,12 @@ export function RepoSheet({ ws, repo, onClose, onRemove }: { ws: string; repo: R
   const agents = useWsQuery<AgentsResponse>(ws, "/agents", { key: ["agents"], staleTime: 60_000 });
   const groups = agents.data?.groups.map((g) => ({ id: g.id, name: g.name })) ?? [];
   const triggers = (
-    <Section title="Triggers" icon={Zap} description="What starts a review of this repo without a click. All off by default except manual.">
-      <TriggersSection ws={ws} provider={repo.provider} repo={repo.name} groups={groups} />
-    </Section>
+    <>
+      <Section title="Triggers" icon={Zap} description="What starts a review of this repo without a click. All off by default except manual.">
+        <TriggersSection ws={ws} provider={repo.provider} repo={repo.name} groups={groups} />
+      </Section>
+      <PrDescriptionCard ws={ws} provider={repo.provider} repoKey={repo.key} />
+    </>
   );
 
   return (

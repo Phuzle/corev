@@ -529,3 +529,19 @@ export const review_queue = table("review_queue", {
   attempts: integer().notNull().default(0),
   created_at: integer().notNull(),
 });
+
+/** T-22: corev's part of each PR's description: the draft, what is on the PR, and what it cost (src/describe/). */
+export const pr_descriptions = table(
+  "pr_descriptions",
+  {
+    ref: text().primaryKey(),
+    /** `${provider}:${repo}` */
+    repo: text().notNull(),
+    /** src/describe/machine.ts */
+    state: text().notNull(),
+    spent_usd: real().notNull().default(0),
+    data: text().notNull(),
+    updated_at: integer().notNull(),
+  },
+  (t) => [index("pr_descriptions_repo").on(t.repo), index("pr_descriptions_at").on(t.updated_at)],
+);

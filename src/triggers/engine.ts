@@ -1,6 +1,7 @@
 import { EDITION } from "../edition";
 import { HttpError } from "../exec";
 import type { RepoTriggers, TriggerHost, TriggerOutcome, TriggerSource } from "../shared/triggers";
+import type { Describer } from "../describe/triggers";
 import { canRun, type HostUser, parseCommand } from "./command";
 import type { TriggerStore } from "./store";
 
@@ -73,6 +74,8 @@ export interface StartDeps {
   now(): number;
   /** Enterprise: reloads who may run comment commands before deciding. */
   refresh?(): Promise<void>;
+  /** PR descriptions (src/describe/): the same events, with their own per-repo setting. */
+  describer?: Describer;
 }
 
 /**

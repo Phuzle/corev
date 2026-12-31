@@ -338,6 +338,12 @@ describe("azure: service hooks", () => {
   const auth = (user: string, pass: string) => ({ Authorization: basic(user, pass) });
   const created = fixture("azure", "hook-created.json");
 
+  test("a draft says so", () => {
+    const p = JSON.parse(created);
+    const body = JSON.stringify({ ...p, resource: { ...p.resource, isDraft: true } });
+    expect(azure.parseWebhook!(auth("corev", SECRET), body, SECRET)).toEqual({ kind: "pr.opened", ref: "dev.azure.com/acme/Storefront/widgets#42", draft: true });
+  });
+
   test("PR created / updated / commented", () => {
     expect(azure.parseWebhook!(auth("corev", SECRET), created, SECRET)).toEqual({ kind: "pr.opened", ref: "dev.azure.com/acme/Storefront/widgets#42" });
     const updated = JSON.stringify({ ...JSON.parse(created), eventType: "git.pullrequest.updated" });

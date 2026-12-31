@@ -333,6 +333,15 @@ describe("bitbucket: webhooks", () => {
     });
   });
 
+  test("drafts say so, on Cloud and Data Center", () => {
+    const cloud = JSON.parse(fixture("bitbucket", "cloud-hook-created.json"));
+    const c = JSON.stringify({ ...cloud, pullrequest: { ...cloud.pullrequest, draft: true } });
+    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pullrequest:created", "X-Hub-Signature": sig(c) }, c, SECRET)).toEqual({ kind: "pr.opened", ref: "bitbucket.org/acme/widgets#7", draft: true });
+    const dc = JSON.parse(fixture("bitbucket", "dc-hook-opened.json"));
+    const d = JSON.stringify({ ...dc, pullRequest: { ...dc.pullRequest, draft: true } });
+    expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:from_ref_updated", "X-Hub-Signature": sig(d) }, d, SECRET)).toEqual({ kind: "pr.updated", ref: "git.example.com/WID/widgets#7", draft: true });
+  });
+
   test("Data Center: pr:opened, pr:from_ref_updated, pr:comment:added", () => {
     const opened = fixture("bitbucket", "dc-hook-opened.json");
     expect(bitbucket.parseWebhook!({ "X-Event-Key": "pr:opened", "X-Hub-Signature": sig(opened) }, opened, SECRET)).toEqual({ kind: "pr.opened", ref: "git.example.com/WID/widgets#7" });

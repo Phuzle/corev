@@ -31,6 +31,11 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
   ...of("review.run", ["reviews.start", "reviews.cancel", "reviews.estimate", "reviews.finding", "preview"]),
   ...of("review.post", ["reviews.post", "reviews.description.post", "ci.post"]),
   ...of("review.edit_description", ["reviews.description.apply"]),
+  // T-22: descriptions written with a skill. Each also checks the PR's own repo, and the actions its policies.
+  ...of("review.view", ["descriptions.list", "descriptions.get", "descriptions.settings.get"]),
+  ...of("review.run", ["descriptions.draft"]),
+  ...of("review.edit_description", ["descriptions.act"]),
+  ...of("repos.manage", ["descriptions.settings.save"]),
   ...of("repos.manage", ["reviews.delete", "repos.setup", "repos.setup.accept", "repos.setup.edit", "local.add", "triggers.save", "triggers.remove", "triggers.secret", "triggers.allow", "triggers.poll"]),
   ...of("agents.manage", ["agents.save", "agents.delete", "groups.save", "groups.delete"]),
   ...of("skills.manage", ["skills.save", "skills.delete", "skills.enable", "skills.import.preview"]),

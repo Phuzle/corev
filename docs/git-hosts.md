@@ -9,7 +9,7 @@ corev reads the change (title, description, diff, files at the base and head com
 - posts comments only. It never approves, requests changes, votes, merges, or touches reviewers, labels or state.
 - starts the review with a line saying an AI agent wrote it, and which model.
 - puts comments the host refuses as line comments into the summary, so nothing is dropped silently.
-- makes one other edit, and only when you click **Apply to PR** on a suggested description: it replaces the title and description. The **Allow Apply to PR** policy (`review.edit_description`) must be on; it is off by default.
+- makes one other edit, to a pull request's description, in two ways. **Apply to PR** on a suggested description replaces the title and description when you click it. [PR descriptions](#pr-descriptions) add a part of corev's own and leave the author's text alone. Both need the **Allow Apply to PR** policy (`review.edit_description`), which is off by default.
 
 | Host | Sign-in | Posts | Triggers | CI-aware |
 | --- | --- | --- | --- | --- |
@@ -257,9 +257,34 @@ Events corev acts on:
 
 GitHub's check suite and workflow run events and GitLab's pipeline events end a [wait for CI](#ci-aware-reviews) early. On the other hosts polling covers it.
 
+Draft pull requests are skipped unless the drafts box is ticked. GitHub, GitLab and Gitea say when a draft is marked ready, and corev treats that as opening it. Bitbucket and Azure DevOps don't say so in a webhook: use polling there, or turn on new commits.
+
 ### Reply when fixed
 
 With the **review.reply_when_fixed** policy on (off by default), when a follow-up run finds an earlier finding fixed, corev replies under the comment it posted for it: "looks fixed in `<sha>`". It's still only a comment, and corev replies at most once per comment.
+
+## PR descriptions
+
+corev can write a pull request's description with a skill: yours, or one from the repo. Set it per repo: **Repositories**, open a repo, then **PR description**.
+
+| Mode | |
+| --- | --- |
+| Off | corev never touches descriptions. The default. |
+| After approval | corev writes a draft and someone applies it |
+| Automatic | corev writes its part by itself. Needs the **Allow automatic PR descriptions** policy (`review.auto_description`), off by default. |
+
+Both modes need the **Allow Apply to PR** policy (`review.edit_description`).
+
+- **corev's part.** corev writes between two markers, `<!-- corev:start -->` and `<!-- corev:end -->`, and changes nothing else. The author's text before and after stays as it is.
+- **When it writes.** When a PR opens, on new commits, on a `@corev describe` comment, or on the `corev:describe` label. Pick any of them. Drafts are skipped for the first two. It uses the same polling or webhook as [triggers](#triggers), and starts with the next change, not with PRs that are already open.
+- **Applying a draft.** On its page in corev, with **Apply** in Slack (in channels whose default repos include this one), or with a `@corev apply` comment. Everyone needs `review.edit_description`; comments also follow the [allowlist](#who-may-use-corev-review). You can edit or dismiss a draft first.
+- **When a person edits corev's part.** corev stops updating that PR and asks: keep their words, or replace them with a new draft. The new draft waits for approval, in Automatic too.
+- **The skill** is read from the base branch, never from the PR. A PR that changes the skill isn't described with it. The repo's PR template is followed when there is one.
+- **The limit.** Each PR has its own limit for all its drafts together, $0.50 by default. At the limit corev stops and leaves the last version. A model without a price counts at a high one.
+- **What it says.** The part opens with a line saying an AI model wrote it. corev runs no code, so what the skill asks to run is listed as not run, and CI checks are named with a link. Charts are marked as not model-checked. A link to a place the model wasn't shown is taken out, and new @names don't notify anyone.
+- **Host limits.** GitHub takes 65,536 characters, Bitbucket 32,768 and Azure DevOps 4,000. A longer draft is shortened, and says so.
+
+To read the repo's skills corev needs one open PR; until there is one, pick a skill from your library.
 
 ## CI-aware reviews
 

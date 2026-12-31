@@ -44,7 +44,7 @@ import { ago } from "@/lib/client";
 import { languageName } from "../lib";
 import type { MarketSkill, useMarket } from "../market/data";
 import { CategoryIcon, InstallBadge, LanguageMarks, Publisher } from "../market/marks";
-import { Hint, IconTip } from "../market/tips";
+import { Hint, IconTip } from "@/components/tips";
 import { LangIcon } from "../parts";
 import { skillsRoute } from "../routes";
 import { initials, SourceChip, SourceMark } from "./marks";

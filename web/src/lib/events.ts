@@ -57,6 +57,10 @@ export function useEventStream(ws: string): StreamState {
       emit("review", s);
     });
     es.addEventListener("review.run", (e) => emit("review.run", JSON.parse((e as MessageEvent).data) as RunEvent));
+    es.addEventListener("description", (e) => {
+      void qc.invalidateQueries({ queryKey: qk(ws, "descriptions") });
+      emit("description", JSON.parse((e as MessageEvent).data));
+    });
     es.addEventListener("limit.warning", (e) => {
       void qc.invalidateQueries({ queryKey: qk(ws, "usage") });
       emit("limit.warning", JSON.parse((e as MessageEvent).data));

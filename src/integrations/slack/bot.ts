@@ -2,7 +2,7 @@ import type { ChatRuntime } from "../chat/run";
 import type { ChatAdapter, ChatPlace, ChatReply, ChatUser } from "../chat/types";
 import type { IntegrationRecord, IntegrationStatus } from "../types";
 import { checkResponseUrl, SlackError, slackCall } from "./api";
-import { POST_ACTION, renderSlack } from "./render";
+import { DESCRIBE_ACTION, describeValue, POST_ACTION, renderSlack } from "./render";
 import { type SocketOptions, SocketMode } from "./socket";
 
 // One Slack connection: the socket, the events it carries (app_mention, DMs, /corev,
@@ -148,8 +148,10 @@ export class SlackBot {
     const thread = String(p.message?.thread_ts ?? p.container?.thread_ts ?? p.message?.ts ?? p.container?.message_ts ?? "");
     const place: ChatPlace = { conversation: channel, thread, ...(channel.startsWith("D") ? { direct: true } : {}) };
     for (const a of p.actions) {
-      if (a?.action_id !== POST_ACTION || typeof a.value !== "string") continue;
-      await this.o.runtime.action(this.o.record, await this.user(p.user.id, team), place, { kind: "post", review_id: a.value });
+      if (typeof a?.value !== "string") continue;
+      const draft = a.action_id === DESCRIBE_ACTION ? describeValue(a.value) : null;
+      if (a.action_id !== POST_ACTION && !draft) continue;
+      await this.o.runtime.action(this.o.record, await this.user(p.user.id, team), place, draft ? { kind: "describe", ...draft } : { kind: "post", review_id: a.value });
     }
   }
 

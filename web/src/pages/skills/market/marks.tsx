@@ -9,7 +9,7 @@ import { PersonAvatar } from "@/components/kit";
 import { languageName } from "../lib";
 import { LangIcon } from "../parts";
 import { initials } from "../sources/marks";
-import { IconTip } from "./tips";
+import { IconTip } from "@/components/tips";
 
 /** One icon per corev-skills category; anything else a source writes gets a plain tag. */
 const categoryIcons = new Map<string, LucideIcon>([

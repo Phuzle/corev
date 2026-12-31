@@ -72,7 +72,7 @@ import { PlainText } from "../sources/plain-text";
 import { InstallReviewDialog, isScript, type ReviewRequest } from "../sources/review";
 import { type MarketSkill, useMarket } from "./data";
 import { CategoryIcon, InstallBadge, LanguageMarks, Publisher } from "./marks";
-import { Hint, IconTip } from "./tips";
+import { Hint, IconTip } from "@/components/tips";
 
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} kB`);
 const amber = "text-amber-600 dark:text-amber-400";
