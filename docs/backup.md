@@ -116,6 +116,6 @@ In Enterprise the master key is not in the volume: back up the secret you pass a
 
 `corev backup [--out=<folder>]` makes a consistent copy from either backend, as a SQLite data folder: `control.db`, one `tenant.db` per workspace or organization, and a `manifest.json` with row counts. On PostgreSQL each schema is read in one `REPEATABLE READ` transaction, so corev can keep running.
 
-To restore, run corev on that folder, or load it into PostgreSQL with `corev db migrate --from=<folder>` into empty schemas. Snapshots of the database server (`pg_dump`, RDS snapshots) work too.
+To restore, run corev on that folder, or load it into PostgreSQL with `corev db migrate --from=<folder>` into empty schemas. Snapshots of the database server (`pg_dump`, RDS snapshots) work too. Use `pg_dump --no-acl` to restore on another server: the dump otherwise grants rights to the [workspaces' roles](postgresql.md#a-login-per-workspace), which don't exist there. corev makes new ones when each workspace starts.
 
 As with SQLite, the backup holds no keys: keep `master.key`, your passphrase or `COREV_MASTER_KEY` separately. See [PostgreSQL](postgresql.md#backups).

@@ -10,6 +10,8 @@ export type StoreKind = "control" | "tenant";
 export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
 const SSL_MODES: SslMode[] = ["disable", "prefer", "require", "verify-ca", "verify-full"];
 
+export type TenantRoles = "auto" | "require" | "off";
+
 export interface DbConfig {
   /** postgres:// URL without sslmode/sslrootcert (those are read into the fields below). */
   url: string;
@@ -26,6 +28,11 @@ export interface DbConfig {
   connectTimeout: number;
   /** Connections each corev process keeps open at most. */
   pool: number;
+  /**
+   * A database role per workspace (src/store/roles.ts): "auto" uses corev's login for a workspace
+   * whose role the server refuses from the start, "require" never does, "off" always does.
+   */
+  tenantRoles: TenantRoles;
   /** Set only in a tenant worker: the one schema it may open. */
   schema?: string;
   /** Set only in a tenant worker: its tenant's own role (src/store/roles.ts), used instead of the URL's user. */
@@ -71,6 +78,8 @@ export function dbConfigFromEnv(env: NodeJS.ProcessEnv): DbConfig | null {
   for (const k of ["sslmode", "sslrootcert"]) q.delete(k);
   const prefix = (env.COREV_DATABASE_PREFIX || "corev").toLowerCase();
   if (!/^[a-z][a-z0-9_]{0,19}$/.test(prefix)) throw new Error("COREV_DATABASE_PREFIX is 1-20 lowercase letters, digits or _, starting with a letter");
+  const roles = (env.COREV_DATABASE_TENANT_ROLES || "auto").toLowerCase();
+  if (!["auto", "require", "off"].includes(roles)) throw new Error("COREV_DATABASE_TENANT_ROLES is auto, require or off");
   const local = LOCAL.has(u.hostname) || q.has("host") || q.has("path") || q.has("socket");
   return {
     url: u.toString(),
@@ -82,6 +91,7 @@ export function dbConfigFromEnv(env: NodeJS.ProcessEnv): DbConfig | null {
     prepare: !/^(0|false|off|no)$/i.test(env.COREV_DATABASE_PREPARE ?? ""),
     connectTimeout: Number(env.COREV_DATABASE_CONNECT_TIMEOUT) > 0 ? Number(env.COREV_DATABASE_CONNECT_TIMEOUT) : 10,
     pool: Number(env.COREV_DATABASE_POOL) >= 1 ? Math.floor(Number(env.COREV_DATABASE_POOL)) : 10,
+    tenantRoles: roles as TenantRoles,
   };
 }
 

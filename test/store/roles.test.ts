@@ -5,7 +5,7 @@ import { confineToTenant, paths } from "../../src/paths";
 import { type DbConfig, dbConfigFromEnv, schemaName, useDbConfig } from "../../src/store/config";
 import { ControlStore } from "../../src/store/control";
 import { vacuumTenantDb } from "../../src/store/open";
-import { connectPg, MIGRATIONS_TABLE, pgClient, quoteIdent } from "../../src/store/pg";
+import { connectPg, MIGRATIONS_TABLE, pgClient, quoteIdent, withSchemaLock } from "../../src/store/pg";
 import { refused, restrictedConfig, scramVerifier, tenantLogin, workerDbConfig } from "../../src/store/roles";
 import { TenantStore } from "../../src/store/tenant";
 import { createTenant, deleteTenant } from "../../src/store/tenants";
@@ -35,7 +35,10 @@ describe("a worker's database config", () => {
 
   test("only the server's own refusal means a shared login", () => {
     const server = (errno: string) => Object.assign(new Error("x"), { code: "ERR_POSTGRES_SERVER_ERROR", errno });
-    for (const c of ["42501", "28P01", "28000", "08P01", "0A000", "22023"]) expect(refused(server(c))).toBe(true);
+    for (const c of ["42501", "28P01", "28000", "0A000", "22023"]) expect(refused(server(c))).toBe(true);
+    // PgBouncer uses one code for everything it says itself.
+    for (const m of ["no such user: x", "SASL authentication failed", "login rejected"]) expect(refused(Object.assign(server("08P01"), { message: m }))).toBe(true);
+    for (const m of ["query_wait_timeout", "no more connections allowed (max_client_conn)", "server login has been failing, cached error: too many clients (server_login_retry)"]) expect(refused(Object.assign(server("08P01"), { message: m }))).toBe(false);
     for (const c of ["53300", "57P01", "57P03", "40001", "08006", "XX000", "58030"]) expect(refused(server(c))).toBe(false);
     for (const code of ["ERR_POSTGRES_CONNECTION_REFUSED", "ERR_POSTGRES_CONNECTION_TIMEOUT", "ERR_POSTGRES_CONNECTION_CLOSED"]) expect(refused(Object.assign(new Error("x"), { code }))).toBe(false);
   });
@@ -210,6 +213,9 @@ describe.skipIf(!URL_)("PostgreSQL: one role per workspace", () => {
       const w = (await workerDbConfig(ctl, id, await v.tenantKey(id)))!;
       expect(w).toEqual({ ...limited, schema: schemaName(limited, "tenant", id), migrated: true });
       expect(await tenantLogin(ctl, id)).toMatchObject({ mode: "shared", reason: expect.stringMatching(/permission denied/) });
+      useDbConfig({ ...limited, tenantRoles: "require" });
+      await expect(workerDbConfig(ctl, id, await v.tenantKey(id))).rejects.toThrow(/permission denied/);
+      useDbConfig(limited);
       // Once the server allows it, the next start moves to a role of its own.
       await admin.unsafe(`ALTER ROLE ${plain} CREATEROLE`);
       const own = (await workerDbConfig(ctl, id, await v.tenantKey(id)))!;
@@ -224,8 +230,103 @@ describe.skipIf(!URL_)("PostgreSQL: one role per workspace", () => {
     }
   }, 30_000);
 
-  test("deleting a workspace drops its role", async () => {
+  test("a workspace that had its own login never goes back to corev's", async () => {
     const { login } = await configOf(b);
+    const role = quoteIdent(login!.user);
+    await admin.unsafe(`ALTER ROLE ${role} NOLOGIN`);
+    await expect(configOf(b)).rejects.toThrow(/own database login doesn't work.*COREV_DATABASE_TENANT_ROLES=off/s);
+    // Still locked: corev doesn't undo what an admin did.
+    expect((await admin`SELECT rolcanlogin AS ok FROM pg_roles WHERE rolname = ${login!.user}`)[0].ok).toBe(false);
+    expect(await tenantLogin(control, b)).toEqual({ mode: "own" });
+    // Unless they turn roles off.
+    useDbConfig({ ...cfg, tenantRoles: "off" });
+    try {
+      expect((await configOf(b)).login).toBeUndefined();
+      expect(await tenantLogin(control, b)).toMatchObject({ mode: "shared", reason: expect.stringContaining("COREV_DATABASE_TENANT_ROLES") });
+    } finally {
+      useDbConfig(cfg);
+    }
+    await expect(configOf(b)).rejects.toThrow(/doesn't work/);
+    await admin.unsafe(`ALTER ROLE ${role} LOGIN`);
+    expect((await configOf(b)).login!.user).toBe(login!.user);
+    expect(await tenantLogin(control, b)).toEqual({ mode: "own" });
+  }, 30_000);
+
+  test("a leftover session can't lock its workspace out, or widen its login", async () => {
+    const one = await configOf(b);
+    const left = as(one);
+    await left.unsafe(`ALTER ROLE CURRENT_USER SET local_preload_libraries = 'nope'`);
+    const two = await configOf(b);
+    expect(two.login!.user).toBe(one.login!.user);
+    let stop = false;
+    let changes = 0;
+    const attack = (async () => {
+      while (!stop) {
+        try {
+          await left.unsafe(`ALTER ROLE CURRENT_USER PASSWORD '${secretOf("mi", "ne")}${changes++}'`);
+        } catch (e) {
+          if (!/concurrently/.test((e as Error).message)) return;
+        }
+      }
+    })();
+    for (let i = 0; i < 6; i++) {
+      const w = await configOf(b).catch(() => null);
+      if (w) expect(w.login?.user).toBe(one.login!.user);
+    }
+    stop = true;
+    await attack;
+    expect((await configOf(b)).login!.user).toBe(one.login!.user);
+  }, 60_000);
+
+  test("a workspace's role can't hold another's schema lock, and no wait is endless", async () => {
+    const sql = as(await configOf(a));
+    const schema = schemaName(cfg, "tenant", b);
+    const key = BigInt.asIntN(64, BigInt(`0x${new Bun.CryptoHasher("sha256").update(`corev:${schema}`).digest("hex").slice(0, 16)}`)).toString();
+    await sql`SELECT pg_advisory_lock(${key}::bigint)`;
+    const t = Date.now();
+    await configOf(b);
+    expect(Date.now() - t).toBeLessThan(10_000);
+    // corev's own login may be migrating: it keeps the lock, and the other one gives up in time.
+    const other = await connectPg(cfg, "public", 1);
+    try {
+      await withSchemaLock(admin, schema, async () => {
+        await expect(withSchemaLock(other, schema, async () => 1, 300)).rejects.toThrow(/has held the lock/);
+      });
+    } finally {
+      await other.close();
+    }
+  }, 30_000);
+
+  test("write access to the migration list is taken back", async () => {
+    const mine = await configOf(a);
+    const list = `${schemaName(cfg, "tenant", a)}.${MIGRATIONS_TABLE}`;
+    await admin.unsafe(`GRANT INSERT, DELETE ON ${list} TO ${quoteIdent(mine.login!.user)}`);
+    await configOf(a);
+    await expect(as(mine).unsafe(`DELETE FROM ${list}`)).rejects.toThrow(/permission denied/);
+  });
+
+  test("a copy of corev's data in another database gets a role of its own", async () => {
+    const mine = await configOf(a);
+    const saved = (await control.getSetting<Record<string, unknown>>(`dbrole.${a}`))!;
+    await control.setSetting(`dbrole.${a}`, { ...saved, database: "production" });
+    expect((await configOf(a)).login!.user).not.toBe(mine.login!.user);
+  });
+
+  test("deleted while its worker was starting: nothing comes back", async () => {
+    const id = await createTenant(control, vault, "Gone");
+    const key = await vault.tenantKey(id);
+    await deleteTenant(control, id);
+    const before = await roles();
+    await expect(workerDbConfig(control, id, key)).rejects.toThrow(/was deleted/);
+    expect((await admin`SELECT 1 FROM pg_namespace WHERE nspname = ${schemaName(cfg, "tenant", id)}`).length).toBe(0);
+    expect(await roles()).toEqual(before);
+    expect(await tenantLogin(control, id)).toBeNull();
+  });
+
+  test("deleting a workspace drops its role, whatever the role made itself", async () => {
+    const mine = await configOf(b);
+    const { login } = mine;
+    await as(mine).unsafe("SELECT lo_create(0)");
     await deleteTenant(control, b);
     expect((await roles()).includes(login!.user)).toBe(false);
     expect(await tenantLogin(control, b)).toBeNull();
