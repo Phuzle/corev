@@ -10,7 +10,7 @@ export type Msg =
   // db: the tenant's PostgreSQL schema and login (src/store/roles.ts), or null for its SQLite file. Database
   // credentials come only this way, never in the worker's environment, which its git and gh inherit.
   // lease: one of several replicas; ms this worker may run before main renews it.
-  | { t: "init"; tenant: string; dir: string; key: string; host_credentials: boolean; db?: DbConfig | null; lease?: number }
+  | { t: "init"; tenant: string; dir: string; key: string; host_credentials: boolean; db?: DbConfig | null; lease?: number; leaving?: boolean }
   /** One of several replicas: the worker may go on for `ms` more, then it must stop. */
   | { t: "lease"; ms: number }
   /** Its replica is leaving: finish the reviews that run, begin no other. */

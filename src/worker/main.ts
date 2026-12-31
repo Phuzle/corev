@@ -41,6 +41,13 @@ export function runWorker(tenantId: string) {
     process.exit(4);
   };
 
+  let leave = false;
+  /** Something about a review couldn't be stored: a new worker takes it from what is. */
+  const giveUp = (why: string) => {
+    console.error(`[worker] ${tenantId}: ${why}: starting again`);
+    process.exit(5);
+  };
+
   /** Opens the tenant's store (its SQLite file, or its schema on PostgreSQL), then serves. */
   const start = async (m: Extract<Msg, { t: "init" }>) => {
     confineToTenant(tenantId, m.dir);
@@ -48,6 +55,9 @@ export function runWorker(tenantId: string) {
     if (m.lease) {
       renew(m.lease);
       setInterval(current, 1000).unref();
+      // systemd and Ctrl-C signal the whole group. Main decides when this ends: its reviews may finish first.
+      for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => {});
+      if (m.leaving) leave = true;
     }
     const store = await TenantStore.open(tenantId, Buffer.from(m.key, "base64"));
     ep = new Endpoint(send, tenantId, {}, (req) => {
@@ -65,8 +75,9 @@ export function runWorker(tenantId: string) {
       emit: (name, data) => send({ t: "evt", name, data }),
       setBusy: (jobs) => send({ t: "busy", jobs }),
       metric: (kind, data) => send({ t: "metric", kind, data }),
-      ...(m.lease ? { replicated: true, current } : {}),
+      ...(m.lease ? { replicated: true, current, giveUp } : {}),
     });
+    if (leave) handOver();
     // Before the handlers: main must not hear "no background work" while reviews wait here.
     const waiting = await left();
     ep.setHandlers(withWho(handlers()));
@@ -96,7 +107,12 @@ export function runWorker(tenantId: string) {
       return;
     }
     if (m.t === "lease") return renew(m.ms);
-    if (m.t === "handover") return handOver();
+    if (m.t === "handover") {
+      leave = true;
+      // Before its workspace is open: start() does it.
+      if (ep) handOver();
+      return;
+    }
     void ep?.receive(m);
   });
 

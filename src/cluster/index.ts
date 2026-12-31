@@ -9,7 +9,7 @@ import type { ControlStore } from "../store/control";
 import type { Vault } from "../vault";
 import type { DrainState, Supervisor, Workers } from "../worker/supervisor";
 import { type NodeRow, Nodes, type Role } from "./nodes";
-import { NotSent, post, Refused } from "./transport";
+import { HEAD, NotSent, post, Refused } from "./transport";
 import { openReply, type Reply, type Request, Requests, sealReply, sealRequest } from "./wire";
 
 // corev on several replicas (`corev serve --role=web|worker`, PostgreSQL only).
@@ -38,6 +38,8 @@ export interface ClusterTimes {
   wait: number;
 }
 const TIMES: ClusterTimes = { beat: 5_000, lease: 30_000, fence: 20_000, silent: 15_000, wait: 45_000 };
+/** While leaving: how long a worker without reviews may go on answering calls, so a post under way ends. */
+const REST_MS = 30_000;
 
 export const REPLICA_PATH = "/internal/replica";
 const DRAIN = "cluster.drain";
@@ -76,6 +78,11 @@ export class Cluster implements Workers {
   /** Requests on their way to a replica: given up when it goes silent. */
   private out = new Map<AbortController, string>();
   private streams = new Map<string, AbortController>();
+  private adopting: Promise<void> | null = null;
+  /** When this replica took each lease it holds. */
+  private taken = new Map<string, number>();
+  /** The last time it complained about a refused request. */
+  private refused = 0;
   private ticking: Promise<void> | null = null;
 
   constructor(private o: ClusterOptions) {
@@ -99,7 +106,8 @@ export class Cluster implements Workers {
   // ---------------------------------------------------------------- staying alive
 
   private tick(): Promise<void> {
-    this.ticking ??= this.beat()
+    // A query on a dead connection may never end: the next beat tries another one.
+    this.ticking ??= within(this.beat(), this.times.lease / 3, "the database doesn't answer")
       .catch((e) => {
         if (!this.closed) console.error("[replicas]", (e as Error).message);
       })
@@ -112,13 +120,17 @@ export class Cluster implements Workers {
     const { local, control, capacity } = this.o;
     const at = performance.now();
     const mine = await this.nodes.renew(this.id, this.times.lease);
+    // A later beat overtook this one.
+    if (at < this.renewed) return;
     this.renewed = at;
     if (local) {
-      // Lost (this replica was silent too long): someone else may run it now.
-      for (const t of local.tenants()) if (!mine.has(lease(t))) await this.lost(t);
-      for (const t of this.held.keys()) if (!mine.has(lease(t)) && !this.lanes.has(t)) this.held.delete(t);
-      local.renew(this.times.fence);
-      for (const name of mine) if (name.startsWith("tenant:")) await this.letGo(name.slice(7));
+      // Lost (this replica was silent too long): someone else may run it now. One taken since the renewal began isn't in `mine` yet.
+      const gone = (t: string) => !mine.has(lease(t)) && (this.taken.get(t) ?? 0) < at;
+      for (const t of local.tenants()) if (gone(t)) void this.lost(t);
+      for (const t of this.held.keys()) if (gone(t) && !this.lanes.has(t)) this.held.delete(t);
+      // The workers' time counts from the renewal, not from its answer.
+      local.renew(this.times.fence - (performance.now() - at));
+      for (const name of mine) if (name.startsWith("tenant:")) void this.letGo(name.slice(7)).catch((e) => console.error("[replicas]", (e as Error).message));
     }
     this.jobs_ = new Set([...mine].filter((n) => n.startsWith("job:")));
     await this.nodes.beat({ id: this.id, role: this.o.role, url: this.o.url, version: VERSION, started_at: this.started, draining: this.leaving, data: local ? { workers: local.status() } : {} });
@@ -126,7 +138,13 @@ export class Cluster implements Workers {
     this.drainState = (await control.getSetting<DrainState>(DRAIN)) ?? null;
     // Model calls are counted across the instance: each worker replica gets an equal part.
     await capacity.apply(Math.max(1, this.live.filter((n) => n.role === "worker").length));
-    if (local && !this.leaving) await this.adopt();
+    // On its own: starting a worker can take minutes (a long migration), and the beat keeps the others alive.
+    if (local && !this.leaving)
+      this.adopting ??= this.adopt()
+        .catch((e) => {
+          if (!this.closed) console.error("[replicas]", (e as Error).message);
+        })
+        .finally(() => (this.adopting = null));
   }
 
   /** Reads who is alive, gives up on calls to replicas that aren't, and listens to the workers' events. */
@@ -186,6 +204,7 @@ export class Cluster implements Workers {
       if (!this.held.has(tenant)) {
         if (this.leaving || this.closed || !(await this.nodes.take(lease(tenant), this.id, this.times.lease))) return false;
         this.held.set(tenant, 0);
+        this.taken.set(tenant, performance.now());
       }
       this.held.set(tenant, this.held.get(tenant)! + 1);
       return true;
@@ -213,6 +232,7 @@ export class Cluster implements Workers {
     return this.lane(tenant, async () => {
       if (this.o.local!.has(tenant) || (this.held.get(tenant) ?? 0) > 0) return;
       this.held.delete(tenant);
+      this.taken.delete(tenant);
       await this.nodes.release(lease(tenant), this.id);
     });
   }
@@ -220,17 +240,21 @@ export class Cluster implements Workers {
   /** Answers another replica. Null when the request isn't for this. */
   async handle(req: globalThis.Request, server: { timeout(req: globalThis.Request, s: number): void }): Promise<Response | null> {
     if (new URL(req.url).pathname !== REPLICA_PATH) return null;
-    if (req.method !== "POST") return new Response(null, { status: 404 });
-    let m: { id: string; r: Request };
+    // Web replicas face the public and are never asked anything.
+    if (req.method !== "POST" || !this.o.local) return new Response(null, { status: 404 });
+    let id: string;
+    let r: Request;
     try {
-      m = this.requests.open(await req.text());
+      const head = this.requests.head(req.headers.get(HEAD) ?? "");
+      if (Number(req.headers.get("content-length")) !== head.size) throw new Error("it isn't as long as it says");
+      id = head.id;
+      r = this.requests.body(id, await req.text());
     } catch (e) {
-      console.error(`[replicas] refused a request between replicas (${(e as Error).message}). It was for a server that ran here before, or not every replica has the same COREV_MASTER_KEY`);
+      if (Date.now() - this.refused > 10_000) console.error(`[replicas] refused a request between replicas (${(e as Error).message}). It was for a server that ran here before, or not every replica has the same COREV_MASTER_KEY`);
+      this.refused = Date.now();
       return new Response(null, { status: 401 });
     }
     server.timeout(req, 0);
-    const { id, r } = m;
-    if (!this.o.local) return new Response(null, { status: 404 });
     if (r.op === "events") return this.stream(id, req.signal);
     const reply: Reply = r.op === "restart" ? { ok: true, result: await this.o.local.restart(r.tenants) } : await this.here(String(r.tenant), r);
     return new Response(sealReply(this.key, id, reply));
@@ -273,13 +297,13 @@ export class Cluster implements Workers {
   // ---------------------------------------------------------------- calling another replica
 
   private async send(node: NodeRow, r: Request, o: { timeoutMs: number; onLine?: (m: unknown) => void; abort?: AbortController }): Promise<Reply> {
-    const { id, body } = sealRequest(this.key, node.id, r);
+    const { id, ...message } = sealRequest(this.key, node.id, r);
     const abort = o.abort ?? new AbortController();
     const timer = Number.isFinite(o.timeoutMs) ? setTimeout(() => abort.abort(), o.timeoutMs) : undefined;
     this.out.set(abort, node.id);
     let n = 0;
     try {
-      const text = await post(`${node.url}${REPLICA_PATH}`, body, { signal: abort.signal, onLine: o.onLine && ((l) => o.onLine!(openReply<unknown>(this.key, id, l, n++))) });
+      const text = await post(`${node.url}${REPLICA_PATH}`, message, { signal: abort.signal, onLine: o.onLine && ((l) => o.onLine!(openReply<unknown>(this.key, id, l, n++))) });
       return o.onLine ? { ok: true, result: null } : openReply(this.key, id, text);
     } finally {
       clearTimeout(timer);
@@ -448,17 +472,23 @@ export class Cluster implements Workers {
     const local = this.o.local;
     if (!local || this.leaving) return;
     this.leaving = true;
-    await this.tick();
     const until = Date.now() + limitMs;
     local.handOver();
-    // Quiet twice in a row: a chat message about the review that just ended may still be on its way.
+    await this.tick();
+    // Quiet twice in a row: a chat message about the review that just ended may still be on its way. People who
+    // keep a page open call all the time, so without reviews it goes after a while anyway.
     let quiet = new Set<string>();
+    const rested = new Map<string, number>();
     for (;;) {
       const idle = local.idle();
-      for (const t of idle.filter((x) => quiet.has(x))) {
+      const rest = local.resting();
+      for (const t of rested.keys()) if (!rest.includes(t)) rested.delete(t);
+      for (const t of rest) rested.set(t, rested.get(t) ?? Date.now());
+      const go = rest.filter((t) => (idle.includes(t) && quiet.has(t)) || Date.now() - rested.get(t)! > REST_MS);
+      await Promise.all(go.map(async (t) => {
         await local.stop(t);
-        await this.letGo(t).catch(() => {});
-      }
+        await within(this.letGo(t), 5000, "the database doesn't answer").catch(() => {});
+      }));
       quiet = new Set(idle);
       if (!local.tenants().length || Date.now() > until || this.closed) return;
       await Bun.sleep(1000);
@@ -474,11 +504,18 @@ export class Cluster implements Workers {
     this.leaving = true;
     for (const t of this.timers) clearInterval(t);
     for (const a of this.streams.values()) a.abort();
+    // What people asked a moment ago may still be answered.
+    for (const end = Date.now() + 10_000; this.out.size && Date.now() < end; ) await Bun.sleep(50);
     for (const a of this.out.keys()) a.abort();
-    await this.ticking;
     await this.o.local?.close();
-    await this.nodes.leave(this.id).catch((e) => console.error("[replicas] leaving:", (e as Error).message));
+    await within(this.nodes.leave(this.id), 5000, "the database doesn't answer").catch((e) => console.error("[replicas] leaving:", (e as Error).message));
   }
+}
+
+/** Gives up waiting after `ms`; what it waited for goes on by itself. */
+export function within<T>(p: Promise<T>, ms: number, why: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error(why)), ms)))]).finally(() => clearTimeout(timer));
 }
 
 /** This machine's first address other machines can reach, else null. */

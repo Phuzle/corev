@@ -18,18 +18,23 @@ export class Flows<T> {
   private key = (id: string) => createHash("sha256").update(`flow key:${this.kind}:${id}`).digest();
   private mine = (id: string) => and(eq(this.t.id, this.row(id)), eq(this.t.kind, this.kind));
 
-  /** Keeps it, or changes one it has. False when too many are under way. */
+  /** Keeps a new one. False when too many are under way. */
   async put(id: string, data: T): Promise<boolean> {
     const { db } = this.control.orm;
     const now = Date.now();
     await db.delete(this.t).where(lt(this.t.expires_at, now));
     const [n] = await db.select({ n: count() }).from(this.t).where(eq(this.t.kind, this.kind));
-    if (Number(n!.n) >= this.max && !(await this.get(id))) return false;
-    const sealed = seal(this.key(id), JSON.stringify(data), this.kind);
-    // A change keeps the first deadline.
-    await db.insert(this.t).values({ id: this.row(id), kind: this.kind, data: sealed, expires_at: now + this.ttlMs }).onConflictDoUpdate({ target: this.t.id, set: { data: sealed } });
+    if (Number(n!.n) >= this.max) return false;
+    await db.insert(this.t).values({ id: this.row(id), kind: this.kind, data: this.seal(id, data), expires_at: now + this.ttlMs });
     return true;
   }
+
+  /** Changes one it still has; one that was taken meanwhile stays gone. The first deadline stays. */
+  async change(id: string, data: T): Promise<void> {
+    await this.control.orm.db.update(this.t).set({ data: this.seal(id, data) }).where(this.mine(id));
+  }
+
+  private seal = (id: string, data: T) => seal(this.key(id), JSON.stringify(data), this.kind);
 
   private read(id: string, r?: { data: string; expires_at: number }): T | undefined {
     return r && r.expires_at >= Date.now() ? (JSON.parse(openText(this.key(id), r.data, this.kind)) as T) : undefined;

@@ -350,7 +350,7 @@ export function oauthRoutes(app: Hono, deps: IntegrationDeps) {
       // Not signed in: the corev page shows sign-in, then comes back to this short URL.
       if (!me || me.kind !== "user") return next();
       p.user = me.id;
-      await pending.put(q.request, p);
+      await pending.change(q.request, p);
       const ip = clientAddress(c);
       const { t: tb } = control.orm;
       const mine = await control.orm.db

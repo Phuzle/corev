@@ -21,6 +21,8 @@ export interface TenantContext {
   replicated?: boolean;
   /** Throws once this worker's time is up: another replica may be running the workspace. */
   current?(): void;
+  /** One of several replicas: ends this worker, so the next one resumes its reviews from what is stored. */
+  giveUp?(why: string): void;
   /** Reports a metric to main (src/metrics.ts). Optional so tests can build a context without it. */
   metric?(kind: "review" | "alert", data: unknown): void;
 }

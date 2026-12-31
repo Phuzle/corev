@@ -46,14 +46,17 @@ export async function replyWhenFixed(store: TenantStore, job: Job, deps: FixedDe
         }
       }
       if (!commentId || replied.has(commentId)) continue;
+      // Noted before it goes out: if corev stops in between, a missing reply is better than a second one.
+      replied.add(commentId);
+      await store.set(ledgerKey(job.thread), [...replied].slice(-2000));
       try {
         await deps.reply(c.ref, commentId, fixedReply(c.head_sha));
       } catch (e) {
+        replied.delete(commentId);
+        await store.set(ledgerKey(job.thread), [...replied].slice(-2000));
         await store.audit({ actor: "corev", action: "review.reply_fixed_failed", target: job.id, detail: { finding: r.finding.id, error: (e as Error).message.slice(0, 200) } });
         continue;
       }
-      replied.add(commentId);
-      await store.set(ledgerKey(job.thread), [...replied].slice(-2000));
       await store.audit({ actor: "corev", action: "review.replied_fixed", target: job.id, detail: { finding: r.finding.id, comment: commentId } });
       n++;
     }

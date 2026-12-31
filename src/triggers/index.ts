@@ -3,7 +3,7 @@ import { getWorkspace } from "../config";
 import { resolveAll } from "../policy/resolve";
 import { changeComments, openChanges, parseWebhook, providerFor, replyTo } from "../providers";
 import type { ProviderId } from "../providers/types";
-import { type Job, postReview, resumeReviews, settleReview, startReview } from "../review";
+import { isFollowing, type Job, postReview, resumeReviews, settleReview, startReview } from "../review";
 import type { TriggerHost } from "../shared/triggers";
 import { inWorker, policyLayers, tenant } from "../worker/context";
 import { hostMember, installHostHook, refreshHostMembers } from "../auth/hosts";
@@ -58,6 +58,8 @@ export function workerDeps(): PollDeps & WebhookDeps {
 
 /** After a run finishes: auto-post it if a trigger asked, then reply under comments it found fixed. */
 async function afterRun(id: string) {
+  // Only a review that finished here, or was left by another replica: not an old one someone edits.
+  if (!isFollowing(id)) return;
   try {
     await follow(id);
   } finally {
@@ -66,7 +68,14 @@ async function afterRun(id: string) {
 }
 
 /** Reviews an earlier worker left behind (src/worker/queue.ts). */
-export const takeOver = (waiting: Waiting[]) => resumeReviews(tenant().id, waiting, (id) => afterRun(id).catch((e) => console.error("[triggers] after run:", (e as Error).message)));
+export const takeOver = (waiting: Waiting[]) =>
+  resumeReviews(tenant().id, waiting, (id) => {
+    done.add(id);
+    void afterRun(id).catch((e) => console.error("[triggers] after run:", (e as Error).message));
+  });
+
+/** Finished reviews already acted on: each is saved again when it's posted or edited. */
+const done = new Set<string>();
 
 async function follow(id: string) {
   const t = tenant();
@@ -97,13 +106,11 @@ export function wireTriggers() {
   wired = true;
   installHostHook();
   const c = tenant();
-  const done = new Set<string>();
   const emit = c.emit;
   c.emit = (name, data) => {
     emit(name, data);
     if (name !== "review") return;
     const r = data as { id: string; state: string };
-    // A finished review is saved again when it's posted or edited: act on it once.
     if (r.state !== "done" || done.has(r.id)) return;
     done.add(r.id);
     if (done.size > 5000) done.delete(done.values().next().value!);

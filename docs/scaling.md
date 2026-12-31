@@ -39,19 +39,19 @@ corev-enterprise serve --role=worker --host=0.0.0.0
 
 On Kubernetes, the [Helm chart](kubernetes.md) sets this up.
 
-The load balancer needs no sticky sessions. Point its health check at `/readyz`: it answers 503 while a replica is leaving or can't reach the database. `/healthz` only says that the process is alive.
+The load balancer needs no sticky sessions. Point its health check at `/readyz`: it answers 503 when a replica can't reach the database. A web replica that is asked to stop takes no new connections and gives the requests it has 10 seconds, so take it out of the load balancer a few seconds before (the Helm chart does). `/healthz` only says that the process is alive.
 
 ## How work is spread
 
 A workspace runs on one worker replica at a time, the one that holds its lease in the database. So a workspace's limits, chat connections and polling work as on a single server. A workspace nobody runs goes to the worker replica with the fewest.
 
-**When a worker replica dies**, its leases end after 30 seconds. Another one takes its workspaces and starts their unfinished reviews again from the beginning, as the person who started them; the review says so. A review that was running when its server stopped three times is marked as failed instead. Requests for those workspaces wait up to 45 seconds, then get an error that asks to try again.
+**When a worker replica dies**, its leases end after 30 seconds. Another one takes its workspaces and starts their unfinished reviews again from the beginning, as the person who started them; the review says so. A review that was running when its server stopped three times is marked as failed instead. Requests for those workspaces wait up to 45 seconds (webhooks 15), then get an error that asks to try again.
 
 **Nothing is posted twice.** corev notes that a post begins before it sends it. If the server stops in between, corev can't know whether the comment arrived, so it doesn't post again by itself: the next try says to look at the pull request first.
 
 **A replica that loses the database** stops its workers after 20 seconds, before anyone else may start them.
 
-**When a worker replica is asked to stop** (`SIGTERM`), it takes no new work, finishes the reviews it runs, and hands over the ones that wait. After `COREV_DRAIN_SECONDS` (600) it stops anyway, and what still ran starts again elsewhere. Give your service manager a little longer than that before it kills the process.
+**When a worker replica is asked to stop** (`SIGTERM`), it takes no new work, finishes the reviews it runs, and hands over the ones that wait. After `COREV_DRAIN_SECONDS` (600) it stops anyway, and what still ran starts again elsewhere. Give your service manager a minute longer than that before it kills the process.
 
 **Drain** on the [System page](system.md) is for all replicas and, unlike on one server, stays on until you turn it off.
 

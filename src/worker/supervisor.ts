@@ -202,7 +202,8 @@ export class Supervisor implements Workers {
     this.workers.delete(tenant);
     this.restartWhenIdle.delete(tenant);
     w.dead = true;
-    w.proc.kill();
+    // One of several replicas' workers ignores SIGTERM (src/worker/main.ts).
+    w.proc.kill(this.o.replica ? "SIGKILL" : undefined);
     await Promise.race([w.proc.exited, Bun.sleep(5000)]);
     this.cleanup(w, "stopped");
   }
@@ -226,6 +227,7 @@ export class Supervisor implements Workers {
   // ---- as one of several replicas (src/cluster/)
 
   private leaseEnds = 0;
+  private handingOver = false;
 
   /** Workspaces with a worker here, or one on its way. */
   tenants(): string[] {
@@ -240,6 +242,11 @@ export class Supervisor implements Workers {
     return [...this.workers.values()].filter((w) => this.isIdle(w)).map((w) => w.tenant);
   }
 
+  /** Workspaces whose worker has no reviews, though calls may be under way. */
+  resting(): string[] {
+    return [...this.workers.values()].filter((w) => w.jobs === 0).map((w) => w.tenant);
+  }
+
   /** Every worker may go on for `ms` more. */
   renew(ms: number) {
     this.leaseEnds = performance.now() + ms;
@@ -248,6 +255,7 @@ export class Supervisor implements Workers {
 
   /** Workers finish the reviews they run and begin no other. */
   handOver() {
+    this.handingOver = true;
     for (const w of this.workers.values()) if (!w.dead) this.tell(w, { t: "handover" });
   }
 
@@ -309,6 +317,17 @@ export class Supervisor implements Workers {
   private reviving = false;
   private closed = false;
   private reviveSoon: ReturnType<typeof setTimeout>;
+
+  /** In order: an older list written last would hide a waiting review from the other replicas. */
+  private saveBackground(tenant: string, reasons: string[]): Promise<void> {
+    const p = (this.saving.get(tenant) ?? Promise.resolve()).catch(() => {}).then(() => this.o.control.setSetting(`background.${tenant}`, reasons));
+    this.saving.set(tenant, p);
+    void p.catch(() => {}).then(() => {
+      if (this.saving.get(tenant) === p) this.saving.delete(tenant);
+    });
+    return p;
+  }
+  private saving = new Map<string, Promise<void>>();
 
   private wake() {
     const ws = this.waiters.splice(0);
@@ -388,7 +407,7 @@ export class Supervisor implements Workers {
         } else if (m.t === "bg") {
           w.background = m.reasons;
           // Remembered so the worker comes back after a restart; a lost write only means it waits for its first request.
-          this.o.control.setSetting(`background.${tenant}`, m.reasons).catch((e) => console.error(`[supervisor] ${tenant}: saving background duties:`, (e as Error).message));
+          this.saveBackground(tenant, m.reasons).catch((e) => console.error(`[supervisor] ${tenant}: saving background duties:`, (e as Error).message));
         } else if (m.t === "evt") {
           this.o.metrics?.onEvent(tenant, m.name, m.data);
           this.events.emit("event", { tenant, name: m.name, data: m.data });
@@ -417,7 +436,7 @@ export class Supervisor implements Workers {
       this.cleanup(w, `the ${tenant} worker exited`);
     });
     this.o.metrics?.workerStarts.inc();
-    proc.send({ t: "init", tenant, dir: paths.tenant(tenant), key: key.toString("base64"), host_credentials: t.host_credentials, db, ...(this.o.replica ? { lease: Math.max(1, this.leaseEnds - performance.now()) } : {}) } satisfies Msg);
+    proc.send({ t: "init", tenant, dir: paths.tenant(tenant), key: key.toString("base64"), host_credentials: t.host_credentials, db, ...(this.o.replica ? { lease: Math.max(1, this.leaseEnds - performance.now()), leaving: this.handingOver } : {}) } satisfies Msg);
     key.fill(0);
     const timer = setTimeout(() => onFail(new HttpError(503, `the ${tenant} worker didn't start`)), 20_000);
     try {
@@ -476,7 +495,7 @@ export class Supervisor implements Workers {
       "background.save": async (p: any) => {
         const reasons = (Array.isArray(p.reasons) ? p.reasons : []).map(String);
         self().background = reasons;
-        await this.o.control.setSetting(`background.${self().tenant}`, reasons);
+        await this.saveBackground(self().tenant, reasons);
         return { ok: true };
       },
       "policy.upper": async (): Promise<Layer[]> => [{ name: "instance", entries: await this.o.control.policyLayer("instance") }],
