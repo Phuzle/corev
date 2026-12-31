@@ -51,7 +51,7 @@ function LoginMark({ login, word }: { login: Login; word: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-sm text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <button type="button" className="flex items-center gap-1.5 rounded-sm text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Icon className={login?.mode === "own" ? "size-4 text-emerald-600 dark:text-emerald-400" : login ? "size-4 text-amber-600 dark:text-amber-400" : "size-4 text-muted-foreground"} /> {label}
         </button>
       </TooltipTrigger>
