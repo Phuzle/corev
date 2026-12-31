@@ -223,7 +223,7 @@ async function surely(what: string, write: () => Promise<void>) {
       return await write();
     } catch (e) {
       // A refusal (the review was deleted), not a database that is away.
-      if (e instanceof HttpError) return;
+      if (e instanceof HttpError && e.status === 404) return;
       if (!tenant().replicated) return console.error(`[review] ${what}:`, (e as Error).message);
       if (i === 5) return tenant().giveUp?.(`${what} failed: ${(e as Error).message}`);
       await Bun.sleep(250 * 2 ** i);
@@ -605,8 +605,10 @@ async function resume(ws: string, { id, refs, who, attempts }: Waiting, after: (
 
 /** Nothing more follows this finished review: no post, no replies. */
 export async function settleReview(id: string) {
-  const job = await tenant().store.review<Job>(id);
-  if (job?.post_when_done) await save({ ...job, post_when_done: undefined }).catch(() => {});
+  await surely(`${id}: noting that it's finished`, async () => {
+    const job = await tenant().store.review<Job>(id);
+    if (job?.post_when_done) await save({ ...job, post_when_done: undefined });
+  });
   await surely(`${id}: noting that it's finished`, () => forget(id));
   if (following.delete(id)) report();
 }
@@ -1060,14 +1062,25 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   // CI suggestions (§4a) go with the review by default, as their own comment. A failure
   // here leaves them on the CI tab to post by hand; the review is already posted.
   const ci = latest.changes[req.change].ci;
-  if (values["ci.post_suggestions"] === "with_review" && ci?.suggestions.length && !ci.posted) await using(id, () => postCiNow(ws, id, req.change, true)).catch(() => {});
+  if (values["ci.post_suggestions"] === "with_review" && ci?.suggestions.length && !ci.posted) await postCiOnce(ws, id, req.change, true).catch(() => {});
   return posted;
 }
 
 /** Post the CI doctor's suggestions as their own PR comment, apart from the review. Once per change. */
-export const postCiSuggestions = (ws: string, id: string, change: number) => using(id, () => postCiNow(ws, id, change));
+export const postCiSuggestions = (ws: string, id: string, change: number) => postCiOnce(ws, id, change, false);
 
-async function postCiNow(ws: string, id: string, change: number, auto = false) {
+async function postCiOnce(ws: string, id: string, change: number, auto: boolean) {
+  const key = `ci:${ws}/${id}/${change}`;
+  if (posting.has(key)) throw new HttpError(409, "already posting these CI suggestions");
+  posting.add(key);
+  try {
+    return await using(id, () => postCiNow(ws, id, change, auto));
+  } finally {
+    posting.delete(key);
+  }
+}
+
+async function postCiNow(ws: string, id: string, change: number, auto: boolean) {
   const w = await getWorkspace(ws);
   const job = await getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");

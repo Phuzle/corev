@@ -81,6 +81,8 @@ export class Cluster implements Workers {
   private adopting: Promise<void> | null = null;
   /** When this replica took each lease it holds. */
   private taken = new Map<string, number>();
+  /** While leaving: workspaces that ended here. */
+  private handed = new Set<string>();
   /** The last time it complained about a refused request. */
   private refused = 0;
   private ticking: Promise<void> | null = null;
@@ -201,6 +203,7 @@ export class Cluster implements Workers {
   private async here(tenant: string, r: Request): Promise<Reply> {
     const local = this.o.local!;
     const got = await this.lane(tenant, async () => {
+      if (this.handed.has(tenant)) return false;
       if (!this.held.has(tenant)) {
         if (this.leaving || this.closed || !(await this.nodes.take(lease(tenant), this.id, this.times.lease))) return false;
         this.held.set(tenant, 0);
@@ -486,6 +489,8 @@ export class Cluster implements Workers {
       for (const t of rest) rested.set(t, rested.get(t) ?? Date.now());
       const go = rest.filter((t) => (idle.includes(t) && quiet.has(t)) || Date.now() - rested.get(t)! > REST_MS);
       await Promise.all(go.map(async (t) => {
+        // A call that comes now waits for the next replica instead of starting it here again.
+        this.handed.add(t);
         await local.stop(t);
         await within(this.letGo(t), 5000, "the database doesn't answer").catch(() => {});
       }));
