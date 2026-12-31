@@ -41,6 +41,24 @@ describe("System (Enterprise)", () => {
     expect((await e.req("GET", "/api/instance/database", { as: root })).body.tenants.map((t: any) => t.id)).toContain(ws);
   });
 
+  // The router matches the decoded path, so a guard that read the raw one let "/api/%69nstance/…" through.
+  test("no spelling of an instance route gets past the admin check", async () => {
+    const t = await e.req("POST", `/api/w/${ws}/tokens`, { as: owner, body: { name: "ci", scopes: ["review.view"] } });
+    expect(t.status).toBe(201);
+    const routes = e.inst.app.routes.filter((r) => r.method !== "ALL" && /^\/api\/(instance|vault)\//.test(r.path) && r.path !== "/api/vault/unlock");
+    expect(routes.length).toBeGreaterThan(20);
+    for (const r of routes) {
+      const plain = r.path.replace(/:\w+(\{[^}]*\})?\??/g, "x");
+      for (const path of [plain, plain.replace("/instance/", "/%69nstance/").replace("/vault/", "/%76ault/"), plain.replace("/api/", "/%61pi/"), plain.replace(/.$/, (x) => `%${x.charCodeAt(0).toString(16)}`)]) {
+        for (const who of [{ as: owner }, { bearer: t.body.token }]) {
+          const { status } = await e.req(r.method, path, { ...who, body: r.method === "GET" ? undefined : {} });
+          expect([r.method, path, status]).toEqual([r.method, path, 403]);
+        }
+        expect([path, (await e.req(r.method, path, { body: r.method === "GET" ? undefined : {} })).status]).toEqual([path, 401]);
+      }
+    }
+  });
+
   test("drain stops new reviews in every org until an admin turns it off", async () => {
     expect((await e.req("POST", "/api/instance/system/drain", { as: root, body: { on: true } })).status).toBe(200);
     const r = await e.req("POST", `/api/w/${ws}/reviews`, { as: owner, body: { refs: ["github:acme/web#1"] } });

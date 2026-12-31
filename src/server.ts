@@ -127,7 +127,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.use("*", async (c, next) => {
     // Git host webhooks come from the host's servers, on whatever public name points here.
     // They carry no X-Corev; the tenant worker verifies each one's signature instead.
-    const pathname = new URL(c.req.url).pathname;
+    // c.req.path is what the router matches; the URL's own path still has its escapes.
+    const pathname = c.req.path;
     if (c.req.method === "POST" && pathname.startsWith("/hooks/")) return next();
     const host = c.req.header("host") ?? "";
     if (!hosts.has(host)) return c.json({ error: `open corev at http://corev.localhost:${o.publicPort}` }, 403);
@@ -147,15 +148,13 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   // or an API token. Sign-in routes (/api/auth/*) are open.
   const open = new Set(["/api/meta", "/api/vault/unlock"]);
   app.use("/api/*", async (c, next) => {
-    const path = new URL(c.req.url).pathname;
+    const path = c.req.path;
     if (ent) {
       const a = await ent.actorOf(c);
       if (a) setActor(c, a);
       if (open.has(path) || path.startsWith("/api/auth/") || path === "/api/github/app/callback") return next();
       if (vault.locked) throw new HttpError(423, "corev is locked");
       if (!a) throw new HttpError(401, "sign in first");
-      // Instance settings, and the vault's lock and passphrase, are for instance admins only.
-      if ((path.startsWith("/api/instance/") || path.startsWith("/api/vault/")) && !a.instance_admin) throw new HttpError(403, "only instance admins can change the instance");
       return next();
     }
     setActor(c, PERSONAL_ACTOR);
@@ -164,6 +163,15 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     if (vault.locked) throw new HttpError(423, "corev is locked: unlock it with your passphrase");
     return next();
   });
+
+  // Instance settings, and the vault's lock and passphrase, are for instance admins only. Matched by
+  // the router, like the routes it guards, so no spelling of a path reaches one without the other.
+  for (const area of ["/api/instance/*", "/api/vault/*"]) {
+    app.use(area, async (c, next) => {
+      if (ent && !open.has(c.req.path) && !requestActor(c)?.instance_admin) throw new HttpError(403, "only instance admins can change the instance");
+      return next();
+    });
+  }
 
   // A workspace route needs membership of that workspace (org). Non-members get 404, so
   // org ids can't be probed.
@@ -513,6 +521,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   for (const area of apiAreas()) area.routes(app, call);
 
   app.get("*", async (c) => {
+    // The raw path on purpose: decoded, "..%5C" would be a step up on Windows.
     const path = new URL(c.req.url).pathname;
     const file = assets[path] ?? (path.startsWith("/api/") ? undefined : assets["/index.html"]);
     if (file) {
