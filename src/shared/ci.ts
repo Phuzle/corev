@@ -71,6 +71,8 @@ export interface CiReport {
   model?: string;
   /** Posted as its own PR comment, apart from the review. */
   posted?: { url: string | null; at: number; by: string };
+  /** A post began then and corev doesn't know how it ended: it stopped in between. */
+  posting?: number;
   note?: string;
 }
 

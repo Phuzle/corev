@@ -332,10 +332,10 @@ describe("detectStack", () => {
 });
 
 describe("proposeSetup", () => {
-  test("this repo: standard group, language agents, style off for oxlint", async () => {
+  test("this repo: deep group for its Helm chart, language agents, style off for oxlint", async () => {
     const { items } = proposeSetup(await detectStack(await selfInput()), CATALOG);
-    expect(item(items, "group")).toMatchObject({ group: "standard" });
-    expect(item(items, "effort")).toMatchObject({ effort: "medium" });
+    expect(item(items, "group")).toMatchObject({ group: "deep", reason: expect.stringContaining("Helm") });
+    expect(item(items, "effort")).toMatchObject({ effort: "high" });
     expect(agentOn(items, "lang-typescript")).toBe(true);
     expect(agentOn(items, "infra")).toBe(true);
     expect(agentOn(items, "data")).toBe(true);

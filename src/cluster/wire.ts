@@ -24,9 +24,11 @@ export type Reply =
   /** Not this replica's workspace (any more): ask again who runs it. Nothing was done. */
   | { moved: true };
 
-export function sealRequest(key: Buffer, to: string, r: Request): { id: string; body: string } {
+/** `head` says who the body is for and how long it is, so a stranger's body is refused before it is read. */
+export function sealRequest(key: Buffer, to: string, r: Request): { id: string; head: string; body: string } {
   const id = randomBytes(16).toString("hex");
-  return { id, body: seal(key, JSON.stringify({ id, at: Date.now(), r }), `request:${to}`) };
+  const body = seal(key, JSON.stringify(r), `request:${to}:${id}`);
+  return { id, body, head: seal(key, JSON.stringify({ id, at: Date.now(), size: Buffer.byteLength(body) }), `head:${to}`) };
 }
 
 /** Opens requests for replica `me`; throws on one that isn't from a replica, is old, or came before. */
@@ -34,8 +36,9 @@ export class Requests {
   private seen = new Map<string, number>();
   constructor(private key: Buffer, private me: string) {}
 
-  open(body: string): { id: string; r: Request } {
-    const m = JSON.parse(open(this.key, body, `request:${this.me}`).toString("utf8")) as { id: string; at: number; r: Request };
+  /** The head: call it before reading the body, which must be `size` bytes long. */
+  head(head: string): { id: string; size: number } {
+    const m = JSON.parse(open(this.key, head, `head:${this.me}`).toString("utf8")) as { id: string; at: number; size: number };
     const now = Date.now();
     for (const [id, at] of this.seen) {
       if (at > now - 2 * SKEW_MS) break;
@@ -45,6 +48,10 @@ export class Requests {
     if (this.seen.has(m.id)) throw new Error("it was sent before");
     this.seen.set(m.id, now);
     return m;
+  }
+
+  body(id: string, body: string): Request {
+    return JSON.parse(open(this.key, body, `request:${this.me}:${id}`).toString("utf8")) as Request;
   }
 }
 

@@ -27,7 +27,13 @@ export async function remember(id: string, refs: string[], who: Actor | null): P
   await db.insert(t.review_queue).values({ review_id: id, refs: JSON.stringify(refs), who: who ? JSON.stringify(who) : null, created_at: Date.now() });
   open.add(id);
   hold();
-  await tenant().main.call("background.save", { reasons: backgroundReasons() });
+  try {
+    await tenant().main.call("background.save", { reasons: backgroundReasons() });
+  } catch (e) {
+    // The person hears that it didn't start, so it mustn't start later either.
+    await forget(id).catch(() => {});
+    throw e;
+  }
 }
 
 /** Finished, and everything that follows a finished review is done too. */

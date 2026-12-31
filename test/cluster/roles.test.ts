@@ -155,7 +155,7 @@ describe.if(!!URL_)("corev on several replicas", () => {
     // Workers have no pages and no API; a call without the replicas' key is refused.
     expect((await fetch(`http://127.0.0.1:${w1!.port}/api/meta`)).status).toBe(404);
     expect((await fetch(`http://127.0.0.1:${w1!.port}/internal/replica`, { method: "POST", body: "{}" })).status).toBe(401);
-    expect((await fetch(`http://127.0.0.1:${web1.port}/internal/replica`, { method: "POST", body: "{}" })).status).toBe(401);
+    expect((await fetch(`http://127.0.0.1:${web1.port}/internal/replica`, { method: "POST", body: "{}" })).status).toBe(404);
     expect(await (await fetch(`http://127.0.0.1:${w1!.port}/metrics`)).text()).toContain("corev_");
 
     // Draining is for all, whichever web replica turns it on.
@@ -208,11 +208,22 @@ describe.if(!!URL_)("corev on several replicas", () => {
     const waits = await start(web, ws, `local:${second}::uncommitted`);
     // Fetched to look at its CI, then back in the queue: only one may run at a time.
     await state(web, ws, waits, "queued");
+    const third = await dirtyRepo(join(home.dir, "third"));
+    await ok(web, "POST", `/api/w/${ws}/local`, { path: third });
+    const dropped = await start(web, ws, `local:${third}::uncommitted`);
+    await state(web, ws, dropped, "queued");
+    // Like systemd or Ctrl-C: the signal goes to its worker processes too.
+    const children = (await Bun.$`pgrep -P ${w1.proc.pid}`.text()).trim().split("\n").map(Number);
+    expect(children.length).toBeGreaterThan(0);
+    for (const pid of children) process.kill(pid, "SIGTERM");
     const gone = w1.stop("SIGTERM");
     await until("it to leave", async () => (await fetch(`http://127.0.0.1:${w1.port}/readyz`)).status === 503);
     // Still there for the workspace it runs, and the page still works.
     expect((await review(web, ws, waits)).state).toBe("queued");
     expect((await review(web, ws, runs)).state).toBe("reviewing");
+    // Cancelled while its server leaves: the next one doesn't run it.
+    await ok(web, "POST", `/api/w/${ws}/reviews/${dropped}/cancel`);
+    await state(web, ws, dropped, "cancelled");
     model.go();
     expect(await gone).toBe(0);
     const first = await state(web, ws, runs, "done");
@@ -220,7 +231,76 @@ describe.if(!!URL_)("corev on several replicas", () => {
     const then = await state(web, ws, waits, "done");
     expect(then.notes.join(" ")).not.toContain("Started again");
     expect(await owner(ws)).toBe(String(w2.port));
+    expect((await review(web, ws, dropped)).state).toBe("cancelled");
   }, 120_000);
+
+  test("a workspace that takes long to start doesn't stop the others", async () => {
+    const web = await serve("web");
+    const w1 = await serve("worker");
+    const [a, slow] = [await workspace(web, "Quick"), await workspace(web, "Slow")];
+    await ok(web, "POST", `/api/w/${slow}/reviews`, { refs: [`local:${repo}::uncommitted`], options: { group: "quick" } });
+    await until("its review to end", async () => (await ok(web, "GET", `/api/w/${slow}/reviews`))[0]?.state === "done");
+    model.hold();
+    const id = await start(web, a);
+    await state(web, a, id, "reviewing");
+    const c = await connectPg(dbConfigFromEnv({ COREV_DATABASE_URL: URL_ }) as DbConfig, "public", 1);
+    try {
+      // Its worker stopped, it has work of its own, and its table is locked: it can't start for a while.
+      await sql(`UPDATE ${prefix}_control.settings SET value = '["triggers.poll"]' WHERE key = 'background.${slow}'`);
+      await c.unsafe("BEGIN");
+      await c.unsafe(`LOCK TABLE ${prefix}_t_${slow.replaceAll("-", "_")}.review_queue IN ACCESS EXCLUSIVE MODE`);
+      const worker = async () => Number((await Bun.$`pgrep -P ${w1.proc.pid} -f ${`tenant=${slow}`}`.nothrow().text()).trim());
+      const was = await worker();
+      expect(was).toBeGreaterThan(0);
+      process.kill(was, "SIGKILL");
+      await until("it to be started again", async () => (await worker()) > 0 && (await worker()) !== was);
+      // Longer than a replica may go without renewing (20 seconds).
+      await Bun.sleep(23_000);
+      expect((await api(web, "GET", `/api/w/${a}/reviews/${id}`)).body.state).toBe("reviewing");
+    } finally {
+      await c.unsafe("ROLLBACK").catch(() => {});
+      await c.close();
+    }
+    expect(w1.log()).not.toContain("can't reach the database");
+    expect(w1.log()).not.toContain("not renewed in time");
+    model.go();
+    expect((await state(web, a, id, "done")).notes.join(" ")).not.toContain("Started again");
+  }, 120_000);
+
+  test("SIGTERM ends every kind of server though the database is silent", async () => {
+    const up = new URL(URL_!);
+    // Between corev and PostgreSQL: once `silent`, nothing passes and nothing is closed.
+    let silent = false;
+    const peers = new Map<unknown, { write(d: Uint8Array): unknown; end(): unknown }>();
+    const proxy = Bun.listen<undefined>({
+      hostname: "127.0.0.1", port: 0,
+      socket: {
+        async open(s) {
+          const early: Uint8Array[] = [];
+          peers.set(s, { write: (d) => early.push(d), end: () => {} });
+          const db = await Bun.connect({ hostname: up.hostname, port: Number(up.port || 5432), socket: { data: (_, d) => void (silent || s.write(d)), close: () => void (silent || s.end()) } });
+          for (const d of early) db.write(d);
+          peers.set(s, db);
+        },
+        data: (s, d) => void (silent || peers.get(s)?.write(new Uint8Array(d))),
+        close: (s) => void peers.get(s)?.end(),
+      },
+    });
+    const through = new URL(URL_!);
+    through.port = String(proxy.port);
+    try {
+      const env = { COREV_DATABASE_URL: through.href, COREV_DRAIN_SECONDS: "2" };
+      const both = await Promise.all([serve("web", env), serve("worker", env)]);
+      await workspace(both[0]!, "Silent");
+      silent = true;
+      const t = performance.now();
+      await Promise.all(both.map((s) => s.stop("SIGTERM")));
+      expect(performance.now() - t).toBeLessThan(40_000);
+    } finally {
+      silent = true;
+      proxy.stop(true);
+    }
+  }, 90_000);
 
   test("a worker killed while it posts: nobody posts again by itself", async () => {
     const web = await serve("web");

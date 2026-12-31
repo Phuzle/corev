@@ -18,7 +18,7 @@ import { Vault } from "./vault";
 import { startRetention } from "./retention";
 import { runWorker } from "./worker/main";
 import { Supervisor, type Workers } from "./worker/supervisor";
-import { Cluster, ownAddress } from "./cluster";
+import { Cluster, ownAddress, within } from "./cluster";
 import { type NodeRow, Nodes, type Role } from "./cluster/nodes";
 import { workerApp } from "./cluster/worker-app";
 import { dbConfig } from "./store/config";
@@ -265,13 +265,18 @@ async function serve(o: Opts) {
     if (stopping) process.exit(1);
     stopping = true;
     stopUpdates?.();
+    // Whatever hangs on the way, a database that went silent say, this process ends.
+    setTimeout(() => {
+      console.error("corev: couldn't stop cleanly in time: stopping now");
+      process.exit(1);
+    }, (o.role === "worker" ? DRAIN_S * 1000 : 0) + 30_000).unref();
     if (o.role === "worker") {
       console.log(`corev: stopping: finishing the running reviews for up to ${DRAIN_S} seconds, handing over the rest`);
       await cluster!.handOver(DRAIN_S * 1000);
     }
     server.stop();
     await sup.close();
-    await leave().catch(() => {});
+    await within(leave(), 5000, "the database doesn't answer").catch(() => {});
     control.close();
     process.exit(0);
   };
@@ -321,6 +326,13 @@ async function register(control: ControlStore, o: Opts) {
   const started_at = Date.now();
   const beat = () => nodes.beat({ id, role: "all", url: url(o), version: VERSION, started_at, draining: false, data: {} });
   await beat();
+  // Two that started at the same moment didn't see each other: the later one gives way.
+  const others = (await nodes.list(15_000)).filter((n) => n.id !== id);
+  if (others.some((n) => n.started_at < started_at || (n.started_at === started_at && n.id < id))) {
+    await nodes.leave(id);
+    await clear(nodes, (n) => n.id !== id, "another corev server uses this database already");
+    await beat();
+  }
   setInterval(() => void beat().catch((e) => console.error("[replicas]", (e as Error).message)), 5000).unref();
   leave = () => nodes.leave(id);
 }
