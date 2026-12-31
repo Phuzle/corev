@@ -212,6 +212,7 @@ Each org member has one role. The roles nest: each one has everything the one be
 | `repos.manage` | yes | yes | yes | | |
 | `agents.manage` | yes | yes | yes | | |
 | `skills.manage` | yes | yes | yes | | |
+| `skills.publish` | yes | yes | yes | | |
 | `memory.manage` | yes | yes | yes | | |
 | `memory.approve` | yes | yes | yes | | |
 | `members.manage` | yes | yes | | | |
@@ -236,6 +237,7 @@ What each permission allows:
 | `repos.manage` | Repo setup, local repos, triggers (webhooks and polling), delete reviews |
 | `agents.manage` | Agents and agent groups |
 | `skills.manage` | The org's [skill](skills.md) library and its sources |
+| `skills.publish` | [Publish a skill](skills.md#publish-a-skill) from their own GitHub account (the `skills.publish_public` policy must allow it too) |
 | `connectors.manage` | Org settings, model connectors and prices, git host accounts, the GitHub App |
 | `integrations.manage` | Alert channels and subscriptions, org email, chat apps, issue trackers, the MCP call log |
 | `policy.manage` | Policies at org, team and repo level; member budgets; MCP settings |

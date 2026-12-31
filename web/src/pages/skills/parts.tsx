@@ -2,7 +2,7 @@
 import type { SkillItem } from "@shared/engine";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Bot, ChevronsUpDown, Code, Database, Download, Folder, GitFork, Loader2, Package, Plus, Power, RotateCcw, ShieldAlert, Store, Trash2, TriangleAlert, User, X } from "lucide-react";
+import { Bot, ChevronsUpDown, Code, Database, Folder, GitFork, Loader2, Package, Plus, Power, RotateCcw, ShieldAlert, Trash2, TriangleAlert, User, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -21,7 +21,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -262,38 +261,6 @@ export function DeleteSkillDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  );
-}
-
-// ── Publish (no registry yet) ──
-
-export function PublishDialog({ name, open, onOpenChange, onExport }: { name: string; open: boolean; onOpenChange: (v: boolean) => void; onExport: () => void }) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Store className="size-4 text-muted-foreground" /> Publishing is coming soon
-          </DialogTitle>
-          <DialogDescription>
-            There's no skills marketplace to publish <span className="font-mono text-foreground">{name}</span> to yet. To share it today, export the SKILL.md and send the file; anyone running corev can bring it in with Import.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Close
-          </Button>
-          <Button
-            onClick={() => {
-              onExport();
-              onOpenChange(false);
-            }}
-          >
-            <Download /> Export {name}.md
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

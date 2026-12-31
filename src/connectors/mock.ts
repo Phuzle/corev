@@ -12,6 +12,7 @@
 
 import { ciDoctorReply } from "./mock-ci";
 import { describeReply } from "./mock-describe";
+import { skillFixturesReply } from "./mock-skill-fixtures";
 import { skillReviewReply } from "./mock-skill-review";
 import { defaultCapabilities, presetFor } from "./presets";
 import {
@@ -323,7 +324,7 @@ async function chat(cfg: ConnectorConfig, req: ChatRequest, opts: ChatOptions): 
     emitText(described, opts);
     return result(req, described, [], "end", model);
   }
-  const skillReview = skillReviewReply(req);
+  const skillReview = skillReviewReply(req) ?? skillFixturesReply(req);
   if (skillReview !== null) {
     emitText(skillReview, opts);
     return result(req, skillReview, [], "end", model);

@@ -1,7 +1,7 @@
 // Shared by the Enterprise org pages: data hooks, role icons and small helpers.
 import type { MyAccess, OrgMember, OrgRole, OrgSettings, OrgTeam, RolesInfo } from "@shared/orgs";
 import { useParams } from "@tanstack/react-router";
-import { Blocks, BookOpen, Bot, Brain, Building2, Cable, CheckCheck, Crown, Eye, FileClock, FileText, FolderGit2, GitPullRequest, type LucideIcon, Mail, Pencil, Play, Plug, Send, SendHorizontal, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, UserCog, Users, Wrench } from "lucide-react";
+import { Blocks, BookOpen, Bot, Brain, Building2, Cable, CheckCheck, Crown, Eye, FileClock, FileText, FolderGit2, GitPullRequest, type LucideIcon, Mail, Pencil, Play, Plug, Send, SendHorizontal, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Upload, UserCog, Users, Wrench } from "lucide-react";
 import type { ReactElement } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -135,6 +135,7 @@ export const PERM_META: Record<string, { label: string; group: "Organization" | 
   "repos.manage": { label: "Repo setup and triggers", group: "Configuration" },
   "agents.manage": { label: "Agents and agent groups", group: "Configuration" },
   "skills.manage": { label: "Skills", group: "Configuration" },
+  "skills.publish": { label: "Publish skills from their own GitHub account", group: "Configuration" },
   "review.view": { label: "See reviews", group: "Reviews" },
   "review.run": { label: "Run reviews", group: "Reviews" },
   "review.post": { label: "Post reviews to the PR", group: "Reviews" },
@@ -157,6 +158,7 @@ const permIcons: Record<string, LucideIcon> = {
   "repos.manage": FolderGit2,
   "agents.manage": Bot,
   "skills.manage": BookOpen,
+  "skills.publish": Upload,
   "review.view": Eye,
   "review.run": Play,
   "review.post": Send,

@@ -45,4 +45,11 @@ export const skillUpdateRoute = createRoute({
   component: lazyRouteComponent(() => import("./update-page")),
 });
 
-export const routes = [skillsRoute, newSkillRoute, skillRoute, skillUpdateRoute];
+export const skillPublishRoute = createRoute({
+  getParentRoute: () => wsRoute,
+  path: "skills/$name/publish",
+  staticData: { crumb: "Publish", nav: "skills", parent: { label: "Skills", to: "/w/$ws/skills" } },
+  component: lazyRouteComponent(() => import("./publish/publish-page")),
+});
+
+export const routes = [skillsRoute, newSkillRoute, skillRoute, skillUpdateRoute, skillPublishRoute];

@@ -2,6 +2,7 @@ import { builtinSkills, parseSkill, routeSkills, type Skill } from "../engine/sk
 import { HttpError } from "../exec";
 import { builtinSkillFiles } from "../skills/builtin.gen";
 import type { SkillDetail, SkillImportPreview, SkillItem, SkillOrigin, SkillRouteResult } from "../shared/engine";
+import { forgetPublish } from "../skills/publish";
 import { SkillSources } from "../skills/sources";
 import { convertToSkill, type LibraryEntry, librarySkills, libraryView, type SkillState, SkillStore, SkillStoreError, type StoredSkill } from "../skills/store";
 import { tenant } from "../worker/context";
@@ -148,6 +149,7 @@ export const skills: ApiArea = {
     "skills.delete": async (p) => {
       const name = checkName(str(p.name));
       if (!(await store().delete(name, actorOf(p)))) throw new HttpError(404, builtinSkills().some((s) => s.ref === name) ? `"${name}" is a built-in skill: turn it off instead` : `no skill "${name}"`);
+      await forgetPublish(tenant().store, name);
       await tenant().store.audit({ actor: actorOf(p), action: "skill.delete", target: name });
       return { ok: true };
     },

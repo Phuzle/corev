@@ -52,10 +52,11 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useCan } from "@/lib/can";
 import { api, qk, wsPath } from "@/lib/client";
 import { AGENT_IDS, blankDraft, DEFAULTS, type Draft, draftOf, KINDS, LANGUAGES, languageName, NAME_RE, plural, problemsOf, skillPath, toSkillMd, triggerText } from "./lib";
 import { useExport } from "./hooks";
-import { ChipsField, DeleteSkillDialog, EnabledSwitch, Facets, LangIcon, MultiPick, PublishDialog, SkillMarkdown, SourceBadge } from "./parts";
+import { ChipsField, DeleteSkillDialog, EnabledSwitch, Facets, LangIcon, MultiPick, SkillMarkdown, SourceBadge } from "./parts";
 
 type Mode = "new" | "edit" | "customize";
 
@@ -69,7 +70,7 @@ export function SkillEditor({ ws, mode, detail }: { ws: string; mode: Mode; deta
   const [d, setD] = useState<Draft>(baseline);
   const [problems, setProblems] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  const can = useCan(ws);
   const exp = useExport(ws);
   const extra = detail?.extra ?? {};
   const dirty = !sameDraft(d, baseline);
@@ -171,9 +172,11 @@ export function SkillEditor({ ws, mode, detail }: { ws: string; mode: Mode; deta
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => setPublishing(true)}>
-                    <Store /> Publish
-                  </DropdownMenuItem>
+                  {!live.forks_builtin && !live.ref.includes("/") && can("skills.publish") && (
+                    <DropdownMenuItem onSelect={() => void navigate({ to: "/w/$ws/skills/$name/publish", params: { ws, name: live.ref } })}>
+                      <Store /> Publish
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem variant={live.forks_builtin ? "default" : "destructive"} onSelect={() => setDeleting(true)}>
                     {live.forks_builtin ? <RotateCcw /> : <Trash2 />} {live.forks_builtin ? "Reset to built-in" : "Delete"}
                   </DropdownMenuItem>
@@ -419,7 +422,6 @@ export function SkillEditor({ ws, mode, detail }: { ws: string; mode: Mode; deta
               if (!live.forks_builtin) void navigate({ to: "/w/$ws/skills", params: { ws }, search: {} });
             }}
           />
-          <PublishDialog name={live.name} open={publishing} onOpenChange={setPublishing} onExport={() => void exp.run(live.ref)} />
         </>
       )}
 

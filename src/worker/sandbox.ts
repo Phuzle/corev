@@ -16,6 +16,8 @@ const PASS = [
   "SystemRoot", "SYSTEMROOT", "windir", "ComSpec", "PATHEXT", "SystemDrive",
   // Build/dev flags corev itself reads.
   "COREV_DEV", "COREV_BUILD_EDITION",
+  // Source checkouts only: a stand-in for Phuzle/corev-skills to publish to.
+  "COREV_SKILLS_REPO",
 ];
 
 /** Host credentials a Personal workspace may opt into ("use this computer's logins"). */
