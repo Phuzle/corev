@@ -328,7 +328,8 @@ Know before you turn it on:
 - When corev can't count a pull request's approvals for more than a moment, its check goes back to waiting.
 - A green check for one branch says nothing about another: a commit that is green for `release/*` still waits on `main`. Branches behind the same pattern share a check, though. Anyone who can write to the repository can make a branch such as `release/tmp`, get a green check there, sometimes without any approval, and merge the same commit into `release/1` before corev looks. Name the branches that matter one by one, such as `main` and `release/1`, and each gets its own check.
 - Two branches or patterns that differ only in upper and lower case can't both be enforced, because GitHub may take their checks for the same one. GitHub allows 75 rulesets in a repository.
-- corev can check up to 3,000 open pull requests in a repository, and up to 5,000 reviews on one. Above that, checks go back to waiting.
+- corev can check up to 3,000 open pull requests in a repository, and up to 5,000 reviews and 5,000 events (labels, assignments and so on) on one. Above that, checks go back to waiting.
+- If someone sets a commit status with the same name as corev's check, GitHub may ask for both. That can hold up a merge, never let one through; a new commit clears it.
 - A branch with GitHub's merge queue can't be enforced yet.
 - If you forget the GitHub App, or change the GitHub address, GitHub would wait forever. corev refuses both until you stop enforcing. Before you delete an organization or remove corev, stop enforcing too, or delete the rulesets on GitHub.
 
