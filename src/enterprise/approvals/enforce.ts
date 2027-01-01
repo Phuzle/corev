@@ -321,7 +321,7 @@ async function write(w: Workspace, { plan, own }: Planned, by: string) {
   await saveEnforcement(note);
   const undo = async () => (before ? saveEnforcement(before) : dropEnforcement(plan.key));
   // The checks go up before GitHub asks for them, so what is approved already doesn't wait.
-  const { unset } = await refresh(plan.key).catch(async (e) => {
+  const { unset } = await refresh(plan.key, undefined, true).catch(async (e) => {
     await undo();
     throw e;
   });
