@@ -113,6 +113,11 @@ test("an author's own approval counts only where a rule says so, for the commit 
   t.hub.push(7, sha("b"));
   expect(await have()).toEqual([["Every change", 0, 1]]);
   t.hub.push(7, sha("a"));
+  expect(await have()).toEqual([["Every change", 1, 1]]);
+  // Pointed at another branch since.
+  t.hub.pulls[0]!.moves = [new Date(Date.now() + 1000).toISOString()];
+  expect(await have()).toEqual([["Every change", 0, 1]]);
+  t.hub.pulls[0]!.moves = [];
   // They left: what they said doesn't count any more.
   t.org.people = t.org.people.filter((p) => p.id !== "u_arjun");
   await t.as(admin, "approvals.rule.save", { id, rule: { name: "Every change", layer: "org", need: 1, who: { kind: "anyone" }, branches: ["main"], author: true } });

@@ -44,7 +44,7 @@ export interface FakePull {
 export class FakeHub {
   pulls: FakePull[] = [];
   /** Check runs, as "success" or "pending". */
-  statuses: { sha: string; state: string; description: string; context: string }[] = [];
+  statuses: { sha: string; state: string; description: string; context: string; conclusion?: string }[] = [];
   rulesets: any[] = [];
   /** What the installation was granted. */
   granted: Record<string, string> = { metadata: "read", contents: "read", pull_requests: "write", checks: "write", statuses: "read", administration: "write" };
@@ -159,7 +159,7 @@ export class FakeHub {
       if (may.checks !== "write") return no(403, "Resource not accessible by integration");
       if (!body.output?.title || !body.output.summary || (body.status === "completed") !== !!body.conclusion) return no(422, "Invalid request");
       const green = body.conclusion === "success";
-      this.statuses.push({ sha: body.head_sha, context: body.name, state: green ? "success" : "pending", description: body.output.title });
+      this.statuses.push({ sha: body.head_sha, context: body.name, state: green ? "success" : "pending", description: body.output.title, ...(body.conclusion ? { conclusion: body.conclusion } : {}) });
       return json({ id: this.statuses.length }, 201);
     }
     if (/^\/rules\/branches\//.test(at)) return json(this.queue && (this.queue === true || at.endsWith(encodeURIComponent(this.queue))) ? [{ type: "merge_queue" }] : []);

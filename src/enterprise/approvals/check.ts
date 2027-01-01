@@ -9,7 +9,7 @@ import { people } from "./people";
 import { branchMatches, listRules } from "./rules";
 
 // corev's check on GitHub, "corev/approvals (main)", for repos where an admin made GitHub ask for it
-// (enforce.ts): in progress until every rule is met, then success. A commit without one can't merge, so corev
+// (enforce.ts): waiting until every rule is met, then success. A commit without one can't merge, so corev
 // being down, or an error here, holds a merge back and never lets one through. It belongs to a commit, not to
 // a branch, so each branch pattern has a check of its own: one that is green for release/* says nothing about
 // main. It is a check run and not a commit status: only an app can make one, while anyone who can write to the
@@ -174,9 +174,10 @@ const UNCOUNTED: Verdict = { state: "pending", text: "corev couldn't count the a
 
 /**
  * Judges a repo's open PRs (or `only` these PRs and commits) and posts what changed. Throws when it can't list
- * the open PRs. `again`: the commits to look at again; `unset`: those of them in an open PR that needs a check.
+ * the open PRs. `anew`: sets every check again, whatever corev noted, and one it can't count to waiting.
+ * `again`: the commits to look at again; `unset`: those whose check GitHub didn't take.
  */
-export function refresh(key: string, only?: Set<Spot>): Promise<{ again: string[]; unset: string[] }> {
+export function refresh(key: string, only?: Set<Spot>, anew = false): Promise<{ again: string[]; unset: string[] }> {
   return inTurn(key, async () => {
     const e = await enforcementOf(key);
     if (!e) return { again: [], unset: [] };
@@ -197,8 +198,8 @@ export function refresh(key: string, only?: Set<Spot>): Promise<{ again: string[
     if (pulls) missing.delete(repo);
     const { verdicts, failed } = pulls ? await judge(w, pulls, branches, only) : { verdicts: new Map<string, Verdict>(), failed: Object.keys(posted) };
     for (const id of verdicts.keys()) missing.delete(repo + id);
-    for (const id of failed) if (maybeGreen(posted[id] ?? UNSURE) && (!pulls || tooLong(repo + id))) verdicts.set(id, UNCOUNTED);
-    const todo = [...verdicts].filter(([id, v]) => posted[id] !== markOf(app, v));
+    for (const id of failed) if (anew || (maybeGreen(posted[id] ?? UNSURE) && (!pulls || tooLong(repo + id)))) verdicts.set(id, UNCOUNTED);
+    const todo = [...verdicts].filter(([id, v]) => anew || posted[id] !== markOf(app, v));
 
     // A commit that left: closed, pushed over, or moved to another branch. Left green, it could be opened
     // again and merged before corev looks, whatever happened to its approvals in between.
@@ -219,7 +220,11 @@ export function refresh(key: string, only?: Set<Spot>): Promise<{ again: string[
       }
     });
 
+    const unset: string[] = [];
     if (todo.length) {
+      // GitHub doesn't say whether an unfinished run replaces a green one, so a green one is taken back with a
+      // finished run that blocks.
+      const green = new Set(todo.filter(([id]) => posted[id] && maybeGreen(posted[id]!)).map(([id]) => id));
       // Saved before asking: an answer that is lost, or a worker that stops here, must not leave a green
       // check that corev takes for the old one.
       for (const [id] of todo) posted[id] = UNSURE;
@@ -231,7 +236,7 @@ export function refresh(key: string, only?: Set<Spot>): Promise<{ again: string[
               body: {
                 name: contextOf(branches.find((b) => b.toLowerCase() === branchOf(id)) ?? branchOf(id)),
                 head_sha: shaOf(id),
-                ...(v.state === "success" ? { status: "completed", conclusion: "success" } : { status: "in_progress" }),
+                ...(v.state === "success" ? { status: "completed", conclusion: "success" } : green.has(id) ? { status: "completed", conclusion: "action_required" } : { status: "in_progress" }),
                 output: { title: v.text, summary: "corev sets this check from the organization's approval rules." },
               },
             });
@@ -242,6 +247,7 @@ export function refresh(key: string, only?: Set<Spot>): Promise<{ again: string[
               return;
             }
             failed.push(id);
+            if (needed.has(id)) unset.push(id);
             console.error(`[approvals] posting the check on ${key}@${id.slice(0, 7)}:`, (err as Error).message);
           }
         }),
@@ -249,7 +255,7 @@ export function refresh(key: string, only?: Set<Spot>): Promise<{ again: string[
     }
     await store.set(at, posted);
     if (!pulls) throw unlisted;
-    return { again: [...new Set(failed.map(shaOf))], unset: [...new Set(failed.filter((id) => needed.has(id)).map(shaOf))] };
+    return { again: [...new Set(failed.map(shaOf))], unset: [...new Set(unset.map(shaOf))] };
   });
 }
 
@@ -273,7 +279,7 @@ async function leftAs(w: Workspace, o: string, r: string, sha: string, branch: s
 interface Watched {
   etag?: string;
   /** PR number → its commit, and everything that says it changed. */
-  seen: Map<number, { sha: string; now: string }>;
+  seen: Map<number, { sha: string; base: string; now: string }>;
   /** To judge at the next look. */
   again: Set<Spot>;
   /** When every open PR was last judged. */
@@ -344,11 +350,13 @@ async function look(key: string): Promise<void> {
       const was = mine.seen.get(x.number);
       if (answered - Date.parse(x.updated_at) < 2000) unsettled.push(x.number);
       if (was?.now === now) continue;
+      // Pointed at another branch: once more at the next look, in case GitHub's list of events is behind.
+      if (was && was.base !== x.base.ref) unsettled.push(x.number);
       changed++;
       // Its commits too: another PR can have the same one. A closed PR matters only for a commit corev has set its check on.
       const spots: Spot[] = [x.head.sha, ...(was ? [was.sha] : [])];
       if (x.state === "open" || spots.some((s) => posted.has(s))) for (const s of [x.number, ...spots]) mine.again.add(s);
-      mine.seen.set(x.number, { sha: x.head.sha, now });
+      mine.seen.set(x.number, { sha: x.head.sha, base: x.base.ref, now });
     }
     // A whole page of changes: there may be more behind it.
     if (changed >= PAGE) all = true;

@@ -375,6 +375,9 @@ async function requiredChecks(w: Workspace, owner: string, repo: string, branch:
   return names;
 }
 
+/** corev's own approval check waits for people: it isn't CI, and a review that waited for it could wait for itself. */
+export const ownCheck = (mine: number | undefined, name: unknown, app: unknown) => mine !== undefined && app === mine && String(name).startsWith("corev/approvals (");
+
 async function checksOn(w: Workspace, owner: string, repo: string, sha: string, required: Set<string> | null): Promise<CheckRun[]> {
   const o = { owner, repo };
   const auth = await token(w, owner, repo);
@@ -386,8 +389,7 @@ async function checksOn(w: Workspace, owner: string, repo: string, sha: string, 
     }),
   ]);
   const req = (name: string) => (required ? { required: required.has(name) } : {});
-  // corev's own approval check waits for people: it isn't CI, and a review that waited for it could wait for itself.
-  const out: CheckRun[] = runs.filter((c: any) => !String(c.name).startsWith("corev/approvals")).map((c: any) => ({
+  const out: CheckRun[] = runs.filter((c: any) => !ownCheck(w.github.app?.id, c.name, c.app?.id)).map((c: any) => ({
     id: `check:${c.id}`,
     name: c.name,
     state: runState(c.status, c.conclusion),

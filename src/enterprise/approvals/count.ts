@@ -88,6 +88,9 @@ export function githubSource(w: Workspace, app = false): Source {
     async moved(p) {
       const list = await paged(host, await auth(p), `/repos/${p.owner}/${p.repo}/issues/${p.number}/events?per_page=100`, { maxPages: EVENT_PAGES });
       if (list.length >= EVENT_PAGES * 100) throw new Error(`more than ${EVENT_PAGES * 100} events: corev can't read them all`);
+      // Listed a while ago: what was approved since may be for the branch it points at now.
+      const now = await rest(host, await auth(p), "GET", `/repos/${p.owner}/${p.repo}/pulls/${p.number}`);
+      if (now.base?.ref !== p.base || now.head?.sha !== p.head_sha) throw new HttpError(409, "the pull request changed while corev was reading it");
       // A move whose time can't be read takes every approval back.
       return list.filter((x) => MOVES.includes(x?.event)).reduce((last, x) => Math.max(last, Date.parse(x.created_at) || Number.POSITIVE_INFINITY), 0);
     },
@@ -158,9 +161,10 @@ export async function countPull(p: Pull, rules: ApprovalRule[], who: People, fro
   const memberOf = (id: number) => who.people.filter((m) => m.github.includes(id)).map((m) => m.id);
   const authors = memberOf(p.author.id);
   const approvals = (await from.approvals(p)).filter((a) => a.id !== p.author.id && !memberOf(a.id).some((m) => authors.includes(m)));
-  const moved = approvals.length && mine.some((r) => r.fresh) ? await from.moved(p) : 0;
+  const ours = own.filter((o) => o.github_id === p.author.id);
+  const moved = mine.some((r) => r.fresh && (approvals.length || (r.author && ours.length))) ? await from.moved(p) : 0;
   const all = approvals.map((a) => ({ ...a, moved: moved > 0 && a.at <= moved }));
-  const owns = own.filter((o) => o.github_id === p.author.id).map((o) => ({ id: o.github_id, login: o.login, sha: o.sha, moved: o.base !== p.base }));
+  const owns = ours.map((o) => ({ id: o.github_id, login: o.login, sha: o.sha, moved: o.base !== p.base || o.at <= moved }));
   const asked = async (r: ApprovalRule, a: { id: number; login: string }): Promise<{ ok: boolean; as: string[] }> => {
     const set = askedOf(r.who, who);
     const as = memberOf(a.id);

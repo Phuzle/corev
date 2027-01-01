@@ -691,3 +691,75 @@ test("corev finds its ruleset behind a hundred others", async () => {
   await call("stop");
   expect(t.hub.rulesets.length).toBe(145);
 });
+
+test("a green check is taken back with a finished one, a first one waits", async () => {
+  await t.rule();
+  t.hub.open({ number: 7 });
+  t.hub.open({ number: 8, head: sha("b") });
+  t.hub.review(7, "maya");
+  await enforce();
+  t.hub.review(7, "maya", "DISMISSED");
+  await lookAt(WEB);
+  const of = (s: string) => t.hub.statuses.filter((x) => x.sha === s).map((x) => x.conclusion ?? null);
+  expect([of(A), of(sha("b"))]).toEqual([["success", "action_required"], [null]]);
+});
+
+test("turning it on sets every check again, whatever corev noted", async () => {
+  await t.rule();
+  t.hub.open({ number: 7 });
+  t.hub.review(7, "maya");
+  await enforce();
+  await call("stop");
+  t.hub.statuses = [];
+  await enforce();
+  expect(t.hub.check(A)).toBe("success");
+});
+
+test("a pull request corev can't count waits, and doesn't keep an admin from enforcing", async () => {
+  await t.rule();
+  t.hub.open({ number: 7 });
+  t.hub.review(7, "maya");
+  t.hub.fail.set("GET /repos/acme/web/issues/7/events", () => Response.json({ message: "no" }, { status: 500 }));
+  expect((await call("preview")).plans[0]).toMatchObject({ waiting: 1 });
+  await enforce();
+  expect(t.hub.statuses.at(-1)).toMatchObject({ state: "pending", description: "corev couldn't count the approvals" });
+  t.hub.fail.clear();
+  await lookAt(WEB);
+  expect(t.hub.check(A)).toBe("success");
+});
+
+test("moved and approved for another branch while corev counts: not green for the first one", async () => {
+  await t.rule();
+  t.hub.open({ number: 7 });
+  await enforce();
+  t.hub.push(7, sha("b"));
+  // The second list is the one corev judges.
+  let lists = 0;
+  t.hub.then = (path) => {
+    if (path !== "/repos/acme/web/pulls" || ++lists !== 2) return;
+    t.hub.move(7, "tmp");
+    t.hub.review(7, "maya");
+  };
+  await lookAt(WEB);
+  t.hub.then = null;
+  expect(lists).toBe(2);
+  t.hub.move(7, "main");
+  expect(t.hub.statuses.some((x) => x.state === "success")).toBe(false);
+  await lookAt(WEB);
+  expect(t.hub.check(sha("b"))).toBe("pending");
+});
+
+test("a move GitHub lists late is counted at the next look", async () => {
+  await t.rule();
+  const p = t.hub.open({ number: 7, base: "tmp" });
+  t.hub.review(7, "maya");
+  await enforce();
+  await lookAt(WEB);
+  t.hub.move(7, "main");
+  const late = p.moves.splice(0);
+  await lookAt(WEB);
+  expect(t.hub.check(A)).toBe("success");
+  p.moves.push(...late);
+  await lookAt(WEB);
+  expect(t.hub.check(A)).toBe("pending");
+});

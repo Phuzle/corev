@@ -2,6 +2,7 @@
 // (open with ETag, comments, reply, checks, check logs, branch checks, base tree),
 // PostResult.ids, and webhook signatures and mapping.
 
+import { githubPr } from "../../src/providers/github-pulls";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { newWorkspace } from "../../src/config";
@@ -174,19 +175,25 @@ describe("github: CI checks", () => {
   });
 
   test("corev's own approval check isn't CI: a review that waits for CI doesn't wait for people", async () => {
-    const run = (id: number, name: string) => ({ id, name, status: "in_progress", conclusion: null, app: { slug: "x" } });
+    const run = (id: number, name: string, app: number) => ({ id, name, status: "in_progress", conclusion: null, app: { id: app } });
     const r = replay(
       [
         { url: `${API}/pulls/12`, json: fx("pull.json") },
         { url: `${API}/branches/main`, status: 404, json: {} },
         { url: `${API}/rules/branches/main`, json: [] },
-        { url: `${API}/commits/${HEAD}/check-runs?filter=latest&per_page=100`, json: { total_count: 2, check_runs: [run(1, "corev/approvals (main)"), run(2, "test")] } },
+        { url: `${API}/commits/${HEAD}/check-runs?filter=latest&per_page=100`, json: { total_count: 3, check_runs: [run(1, "corev/approvals (main)", 777), run(2, "test", 1), run(3, "corev/approvals (main)", 1)] } },
         { url: `${API}/commits/${HEAD}/status?per_page=100`, json: { statuses: [] } },
       ],
       AUTH,
     );
     use(r);
-    expect((await github.checks!(ws(), REF, HEAD)).map((c) => c.name)).toEqual(["test"]);
+    const w = ws();
+    w.github.app = { id: 777 } as any;
+    // Another app's check with that name stays: it may be a real one.
+    expect((await github.checks!(w, REF, HEAD)).map((c) => c.id)).toEqual(["check:2", "check:3"]);
+    const node = (name: string, app: number, done = true) => ({ __typename: "CheckRun", name, status: done ? "COMPLETED" : "IN_PROGRESS", conclusion: done ? "SUCCESS" : null, checkSuite: { app: { databaseId: app } } });
+    const pr = { number: 12, repository: { nameWithOwner: "acme/widgets" }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [node("test", 1), node("corev/approvals (main)", 777, false)] } } } }] } };
+    expect([githubPr("github.com", pr, 777).ci.state, githubPr("github.com", pr).ci.state]).toEqual(["passed", "running"]);
     r.done();
   });
 

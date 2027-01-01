@@ -2,7 +2,7 @@ import type { Workspace } from "../config";
 import { HttpError } from "../exec";
 import { ciOf, isBot } from "../prs/next";
 import type { CheckState, PrCheck, PrInfo, PrReviewer, PrState, ReviewState } from "../shared/prs";
-import { failure, ghRef, githubToken, parseGitHubRef, scopeQuery, send } from "./github";
+import { failure, ghRef, githubToken, ownCheck, parseGitHubRef, scopeQuery, send } from "./github";
 import type { PullQuery } from "./types";
 
 // GitHub for the PR pages (T-02): one GraphQL search covers a repo's PRs, or the account's
@@ -21,7 +21,7 @@ fragment F on PullRequest {
   latestOpinionatedReviews(first: 20) { nodes { author { login avatarUrl } state } }
   reviewThreads(first: 100) { totalCount nodes { isResolved } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename
-    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } }
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { app { databaseId } workflowRun { workflow { name } } } }
     ... on StatusContext { context state targetUrl createdAt } } } } } } }
 }`;
 
@@ -109,11 +109,11 @@ function reviewOf(n: any): PrInfo["review"] {
 
 const MERGE_STATE: Record<string, NonNullable<PrInfo["merge_state"]>> = { CLEAN: "clean", HAS_HOOKS: "clean", BEHIND: "behind", BLOCKED: "blocked", UNSTABLE: "unstable" };
 
-/** One GraphQL PullRequest node → PrInfo. Exported for tests. */
-export function githubPr(host: string, n: any): PrInfo {
+/** One GraphQL PullRequest node → PrInfo. `app`: the workspace's own. Exported for tests. */
+export function githubPr(host: string, n: any, app?: number): PrInfo {
   const repo: string = n.repository.nameWithOwner;
   const [owner, name] = repo.split("/");
-  const contexts = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [];
+  const contexts = (n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []).filter((c: any) => !ownCheck(app, c?.name, c?.checkSuite?.app?.databaseId));
   const threads = n.reviewThreads?.nodes ?? [];
   const login = n.author?.login ?? "ghost";
   return {
@@ -182,7 +182,7 @@ export async function githubPulls(w: Workspace, q: PullQuery): Promise<PrInfo[]>
   do {
     type Page = { search: { pageInfo: { hasNextPage: boolean; endCursor: string }; nodes: any[] } };
     const page: Page = await graphql<Page>(host, auth, SEARCH, { q: query, first: Math.min(PAGE, q.limit), after });
-    for (const n of page.search.nodes) if (n?.number) out.push(githubPr(host, n));
+    for (const n of page.search.nodes) if (n?.number) out.push(githubPr(host, n, w.github.app?.id));
     after = page.search.pageInfo.hasNextPage ? page.search.pageInfo.endCursor : null;
   } while (after && out.length < q.limit);
   return out.slice(0, q.limit);
@@ -214,7 +214,7 @@ export async function githubPullsByRef(w: Workspace, refs: string[]): Promise<Pr
         parts.push(`r${r++}: repository(owner: ${JSON.stringify(g.owner)}, name: ${JSON.stringify(repo)}) { ${prs} }`);
       }
       const data = await graphql<Record<string, Record<string, any> | null>>(g.host, auth, `query { ${parts.join("\n")} }\n${FIELDS}`, {});
-      for (const repoNode of Object.values(data ?? {})) for (const n of Object.values(repoNode ?? {})) if (n?.number) out.push(githubPr(g.host, n));
+      for (const repoNode of Object.values(data ?? {})) for (const n of Object.values(repoNode ?? {})) if (n?.number) out.push(githubPr(g.host, n, w.github.app?.id));
     }
   }
   return out;
