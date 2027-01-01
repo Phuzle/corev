@@ -74,8 +74,8 @@ export class FakeHub {
   close(n: number, merged = false) {
     Object.assign(this.pulls.find((x) => x.number === n)!, { state: "closed", merged, updated: this.clock++ });
   }
-  /** The check on a commit as GitHub shows it: the latest one. */
-  check = (s: string) => this.statuses.findLast((x) => x.sha === s)?.state;
+  /** The check for a branch pattern on a commit as GitHub shows it: the latest one. */
+  check = (s: string, branch = "main") => this.statuses.findLast((x) => x.sha === s && x.context === `corev/approvals (${branch})`)?.state;
   writes = () => this.seen.filter((s) => s.method !== "GET" && !/access_tokens$|installation\/token$/.test(s.path));
 
   fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {

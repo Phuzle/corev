@@ -4,26 +4,27 @@ import { pool } from "../../providers/host";
 import { appReadToken, nextLink, rest, send, failure, withScopedToken } from "../../providers/github";
 import { holdBackground } from "../../worker/background";
 import { inWorker, tenant } from "../../worker/context";
-import { countPull, githubSource, isMet, ownApprovals, type Pull, pullOf, refOf } from "./count";
+import { type Counted, countPull, githubSource, isMet, ownApprovals, type Pull, pullOf, refOf } from "./count";
 import { people } from "./people";
 import { branchMatches, listRules } from "./rules";
 
-// corev's check on GitHub, "corev/approvals", for repos where an admin made GitHub ask for it
+// corev's check on GitHub, "corev/approvals (main)", for repos where an admin made GitHub ask for it
 // (enforce.ts). It is a commit status: pending until every rule is met, then success. A commit without
 // one can't merge, so corev being down, or an error here, holds a merge back and never lets one through.
+// A status belongs to a commit, not to a branch, so each branch pattern has a check of its own: one that is
+// green for release/* says nothing about main.
 
-export const CONTEXT = "corev/approvals";
+export const contextOf = (branch: string) => `corev/approvals (${branch})`;
 
 /** What an admin turned on for one repo: kv "approvals.enforced:<repo key>". */
 export interface Enforcement {
   key: string;
-  /** turning_on: corev was writing the ruleset, and may not have finished. */
+  /** turning_on: corev was writing the rulesets, and may not have finished. */
   state: "turning_on" | "on";
-  ruleset_id: number | null;
-  /** The GitHub App the ruleset takes the check from. */
+  /** Branch pattern → corev's ruleset for it; null until GitHub has answered. */
+  rulesets: Record<string, number | null>;
+  /** The GitHub App the rulesets take the check from. */
   app: number;
-  /** Branch patterns in the ruleset. */
-  branches: string[];
   by: string;
   at: number;
 }
@@ -87,27 +88,47 @@ const ofApprovals = (have: number, need: number) => `${have} of ${need} approval
 /** A PR's number, or a commit. */
 type Spot = number | string;
 
-const covered = (branches: string[], base: string) => branches.some((b) => branchMatches(b, base));
+/** One check: a commit and the branch pattern it is for. Neither has a space in it. */
+const checkId = (sha: string, branch: string) => `${sha} ${branch}`;
+export const shaOf = (id: string) => id.slice(0, id.indexOf(" "));
+const branchOf = (id: string) => id.slice(id.indexOf(" ") + 1);
 
-/** Where every open PR into `branches` stands, by commit; `failed`: the commits it couldn't count. One commit has one status, so all of its PRs have to be met. */
+/** The checks a PR needs, by id, with every open PR that needs the same one. */
+function checksOf(pulls: Pull[], branches: string[]): Map<string, Pull[]> {
+  const out = new Map<string, Pull[]>();
+  for (const p of pulls)
+    for (const b of branches)
+      if (branchMatches(b, p.base)) {
+        const id = checkId(p.head_sha, b);
+        out.set(id, [...(out.get(id) ?? []), p]);
+      }
+  return out;
+}
+
+/** What each check says now; `failed`: the ones corev couldn't count. Two PRs that need the same check both have to be met. */
 export async function judge(w: Workspace, pulls: Pull[], branches: string[], only?: Set<Spot>): Promise<{ verdicts: Map<string, Verdict>; failed: string[] }> {
   const [rules, who] = await Promise.all([listRules(), people(w, true)]);
   const from = githubSource(w, true);
-  const shas = new Map<string, Pull[]>();
-  for (const p of pulls) if (covered(branches, p.base)) shas.set(p.head_sha, [...(shas.get(p.head_sha) ?? []), p]);
+  // A base can match several patterns: counted once.
+  const counts = new Map<Pull, Promise<Counted[]>>();
+  const count = (p: Pull) => {
+    const c = counts.get(p) ?? ownApprovals(refOf(w.github.host, p), who).then((own) => countPull(p, rules, who, from, own));
+    counts.set(p, c);
+    return c;
+  };
   const verdicts = new Map<string, Verdict>();
   const failed: string[] = [];
-  const todo = [...shas].filter(([sha, ps]) => !only || only.has(sha) || ps.some((p) => only.has(p.number)));
-  await pool(todo, 6, async ([sha, ps]) => {
+  const todo = [...checksOf(pulls, branches)].filter(([id, ps]) => !only || only.has(shaOf(id)) || ps.some((p) => only.has(p.number)));
+  await pool(todo, 6, async ([id, ps]) => {
     try {
-      const counted = (await Promise.all(ps.map(async (p) => countPull(p, rules, who, from, await ownApprovals(refOf(w.github.host, p), who))))).flat();
+      const counted = (await Promise.all(ps.map(count))).flat();
       const open = counted.filter((c) => c.have < c.need);
-      verdicts.set(sha, {
+      verdicts.set(id, {
         state: isMet(counted) ? "success" : "pending",
         text: !counted.length ? "No approval rule applies to this" : !open.length ? "Approved as the rules ask" : counted.length === 1 ? `${ofApprovals(open[0]!.have, open[0]!.need)}` : `${counted.length - open.length} of ${counted.length} approval rules met`,
       });
     } catch (e) {
-      failed.push(sha);
+      failed.push(id);
       console.error(`[approvals] ${ps.map((p) => `${p.key}#${p.number}`).join(", ")}:`, (e as Error).message);
     }
   });
@@ -128,7 +149,7 @@ function inTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** What corev last set on a commit, by commit. UNSURE: it asked, and doesn't know whether GitHub took it. */
+/** What corev last set, by check. UNSURE: it asked, and doesn't know whether GitHub took it. */
 type Posted = Record<string, string>;
 const UNSURE = "?";
 const postedOf = async (key: string) => (await tenant().store.get<Posted>(POSTED + key.toLowerCase())) ?? {};
@@ -136,7 +157,7 @@ const postedOf = async (key: string) => (await tenant().store.get<Posted>(POSTED
 const markOf = (app: number, v: Verdict) => `${app}|${v.state}|${v.text}`;
 const maybeGreen = (mark: string) => !mark.includes("|pending|");
 
-/** Since when corev can't count something: "<repo key>|<commit>", or "<repo key>|" for its open PRs. */
+/** Since when corev can't count something: "<repo key>|<check>", or "<repo key>|" for its open PRs. */
 const missing = new Map<string, number>();
 const PATIENCE_MS = 30_000;
 /** Has this failed for a while, so that an old green check can't be trusted any more? */
@@ -155,77 +176,78 @@ export function refresh(key: string, only?: Set<Spot>): Promise<string[]> {
     if (!e) return [];
     const w = await getWorkspace(tenant().id);
     const app = w.github.app?.id ?? 0;
-    const id = `${w.id}|${key.toLowerCase()}|`;
+    const repo = `${w.id}|${key.toLowerCase()}|`;
     const { store } = tenant();
+    const branches = Object.keys(e.rulesets);
     const at = POSTED + key.toLowerCase();
     const posted = { ...(await postedOf(key)) };
     const [o, r] = nameOf(key);
     let unlisted: unknown;
     const pulls = await openPulls(w, key).catch((err) => {
-      if (!tooLong(id)) throw err;
+      if (!tooLong(repo)) throw err;
       unlisted = err;
       return null;
     });
-    if (pulls) missing.delete(id);
-    const { verdicts, failed } = pulls ? await judge(w, pulls, e.branches, only) : { verdicts: new Map<string, Verdict>(), failed: Object.keys(posted) };
-    for (const sha of verdicts.keys()) missing.delete(id + sha);
-    for (const sha of failed) if (maybeGreen(posted[sha] ?? UNSURE) && (!pulls || tooLong(id + sha))) verdicts.set(sha, UNCOUNTED);
-    const todo = [...verdicts].filter(([sha, v]) => posted[sha] !== markOf(app, v));
+    if (pulls) missing.delete(repo);
+    const { verdicts, failed } = pulls ? await judge(w, pulls, branches, only) : { verdicts: new Map<string, Verdict>(), failed: Object.keys(posted) };
+    for (const id of verdicts.keys()) missing.delete(repo + id);
+    for (const id of failed) if (maybeGreen(posted[id] ?? UNSURE) && (!pulls || tooLong(repo + id))) verdicts.set(id, UNCOUNTED);
+    const todo = [...verdicts].filter(([id, v]) => posted[id] !== markOf(app, v));
 
     // A commit that left: closed, pushed over, or moved to another branch. Left green, it could be opened
     // again and merged before corev looks, whatever happened to its approvals in between.
-    const heads = new Set(pulls?.filter((p) => covered(e.branches, p.base)).map((p) => p.head_sha));
-    const left = pulls ? Object.keys(posted).filter((sha) => !heads.has(sha)) : [];
-    for (const sha of left) if (!maybeGreen(posted[sha]!)) delete posted[sha];
-    await pool(left.filter((sha) => posted[sha]), 4, async (sha) => {
+    const needed = checksOf(pulls ?? [], branches);
+    const left = pulls ? Object.keys(posted).filter((id) => !needed.has(id)) : [];
+    for (const id of left) if (!maybeGreen(posted[id]!)) delete posted[id];
+    await pool(left.filter((id) => posted[id]), 4, async (id) => {
       try {
-        const now = await leftAs(w, o, r, sha, e.branches);
-        if (now === "merged") delete posted[sha];
-        else if (now === "open") failed.push(sha);
-        else todo.push([sha, { state: "pending", text: "Not in an open pull request" }]);
+        const now = await leftAs(w, o, r, shaOf(id), branchOf(id));
+        if (now === "merged") delete posted[id];
+        else if (now === "open") failed.push(id);
+        else todo.push([id, { state: "pending", text: "Not in an open pull request here" }]);
       } catch (err) {
-        failed.push(sha);
-        console.error(`[approvals] ${key}@${sha.slice(0, 7)}:`, (err as Error).message);
+        failed.push(id);
+        console.error(`[approvals] ${key}@${id.slice(0, 7)}:`, (err as Error).message);
       }
     });
 
     if (todo.length) {
       // Saved before asking: an answer that is lost, or a worker that stops here, must not leave a green
       // check that corev takes for the old one.
-      for (const [sha] of todo) posted[sha] = UNSURE;
+      for (const [id] of todo) posted[id] = UNSURE;
       await store.set(at, posted);
       await withScopedToken(w, o, r, { statuses: "write", metadata: "read" }, (token) =>
-        pool(todo, 4, async ([sha, v]) => {
+        pool(todo, 4, async ([id, v]) => {
           try {
-            await rest(w.github.host, token, "POST", `/repos/${o}/${r}/statuses/${sha}`, { body: { state: v.state, context: CONTEXT, description: v.text } });
-            posted[sha] = markOf(app, v);
+            await rest(w.github.host, token, "POST", `/repos/${o}/${r}/statuses/${shaOf(id)}`, { body: { state: v.state, context: contextOf(branchOf(id)), description: v.text } });
+            posted[id] = markOf(app, v);
           } catch (err) {
-            if (left.includes(sha) && noCommit(err)) {
-              delete posted[sha];
+            if (left.includes(id) && noCommit(err)) {
+              delete posted[id];
               return;
             }
-            failed.push(sha);
-            console.error(`[approvals] posting the check on ${key}@${sha.slice(0, 7)}:`, (err as Error).message);
+            failed.push(id);
+            console.error(`[approvals] posting the check on ${key}@${id.slice(0, 7)}:`, (err as Error).message);
           }
         }),
       );
     }
     await store.set(at, posted);
     if (!pulls) throw unlisted;
-    return [...new Set(failed)];
+    return [...new Set(failed.map(shaOf))];
   });
 }
 
 /** GitHub doesn't have this commit any more. */
 const noCommit = (e: unknown) => e instanceof HttpError && (e.status === 404 || e.status === 422);
 
-/** What became of a commit that no open PR corev listed has as its head. */
-async function leftAs(w: Workspace, o: string, r: string, sha: string, branches: string[]): Promise<"merged" | "open" | "gone"> {
+/** What became of a commit that no open PR into `branch` has as its head, as far as corev saw. */
+async function leftAs(w: Workspace, o: string, r: string, sha: string, branch: string): Promise<"merged" | "open" | "gone"> {
   const list: any[] = await rest(w.github.host, await appReadToken(w, o, r), "GET", `/repos/${o}/${r}/commits/${sha}/pulls?per_page=100`).catch((e) => {
     if (noCommit(e)) return [];
     throw e;
   });
-  const mine = list.filter((x) => x.head?.sha === sha && covered(branches, x.base?.ref ?? ""));
+  const mine = list.filter((x) => x.head?.sha === sha && branchMatches(branch, x.base?.ref ?? ""));
   // Opened again while corev was reading: for the next look.
   if (mine.some((x) => x.state === "open")) return "open";
   return mine.some((x) => x.merged_at) ? "merged" : "gone";
@@ -300,7 +322,7 @@ async function look(key: string): Promise<void> {
   } else if (res.status !== 304) {
     const list = (await res.json()) as any[];
     const answered = Date.parse(res.headers.get("date") ?? "");
-    const posted = await postedOf(key);
+    const posted = new Set<Spot>(Object.keys(await postedOf(key)).map(shaOf));
     let changed = 0;
     for (const x of list) {
       const now = [x.updated_at, x.state, x.head.sha, x.base.ref].join("|");
@@ -310,7 +332,7 @@ async function look(key: string): Promise<void> {
       changed++;
       // Its commits too: another PR can have the same one. A closed PR matters only for a commit corev has set its check on.
       const spots: Spot[] = [x.head.sha, ...(was ? [was.sha] : [])];
-      if (x.state === "open" || spots.some((s) => posted[s])) for (const s of [x.number, ...spots]) mine.again.add(s);
+      if (x.state === "open" || spots.some((s) => posted.has(s))) for (const s of [x.number, ...spots]) mine.again.add(s);
       mine.seen.set(x.number, { sha: x.head.sha, now });
     }
     // A whole page of changes: there may be more behind it.
@@ -318,7 +340,7 @@ async function look(key: string): Promise<void> {
     mine.etag = res.headers.get("etag") ?? undefined;
   }
   const green = began - mine.green > GREEN_MS;
-  if (green && !all) for (const [sha, mark] of Object.entries(await postedOf(key))) if (maybeGreen(mark)) mine.again.add(sha);
+  if (green && !all) for (const [id, mark] of Object.entries(await postedOf(key))) if (maybeGreen(mark)) mine.again.add(shaOf(id));
   if (all || blind || mine.again.size) {
     const todo = mine.again;
     mine.again = new Set();

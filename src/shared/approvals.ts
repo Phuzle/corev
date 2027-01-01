@@ -86,11 +86,16 @@ export interface EnforceResponse {
 export interface EnforcePlan {
   key: string;
   name: string;
-  action: "create" | "update";
+  /** Branch patterns your rules name. Each has a ruleset and a check of its own. */
   branches: string[];
+  /** Of those: where corev adds its ruleset, and where it corrects the one it has. */
+  add: string[];
+  fix: string[];
+  /** Patterns no rule names any more: corev deletes its ruleset. */
+  drop: string[];
   /** Rulesets there that corev didn't make and doesn't touch. */
   others: number;
-  /** Rules and checks other people added to corev's own ruleset, and people who may skip it: both stay. */
+  /** Rules and checks other people added to corev's own rulesets, and people who may skip it: both stay. */
   kept: number;
   /** Open pull requests that don't meet the rules now. */
   waiting: number;
