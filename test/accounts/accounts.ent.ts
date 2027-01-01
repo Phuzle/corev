@@ -6,7 +6,6 @@ import { type Actor, ROLE_PERMS } from "../../src/auth/rbac";
 import { withWho } from "../../src/auth/worker";
 import { updateWorkspace } from "../../src/config";
 import { seed } from "../../src/dev/seed";
-import { setOutboundResolver } from "../../src/policy/outbound";
 import { forgetPrs } from "../../src/prs/source";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
@@ -49,7 +48,6 @@ describe("in the worker", () => {
       if (m.t === "req") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: m.method === "policy.upper" || m.method === "members.hosts" ? [] : null }));
     }, id);
     setTenant({ id, store, hostCredentials: false, main, emit() {}, setBusy() {} });
-    setOutboundResolver(async () => ["140.82.121.4"]);
   });
   beforeEach(async () => {
     gh = new FakeGitHub();
@@ -65,7 +63,6 @@ describe("in the worker", () => {
   });
   afterAll(() => {
     globalThis.fetch = realFetch;
-    setOutboundResolver(null);
     clearTenant();
     store.close();
     control.close();

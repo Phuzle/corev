@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
+import { routes as account } from "@/pages/account/routes";
 import { routes as reviews } from "@/pages/reviews/routes";
 import { routes as prs } from "@/pages/prs/routes";
 import { routes as agents } from "@/pages/agents/routes";
@@ -19,7 +20,7 @@ function buildTree() {
   const ent = enterpriseUi();
   const invite: EnterpriseUi["inviteRoute"][] = ent ? [ent.inviteRoute] : [];
   const entWs: EnterpriseUi["wsRoutes"] = ent?.wsRoutes ?? [];
-  return rootRoute.addChildren([indexRoute, ...invite, wsRoute.addChildren([...reviews, ...prs, ...agents, ...skills, ...memory, ...connectors, ...repos, ...integrations, ...governance, ...settings, ...entWs])]);
+  return rootRoute.addChildren([indexRoute, ...invite, wsRoute.addChildren([...reviews, ...prs, ...agents, ...skills, ...memory, ...connectors, ...repos, ...integrations, ...governance, ...settings, ...account, ...entWs])]);
 }
 let routeTree: ReturnType<typeof buildTree> | undefined;
 

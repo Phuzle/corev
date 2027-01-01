@@ -1,6 +1,7 @@
-// The review panel of a pull request, read-only: what the host's rule still needs, people,
+// The review panel of a pull request: what the host's rule still needs, people,
 // corev's runs, threads. Each part of the answer (@shared/prs PrPanelResponse) says itself
-// when it couldn't be read, so one that fails leaves the others on screen.
+// when it couldn't be read, so one that fails leaves the others on screen. Reviewing, replying and
+// resolving as the person looking is ./act.tsx.
 import type { PanelList, PanelPart, PanelReviewer, PanelRule, PanelRun, PanelThread, PrPanelResponse, PrView } from "@shared/prs";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -41,6 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, qk, useWsQuery, wsPath } from "@/lib/client";
 import { useServerEvent } from "@/lib/events";
+import { type Acting, ThreadActions, useActing } from "./act";
 import { ago, hostName, initialsOf, plural } from "./lib";
 
 const good = "text-emerald-600 dark:text-emerald-400";
@@ -82,12 +84,15 @@ function usePanel(ws: string, ref: string) {
     if (s.refs.some((r) => r.toLowerCase() === ref.toLowerCase())) void qc.invalidateQueries({ queryKey: qk(ws, ...key) });
   });
   /** Reads the host again, past the cache. */
-  const again = async () => {
+  const again = async (): Promise<PrPanelResponse | null> => {
     setRetrying(true);
     try {
-      qc.setQueryData(qk(ws, ...key), await api<PrPanelResponse>(wsPath(ws, `${path}&refresh=1`)));
+      const now = await api<PrPanelResponse>(wsPath(ws, `${path}&refresh=1`));
+      qc.setQueryData(qk(ws, ...key), now);
+      return now;
     } catch (e) {
       toast.error("Couldn't load reviews", { description: (e as Error).message });
+      return null;
     } finally {
       setRetrying(false);
     }
@@ -100,6 +105,7 @@ function usePanel(ws: string, ref: string) {
 export function ReviewPanel({ ws, pr, action, onLeave }: { ws: string; pr: PrView; /** Starts a corev review; shown next to its runs. */ action: (again: boolean) => ReactNode; /** Called when a link leaves for another page. */ onLeave: () => void }) {
   const { q, again, retrying } = usePanel(ws, pr.ref);
   const host = hostName(pr.host);
+  const { acting, button, dialogs } = useActing(ws, pr, q.data, again);
   if (q.isPending) return <ReviewPanelSkeleton />;
   if (!q.data) {
     const status = (q.error as { status?: number } | null)?.status;
@@ -150,7 +156,7 @@ export function ReviewPanel({ ws, pr, action, onLeave }: { ws: string; pr: PrVie
               </Part>
             </Section>
           )}
-          <Section icon={UsersRound} title="People">
+          <Section icon={UsersRound} title="People" action={button}>
             <Part part={people} what="who reviewed this" {...problem}>
               {(d) => <People list={d} />}
             </Part>
@@ -177,7 +183,8 @@ export function ReviewPanel({ ws, pr, action, onLeave }: { ws: string; pr: PrVie
         </Part>
       </Section>
 
-      {!down && <Threads part={threads} {...problem} />}
+      {!down && <Threads part={threads} acting={acting} {...problem} />}
+      {dialogs}
     </div>
   );
 }
@@ -383,7 +390,7 @@ function Run({ ws, r, onLeave }: { ws: string; r: PanelRun; onLeave: () => void 
 
 // ---------------------------------------------------------------- threads
 
-function Threads({ part, ...problem }: { part: PanelPart<PanelList<PanelThread>>; host: string; retry: () => void; busy: boolean }) {
+function Threads({ part, acting, ...problem }: { part: PanelPart<PanelList<PanelThread>>; acting: Acting | null; host: string; retry: () => void; busy: boolean }) {
   const { host } = problem;
   const all = part.state === "ok" ? part.data.items : [];
   const of = (s: PanelThread["state"]) => all.filter((t) => t.state === s);
@@ -399,14 +406,14 @@ function Threads({ part, ...problem }: { part: PanelPart<PanelList<PanelThread>>
             ) : unknown.length === all.length ? (
               <ul className="divide-y rounded-lg border">
                 {all.map((t) => (
-                  <ThreadRow key={t.id} t={t} host={host} />
+                  <ThreadRow key={t.id} t={t} host={host} acting={acting} />
                 ))}
               </ul>
             ) : (
               <div className="space-y-2">
-                <ThreadGroup title="Open" icon={CircleDot} tone={warn} threads={open} host={host} startOpen />
-                <ThreadGroup title="Resolved" icon={CircleCheck} tone={good} threads={resolved} host={host} />
-                {unknown.length > 0 && <ThreadGroup title="Not known" icon={CircleDashed} tone={muted} threads={unknown} host={host} />}
+                <ThreadGroup title="Open" icon={CircleDot} tone={warn} threads={open} host={host} acting={acting} startOpen />
+                <ThreadGroup title="Resolved" icon={CircleCheck} tone={good} threads={resolved} host={host} acting={acting} />
+                {unknown.length > 0 && <ThreadGroup title="Not known" icon={CircleDashed} tone={muted} threads={unknown} host={host} acting={acting} />}
               </div>
             )}
             <Cut list={d} one="thread" />
@@ -417,7 +424,7 @@ function Threads({ part, ...problem }: { part: PanelPart<PanelList<PanelThread>>
   );
 }
 
-function ThreadGroup({ title, icon: Icon, tone, threads, host, startOpen }: { title: string; icon: LucideIcon; tone: string; threads: PanelThread[]; host: string; startOpen?: boolean }) {
+function ThreadGroup({ title, icon: Icon, tone, threads, host, acting, startOpen }: { title: string; icon: LucideIcon; tone: string; threads: PanelThread[]; host: string; acting: Acting | null; startOpen?: boolean }) {
   const [wanted, setOpen] = useState(!!startOpen);
   const open = wanted && threads.length > 0;
   return (
@@ -430,7 +437,7 @@ function ThreadGroup({ title, icon: Icon, tone, threads, host, startOpen }: { ti
       <CollapsibleContent>
         <ul className="divide-y border-t">
           {threads.map((t) => (
-            <ThreadRow key={t.id} t={t} host={host} />
+            <ThreadRow key={t.id} t={t} host={host} acting={acting} />
           ))}
         </ul>
       </CollapsibleContent>
@@ -438,7 +445,7 @@ function ThreadGroup({ title, icon: Icon, tone, threads, host, startOpen }: { ti
   );
 }
 
-function ThreadRow({ t, host }: { t: PanelThread; host: string }) {
+function ThreadRow({ t, host, acting }: { t: PanelThread; host: string; acting: Acting | null }) {
   const who = t.corev ? "corev" : `@${t.author || "unknown"}`;
   const where = t.file ? `${t.file}${t.line ? `:${t.line}` : ""}` : "the whole pull request";
   return (
@@ -457,6 +464,7 @@ function ThreadRow({ t, host }: { t: PanelThread; host: string }) {
         <p className="text-xs break-words text-muted-foreground">
           {who} · <span className={cn(t.file && "font-mono")}>{where}</span>
         </p>
+        {acting && <ThreadActions t={t} acting={acting} />}
       </div>
       {t.url && (
         <Tooltip>

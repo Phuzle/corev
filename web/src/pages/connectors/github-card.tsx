@@ -1,7 +1,7 @@
 import type { GhLoginState, GitHubAppInstallsResponse, GitHubInstallation, HostIdentity, WorkspaceSettings } from "@shared/connections";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bot, Building2, CircleAlert, ExternalLink, KeyRound, ListChecks, Lock, LogIn, LogOut, Plus, Power, RefreshCw, Save, Search, Settings, Terminal, Trash2, User, X } from "lucide-react";
+import { Bot, Building2, CircleAlert, ExternalLink, KeyRound, ListChecks, Lock, LogIn, LogOut, Plus, Power, RefreshCw, Save, Search, Settings, Terminal, Trash2, User, UserRound, UserRoundX, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BrandIcon } from "@/components/brand-icon";
@@ -150,6 +150,13 @@ export function GitHubCard({ ws, w, who, idLoading, retest, testing }: { ws: str
                   <Code>{app.id}</Code>
                 </Kv>
               </div>
+              {!app.people && (
+                <Alert>
+                  <UserRoundX />
+                  <AlertTitle>People can't review from corev with this app</AlertTitle>
+                  <AlertDescription>It was created before they could connect their own accounts. Forget it, then create a new one.</AlertDescription>
+                </Alert>
+              )}
               <AppInstalls ws={ws} />
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" asChild>
@@ -162,6 +169,13 @@ export function GitHubCard({ ws, w, who, idLoading, retest, testing }: { ws: str
                     <Settings data-icon="inline-start" /> App settings <ExternalLink data-icon="inline-end" />
                   </a>
                 </Button>
+                {app.people && actor === "app" && (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link to="/w/$ws/git-accounts" params={{ ws }}>
+                      <UserRound data-icon="inline-start" /> Your account
+                    </Link>
+                  </Button>
+                )}
                 <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setForget(true)}>
                   <Trash2 data-icon="inline-start" /> Forget app
                 </Button>
