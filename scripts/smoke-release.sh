@@ -1,6 +1,6 @@
 #!/bin/sh
 # Unpacks this platform's archives of both editions from a release-build.sh folder and checks
-# that each binary reports its edition and serves /healthz.
+# that each binary reports its edition, can parse code and serves /healthz.
 # usage: scripts/smoke-release.sh <dist/release> <os>_<arch>   (e.g. linux_amd64, windows_amd64)
 set -eu
 dir=$1
@@ -33,6 +33,9 @@ for bin in corev corev-enterprise; do
     *) echo "expected \"$bin …\" from $exe --version" >&2; exit 1 ;;
   esac
   [ -f "$tmp/$name/LICENSE" ] || { echo "$name has no LICENSE" >&2; exit 1; }
+  [ -f "$tmp/$name/THIRD_PARTY_NOTICES.md" ] || { echo "$name has no THIRD_PARTY_NOTICES.md" >&2; exit 1; }
+  # The code parser is WebAssembly inside the binary: read a file of each language with it.
+  "$b" parser-check
   if [ "$bin" = corev-enterprise ]; then
     [ -f "$tmp/$name/LICENSE-ENTERPRISE" ] || { echo "$name has no LICENSE-ENTERPRISE" >&2; exit 1; }
     # Hex, not base64: Git Bash on Windows rewrites a value starting with "/" as a path for .exe files.

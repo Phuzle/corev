@@ -27,6 +27,7 @@ RUN apt-get update \
  && useradd --create-home --uid 10001 corev \
  && mkdir /data && chown corev /data
 COPY --from=build /out/corev /usr/local/bin/corev
+COPY LICENSE LICENSE-ENTERPRISE THIRD_PARTY_NOTICES.md /usr/share/doc/corev/
 # The Enterprise binary answers to both names.
 RUN if [ "$EDITION" = enterprise ]; then ln -s corev /usr/local/bin/corev-enterprise; fi
 LABEL org.opencontainers.image.title="corev" \
