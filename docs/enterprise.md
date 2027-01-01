@@ -250,6 +250,7 @@ Each org member has one role. The roles nest: each one has everything the one be
 | `memory.approve` | yes | yes | yes | | |
 | `members.manage` | yes | yes | | | |
 | `policy.manage` | yes | yes | | | |
+| `approvals.manage` | yes | yes | | | |
 | `connectors.manage` | yes | yes | | | |
 | `integrations.manage` | yes | yes | | | |
 | `audit.view` | yes | yes | | | |
@@ -275,6 +276,7 @@ What each permission allows:
 | `connectors.manage` | Org settings, model connectors and prices, git host accounts, the GitHub App |
 | `integrations.manage` | Alert channels and subscriptions, org email, chat apps, issue trackers, the MCP call log |
 | `policy.manage` | Policies at org, team and repo level; member budgets; MCP settings |
+| `approvals.manage` | [Approval rules](#approval-rules), and enforcing them on GitHub |
 | `members.manage` | Members, teams, invites, allowed domains and auto-join; see and revoke anyone's API tokens |
 | `audit.view` | The org audit log |
 | `mcp.use` | corev's MCP server |
@@ -283,6 +285,51 @@ What each permission allows:
 Checks that take a repo (`review.*`, setup, triggers) also need the repo to be in the member's teams. Every call into an org's worker is checked against a table of methods and the permission each needs; a method missing from the table is refused.
 
 Instance admin is not a role: it is a flag on the person, for the instance settings above. See [users and instance admins](#users-and-instance-admins).
+
+## Approval rules
+
+**Organization → Approval rules** says who has to approve a pull request before it merges. corev's own reviews never count: only people approve.
+
+A rule has:
+
+- where it applies: the organization, the repositories of one team, or one repository;
+- the branches pull requests merge into, such as `main` or `release/*` (a `*` stands for any text without a `/`), and optionally files: the rule then applies only when one of them changes;
+- how many approvals it needs, 1 to 6, from anyone who can write to the repository or from teams and people you pick;
+- **Ask again after new commits**: only approvals of the latest commit count (on by default);
+- **Count the author's own approval** (off by default). GitHub never lets authors approve, so they do it in corev, and it counts for this rule only.
+
+Every rule that applies has to be met. The review panel of a pull request shows each one, who approved, and which approvals don't count and why. Everyone can read the rules; changing them needs `approvals.manage` and a signed-in person, and each change is in the audit log.
+
+What counts:
+
+- corev reads approvals from GitHub, so it doesn't matter where someone approved. Each person counts once, and a dismissed approval doesn't count.
+- For teams and people you pick, corev matches the GitHub account someone signed in with or [connected](git-hosts.md#review-as-yourself), by GitHub's number for it and not by name. An approval from an account it can't match doesn't count. Members who left, are suspended or are Viewers don't count either.
+- Someone who asks for changes doesn't hold back a rule, and someone who pushed commits to another person's pull request can still approve it.
+
+Approval rules work with GitHub for now.
+
+### Enforce on GitHub
+
+On its own a rule shows what is missing but stops nobody. **Enforce on GitHub** makes GitHub hold back the merge, one repository at a time. It needs the workspace's own [GitHub App](git-hosts.md#github-app) with two more permissions, Administration and Commit statuses (both read and write), which an owner accepts on GitHub.
+
+Before it writes anything, corev shows what it will change and how many open pull requests will have to wait. It then:
+
+1. puts its check, `corev/approvals`, on the open pull requests;
+2. adds a ruleset called `corev approvals` on the branches your rules name. It requires this check, from corev's app only, and a pull request, and it blocks force pushes and deleting these branches.
+
+It touches no other ruleset, and keeps rules and checks that other people add to its own. **Stop** deletes its ruleset, unless other people added something to it. If corev has no access to the repository any more, **Stop** asks whether to drop its record only; you then delete the ruleset on GitHub yourself. If someone changes or deletes it on GitHub, or your rules name other branches, the page says so and offers to put it right.
+
+Know before you turn it on:
+
+- If corev is down or can't reach GitHub, the check can't turn green and merges wait. A check that is already green stays green until corev can reach GitHub again. An admin can turn the ruleset off on GitHub.
+- Nobody can push straight to these branches, force push or delete them, also branches like `release/1` that a pattern covers.
+- Creating a branch isn't checked. Anyone who can write to the repository can make a new branch that a pattern such as `release/*` covers, with anything in it.
+- corev looks for changes every 45 seconds, and sooner with a [webhook](git-hosts.md#triggers), so a check can be that far behind. When someone loses access to the repository, their approvals stop counting within about ten minutes for a rule that asks for anyone who can write. Teams and people you pick count while they are active members of the organization in corev, whatever their access on GitHub.
+- When corev can't count a pull request's approvals for more than a moment, its check goes back to waiting.
+- GitHub keeps a check per commit, not per branch. Where your rules cover several branches or a pattern, anyone who can write to the repository can get around them: they make a branch that the pattern covers, get a green check there, sometimes without any approval, and merge the same commit into another covered branch before corev looks. If you need to rule this out, let the rules for a repository name one branch only, the same one in all of them, such as `main`.
+- corev can check up to 3,000 open pull requests in a repository, and up to 5,000 reviews on one. Above that, checks go back to waiting.
+- A branch with GitHub's merge queue can't be enforced yet.
+- If you forget the GitHub App, or change the GitHub address, GitHub would wait forever. corev refuses both until you stop enforcing. Before you delete an organization or remove corev, stop enforcing too, or delete the rulesets on GitHub.
 
 ## Policies
 
