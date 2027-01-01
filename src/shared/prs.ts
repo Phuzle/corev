@@ -198,6 +198,34 @@ export interface PanelRun {
   findings: Partial<Record<"critical" | "major" | "minor" | "nit", number>>;
 }
 
+/** What the asker can do on this PR with their own account. */
+export interface PanelAct {
+  /**
+   * ready: their account is connected. connect / expired: they have to (again). no_app / old_app: the
+   * workspace needs a (new) GitHub App of its own. no: nothing to offer (another host, no permission,
+   * turned off by policy).
+   */
+  state: "ready" | "connect" | "expired" | "no_app" | "old_app" | "no";
+  /** Their login there, when known. */
+  login: string | null;
+  /** They wrote this pull request. */
+  own: boolean;
+}
+
+export type PrVerdict = "approve" | "changes" | "comment";
+
+/** prs.act.review: POST /prs/pr/review */
+export interface PrReviewRequest {
+  ref: string;
+  verdict: PrVerdict;
+  body: string;
+  /** The commit the person looked at. Answers 412 when the PR has a newer one. */
+  head_sha: string;
+}
+export interface PrReviewResult {
+  url: string | null;
+}
+
 /** prs.panel: who reviewed one PR, what its host still asks for, corev's runs, and its threads. */
 export interface PrPanelResponse {
   ref: string;
@@ -208,6 +236,9 @@ export interface PrPanelResponse {
   rules: PanelPart<PanelRules>;
   runs: PanelPart<PanelList<PanelRun>>;
   threads: PanelPart<PanelList<PanelThread>>;
+  act: PanelAct;
+  /** The head commit when the host was read; "" when it couldn't be. */
+  head_sha: string;
   /** ms since epoch: when the host was read. */
   fetched_at: number;
 }

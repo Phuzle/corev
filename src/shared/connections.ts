@@ -132,6 +132,8 @@ export interface GitHubAppInfo {
   name: string;
   owner: string;
   html_url: string;
+  /** People can connect their own account through it. False: made before corev could do that. */
+  people: boolean;
 }
 
 /** One repo an installation of the workspace's GitHub App can see. */

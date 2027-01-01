@@ -203,14 +203,15 @@ export function memberRoutes(app: Hono, d: EnterpriseDeps) {
       await db.delete(mem).where(ofMember(ws, t.user_id));
       return n;
     });
-    // Their GitHub token for publishing skills goes too. The org's worker holds it.
-    // It is theirs alone and nobody else can use it, but it shouldn't stay: a busy worker is asked again.
-    const forget = (again: number[]): Promise<unknown> =>
-      d.sup.call(ws, "skills.publish.forget", { user: t.user_id, by: a.name }).catch((e) => {
-        console.error("[members] forgetting a publish token:", (e as Error).message);
-        if (again.length) setTimeout(() => void forget(again.slice(1)), again[0]).unref();
+    // Their own GitHub sign-ins go too: the account they review with, and the token for publishing skills.
+    // The org's worker holds them. They are theirs alone and nobody else can use them, but they shouldn't
+    // stay: a busy worker is asked again.
+    const forget = (method: string, again: number[]): Promise<unknown> =>
+      d.sup.call(ws, method, { user: t.user_id, by: a.name }).catch((e) => {
+        console.error(`[members] ${method}:`, (e as Error).message);
+        if (again.length) setTimeout(() => void forget(method, again.slice(1)), again[0]).unref();
       });
-    void forget([2_000, 30_000, 300_000]);
+    for (const m of ["accounts.forget", "skills.publish.forget"]) void forget(m, [2_000, 30_000, 300_000]);
     audit(c, self ? "member.left" : "member.removed", t.email, { role: t.role, ...(revoked ? { tokens_revoked: revoked } : {}) }, ws);
     return c.json({ ok: true });
   });

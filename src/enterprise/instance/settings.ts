@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { HttpError } from "../../exec";
-import { IS_DEV } from "../../edition";
+import { requestOrigin } from "../../origin";
 import {
   OIDC_PRESETS,
   type OidcPreset,
@@ -81,25 +81,8 @@ export const clientSecretName = (providerId: string) => `signin.${providerId}.cl
 
 // ---- this instance's address
 
-/**
- * Where people open corev: the admin-set public URL, else the request's origin. The Host
- * header has already passed the allowed-hosts check. In source checkouts the page runs on
- * Vite's port and proxies /api, so the browser's Origin (same host name) wins there.
- */
-export async function instanceBaseUrl(control: ControlStore, c: Context): Promise<string> {
-  const set = (await signInSettings(control)).public_url;
-  if (set) return set;
-  const host = c.req.header("host") ?? "corev.localhost";
-  const https = new URL(c.req.url).protocol === "https:" || (process.env.COREV_TRUST_PROXY === "1" && c.req.header("x-forwarded-proto") === "https");
-  const own = `${https ? "https" : "http"}://${host}`;
-  if (IS_DEV) {
-    const origin = c.req.header("origin") ?? (c.req.header("referer") ? new URL(c.req.header("referer")!).origin : "");
-    try {
-      if (origin && new URL(origin).hostname === new URL(own).hostname) return origin;
-    } catch {}
-  }
-  return own;
-}
+/** Where people open corev: the admin-set public URL, else the request's origin. */
+export const instanceBaseUrl = async (control: ControlStore, c: Context): Promise<string> => requestOrigin(c, (await signInSettings(control)).public_url);
 
 export const callbackUrl = (base: string, providerId: string) => `${base}/api/auth/${encodeURIComponent(providerId)}/callback`;
 
