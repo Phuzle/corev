@@ -50,7 +50,7 @@ On GitHub, **Your review** on the review panel approves, requests changes or com
 - corev uses your account only when you click. No agent, trigger, chat command, API token or MCP client can, and nobody else can either, admins included.
 - It reaches only what both you and the app can: repositories where the app is installed and you have access.
 - Your review goes on the commit you were looking at. If new commits came meanwhile, nothing is posted and corev shows you what changed.
-- GitHub doesn't let anyone approve their own pull request or request changes on it; you can comment.
+- GitHub doesn't let anyone approve their own pull request or request changes on it; you can comment. In Enterprise an [approval rule](enterprise.md#approval-rules) can count your own approval, in corev only.
 
 The **Review as yourself** policy (`review.act_as_self`, on by default) turns this off for an organization, a team or a repo. Enterprise also needs the `review.act` permission. Each action is in the audit log with who did it.
 
@@ -107,6 +107,8 @@ The app asks for these permissions:
 The app's own webhook is off. Reviews start when you ask, by polling, or through a repo webhook you add (see [Triggers](#triggers)). Under **Repos corev reviews** you can narrow which of the app's repos show up in your lists and can be polled.
 
 The app also lets people [connect their own account](#review-as-yourself). GitHub sends them back to the address corev had when the app was created: if that address changes, create the app again.
+
+To let corev-enterprise [enforce approval rules on GitHub](enterprise.md#enforce-on-github), tick **Let corev enforce approval rules** when you create the app. It then also asks for Administration (read and write), and for Commit statuses with write. You can add both to an existing app later.
 
 An app made with an older corev may lack some of these. Add them to the app on GitHub (app settings → Permissions & events), then accept the new permissions on each installation: Checks, Commit statuses and Actions for CI-aware reviews, Issues for GitHub Issues.
 
