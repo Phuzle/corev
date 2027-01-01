@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   estimateTokens,
-  globToRegExp,
+  compileGlob,
   lintSkill,
   loadRepoSkills,
   loadSkillsFromDir,
@@ -218,16 +218,28 @@ describe("globs", () => {
     ["**/*controller*", "src/UserController.java", true],
     ["**/*.SQL", "db/x.sql", true],
     ["**", "anything/at/all", true],
+    ["infra/**", "infra/a\nb.tf", true],
+    ["**/*.sql", "d\nb/x.sql", true],
+    ["a/**/**/b", "a/b", true],
+    ["a[!x]b", "a/b", false],
+    ["a/*/c", "a/b/b/c", false],
   ];
   for (const [pattern, path, want] of cases) {
     test(`${pattern} ${want ? "matches" : "does not match"} ${path}`, () => expect(matchGlob(pattern, path)).toBe(want));
   }
 
+  test("a long name can't make a pattern slow", () => {
+    const began = performance.now();
+    expect(matchGlob(`${"**/*a*a*a/".repeat(12)}b`, `${"aaaa/".repeat(800)}c`)).toBe(false);
+    expect(matchGlob(`${"*a".repeat(30)}b`, "a".repeat(4000))).toBe(false);
+    expect(performance.now() - began).toBeLessThan(2000);
+  });
+
   test("malformed globs throw", () => {
-    expect(() => globToRegExp("{a,b")).toThrow('unbalanced "{"');
-    expect(() => globToRegExp("a}")).toThrow('unbalanced "}"');
-    expect(() => globToRegExp("[ab")).toThrow('unclosed "["');
-    expect(() => globToRegExp(" ")).toThrow("empty glob");
+    expect(() => compileGlob("{a,b")).toThrow('unbalanced "{"');
+    expect(() => compileGlob("a}")).toThrow('unbalanced "}"');
+    expect(() => compileGlob("[ab")).toThrow('unclosed "["');
+    expect(() => compileGlob(" ")).toThrow("empty glob");
   });
 });
 

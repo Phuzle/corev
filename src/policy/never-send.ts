@@ -1,4 +1,4 @@
-import { globToRegExp } from "../engine/skills";
+import { compileGlob } from "../engine/skills";
 
 // Files that never reach a model: not their diff, not their contents. The
 // built-in list always applies; policy (guardrails.never_send_paths) can only
@@ -37,7 +37,7 @@ export const NEVER_SEND_DEFAULTS: readonly string[] = [
 const ENV_TEMPLATES = /(^|\/)\.env\.(example|sample)$/i;
 
 // Whether `rule` covers `path`, with the semantics above, built on the skill
-// globs (globToRegExp in engine/skills): `x` is tried as `**/x/**`, `/x` as `x/**`.
+// globs (compileGlob in engine/skills): `x` is tried as `**/x/**`, `/x` as `x/**`.
 export function ruleMatches(rule: string, path: string): boolean {
   let body = rule.trim().replace(/^\.\//, "").replace(/\/+$/, "");
   const rooted = body.startsWith("/");
@@ -45,7 +45,7 @@ export function ruleMatches(rule: string, path: string): boolean {
   if (!body) throw new Error(`never-send pattern ${JSON.stringify(rule)} is empty`);
   if (!rooted && body !== "**" && !body.startsWith("**/")) body = `**/${body}`;
   if (body !== "**" && !body.endsWith("/**")) body += "/**";
-  return globToRegExp(body).test(path.replace(/\\/g, "/").replace(/^\.?\/+/, ""));
+  return compileGlob(body).test(path.replace(/\\/g, "/").replace(/^\.?\/+/, ""));
 }
 
 /** The rule that keeps `path` from a model, or null when it may be sent. */

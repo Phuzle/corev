@@ -196,7 +196,7 @@ export function parseSkill(text: string, opts: ParseOptions = {}): Skill {
   const paths = stringList(fm.paths, "paths", problems);
   paths.forEach((p, i) => {
     try {
-      globToRegExp(p);
+      compileGlob(p);
     } catch (e) {
       problems.push(`paths[${i}]: ${(e as Error).message}`);
     }
@@ -537,70 +537,97 @@ function expandBraces(pattern: string): string[] {
   return [pattern];
 }
 
-function segmentToRegex(seg: string, pattern: string): string {
-  let out = "";
+/** One character of a pattern segment, or "*": any run of characters. */
+type Token = "*" | ((c: string) => boolean);
+
+function tokens(seg: string, pattern: string): Token[] {
+  const out: Token[] = [];
+  const literal = (l: string): Token => {
+    const up = l.toUpperCase();
+    return (c) => c === l || c.toUpperCase() === up;
+  };
   for (let i = 0; i < seg.length; i++) {
-    const c = seg[i];
-    if (c === "\\" && i + 1 < seg.length) out += seg[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-    else if (c === "*") out += "[^/]*";
-    else if (c === "?") out += "[^/]";
+    const c = seg[i]!;
+    if (c === "\\" && i + 1 < seg.length) out.push(literal(seg[++i]!));
+    else if (c === "*") out.push("*");
+    else if (c === "?") out.push(() => true);
     else if (c === "[") {
       const close = seg.indexOf("]", i + 2);
       if (close < 0) throw new Error(`unclosed "[" in glob "${pattern}"`);
       let cls = seg.slice(i + 1, close);
       if (cls.startsWith("!")) cls = "^" + cls.slice(1);
-      out += `[${cls.replace(/\\/g, "\\\\")}]`;
+      const re = new RegExp(`^[${cls.replace(/\\/g, "\\\\")}]$`, "i");
+      out.push((x) => re.test(x));
       i = close;
-    } else if (c === "{" || c === "}") out += "\\" + c;
-    else out += c.replace(/[.+^$()|\]\\]/g, "\\$&");
+    } else out.push(literal(c));
   }
   return out;
 }
 
-function singleGlob(pattern: string): string {
-  const segs = pattern.replace(/^\.\//, "").replace(/^\/+/, "").split("/");
-  let out = "";
-  let slashPending = false;
-  segs.forEach((seg, i) => {
-    const last = i === segs.length - 1;
-    if (seg === "**") {
-      if (segs.length === 1) out += ".*";
-      else if (last) out += "(?:/.*)?";
-      else out += i === 0 ? "(?:.*/)?" : "/(?:.*/)?";
-      slashPending = false;
-      return;
-    }
-    if (slashPending) out += "/";
-    out += segmentToRegex(seg, pattern);
-    slashPending = true;
-  });
-  return out;
+/**
+ * Does `text` match `pattern`, where `star` stands for any run of items? Goes back only to the last star,
+ * so it takes at most pattern × text steps: file names come from whoever opened the pull request.
+ */
+export function wildcard<P, T>(pattern: readonly P[], text: ArrayLike<T>, star: P, same: (p: P, t: T) => boolean): boolean {
+  let p = 0;
+  let t = 0;
+  let back = -1;
+  let from = 0;
+  while (t < text.length) {
+    if (p < pattern.length && pattern[p] === star) {
+      back = p++;
+      from = t;
+    } else if (p < pattern.length && same(pattern[p]!, text[t]!)) {
+      p++;
+      t++;
+    } else if (back >= 0) {
+      p = back + 1;
+      t = ++from;
+    } else return false;
+  }
+  while (pattern[p] === star) p++;
+  return p === pattern.length;
 }
 
-const globCache = new Map<string, RegExp>();
+const sameChar = (t: Token, c: string) => t !== "*" && t(c);
+const sameSegment = (seg: Token[] | "**", name: string) => seg !== "**" && wildcard<Token, string>(seg, name, "*", sameChar);
+
+export interface Glob {
+  test(path: string): boolean;
+}
+const globCache = new Map<string, Glob>();
 
 /**
  * Compiles a glob: `**` spans directories, `*` and `?` stay within one
  * segment, `{a,b}` alternates (an empty alternative is allowed), `[abc]` is a
  * character class. A pattern without `/` also matches the base name, so
- * `*.sql` matches `db/x.sql`. Matching ignores case. Throws on malformed patterns.
+ * `*.sql` matches `db/x.sql`. Matching ignores case (UserController.java should
+ * match *controller*). Throws on malformed patterns.
  */
-export function globToRegExp(pattern: string): RegExp {
+export function compileGlob(pattern: string): Glob {
   const hit = globCache.get(pattern);
   if (hit) return hit;
   if (!pattern.trim()) throw new Error("empty glob");
   const alts = expandBraces(pattern).map((p) => {
-    const body = singleGlob(p);
-    return p.includes("/") ? body : `(?:.*/)?${body}`;
+    const segs = p
+      .replace(/^\.\//, "")
+      .replace(/^\/+/, "")
+      .split("/")
+      .map((seg) => (seg === "**" ? seg : tokens(seg, p)));
+    return p.includes("/") ? segs : ["**" as const, ...segs];
   });
-  // Case-insensitive: these are routing hints, and UserController.java should match *controller*.
-  const re = new RegExp(`^(?:${alts.join("|")})$`, "i");
-  globCache.set(pattern, re);
-  return re;
+  const glob: Glob = {
+    test(path) {
+      const names = path.split("/");
+      return alts.some((segs) => wildcard<Token[] | "**", string>(segs, names, "**", sameSegment));
+    },
+  };
+  globCache.set(pattern, glob);
+  return glob;
 }
 
 export function matchGlob(pattern: string, path: string): boolean {
-  return globToRegExp(pattern).test(path.replace(/\\/g, "/").replace(/^\.\//, ""));
+  return compileGlob(pattern).test(path.replace(/\\/g, "/").replace(/^\.\//, ""));
 }
 
 // ---------------------------------------------------------------------------

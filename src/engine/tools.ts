@@ -4,7 +4,7 @@ import { neverSend } from "../policy/never-send";
 import { type RedactOptions, redactText } from "../policy/redact";
 import type { Change } from "../providers/types";
 import { detectLanguage } from "./languages";
-import { globToRegExp, READ_SKILL_TOOL, type RoutedSkill, readSkill } from "./skills";
+import { compileGlob, READ_SKILL_TOOL, type RoutedSkill, readSkill } from "./skills";
 import { CATEGORIES, type Finding, SEVERITIES, type ToolName } from "./types";
 
 // The read-only tools agents get, and the report_finding tool that records
@@ -180,7 +180,7 @@ export function toolHandlers(env: ToolEnv, allowed: readonly ToolName[]): { defs
       } catch (e) {
         throw new Error(`invalid regular expression: ${(e as Error).message}`);
       }
-      const glob = input.path_glob ? globToRegExp(input.path_glob) : null;
+      const glob = input.path_glob ? compileGlob(input.path_glob) : null;
       const hits: string[] = [];
       for (const c of env.changes) {
         for (const f of c.annotated.files) {
