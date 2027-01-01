@@ -34,6 +34,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  UserCheck,
   UserCog,
   UserRound,
   Users,
@@ -98,6 +99,7 @@ const connect: NavItem[] = [
   { id: "repos", label: "Repositories", icon: FolderGit2 },
   { id: "integrations", label: "Integrations", icon: Blocks },
 ];
+const approvals: NavItem = { id: "approval-rules", label: "Approval rules", icon: UserCheck };
 const govern: NavItem[] = [
   { id: "policies", label: "Policies", icon: SlidersHorizontal },
   { id: "limits", label: "Limits & guardrails", icon: ShieldCheck },
@@ -223,6 +225,9 @@ function UserMenu() {
               <DropdownMenuItem onSelect={() => go("tokens")}>
                 <KeyRound /> My API tokens
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => go("git-accounts")}>
+                <GitBranch /> My git accounts
+              </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => go("signin")}>
@@ -312,7 +317,7 @@ function AppSidebar({ active }: { active?: string }) {
         <NavGroup label="Pull requests" items={pulls} active={active} />
         <NavGroup label="Review engine" items={engine} active={active} />
         <NavGroup label="Connections" items={connect} active={active} />
-        <NavGroup label="Governance" items={govern} active={active} />
+        <NavGroup label="Governance" items={edition === "enterprise" ? [govern[0]!, approvals, ...govern.slice(1)] : govern} active={active} />
         {edition === "enterprise" && <NavGroup label="Organization" items={organization} active={active} />}
         {edition === "enterprise" && <NavGroup label="Instance" items={instance} active={active} />}
       </SidebarContent>
