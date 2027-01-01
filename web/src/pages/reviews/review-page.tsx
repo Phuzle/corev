@@ -27,6 +27,7 @@ import {
   Trash2,
   TriangleAlert,
   Workflow,
+  Lock,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -158,7 +159,7 @@ function ReviewScreen({ ws, review: r }: { ws: string; review: Review }) {
   const summary = summaries[change] ?? [r.summary, r.changes.length > 1 ? c.summary : ""].filter(Boolean).join("\n\n");
 
   const refs = r.changes.map((x) => x.ref);
-  const rerun = (o: RunOptions = r.options ?? {}) => open({ refs, options: o, from: r.id });
+  const rerun = (o: RunOptions = r.options ?? {}) => open({ refs, options: { ...o, ...(r.private_to ? { private: true } : {}) }, from: r.id });
   const recheck = (f: Finding) => rerun({ ...(r.options ?? {}), group: undefined, agents: f.agents, include: [f.path] });
 
   const canPost = c.can_post && !c.posted;
@@ -407,6 +408,11 @@ function ReviewHeader({ ws, review: r, change, onRerun, onPost, selectedFiles }:
             <span className="font-mono text-sm">{r.changes.length > 1 ? `${shortRef(r.changes[0]!.ref)} +${r.changes.length - 1}` : shortRef(c.ref)}</span>
           </span>
           <OutcomeBadge outcome={running ? "running" : r.state === "error" ? "failed" : r.state === "cancelled" ? "cancelled" : c.posted ? "posted" : c.can_post ? "ready to post" : "review only"} />
+          {r.private_to && (
+            <Badge variant="outline">
+              <Lock /> Only you
+            </Badge>
+          )}
           {r.changes.length > 1 && (
             <Badge variant="secondary">
               <Layers /> bundle of {r.changes.length}

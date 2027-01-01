@@ -221,7 +221,8 @@ export const TOOLS: Tool[] = [
       const j = await ctx.call<any>("reviews.get", { id: need(a, "review_id") });
       const prev = { ...(j.options ?? {}) } as Record<string, unknown>;
       const options = runOptions({ ...prev, ...(typeof a.fresh === "boolean" ? { fresh: a.fresh } : {}), ...(a.effort ? { effort: a.effort } : {}) });
-      const r = await ctx.call<{ id: string }>("reviews.start", { refs: j.changes.map((c: any) => c.ref), options }, 60_000);
+      // A private review stays one.
+      const r = await ctx.call<{ id: string }>("reviews.start", { refs: j.changes.map((c: any) => c.ref), options: { ...options, ...(j.private_to ? { private: true } : {}) } }, 60_000);
       return { review_id: r.id, previous: j.id, state: "queued", url: reviewUrl(ctx, r.id) };
     },
   },

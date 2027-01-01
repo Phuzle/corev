@@ -108,6 +108,8 @@ export interface RunOptions {
   describe?: boolean;
   ci_wait?: boolean;
   trigger?: string;
+  /** Asked for when a review starts (Enterprise): only the person who starts it sees it. */
+  private?: boolean;
 }
 
 export interface SnippetLine {
@@ -247,6 +249,8 @@ export interface Review {
     duplicates: number;
   };
   memory_used?: { id: string; scope: string; tab_name: string }[];
+  /** Only this member sees it: you, if you are reading this. */
+  private_to?: string;
 }
 
 export interface ReviewSummary {
@@ -262,6 +266,8 @@ export interface ReviewSummary {
   providers?: ProviderId[];
   posted: number;
   tokens: number;
+  /** Only the person looking sees it, until they post it. */
+  private?: boolean;
 }
 
 export interface Estimate {

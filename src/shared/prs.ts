@@ -196,6 +196,8 @@ export interface PanelRun {
   commit: string | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
   findings: Partial<Record<"critical" | "major" | "minor" | "nit", number>>;
+  /** Only the asker sees it, until they post it. */
+  private?: boolean;
 }
 
 /** What the asker can do on this PR with their own account. */

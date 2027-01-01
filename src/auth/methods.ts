@@ -28,7 +28,7 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
   ...of("review.view", ["prs.list", "prs.overview", "prs.get", "prs.panel", "prs.repos.list", "prs.groups.list", "prs.groups.get", "prs.groups.suggestions"]),
   ...of("review.run", ["prs.groups.create", "prs.groups.update", "prs.groups.delete", "prs.groups.bulk", "prs.groups.suggestions.dismiss", "prs.groups.review"]),
   // T-21: as the person calling, with their own account. Each also checks the PR's repo and the review.act policy.
-  ...of("review.act", ["prs.act.review", "prs.act.reply", "prs.act.resolve", "accounts.github.connect", "accounts.github.finish"]),
+  ...of("review.act", ["reviews.post_as_me", "prs.act.review", "prs.act.reply", "prs.act.resolve", "accounts.github.connect", "accounts.github.finish"]),
   ...of("member", ["accounts.list", "accounts.github.disconnect"]),
   ...of("webhook", ["accounts.forget"]),
   ...of("repos.manage", ["prs.repos.add", "prs.repos.remove"]),

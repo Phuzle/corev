@@ -200,11 +200,13 @@ export class Metrics {
   }
 
   /** A worker event (src/worker/supervisor.ts): keeps the in-flight review gauge current. */
-  onEvent(tenant: string, name: string, data: unknown) {
+  onEvent(tenant: string, name: string, data: unknown): void {
     if (name === "worker.exited") {
       for (const [k, j] of this.live) if (j.tenant === tenant) this.live.delete(k);
       return;
     }
+    // Someone's private review counts as any other: only its state is used here.
+    if (name === "private") return this.onEvent(tenant, (data as { name: string }).name, (data as { data: unknown }).data);
     if (name !== "review") return;
     const d = data as { id?: unknown; state?: unknown } | null;
     if (typeof d?.id !== "string" || typeof d.state !== "string") return;

@@ -48,7 +48,7 @@ export async function matchRules(job: Job, only?: string): Promise<{ rec: Integr
 /** Files what the rules match on a finished review, as corev. */
 export async function runRules(id: string): Promise<void> {
   const job = await tenant().store.review<Job>(id);
-  if (!job || job.state !== "done") return;
+  if (!job || job.private_to || job.state !== "done") return;
   const notes: string[] = [];
   for (const { rec, rule, findings } of await matchRules(job)) {
     const label = rule.name || rule.id;

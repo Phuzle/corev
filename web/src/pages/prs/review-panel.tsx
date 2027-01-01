@@ -356,6 +356,11 @@ function Run({ ws, r, onLeave }: { ws: string; r: PanelRun; onLeave: () => void 
       >
         <M.icon className={cn("size-4 shrink-0", M.tone)} />
         <span className="shrink-0 font-medium tabular-nums">Run {r.n}</span>
+        {r.private && (
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+            <Lock className="size-3.5" /> Only you
+          </span>
+        )}
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {ago(r.at)}
           {r.commit && (

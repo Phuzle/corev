@@ -26,6 +26,8 @@ import { inUse, using } from "./worker/in-use";
 import { began, forget, remember, type Waiting } from "./worker/queue";
 import { attribution, budgetsOf, checkCustomAgents, checkModel, currentWho, grantedConnectors, grantedGroup, grantsOf, requireOn, runAs, visible } from "./auth/worker";
 import { refRepoKey } from "./auth/repo";
+import { personOf } from "./accounts/person";
+import { EDITION } from "./edition";
 import { type CiGathered, CiHistory, ciSettings, gatherCi, hostFor, waitForCi, wakeWaiting } from "./ci";
 import { postCi } from "./ci/post";
 import type { CiReport } from "./shared/ci";
@@ -98,6 +100,11 @@ export interface Job {
   thread?: string | null;
   /** Enterprise: the member (or token, or corev itself) who started it; usage counts against their budgets. */
   by?: { id: string; name: string; kind: string };
+  /**
+   * Enterprise: only this member sees the review, until they post it as themselves. Everything that
+   * reads reviews for others goes through `jobVisible`, and everything that reports them through `tell`.
+   */
+  private_to?: string;
   /** Server-only: where comments may go. Stripped before the job reaches the UI. */
   anchors?: Anchors[];
   /** Server-only: each change's diff after never-send and redaction, for the next follow-up run. */
@@ -133,18 +140,28 @@ export function handOver() {
 // after a newer one. The event goes out once its state is stored (alerts read it back).
 const saving = new Map<string, Promise<void>>();
 
+/**
+ * Reports an event of a review. A private one goes out as "private", which only the live updates of its
+ * owner know (src/server.ts): alerts, rules, triggers and chats listen for the plain names.
+ */
+function tell(job: Pick<Job, "private_to">, name: "review" | "review.run", data: unknown) {
+  if (job.private_to) tenant().emit("private", { to: job.private_to, name, data });
+  else tenant().emit(name, data);
+}
+
 /** `create`: a new review. Otherwise it's an edit, refused when the review was deleted meanwhile. */
 function save(job: Job, create = false): Promise<void> {
   const t = tenant();
   // The summary as of this call; a queued change's repo key needs the workspace, read below.
   const summary = summaryOf(job, null);
   const changes = job.changes.map((c) => ({ provider: c.provider, repo: c.repo, ref: c.ref }));
+  const whose = { private_to: job.private_to };
   const next = (saving.get(job.id) ?? Promise.resolve()).then(async () => {
     if (create) await t.store.saveReview(job);
     else if (!(await t.store.updateReview(job))) throw new HttpError(404, "no such review");
     const w = await workspaceFor([{ changes }]);
     if (w) summary.repos = changes.map((c) => changeKey(c, w));
-    t.emit("review", summary);
+    tell(whose, "review", summary);
   });
   const settled = next.catch((e) => console.error(`[review] saving ${job.id}:`, (e as Error).message));
   saving.set(job.id, settled);
@@ -176,8 +193,13 @@ function changeKey(c: Pick<JobChange, "provider" | "repo" | "ref">, w: Workspace
   return `?:${c.ref}`;
 }
 
-/** May the current actor see every repo of this job? */
-const jobVisible = (j: Job, w: Workspace | null) => j.changes.every((c) => visible(changeKey(c, w)));
+/** Is it someone else's private review? Their own sign-in counts, not an API token of theirs. */
+const hidden = (j: Pick<Job, "private_to">) => {
+  const who = currentWho();
+  return !!j.private_to && !(who?.kind === "user" && who.id === j.private_to);
+};
+/** May the current actor see this job: every repo of it, and the review itself? */
+const jobVisible = (j: Job, w: Workspace | null) => !hidden(j) && j.changes.every((c) => visible(changeKey(c, w)));
 
 export function publicJob(job: Job) {
   const { anchors: _a, diffs: _d, ...rest } = job;
@@ -223,7 +245,7 @@ export async function deleteJob(ws: string, id: string) {
 export async function cancelJob(ws: string, id: string) {
   assertTenant(ws);
   const r = running.get(id);
-  if (!r) throw new HttpError(409, "this review isn't running");
+  if (!r || hidden(r.job)) throw new HttpError(409, "this review isn't running");
   const w = await workspaceFor([r.job]);
   for (const c of r.job.changes) requireOn("review.run", changeKey(c, w));
   r.abort.abort();
@@ -265,6 +287,7 @@ function summaryOf(j: Job, w: Workspace | null) {
     repos: j.changes.map((c) => changeKey(c, w)),
     posted: j.changes.filter((c) => c.posted).length,
     tokens: j.usage ? j.usage.input_tokens + j.usage.output_tokens : 0,
+    ...(j.private_to ? { private: true } : {}),
   };
 }
 
@@ -524,6 +547,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
     throw new HttpError(503, "corev is draining for a restart: new reviews are paused, running ones are finishing");
   }
   const options = cleanOptions(rawOptions);
+  const mine = (rawOptions as { private?: unknown } | null)?.private === true ? privateTo(options) : undefined;
   const uniq = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
   if (!uniq.length) throw new HttpError(400, "nothing to review");
   const maxBundle = await policy<number>("limits.max_bundle");
@@ -550,7 +574,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   const pv = await policyValues();
   (await picker(w, pv))([options.model ?? "", (pv["models.default"] as string) ?? ""]);
   for (const { job: j } of running.values()) {
-    if (j.ws === ws && j.changes.length === uniq.length && uniq.every((r) => j.changes.some((c) => c.ref === r))) {
+    if (j.ws === ws && j.private_to === mine && j.changes.length === uniq.length && uniq.every((r) => j.changes.some((c) => c.ref === r))) {
       // Started again while waiting for CI (a new push, say): look at the head again now.
       if (j.state === "waiting_ci") for (const c of j.changes) wakeWaiting(ws, c.ref);
       return j;
@@ -561,6 +585,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
     ...blankJob(`${stamp}-${Math.random().toString(36).slice(2, 7)}`, ws, uniq, Date.now()),
     options,
     ...(attribution() ? { by: attribution() } : {}),
+    ...(mine ? { private_to: mine } : {}),
     ...(options.mode === "autopost" ? { post_when_done: true } : {}),
   };
   const abort = new AbortController();
@@ -578,6 +603,29 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   }
   launch(w, job, uniq, who, abort, maxParallel);
   return job;
+}
+
+/** Whose a private review will be. Only a person can ask for one, and it never posts by itself. */
+function privateTo(options: RunOptions): string {
+  if (EDITION !== "enterprise") throw new HttpError(400, "private reviews are for organizations: here every review is yours");
+  const who = personOf({ who: currentWho() }, "start a private review");
+  if (options.trigger || options.mode === "autopost") throw new HttpError(400, "a private review is posted by you, not by itself");
+  left.delete(who.id);
+  return who.id;
+}
+
+/** People who left while a private review of theirs ran: it is deleted once it ends. */
+const left = new Set<string>();
+
+/** Deletes the private reviews of someone who left: nobody else may ever see them. */
+export async function forgetPrivate(person: string) {
+  for (const { job, abort } of running.values()) {
+    if (job.private_to !== person) continue;
+    left.add(person);
+    abort.abort();
+  }
+  const { store } = tenant();
+  for (const id of await store.privateReviews(person)) if (!running.has(id)) await store.deleteReview(id);
 }
 
 function launch(w: Workspace, job: Job, refs: string[], who: ReturnType<typeof currentWho>, abort: AbortController, maxParallel: number) {
@@ -622,19 +670,20 @@ export async function resumeReviews(ws: string, waiting: Waiting[], after: (id: 
 
 async function resume(ws: string, { id, refs, who, attempts }: Waiting, after: (id: string) => void) {
   const old = await tenant().store.review<Job>(id);
-  if (old?.state === "done") {
+  // A private review has nothing that follows it.
+  if (old?.state === "done" && !old.private_to) {
     following.add(id);
     report();
     return runAs(who, () => after(id));
   }
-  if (!old || old.state === "error" || old.state === "cancelled") return forget(id);
+  if (!old || old.state === "done" || old.state === "error" || old.state === "cancelled") return forget(id);
   if (attempts >= MAX_ATTEMPTS) {
     await save({ ...old, state: "error", error: `corev stopped ${attempts} times while this review ran, so it wasn't tried again` });
     return forget(id);
   }
   const w = await getWorkspace(ws);
   const maxParallel = await policy<number>("limits.concurrent_reviews");
-  const job: Job = { ...blankJob(id, ws, refs, old.created), options: old.options, by: old.by, post_when_done: old.post_when_done };
+  const job: Job = { ...blankJob(id, ws, refs, old.created), options: old.options, by: old.by, post_when_done: old.post_when_done, ...(old.private_to ? { private_to: old.private_to } : {}) };
   if (attempts) job.notes.push("Started again from the beginning: the server it ran on stopped.");
   const abort = new AbortController();
   running.set(id, { job, abort });
@@ -664,7 +713,7 @@ async function ciWaitFirst(w: Workspace, job: Job, refs: string[], abort: AbortC
   let fetched: Change[];
   try {
     job.state = "fetching";
-    tenant().emit("review", summaryOf(job, w));
+    tell(job, "review", summaryOf(job, w));
     fetched = await Promise.all(refs.map((r) => fetchChange(w, r)));
   } catch {
     return undefined;
@@ -714,7 +763,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
   try {
     if (abort.signal.aborted) throw new ConnectorError("aborted", "cancelled before it started");
     job.state = "fetching";
-    t.emit("review", summaryOf(job, w));
+    tell(job, "review", summaryOf(job, w));
     const fetched = prefetched ?? (await Promise.all(refs.map((r) => fetchChange(w, r))));
     const ciWaits = job.changes.map((c) => c.ci?.wait);
     fetched.forEach((c, i) => {
@@ -750,7 +799,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     job.diffs = fetched.map((c) => safeDiff(c.diff, values));
 
     // Follow-up (§5a): build on the last finished run of this PR.
-    const prevJob = job.thread && !options.fresh ? (await t.store.thread<Job>(job.thread)).find((j) => j.id !== job.id && j.state === "done" && j.diffs?.[0] !== undefined) : undefined;
+    const prevJob = job.thread && !options.fresh ? (await t.store.thread<Job>(job.thread)).find((j) => j.id !== job.id && (!j.private_to || j.private_to === job.private_to) && j.state === "done" && j.diffs?.[0] !== undefined) : undefined;
     const prev: PreviousRun | undefined = prevJob && {
       id: prevJob.id,
       head_sha: prevJob.changes[0].head_sha,
@@ -797,7 +846,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     }
 
     job.state = "reviewing";
-    t.emit("review", summaryOf(job, w));
+    tell(job, "review", summaryOf(job, w));
     const res = await runEngine({
       ci: ci?.reports.some((r) => r?.status === "ok") ? { block: ci.block, doctor: ci.doctor } : undefined,
       review: job.id,
@@ -822,7 +871,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
           const finished = runs.filter((r) => r.state !== "queued" && r.state !== "running").length;
           job.progress = runs.length ? finished / runs.length : 0;
         }
-        t.emit("review.run", { ...e, repos: job.changes.map((c) => changeKey(c, w)) });
+        tell(job, "review.run", { ...e, repos: job.changes.map((c) => changeKey(c, w)) });
       },
     });
     job.changes.forEach((c, i) => {
@@ -910,10 +959,12 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     }
   } finally {
     // A finished one goes on in src/triggers/index.ts (auto-post, replies), which settles it.
-    if (job.state === "done") following.add(job.id);
+    const follows = job.state === "done" && !job.private_to;
+    if (follows) following.add(job.id);
     await surely(`${job.id}: storing how it ended`, () => save(job));
     running.delete(job.id);
-    if (job.state !== "done") await surely(`${job.id}: noting that it ended`, () => forget(job.id));
+    if (job.private_to && left.has(job.private_to)) await t.store.deleteReview(job.id).catch((e) => console.error(`[review] deleting ${job.id}:`, (e as Error).message));
+    if (!follows) await surely(`${job.id}: noting that it ended`, () => forget(job.id));
     await reportMetric(job);
   }
 }
@@ -1039,16 +1090,27 @@ export function buildPost(job: Job, req: PostRequest, by: string) {
 /** Changes with a post in flight, so two clicks can't post twice. One worker per tenant, so memory is enough. */
 const posting = new Set<string>();
 
+/** Posts a private review as its owner: with their own account, in `w`. */
+export interface PostAs {
+  w: Workspace;
+  login: string;
+}
+
 /** `auto`: an auto-post after a triggered run, with no person approving: policy must allow it (checkPost). */
-export async function postReview(ws: string, id: string, req: PostRequest, opts: { auto?: boolean } = {}) {
+export async function postReview(ws: string, id: string, req: PostRequest, opts: { auto?: boolean; as?: PostAs } = {}) {
   const key = `${ws}/${id}/${req.change}`;
   if (posting.has(key)) throw new HttpError(409, "already posting this change");
   posting.add(key);
   try {
-    return await using(id, () => postOnce(ws, id, req, opts.auto === true));
+    return await using(id, () => postOnce(ws, id, req, opts.auto === true, opts.as));
   } finally {
     posting.delete(key);
   }
+}
+
+/** corev's own account never posts, files or suggests from a private review. */
+export function onlyPublic(job: Pick<Job, "private_to">) {
+  if (job.private_to) throw new HttpError(409, "only you can see this review: post it as yourself first");
 }
 
 /** Notes on the stored review that a post begins (or, undefined, that it surely didn't go out). */
@@ -1058,9 +1120,11 @@ async function markPosting(id: string, change: number, at: number | undefined) {
   await save(job);
 }
 
-async function postOnce(ws: string, id: string, req: PostRequest, auto = false) {
-  const w = await getWorkspace(ws);
+async function postOnce(ws: string, id: string, req: PostRequest, auto = false, as?: PostAs) {
+  const w = as?.w ?? (await getWorkspace(ws));
   const job = await getJob(ws, id);
+  if (!as) onlyPublic(job);
+  else if (!job.private_to) throw new HttpError(409, "this review isn't private any more: reload it");
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const c = job.changes[req.change];
   if (!c) throw new HttpError(400, "no such change in this review");
@@ -1071,10 +1135,10 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
     if (!auto) await markPosting(id, req.change, undefined);
     throw new HttpError(409, `corev stopped while it was posting this. Look at ${c.ref} first: it may be there already. If it isn't, ${auto ? "post it from the review" : "post again"}`);
   }
-  requireOn(auto ? "review.autopost" : "review.post", repoKey(c));
+  requireOn(auto ? "review.autopost" : as ? "review.act" : "review.post", repoKey(c));
   const provider = providerFor(c.provider, c.ref);
   if (!provider?.post) throw new HttpError(400, `posting to ${c.provider} isn't supported yet`);
-  const who = await provider.whoami(w);
+  const who = as ?? (await provider.whoami(w));
   if (!who) throw new HttpError(401, `not signed in to ${c.provider} in this workspace`);
   // Posting guardrails: the person clicking Post is the approval; policy may still block or trim.
   const values = await policyValues(c.repo);
@@ -1101,11 +1165,13 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false) 
   const latest = await getJob(ws, id);
   latest.changes[req.change].posted = posted;
   delete latest.changes[req.change].posting;
+  // It is on the pull request now, for everyone who can read that.
+  delete latest.private_to;
   await save(latest);
   // CI suggestions (§4a) go with the review by default, as their own comment. A failure
   // here leaves them on the CI tab to post by hand; the review is already posted.
   const ci = latest.changes[req.change].ci;
-  if (values["ci.post_suggestions"] === "with_review" && ci?.suggestions.length && !ci.posted) await postCiOnce(ws, id, req.change, true).catch(() => {});
+  if (!as && values["ci.post_suggestions"] === "with_review" && ci?.suggestions.length && !ci.posted) await postCiOnce(ws, id, req.change, true).catch(() => {});
   return posted;
 }
 
@@ -1127,6 +1193,7 @@ async function postCiNow(ws: string, id: string, change: number, auto: boolean) 
   const w = await getWorkspace(ws);
   const job = await getJob(ws, id);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
+  onlyPublic(job);
   const c = job.changes[change];
   if (c) requireOn("review.post", repoKey(c));
   const mark = async (at: number | undefined) => {
@@ -1175,12 +1242,13 @@ async function setState(ws: string, id: string, findingId: string, state: "open"
   f.reason = state === "rejected" ? reason.trim().slice(0, 1000) || undefined : undefined;
   await save(job);
   const t = tenant();
-  await t.store.audit({ actor, action: `finding.${state}`, target: `${id}/${findingId}`, detail: { reason: f.reason } });
-  if (state === "rejected" && f.reason) {
+  await t.store.audit({ actor, action: `finding.${state}`, target: `${id}/${findingId}`, detail: job.private_to ? {} : { reason: f.reason } });
+  // What someone says in a private review proposes no memory for others.
+  if (state === "rejected" && f.reason && !job.private_to) {
     const c = job.changes[f.change];
     const values = await policyValues(c.repo);
     if (values["memory.enabled"] !== false) {
-      const recent = (await t.store.reviews<Job>(200)).filter((j) => j.changes.some((x) => x.repo === c.repo && x.provider === c.provider));
+      const recent = (await t.store.reviews<Job>(200)).filter((j) => !j.private_to && j.changes.some((x) => x.repo === c.repo && x.provider === c.provider));
       const rejections = recent.flatMap((j) => j.findings.filter((x) => x.state === "rejected" && x.reason).map((x) => ({ id: `${j.id}/${x.id}`, path: x.path, category: x.category, title: x.title, reason: x.reason! })));
       const memory = t.store.memory(redactFromPolicy(values));
       for (const draft of proposeFromRejections(rejections)) {
@@ -1198,6 +1266,7 @@ async function describedChange(ws: string, id: string, change: number, perm: "re
   const c = job.changes[change];
   if (!c) throw new HttpError(400, "no such change in this review");
   requireOn(perm, repoKey(c));
+  onlyPublic(job);
   if (!c.description || c.description.current_ok) throw new HttpError(409, "there is no suggested description for this change");
   if (!c.can_post) throw new HttpError(400, "local changes can't be updated: copy the suggestion instead");
   const provider = providerFor(c.provider, c.ref)!;

@@ -30,11 +30,13 @@ import {
   Workflow,
   X,
   Zap,
+  EyeOff,
   Hourglass,
 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import type { ChangePreview, ListItem, ResolvedPolicy } from "@shared/reviews";
 import type { NewReviewPrefill } from "@/app/new-review-context";
+import { useMeta } from "@/app/meta";
 import { BrandIcon, guessBrand } from "@/components/brand-icon";
 import { HostTile, Locked } from "@/components/kit";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -388,6 +390,10 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const [describe, setDescribe] = useState<boolean | undefined>(was?.describe);
   const [ciWait, setCiWait] = useState<boolean | undefined>(was?.ci_wait);
   const [filesOpen, setFilesOpen] = useState(!!(was?.include?.length || was?.exclude?.length));
+  // Organizations only: a review nobody else sees, until its owner posts it.
+  const enterprise = useMeta()?.edition === "enterprise";
+  const [mine, setMine] = useState(!!was?.private);
+  const isPrivate = enterprise && mine;
   const [start, setStart] = useState<{ busy: boolean; error?: ApiError | Error }>({ busy: false });
 
   const bundle = refs.length > 1;
@@ -442,7 +448,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const wantEffort = effortLock ? (effortLock.value as Effort) : (effort ?? groups.find((g) => g.id === effGroup)?.effort ?? policyEffort);
   const effEffort = effortLock ? wantEffort : EFFORTS[Math.min(effortMax, Math.max(effortMin, EFFORTS.indexOf(wantEffort)))]!;
   const wantMode = modeLock ? (modeLock.value as Mode) : (mode ?? val<Mode>("review.mode", "review"));
-  const effMode: Mode = wantMode === "autopost" && !autopostAllowed ? "approve" : wantMode;
+  const effMode: Mode = wantMode === "autopost" && (!autopostAllowed || isPrivate) ? "approve" : wantMode;
   const effModel = modelLock ? String(modelLock.value) : model === DEFAULT_MODEL ? "" : model;
   const effDescribe = describeLock ? !!describeLock.value : (describe ?? val<boolean>("review.describe", true));
   // Manual runs don't wait for CI unless asked; a lock on ci.wait decides for every run.
@@ -455,7 +461,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const adjusted: string[] = [];
   if (policyQ.data && was) {
     if (was.effort && was.effort !== effEffort) adjusted.push(`Effort: ${was.effort} isn't allowed here, so ${effEffort} is used.`);
-    if (was.mode === "autopost" && effMode !== "autopost") adjusted.push("After the review: auto-post isn't allowed by policy, so the run waits for you to post.");
+    if (was.mode === "autopost" && effMode !== "autopost" && !isPrivate) adjusted.push("After the review: auto-post isn't allowed by policy, so the run waits for you to post.");
     const dropped = (was.agents ?? []).filter((a) => blocked.includes(a));
     if (dropped.length) adjusted.push(`Agents: ${dropped.join(", ")} ${dropped.length === 1 ? "is" : "are"} blocked by policy and won't run.`);
     if (was.budget_tokens && budgetCap && was.budget_tokens > budgetCap) adjusted.push(`Budget: ${fmtTokens(was.budget_tokens)} tokens is over the ${fmtTokens(budgetCap)} cap, so the cap is used.`);
@@ -475,6 +481,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
     ...(fresh ? { fresh: true } : {}),
     describe: effDescribe,
     ...(hasCi ? { ci_wait: effCiWait } : {}),
+    ...(isPrivate ? { private: true } : {}),
   };
 
   // "Changed" badges compare with the run being repeated.
@@ -520,7 +527,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   const title = fromId ? "Rerun with edits" : "New review";
   const specialists = (agentsQ.data?.agents ?? []).filter((a) => a.enabled && a.id !== "lead" && a.id !== "verifier" && !a.id.startsWith("lang-"));
   const languageAgents = (agentsQ.data?.agents ?? []).filter((a) => a.enabled && a.id.startsWith("lang-"));
-  const ids = { agents: useId(), effort: useId(), mode: useId(), model: useId(), group: useId(), notes: useId(), budget: useId(), describe: useId(), ciWait: useId(), fresh: useId(), ref: useId() };
+  const ids = { agents: useId(), effort: useId(), mode: useId(), model: useId(), group: useId(), notes: useId(), budget: useId(), describe: useId(), ciWait: useId(), fresh: useId(), mine: useId(), ref: useId() };
   const limitError = start.error instanceof ApiError && start.error.status === 429;
 
   return (
@@ -811,7 +818,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
                 { v: "approve", icon: Send, title: "Review, then post after I approve", desc: "You edit, accept or reject findings, then post them as comments." },
                 { v: "autopost", icon: Zap, title: "Auto-post", desc: "Posts as soon as Verify finishes." },
               ] as const
-            ).map((o) => {
+            ).filter((o) => o.v !== "autopost" || !isPrivate).map((o) => {
               const off = !!modeLock || (o.v === "autopost" && !autopostAllowed);
               const id = `${ids.mode}-${o.v}`;
               const row = (
@@ -836,6 +843,17 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
               );
             })}
           </RadioGroup>
+          {enterprise && (
+            <Field orientation="horizontal" className="rounded-lg border p-3">
+              <FieldContent>
+                <FieldLabel htmlFor={ids.mine} className="gap-1.5">
+                  <EyeOff className="size-3.5 text-muted-foreground" /> Only for me
+                </FieldLabel>
+                <FieldDescription className="text-xs">Nobody else sees this review until you post it, which you do as yourself. The audit log still says that you ran one.</FieldDescription>
+              </FieldContent>
+              <Switch id={ids.mine} checked={mine} onCheckedChange={setMine} />
+            </Field>
+          )}
           <Field orientation="horizontal" className="rounded-lg border p-3" data-disabled={describeLock ? true : undefined}>
             <FieldContent>
               <FieldLabel htmlFor={ids.describe} className="gap-1.5">

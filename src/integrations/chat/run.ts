@@ -578,7 +578,7 @@ export function workerChatDeps(): ChatDeps {
           return undefined;
         }
       }),
-    running: (who) => runAs(who, async () => (await listJobs(ws())).filter((j) => ACTIVE.has(j.state)).map((j) => ({ id: j.id, title: j.title, state: j.state }))),
+    running: (who) => runAs(who, async () => (await listJobs(ws())).filter((j) => ACTIVE.has(j.state) && !j.private).map((j) => ({ id: j.id, title: j.title, state: j.state }))),
     mayPost: async (who, job) => EDITION !== "enterprise" || (await keysOf(job)).every((k) => can(who, "review.post", k)),
     postBlocked: (who, job) =>
       runAs(who, async () => {

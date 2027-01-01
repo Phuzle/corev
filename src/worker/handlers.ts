@@ -16,6 +16,7 @@ import { apiAreas } from "../api";
 import { currentWho } from "../auth/worker";
 import { staleEntries } from "../memory";
 import { redactFromPolicy } from "../engine/run";
+import { postAsMe } from "../prs/act";
 import { acceptRepoSetup, applyDescription, cancelJob, usageNow, editRepoSetup, repoSetup, deleteJob, estimateReview, getJob, listJobs, postDescription, postReview, publicJob, setFindingState, startReview, toMarkdown } from "../review";
 import { policyLayers, tenant } from "./context";
 import { requireOn } from "../auth/worker";
@@ -131,7 +132,7 @@ export function handlers(): Record<string, Handler> {
     "reviews.start": async (p) => {
       const refs = Array.isArray(p.refs) ? p.refs.map(String) : [str(p.refs)];
       const job = await startReview(ws(), refs, p.options ?? {});
-      await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.start", target: job.id, detail: { refs, options: job.options } });
+      await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.start", target: job.id, detail: job.private_to ? { refs, private: true } : { refs, options: job.options } });
       return { id: job.id };
     },
     "usage.now": () => usageNow(ws()),
@@ -271,6 +272,8 @@ export function handlers(): Record<string, Handler> {
       await deleteJob(ws(), str(p.id));
       return { ok: true };
     },
+    // A private review, posted by its owner with their own account (src/prs/act.ts).
+    "reviews.post_as_me": (p) => postAsMe(p),
     "reviews.post": async (p) => {
       const posted = await postReview(ws(), str(p.id), {
         change: Number(p.change) || 0,

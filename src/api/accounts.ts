@@ -1,6 +1,7 @@
 import { accountOf, disconnect, finishConnect, startConnect } from "../accounts/github";
 import { type Person, personOf } from "../accounts/person";
 import { recentActs } from "../prs/act";
+import { forgetPrivate } from "../review";
 import type { GitAccountsResponse } from "../shared/accounts";
 import { type ApiArea, str } from "./types";
 
@@ -23,9 +24,10 @@ export const accounts: ApiArea = {
     "accounts.github.connect": (p) => startConnect(personOf(p, "connect your GitHub account"), str(p.origin)),
     "accounts.github.finish": (p) => finishConnect(personOf(p, "connect your GitHub account"), str(p.state), str(p.code), str(p.error)),
     "accounts.github.disconnect": async (p) => ({ ok: await disconnect(personOf(p, "disconnect your GitHub account")) }),
-    /** Main calls this when someone leaves the org: their account goes with them. */
+    /** Main calls this when someone leaves the org: their account and private reviews go with them. */
     "accounts.forget": async (p) => {
       const gone: Person = { id: str(p.user), name: "" };
+      await forgetPrivate(gone.id);
       return { ok: await disconnect(gone, str(p.by) || "corev") };
     },
   }),
