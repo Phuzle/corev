@@ -5,7 +5,6 @@ import { prs } from "../../src/api/prs";
 import { type Actor, PERSONAL_ACTOR } from "../../src/auth/rbac";
 import { getWorkspace, publicWorkspace, updateWorkspace } from "../../src/config";
 import { seed } from "../../src/dev/seed";
-import { setOutboundResolver } from "../../src/policy/outbound";
 import { forgetPrs } from "../../src/prs/source";
 import { ControlStore } from "../../src/store/control";
 import { TenantStore } from "../../src/store/tenant";
@@ -46,7 +45,6 @@ beforeAll(async () => {
     if (m.t === "req") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: m.method === "policy.upper" ? upper : m.method === "members.hosts" ? [] : null }));
   }, id);
   setTenant({ id, store, hostCredentials: false, main, emit() {}, setBusy() {} });
-  setOutboundResolver(async () => ["140.82.121.4"]);
 });
 beforeEach(async () => {
   setSystemTime(T0);
@@ -65,7 +63,6 @@ beforeEach(async () => {
 afterAll(() => {
   setSystemTime();
   globalThis.fetch = realFetch;
-  setOutboundResolver(null);
   forgetPrs();
   clearTenant();
   store.close();

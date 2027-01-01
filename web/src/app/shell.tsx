@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useMatches, useNavigate, useParams } from "@tanstack/react-router";
-import { Ban, Check, ChevronsUpDown, CircleCheck, CircleX, Eye, KeyRound, Loader, Lock, LockOpen, LogOut, MonitorSmartphone, Moon, Plus, Search, Send, Sun, WifiOff } from "lucide-react";
+import { Ban, Check, ChevronsUpDown, CircleCheck, CircleX, Eye, GitBranch, KeyRound, Loader, Lock, LockOpen, LogOut, MonitorSmartphone, Moon, Plus, Search, Send, Sun, WifiOff } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Fragment, type FormEvent, Suspense, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -271,6 +271,11 @@ function UserMenu({ meta, ws }: { meta: Meta; ws: string }) {
               <DropdownMenuItem asChild>
                 <Link to={"/w/$ws/account/sessions" as string} params={{ ws }}>
                   <MonitorSmartphone /> My sessions
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to="/w/$ws/git-accounts" params={{ ws }}>
+                  <GitBranch /> My git accounts
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
