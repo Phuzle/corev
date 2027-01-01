@@ -1,3 +1,4 @@
+import { memberIds } from "./members";
 import type { Enterprise } from "../edition-ext";
 import { enterpriseAuth, userTenants } from "./auth";
 import { hostMembers } from "./host-members";
@@ -20,6 +21,10 @@ export const ENTERPRISE: Enterprise = {
   adminCli: async (argv) => (await import("./admin-cli")).runAdminCli(argv),
   hostMembers,
   areas: [signInAlerts],
-  mainHandlers: (control, vault) => instanceSourceHandlers(control, vault),
+  mainHandlers: (control, vault, tenant) => ({
+    ...instanceSourceHandlers(control, vault),
+    /** Everyone in the org, suspended or not (src/api/system.ts, once a day). */
+    "members.ids": () => memberIds(control, tenant()),
+  }),
   seed: async (control, vault, demo) => (await import("./signin/seed")).seedEnterprise(control, vault, demo),
 };

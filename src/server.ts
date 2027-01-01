@@ -561,9 +561,12 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     if (ent) requirePerm(who, "review.act");
     let end = "connected";
     await sup.call(id, "accounts.github.finish", { state, code: c.req.query("code") ?? "", error: c.req.query("error") ?? "", actor: who.name, who }, 60_000).catch((e) => {
-      end = (e as Error).message;
+      // A code, never text: anyone can send someone this address.
+      const status = e instanceof HttpError ? e.status : 500;
+      end = c.req.query("error") === "access_denied" ? "denied" : status === 403 ? "not-yours" : status === 409 ? "app" : status === 400 ? "again" : "github";
+      console.error("[accounts] connecting:", (e as Error).message);
     });
-    const q = end === "connected" ? "github=connected" : `github=failed&why=${encodeURIComponent(end.slice(0, 300))}`;
+    const q = end === "connected" ? "github=connected" : `github=failed&why=${end}`;
     return c.redirect(`/w/${encodeURIComponent(id)}/git-accounts?${q}`);
   });
 

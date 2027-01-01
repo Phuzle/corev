@@ -393,10 +393,11 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
   // Organizations only: a review nobody else sees, until its owner posts it.
   const enterprise = useMeta()?.edition === "enterprise";
   const [mine, setMine] = useState(!!was?.private);
-  const isPrivate = enterprise && mine;
   const [start, setStart] = useState<{ busy: boolean; error?: ApiError | Error }>({ busy: false });
 
   const bundle = refs.length > 1;
+  // One pull request at a time: posting one of several would show everyone the rest.
+  const isPrivate = enterprise && mine && !bundle;
   const firstPreview = useQuery({
     queryKey: qk(ws, "preview", refs[0] ?? ""),
     queryFn: ({ signal }) => api<ChangePreview>(wsPath(ws, "/preview"), { body: { ref: refs[0] }, signal }),
@@ -843,7 +844,7 @@ function RunDialogContent({ ws, onOpenChange, prefill }: { ws: string; onOpenCha
               );
             })}
           </RadioGroup>
-          {enterprise && (
+          {enterprise && !bundle && (
             <Field orientation="horizontal" className="rounded-lg border p-3">
               <FieldContent>
                 <FieldLabel htmlFor={ids.mine} className="gap-1.5">

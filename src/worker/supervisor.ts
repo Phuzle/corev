@@ -515,7 +515,7 @@ export class Supervisor implements Workers {
       // M7: chat users → members, chat account links (src/integrations/chat/main.ts).
       ...chatMainHandlers(this.o.control, () => self().tenant),
       // Enterprise: instance-wide skill sources (src/enterprise/instance/skill-sources.ts).
-      ...(enterprise()?.mainHandlers(this.o.control, this.o.vault) ?? {}),
+      ...(enterprise()?.mainHandlers(this.o.control, this.o.vault, () => self().tenant) ?? {}),
     };
   }
 }

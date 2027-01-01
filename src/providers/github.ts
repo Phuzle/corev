@@ -76,6 +76,8 @@ const installIds = new Map<string, { id: number; at: number }>();
 
 function requireApp(w: Workspace): GitHubApp {
   if (!w.github.app) throw new HttpError(400, "no GitHub App in this workspace: create one in Git hosts → GitHub");
+  // Whoever changes the host must not get the app's keys sent there.
+  if (w.github.app.host && w.github.app.host !== w.github.host) throw new HttpError(409, `this workspace's GitHub App is on ${w.github.app.host}, not ${w.github.host}: create one there`);
   return w.github.app;
 }
 
@@ -815,6 +817,7 @@ export async function finishAppManifest(code: string, state: string): Promise<{ 
   if (!/^[\w-]+$/.test(code)) throw new HttpError(400, "bad code");
   const a = await rest(p.host, null, "POST", `/app-manifests/${code}/conversions`);
   const app: GitHubApp = {
+    host: p.host,
     id: a.id,
     slug: a.slug,
     name: a.name,

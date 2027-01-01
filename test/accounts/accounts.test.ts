@@ -57,7 +57,7 @@ beforeEach(async () => {
     w.orgs = [];
     w.github.actor = "app";
     w.github.host = "github.com";
-    w.github.app = { id: 777, slug: "corev-acme", name: "corev acme", owner: "acme", client_id: "Iv1.abc", pem: "pem", webhook_secret: "w", html_url: "https://github.com/apps/corev-acme", client_secret: gh.secret, user_callback: `${ORIGIN}/api/github/user/callback` };
+    w.github.app = { host: "github.com", id: 777, slug: "corev-acme", name: "corev acme", owner: "acme", client_id: "Iv1.abc", pem: "pem", webhook_secret: "w", html_url: "https://github.com/apps/corev-acme", client_secret: gh.secret, user_callback: `${ORIGIN}/api/github/user/callback` };
   });
 });
 afterAll(() => {

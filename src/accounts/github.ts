@@ -45,7 +45,7 @@ export interface MyGitHub {
 }
 
 type ReadyApp = GitHubApp & { client_secret: string; user_callback: string };
-const readyApp = (w: Workspace): ReadyApp | null => (w.github.actor === "app" && w.github.app?.client_secret && w.github.app.user_callback ? (w.github.app as ReadyApp) : null);
+const readyApp = (w: Workspace): ReadyApp | null => (w.github.actor === "app" && w.github.app?.client_secret && w.github.app.user_callback && w.github.app.host === w.github.host ? (w.github.app as ReadyApp) : null);
 
 function appOf(w: Workspace): ReadyApp {
   const app = readyApp(w);
@@ -251,6 +251,9 @@ export async function forgetAccounts() {
   pending.clear();
   for (const n of await store().secretNames()) if (n.startsWith(PREFIX)) await store().setSecret(n, null);
 }
+
+/** Everyone with a saved account, whatever its state. */
+export const peopleWithAccounts = async () => (await store().secretNames()).filter((n) => n.startsWith(PREFIX)).map((n) => n.slice(PREFIX.length));
 
 /** Connected accounts by GitHub's number and login, for who a review on GitHub is from. */
 export async function connectedAccounts(w: Workspace): Promise<{ person: string; id: number; login: string }[]> {

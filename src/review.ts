@@ -105,6 +105,8 @@ export interface Job {
    * reads reviews for others goes through `jobVisible`, and everything that reports them through `tell`.
    */
   private_to?: string;
+  /** It was private until its owner posted it: issue rules leave it alone. */
+  was_private?: true;
   /** Server-only: where comments may go. Stripped before the job reaches the UI. */
   anchors?: Anchors[];
   /** Server-only: each change's diff after never-send and redaction, for the next follow-up run. */
@@ -252,6 +254,7 @@ export async function cancelJob(ws: string, id: string) {
   // One that waits for its turn needn't wait to end; while leaving, its turn never comes.
   const at = queue.findIndex((q) => q.id === id);
   if (at >= 0) queue.splice(at, 1)[0]!.go();
+  return r.job;
 }
 
 /**
@@ -548,6 +551,7 @@ export async function startReview(ws: string, refs: string[], rawOptions: unknow
   }
   const options = cleanOptions(rawOptions);
   const mine = (rawOptions as { private?: unknown } | null)?.private === true ? privateTo(options) : undefined;
+  if (mine && new Set(refs).size > 1) throw new HttpError(400, "a private review covers one pull request: start one for each");
   const uniq = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
   if (!uniq.length) throw new HttpError(400, "nothing to review");
   const maxBundle = await policy<number>("limits.max_bundle");
@@ -625,7 +629,7 @@ export async function forgetPrivate(person: string) {
     abort.abort();
   }
   const { store } = tenant();
-  for (const id of await store.privateReviews(person)) if (!running.has(id)) await store.deleteReview(id);
+  for (const { id } of await store.privateReviews(person)) if (!running.has(id)) await store.deleteReview(id);
 }
 
 function launch(w: Workspace, job: Job, refs: string[], who: ReturnType<typeof currentWho>, abort: AbortController, maxParallel: number) {
@@ -798,8 +802,9 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     job.mode = options.mode ?? (values["review.mode"] as Job["mode"]) ?? "review";
     job.diffs = fetched.map((c) => safeDiff(c.diff, values));
 
-    // Follow-up (§5a): build on the last finished run of this PR.
-    const prevJob = job.thread && !options.fresh ? (await t.store.thread<Job>(job.thread)).find((j) => j.id !== job.id && (!j.private_to || j.private_to === job.private_to) && j.state === "done" && j.diffs?.[0] !== undefined) : undefined;
+    // Follow-up (§5a): build on the last finished run of this PR. Never on a private one: what it says
+    // would go out with this run once that is posted.
+    const prevJob = job.thread && !options.fresh ? (await t.store.thread<Job>(job.thread)).find((j) => j.id !== job.id && !j.private_to && j.state === "done" && j.diffs?.[0] !== undefined) : undefined;
     const prev: PreviousRun | undefined = prevJob && {
       id: prevJob.id,
       head_sha: prevJob.changes[0].head_sha,
@@ -941,7 +946,7 @@ async function runJob(w: Workspace, job: Job, refs: string[], abort: AbortContro
     job.state = res.stopped === "cancelled" ? "cancelled" : "done";
     job.finished = Date.now();
     const redactions = res.redactions + (ci?.redactions ?? 0);
-    if (redactions) await t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.id, detail: { count: redactions } });
+    if (redactions) await t.store.audit({ actor: "system", action: "guardrail.redacted", target: job.private_to ? null : job.id, detail: { count: redactions } });
     const kept = new Map<string, number>();
     for (const f of res.findings) for (const a of f.agents) kept.set(a, (kept.get(a) ?? 0) + 1);
     // Fixed now: a price that changes later doesn't change what this review cost.
@@ -1113,12 +1118,28 @@ export function onlyPublic(job: Pick<Job, "private_to">) {
   if (job.private_to) throw new HttpError(409, "only you can see this review: post it as yourself first");
 }
 
-/** Notes on the stored review that a post begins (or, undefined, that it surely didn't go out). */
-async function markPosting(id: string, change: number, at: number | undefined) {
-  const job = await getJob(tenant().id, id);
-  job.changes[change]!.posting = at;
-  await save(job);
+/** Changes of one stored review take turns: each reads it, changes it and writes it whole. */
+const turns = new Map<string, Promise<unknown>>();
+function changing<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const next = (turns.get(id) ?? Promise.resolve()).then(fn, fn);
+  const done = next.then(
+    () => {},
+    () => {},
+  );
+  turns.set(id, done);
+  void done.then(() => {
+    if (turns.get(id) === done) turns.delete(id);
+  });
+  return next;
 }
+
+/** Notes on the stored review that a post begins (or, undefined, that it surely didn't go out). */
+const markPosting = (id: string, change: number, at: number | undefined) =>
+  changing(id, async () => {
+    const job = await getJob(tenant().id, id);
+    job.changes[change]!.posting = at;
+    await save(job);
+  });
 
 async function postOnce(ws: string, id: string, req: PostRequest, auto = false, as?: PostAs) {
   const w = as?.w ?? (await getWorkspace(ws));
@@ -1145,7 +1166,7 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false, 
   const selected = req.findings.map((sel) => job.findings.find((f) => f.id === sel.id && f.change === req.change)).filter((f): f is Finding => !!f);
   const check = checkPost({ repo: c.repo, approved: !auto, findings: selected.map((f) => ({ id: f.id, severity: f.severity, suggestion: f.suggestion, inline: f.inline })), policy: auto ? { ...values, "review.mode": (await lockedMode(c.repo)) ?? job.options?.mode } : values });
   if (!check.allowed) {
-    await tenant().store.audit({ actor: "system", action: "guardrail.post_blocked", target: job.id, detail: { by: check.blocked_by } });
+    await tenant().store.audit({ actor: "system", action: "guardrail.post_blocked", target: job.private_to ? null : job.id, detail: { by: check.blocked_by } });
     throw new HttpError(403, `posting blocked by policy (${check.blocked_by}): ${check.dropped[0]?.detail ?? ""}`.trim());
   }
   const keep = new Set(check.kept.map((k) => k.id));
@@ -1162,12 +1183,16 @@ async function postOnce(ws: string, id: string, req: PostRequest, auto = false, 
   const posted = { url: res.url, at: Date.now(), inline: res.inline, failed: res.failed + loose.length, by: who.login, ...(res.ids && Object.keys(res.ids).length ? { ids: res.ids } : {}), ...(auto ? { auto: true } : {}) };
   await tenant().store.audit({ actor: who.login, action: "review.posted", target: job.id, detail: { change: req.change, inline: res.inline, summary_only: loose.length, trimmed: check.dropped.length, ...(auto ? { auto: true } : {}) } });
   // Re-read: the review may have been edited while the host was answering.
-  const latest = await getJob(ws, id);
-  latest.changes[req.change].posted = posted;
-  delete latest.changes[req.change].posting;
-  // It is on the pull request now, for everyone who can read that.
-  delete latest.private_to;
-  await save(latest);
+  const latest = await changing(id, async () => {
+    const now = await getJob(ws, id);
+    now.changes[req.change].posted = posted;
+    delete now.changes[req.change].posting;
+    // It is on the pull request now, for everyone who can read that.
+    if (now.private_to) now.was_private = true;
+    delete now.private_to;
+    await save(now);
+    return now;
+  });
   // CI suggestions (§4a) go with the review by default, as their own comment. A failure
   // here leaves them on the CI tab to post by hand; the review is already posted.
   const ci = latest.changes[req.change].ci;
@@ -1196,13 +1221,14 @@ async function postCiNow(ws: string, id: string, change: number, auto: boolean) 
   onlyPublic(job);
   const c = job.changes[change];
   if (c) requireOn("review.post", repoKey(c));
-  const mark = async (at: number | undefined) => {
-    const now = await getJob(ws, id);
-    const ci = now.changes[change]?.ci;
-    if (!ci) return;
-    ci.posting = at;
-    await save(now);
-  };
+  const mark = (at: number | undefined) =>
+    changing(id, async () => {
+      const now = await getJob(ws, id);
+      const ci = now.changes[change]?.ci;
+      if (!ci) return;
+      ci.posting = at;
+      await save(now);
+    });
   if (c?.ci?.posting) {
     // As for the review itself: only a person who has looked posts again.
     if (!auto) await mark(undefined);
@@ -1215,10 +1241,13 @@ async function postCiNow(ws: string, id: string, change: number, auto: boolean) 
     throw e;
   });
   // Re-read: the review may have changed while the host was answering.
-  const latest = await getJob(ws, id);
-  latest.changes[change].ci!.posted = posted;
-  delete latest.changes[change].ci!.posting;
-  await save(latest);
+  const latest = await changing(id, async () => {
+    const now = await getJob(ws, id);
+    now.changes[change].ci!.posted = posted;
+    delete now.changes[change].ci!.posting;
+    await save(now);
+    return now;
+  });
   await tenant().store.audit({ actor: posted.by, action: "review.ci_posted", target: id, detail: { change, suggestions: latest.changes[change].ci!.suggestions.length } });
   return posted;
 }
@@ -1232,17 +1261,21 @@ const repoScope = (c: Pick<JobChange, "provider" | "repo">) => (c.provider === "
 export const setFindingState = (ws: string, id: string, findingId: string, state: "open" | "accepted" | "rejected", reason: string, actor: string) => using(id, () => setState(ws, id, findingId, state, reason, actor));
 
 async function setState(ws: string, id: string, findingId: string, state: "open" | "accepted" | "rejected", reason: string, actor: string) {
-  const job = await getJob(ws, id);
-  if (running.has(id)) throw new HttpError(409, "this review is still running");
-  const f = job.findings.find((x) => x.id === findingId);
-  if (!f) throw new HttpError(404, "no such finding");
-  if (job.changes[f.change]) requireOn("review.run", repoKey(job.changes[f.change]));
-  if (!["open", "accepted", "rejected"].includes(state)) throw new HttpError(400, "state is open, accepted or rejected");
-  f.state = state;
-  f.reason = state === "rejected" ? reason.trim().slice(0, 1000) || undefined : undefined;
-  await save(job);
+  const { job, f } = await changing(id, async () => {
+    const job = await getJob(ws, id);
+    if (running.has(id)) throw new HttpError(409, "this review is still running");
+    const f = job.findings.find((x) => x.id === findingId);
+    if (!f) throw new HttpError(404, "no such finding");
+    if (job.changes[f.change]) requireOn("review.run", repoKey(job.changes[f.change]));
+    if (!["open", "accepted", "rejected"].includes(state)) throw new HttpError(400, "state is open, accepted or rejected");
+    f.state = state;
+    f.reason = state === "rejected" ? reason.trim().slice(0, 1000) || undefined : undefined;
+    await save(job);
+    return { job, f };
+  });
   const t = tenant();
-  await t.store.audit({ actor, action: `finding.${state}`, target: `${id}/${findingId}`, detail: job.private_to ? {} : { reason: f.reason } });
+  // Of a private review the audit log says only that it was started and posted.
+  if (!job.private_to) await t.store.audit({ actor, action: `finding.${state}`, target: `${id}/${findingId}`, detail: { reason: f.reason } });
   // What someone says in a private review proposes no memory for others.
   if (state === "rejected" && f.reason && !job.private_to) {
     const c = job.changes[f.change];

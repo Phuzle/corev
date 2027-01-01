@@ -63,7 +63,7 @@ export interface Enterprise {
   /** Worker API areas that exist only in Enterprise. */
   areas: readonly ApiArea[];
   /** What a worker may ask main for in Enterprise, on top of core's (src/worker/supervisor.ts). */
-  mainHandlers(control: ControlStore, vault: Vault): Record<string, (p: any) => unknown>;
+  mainHandlers(control: ControlStore, vault: Vault, tenant: () => string): Record<string, (p: any) => unknown>;
   /** `corev dev seed`: demo users, orgs and teams. Returns a line to print. */
   seed(control: ControlStore, vault: Vault, demo: string): Promise<string>;
 }

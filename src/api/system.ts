@@ -20,7 +20,8 @@ import { policy, tenant } from "../worker/context";
 import { getWorkspace } from "../config";
 import { canonicalRef } from "../prs/source";
 import { type Pruned, pruneTenant } from "../worker/retention";
-import { isRunning } from "../review";
+import { forgetPrivate, isRunning } from "../review";
+import { disconnect, peopleWithAccounts } from "../accounts/github";
 import type { Workers } from "../worker/supervisor";
 import type { ApiArea } from "./types";
 
@@ -245,7 +246,20 @@ export function systemRoutes(app: Hono, d: SystemDeps) {
 
 let retention: Promise<Pruned> | undefined;
 
+/** People who left while this worker couldn't hear of it: what was only theirs goes too. */
+async function forgetLeavers() {
+  const { store, main } = tenant();
+  const left = new Set([...(await peopleWithAccounts()), ...(await store.privateReviews()).map((r) => r.person)]);
+  if (!left.size) return;
+  for (const id of await main.call<string[]>("members.ids", {})) left.delete(id);
+  for (const id of left) {
+    await forgetPrivate(id);
+    await disconnect({ id, name: "" }, "corev");
+  }
+}
+
 async function retentionPass(): Promise<Pruned> {
+  if (EDITION === "enterprise") await forgetLeavers().catch((e) => console.error("[accounts] people who left:", (e as Error).message));
   const w = await getWorkspace(tenant().id);
   const canon = (ref: string) => {
     try {
