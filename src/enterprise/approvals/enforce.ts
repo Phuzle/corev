@@ -6,18 +6,20 @@ import { appInstallations, appJwt, appReadToken, installationRepos, rest, webBas
 import { pool } from "../../providers/host";
 import type { EnforcedRepo, EnforcePlan, EnforcePreview, EnforceResponse, EnforceResult } from "../../shared/approvals";
 import { tenant } from "../../worker/context";
-import { CONTEXT, dropEnforcement, type Enforcement, enforcementOf, enforcements, judge, nameOf, openPulls, refresh, saveEnforcement } from "./check";
+import { contextOf, dropEnforcement, type Enforcement, enforcementOf, enforcements, judge, nameOf, openPulls, refresh, saveEnforcement, shaOf } from "./check";
 import { type People, people } from "./people";
 import { branchMatches, coversRepo, listRules } from "./rules";
 
-// Makes GitHub hold a merge back until corev's check is green: one ruleset per repo, called "corev
-// approvals", that requires the check from the workspace's own app. A green check belongs to a commit, not to
-// a branch, so the ruleset also wants a pull request and refuses force pushes and deleting: otherwise a commit
-// that is green elsewhere could be pushed straight in. corev shows what it will write, writes it only when an
+// Makes GitHub hold a merge back until corev's check is green: one ruleset for each branch pattern, called
+// "corev approvals (main)", that requires the pattern's check from the workspace's own app. A green check
+// belongs to a commit, not to a pull request, so the ruleset also wants a pull request and refuses force pushes
+// and deleting: otherwise a commit could be pushed straight in. corev shows what it will write, writes it only when an
 // admin says so, and touches no other rule. The token that can do this is made for one repo and one change,
 // then cancelled.
 
-export const RULESET = "corev approvals";
+export const rulesetName = (branch: string) => `corev approvals (${branch})`;
+/** GitHub's limit for one repository. */
+const MAX_RULESETS = 75;
 const ADMIN = { administration: "write", metadata: "read" };
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -29,7 +31,6 @@ async function branchesFor(key: string, who: People): Promise<{ names: string[];
 
 const same = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
 const includesOf = (live: any): string[] => (live?.conditions?.ref_name?.include ?? []).map(String);
-const refs = (branches: string[]) => branches.map((b) => `refs/heads/${b}`);
 
 const CHECKS = "required_status_checks";
 const PULL = "pull_request";
@@ -43,29 +44,29 @@ const GUARDS = [
   },
 ];
 const checksOf = (rule: any): any[] => (rule?.type === CHECKS ? (rule.parameters?.required_status_checks ?? []) : []);
-/** corev's check, from one of `apps`: today's, and the one corev wrote the ruleset with. */
-const isOurs = (check: any, apps: number[]) => check?.context === CONTEXT && apps.includes(check.integration_id);
-const hasOurs = (live: any, apps: number[]) => (live.rules ?? []).some((r: any) => checksOf(r).some((c) => isOurs(c, apps)));
+/** corev's check for `branch`, from one of `apps`: today's, and the one corev wrote the ruleset with. */
+const isOurs = (check: any, branch: string, apps: number[]) => check?.context === contextOf(branch) && apps.includes(check.integration_id);
+const hasOurs = (live: any, branch: string, apps: number[]) => (live.rules ?? []).some((r: any) => checksOf(r).some((c) => isOurs(c, branch, apps)));
 /** Is a pull request rule stricter than corev's? Then someone changed it. */
 const stricter = (p: any) =>
   !!p && (p.required_approving_review_count > 0 || Object.values(p).includes(true) || (p.required_reviewers ?? []).length > 0 || ((p.allowed_merge_methods ?? []).length > 0 && p.allowed_merge_methods.length < 3));
 
 /** How many things in corev's ruleset are other people's: their rules, and their checks next to corev's. */
-function theirs(live: any, apps: number[]): number {
+function theirs(live: any, branch: string, apps: number[]): number {
   let n = 0;
   for (const r of live.rules ?? []) {
-    if (r.type === CHECKS) n += checksOf(r).filter((c) => !isOurs(c, apps)).length;
+    if (r.type === CHECKS) n += checksOf(r).filter((c) => !isOurs(c, branch, apps)).length;
     else if (!GUARDS.some((g) => g.type === r.type) || (r.type === PULL && stricter(r.parameters))) n++;
   }
   return n;
 }
 
 /** The rules as they should be: everything there stays, corev's check and guards are added where missing. */
-function rulesWith(live: any | null, app: number, apps: number[]): any[] {
-  const check = { context: CONTEXT, integration_id: app };
+function rulesWith(live: any | null, branch: string, app: number, apps: number[]): any[] {
+  const check = { context: contextOf(branch), integration_id: app };
   const rules: any[] = live?.rules ?? [];
   const old = rules.filter((r) => r.type === CHECKS);
-  const others = old.flatMap(checksOf).filter((c) => !isOurs(c, apps));
+  const others = old.flatMap(checksOf).filter((c) => !isOurs(c, branch, apps));
   return [
     ...rules.filter((r) => r.type !== CHECKS),
     ...GUARDS.filter((g) => !rules.some((r) => r.type === g.type)),
@@ -73,12 +74,13 @@ function rulesWith(live: any | null, app: number, apps: number[]): any[] {
   ];
 }
 
-/** What is different on GitHub from what corev wrote there, or undefined. */
-function drift(live: any, e: Enforcement): string | undefined {
-  if (live.enforcement !== "active") return "corev's ruleset was turned off on GitHub";
-  if (!hasOurs(live, [e.app])) return "corev's ruleset doesn't ask for its check any more";
-  if (GUARDS.some((g) => !(live.rules ?? []).some((r: any) => r.type === g.type))) return "corev's ruleset lets people get around its check now";
-  if (!same(includesOf(live), refs(e.branches)) || (live.conditions?.ref_name?.exclude ?? []).length) return "corev's ruleset covers other branches on GitHub";
+/** What is different on GitHub from what corev writes for `branch`, or undefined. */
+function drift(live: any, branch: string, app: number): string | undefined {
+  const its = `corev's ruleset for ${branch}`;
+  if (live.enforcement !== "active") return `${its} was turned off on GitHub`;
+  if (!hasOurs(live, branch, [app])) return `${its} doesn't ask for its check any more`;
+  if (GUARDS.some((g) => !(live.rules ?? []).some((r: any) => r.type === g.type))) return `${its} lets people get around its check now`;
+  if (!same(includesOf(live), [`refs/heads/${branch}`]) || (live.conditions?.ref_name?.exclude ?? []).length) return `${its} covers other branches on GitHub`;
   return undefined;
 }
 
@@ -149,19 +151,26 @@ async function state(w: Workspace, e: Enforcement, who: People): Promise<Enforce
   const { names, branches } = await branchesFor(e.key, who);
   const row = { key: e.key, name: `${o}/${r}`, host: "github" as const, rules: names };
   const changed = (note: string): EnforcedRepo => ({ ...row, state: "changed", note });
-  if (e.app !== w.github.app?.id) return changed("Another GitHub App made corev's ruleset there");
-  if (e.state === "turning_on" || !e.ruleset_id) return changed("corev stopped while it was turning this on");
+  if (e.app !== w.github.app?.id) return changed("Another GitHub App made corev's rulesets there");
+  const mine = Object.entries(e.rulesets);
+  if (e.state === "turning_on" || mine.some(([, id]) => !id)) return changed("corev stopped while it was turning this on");
   try {
-    const live = await rest(w.github.host, await appReadToken(w, o, r), "GET", `/repos/${o}/${r}/rulesets/${e.ruleset_id}`);
-    const why = drift(live, e);
+    const token = await appReadToken(w, o, r);
+    const wrong = await pool(mine, 4, async ([branch, id]) => {
+      const live = await rest(w.github.host, token, "GET", `/repos/${o}/${r}/rulesets/${id}`).catch((err) => {
+        if (err instanceof HttpError && err.status === 404) return null;
+        throw err;
+      });
+      return live ? drift(live, branch, e.app) : `corev's ruleset for ${branch} was deleted on GitHub`;
+    });
+    const why = wrong.find((x) => x);
     if (why) return changed(why);
   } catch (err) {
-    if (err instanceof HttpError && err.status === 404) return changed("corev's ruleset was deleted on GitHub");
     if (lostAccess(err)) return changed(`corev has no access there now: ${(err as Error).message}`);
     return { ...row, state: "on", note: `corev couldn't look at it on GitHub: ${(err as Error).message}` };
   }
   if (!names.length) return { ...row, state: "on", note: "No rule is on for it, so nothing waits" };
-  if (!same(branches, e.branches)) return changed("Your rules cover other branches now");
+  if (!same(branches, Object.keys(e.rulesets))) return changed("Your rules cover other branches now");
   return { ...row, state: "on" };
 }
 
@@ -169,18 +178,29 @@ async function state(w: Workspace, e: Enforcement, who: People): Promise<Enforce
 
 interface Planned {
   plan: Omit<EnforcePlan, "waiting">;
-  /** corev's ruleset as it is on GitHub now. */
-  live: any | null;
+  /** corev's rulesets as they are on GitHub now, by branch pattern. */
+  own: Map<string, any>;
 }
 
-/** corev's own ruleset there: the one it noted, or one it made before it lost the note. */
-async function ownRuleset(host: string, token: string, at: string, apps: number[], noted: number | null): Promise<{ live: any | null; others: number; list: any[] }> {
+/** corev's own rulesets there: the ones it noted, or made before it lost the note. */
+async function ownRulesets(host: string, token: string, at: string, apps: number[], noted: Enforcement["rulesets"], branches: string[]): Promise<{ own: Map<string, any>; others: number; list: any[] }> {
   const list: any[] = await rest(host, token, "GET", `${at}/rulesets?includes_parents=true&per_page=100`);
   const here = list.filter((x) => x.source_type === "Repository");
-  const found = here.find((x) => x.id === noted) ?? here.find((x) => x.name === RULESET);
-  const live = found ? await rest(host, token, "GET", `${at}/rulesets/${found.id}`) : null;
-  if (live && live.id !== noted && !hasOurs(live, apps)) throw new HttpError(409, `there is already a ruleset called "${RULESET}" that corev didn't make: rename it on GitHub first`);
-  return { live, others: list.length - (found ? 1 : 0), list };
+  const own = new Map<string, any>();
+  await pool(branches, 4, async (b) => {
+    const found = here.find((x) => x.id === noted[b]) ?? here.find((x) => x.name === rulesetName(b));
+    if (!found) return;
+    const live = await rest(host, token, "GET", `${at}/rulesets/${found.id}`);
+    if (live.id !== noted[b] && !hasOurs(live, b, apps)) throw new HttpError(409, `there is already a ruleset called "${rulesetName(b)}" that corev didn't make: rename it on GitHub first`);
+    own.set(b, live);
+  });
+  return { own, others: list.length - own.size, list };
+}
+
+/** Deleting a ruleset would delete what other people added to it. */
+function mayDelete(live: any, branch: string, apps: number[]) {
+  const more = theirs(live, branch, apps);
+  if (more) throw new HttpError(409, `someone added ${many(more, "other rule")} to corev's ruleset for ${branch}: move them to a ruleset of their own on GitHub first`);
 }
 
 const appsOf = (w: Workspace, e: Enforcement | undefined) => [...new Set([w.github.app?.id, e?.app].filter((x): x is number => x !== undefined))];
@@ -211,23 +231,32 @@ async function planFor(w: Workspace, token: string, key: string, who: People): P
   const at = `/repos/${o}/${r}`;
   const { branches } = await branchesFor(key, who);
   if (!branches.length) throw new HttpError(409, "no approval rule is on for this repository");
+  // GitHub ignores case in a status's name, so these two would share one check.
+  const twins = branches.filter((b) => branches.some((x) => x !== b && x.toLowerCase() === b.toLowerCase()));
+  if (twins.length) throw new HttpError(409, `GitHub can't tell the checks for ${twins[0]} and ${twins.find((x) => x !== twins[0])} apart: use one spelling in your rules`);
   const e = await enforcementOf(key);
   const apps = appsOf(w, e);
-  const { live, others, list } = await ownRuleset(w.github.host, token, at, apps, e?.ruleset_id ?? null);
+  const noted = e?.rulesets ?? {};
+  const { own, others, list } = await ownRulesets(w.github.host, token, at, apps, noted, [...new Set([...branches, ...Object.keys(noted)])]);
   const queue = await queued(w.github.host, token, at, branches, list);
   if (queue) throw new HttpError(409, `${queue} uses GitHub's merge queue, which corev's check doesn't work with yet`);
-  const kept = live ? theirs(live, apps) + (live.bypass_actors ?? []).length : 0;
-  return { plan: { key, name: `${o}/${r}`, action: live ? "update" : "create", branches, others, kept }, live };
+  const add = branches.filter((b) => !own.has(b));
+  if (add.length + list.filter((x) => x.source_type === "Repository").length > MAX_RULESETS) throw new HttpError(409, `GitHub allows ${MAX_RULESETS} rulesets in a repository, and corev needs ${add.length} more`);
+  const fix = branches.filter((b) => own.has(b) && drift(own.get(b), b, w.github.app!.id));
+  const drop = [...own.keys()].filter((b) => !branches.includes(b)).sort();
+  for (const b of drop) mayDelete(own.get(b), b, apps);
+  const kept = fix.reduce((n, b) => n + theirs(own.get(b), b, apps) + (own.get(b).bypass_actors ?? []).length, 0);
+  return { plan: { key, name: `${o}/${r}`, branches, add, fix, drop, others, kept }, own };
 }
 
 const hashOf = (plans: Planned[]) =>
   createHash("sha256")
-    .update(JSON.stringify(plans.map((p) => [p.plan, p.live && [p.live.id, p.live.updated_at, p.live.enforcement, includesOf(p.live)]])))
+    .update(JSON.stringify(plans.map((p) => [p.plan, [...p.own].sort(([a], [b]) => a.localeCompare(b)).map(([b, x]) => [b, x.id, x.updated_at, x.enforcement, includesOf(x)])])))
     .digest("hex");
 
 const inAdmin = <T>(w: Workspace, key: string, fn: (token: string) => Promise<T>) =>
   withScopedToken(w, ...nameOf(key), ADMIN, fn).catch((e) => {
-    if (e instanceof HttpError && e.status === 422) throw new HttpError(403, "the GitHub App may not change this repository's rules: an owner has to accept its new permissions");
+    if (e instanceof HttpError && e.status === 422 && /permission/i.test(e.message)) throw new HttpError(403, "the GitHub App may not change this repository's rules: an owner has to accept its new permissions");
     throw e;
   });
 
@@ -250,7 +279,7 @@ export async function previewEnforce(v: unknown): Promise<EnforcePreview> {
   const plans = await pool(keys, 4, (key) => inAdmin(w, key, (t) => planFor(w, t, key, who)).catch(named(key)));
   const waiting = await pool(plans, 2, async ({ plan }) => {
     const { verdicts, failed } = await judge(w, await openPulls(w, plan.key), plan.branches);
-    return [...verdicts.values()].filter((x) => x.state !== "success").length + failed.length;
+    return new Set([...[...verdicts].filter(([, v]) => v.state !== "success").map(([id]) => id), ...failed].map(shaOf)).size;
   });
   return { plans: plans.map((p, i) => ({ ...p.plan, waiting: waiting[i]! })), hash: hashOf(plans) };
 }
@@ -274,15 +303,17 @@ export async function applyEnforce(v: unknown, hash: string, by: string): Promis
   return out;
 }
 
-async function write(w: Workspace, { plan, live }: Planned, by: string) {
+async function write(w: Workspace, { plan, own }: Planned, by: string) {
   const app = w.github.app!.id;
   const [o, r] = nameOf(plan.key);
   const before = await enforcementOf(plan.key);
-  // Noted first: if corev stops halfway, the page says so, and the check is already being kept.
-  const note: Enforcement = { key: plan.key, state: "turning_on", ruleset_id: live?.id ?? null, app, branches: plan.branches, by, at: Date.now() };
+  const apps = appsOf(w, before);
+  // Noted first: if corev stops halfway, the page says so, and the checks are already being kept. The
+  // rulesets to delete stay noted until they are gone.
+  const note: Enforcement = { key: plan.key, state: "turning_on", rulesets: Object.fromEntries([...plan.branches, ...plan.drop].map((b) => [b, own.get(b)?.id ?? null])), app, by, at: Date.now() };
   await saveEnforcement(note);
   const undo = async () => (before ? saveEnforcement(before) : dropEnforcement(plan.key));
-  // The check goes up before GitHub asks for it, so what is approved already doesn't wait.
+  // The checks go up before GitHub asks for them, so what is approved already doesn't wait.
   const failed = await refresh(plan.key).catch(async (e) => {
     await undo();
     throw e;
@@ -291,26 +322,42 @@ async function write(w: Workspace, { plan, live }: Planned, by: string) {
     await undo();
     throw new HttpError(502, `corev couldn't set its check on ${many(failed.length, "open pull request")}, so nothing was written`);
   }
-  const body = {
-    name: live?.name ?? RULESET,
-    target: "branch",
-    enforcement: "active",
-    bypass_actors: live?.bypass_actors ?? [],
-    conditions: { ...live?.conditions, ref_name: { include: refs(plan.branches), exclude: [] } },
-    rules: rulesWith(live, app, appsOf(w, before)),
-  };
   const at = `/repos/${o}/${r}/rulesets`;
-  const saved = await inAdmin(w, plan.key, async (t) => {
-    // Setting the check can take a while: what someone wrote there meanwhile isn't overwritten.
-    if (live && (await rest(w.github.host, t, "GET", `${at}/${live.id}`)).updated_at !== live.updated_at) throw new HttpError(412, "someone changed corev's ruleset on GitHub meanwhile: look again before you write it");
-    return rest(w.github.host, t, live ? "PUT" : "POST", live ? `${at}/${live.id}` : at, { body });
+  let wrote = false;
+  await inAdmin(w, plan.key, async (t) => {
+    // Setting the checks can take a while: what someone wrote there meanwhile isn't overwritten.
+    for (const b of [...plan.fix, ...plan.drop]) {
+      const live = own.get(b);
+      if ((await rest(w.github.host, t, "GET", `${at}/${live.id}`)).updated_at !== live.updated_at) throw new HttpError(412, "someone changed corev's ruleset on GitHub meanwhile: look again before you write it");
+    }
+    for (const b of [...plan.add, ...plan.fix]) {
+      const live = own.get(b);
+      const body = {
+        name: live?.name ?? rulesetName(b),
+        target: "branch",
+        enforcement: "active",
+        bypass_actors: live?.bypass_actors ?? [],
+        conditions: { ...live?.conditions, ref_name: { include: [`refs/heads/${b}`], exclude: [] } },
+        rules: rulesWith(live ?? null, b, app, apps),
+      };
+      const saved = await rest(w.github.host, t, live ? "PUT" : "POST", live ? `${at}/${live.id}` : at, { body });
+      wrote = true;
+      note.rulesets[b] = saved.id;
+      await saveEnforcement(note);
+    }
+    for (const b of plan.drop) {
+      await rest(w.github.host, t, "DELETE", `${at}/${own.get(b).id}`);
+      wrote = true;
+      delete note.rulesets[b];
+      await saveEnforcement(note);
+    }
   }).catch(async (e) => {
-    // No answer (502): it may be there. The note stays, and the page offers to put it right.
-    if (e instanceof HttpError && e.status !== 502) await undo();
+    // No answer (502), or some are written: the note stays, and the page offers to put it right.
+    if (!wrote && e instanceof HttpError && e.status !== 502) await undo();
     throw e;
   });
-  await saveEnforcement({ ...note, state: "on", ruleset_id: saved.id });
-  await tenant().store.audit({ actor: by, action: live ? "approvals.enforce_updated" : "approvals.enforced", target: plan.key, detail: { branches: plan.branches, ruleset: saved.id } });
+  await saveEnforcement({ ...note, state: "on" });
+  await tenant().store.audit({ actor: by, action: before ? "approvals.enforce_updated" : "approvals.enforced", target: plan.key, detail: { branches: plan.branches, rulesets: Object.values(note.rulesets) } });
 }
 
 /** `forget`: drop corev's record of repos it has no access to any more, and leave GitHub as it is. */
@@ -338,17 +385,16 @@ async function stopOne(w: Workspace, key: string, by: string, forget: boolean) {
   const [o, r] = nameOf(key);
   let left = false;
   await inAdmin(w, key, async (t) => {
-    const { live } = await ownRuleset(w.github.host, t, `/repos/${o}/${r}`, appsOf(w, e), e.ruleset_id);
-    if (!live) return;
-    const more = theirs(live, appsOf(w, e));
-    if (more) throw new HttpError(409, `someone added ${many(more, "other rule")} to corev's ruleset: move them to a ruleset of their own on GitHub first`);
-    await rest(w.github.host, t, "DELETE", `/repos/${o}/${r}/rulesets/${live.id}`);
+    const apps = appsOf(w, e);
+    const { own } = await ownRulesets(w.github.host, t, `/repos/${o}/${r}`, apps, e.rulesets, Object.keys(e.rulesets));
+    for (const [b, live] of own) mayDelete(live, b, apps);
+    for (const live of own.values()) await rest(w.github.host, t, "DELETE", `/repos/${o}/${r}/rulesets/${live.id}`);
   }).catch((err) => {
     if (!forget || !lostAccess(err)) throw err;
     left = true;
   });
   await dropEnforcement(key);
-  await tenant().store.audit({ actor: by, action: "approvals.enforce_stopped", target: key, detail: { ruleset: e.ruleset_id, ...(left ? { left_on_github: true } : {}) } });
+  await tenant().store.audit({ actor: by, action: "approvals.enforce_stopped", target: key, detail: { rulesets: Object.values(e.rulesets), ...(left ? { left_on_github: true } : {}) } });
 }
 
 /** An enforced repo needs the workspace's app: without it nobody could turn its check green. */
