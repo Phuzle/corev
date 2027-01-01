@@ -187,7 +187,7 @@ function DeploymentCard({ d }: { d: KubeDeployment }) {
             <Badge variant="outline">
               <Gauge /> Autoscaled
             </Badge>
-            wants {pods(d.autoscale.desired)}, between {d.autoscale.min} and {d.autoscale.max}
+            {d.autoscale.desired === null ? "" : `wants ${pods(d.autoscale.desired)}, `}between {d.autoscale.min} and {d.autoscale.max}{d.autoscale.desired === null ? " pods" : ""}
           </p>
           <ul className="divide-y rounded-lg border">
             {d.autoscale.metrics.map((m) => (

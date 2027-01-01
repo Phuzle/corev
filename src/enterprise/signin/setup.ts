@@ -4,6 +4,7 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { holdActive } from "../../auth/active";
 import { DEFAULT_PORT } from "../../config";
 import { randomToken } from "../../crypto";
+import { startUrl } from "../../origin";
 import { paths, privateDir } from "../../paths";
 import type { ControlStore } from "../../store/control";
 import type { OrmDb } from "../../store/orm";
@@ -85,11 +86,12 @@ export async function consumeSetupToken(control: ControlStore, token: unknown, u
   return used;
 }
 
-/** Where a setup token is opened: the public URL once one is set, else this machine and the port the browser uses. */
+/** Where a setup token is opened: the public URL once one is set, else where the server's own flags say people open it. */
 export async function setupUrl(control: ControlStore, token: string, argv: string[] = process.argv): Promise<string> {
   const flag = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
   const port = flag("public-port") || process.env.COREV_PUBLIC_PORT || flag("port") || process.env.COREV_PORT || DEFAULT_PORT;
-  return `${(await signInSettings(control)).public_url || `http://corev.localhost:${port}`}/setup/${token}`;
+  const names = [...(process.env.COREV_ALLOWED_HOSTS ?? "").split(","), ...argv.filter((a) => a.startsWith("--allow-host=")).map((a) => a.slice(13))].filter(Boolean);
+  return `${(await signInSettings(control)).public_url || startUrl(Number(port), names)}/setup/${token}`;
 }
 
 function writeSetupLink(link: string) {

@@ -55,7 +55,7 @@ cat ~/.config/corev/setup-link                   # or $COREV_HOME/setup-link
 docker exec <container> cat /data/setup-link     # Docker
 ```
 
-The link uses the public URL once one is set (see [sign-in settings](#sign-in-settings)). A new link is made at each start and the old one stops working. A link expires after 24 hours: restart corev for a new one. The file is deleted once someone becomes the admin.
+The link uses the public URL once one is set (see [sign-in settings](#sign-in-settings)), and before that the first `--allow-host` name when `--public-port` is 443 or 80. A new link is made at each start and the old one stops working. A link expires after 24 hours: restart corev for a new one. The file is deleted once someone becomes the admin.
 
 On the setup page you add at least one sign-in method (and the instance email, for email sign-in), then sign in. Whoever signs in through the link becomes the instance admin and the link stops working. Anyone with the link can claim the instance: don't copy it anywhere others can read.
 

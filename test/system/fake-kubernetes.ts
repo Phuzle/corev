@@ -19,7 +19,7 @@ interface FakePod {
 
 export class FakeKubernetes {
   token = ["fake", "token", "1"].join("-");
-  calls: { method: string; path: string; body: any; type: string | null }[] = [];
+  calls: { method: string; path: string; query: string; body: any; type: string | null }[] = [];
   replicas: Record<string, number> = { "demo-corev-web": 2, "demo-corev-worker": 3 };
   hpa: Record<string, any> = {};
   metrics = true;
@@ -52,7 +52,7 @@ export class FakeKubernetes {
     const path = url.pathname;
     const text = await req.text();
     const body = text ? JSON.parse(text) : null;
-    this.calls.push({ method: req.method, path, body, type: req.headers.get("content-type") });
+    this.calls.push({ method: req.method, path, query: url.search, body, type: req.headers.get("content-type") });
     const say = (status: number, message: string) => Response.json({ kind: "Status", status: "Failure", message, code: status }, { status });
     if (req.headers.get("authorization") !== `Bearer ${this.token}`) return say(401, "Unauthorized");
     if (this.forbidden.some((f) => path.includes(f))) return say(403, `cannot ${req.method} ${path}`);

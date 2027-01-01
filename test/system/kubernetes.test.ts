@@ -62,7 +62,7 @@ describe("System → Kubernetes", () => {
 
   test("scales within the chart's limits, and writes it down", async () => {
     expect(await post("scale", { role: "worker", replicas: 5 })).toEqual({ status: 200, body: { name: "demo-corev-worker", from: 3, to: 5 } });
-    expect(writes()).toEqual([expect.objectContaining({ method: "PATCH", path: "/apis/apps/v1/namespaces/corev/deployments/demo-corev-worker/scale", body: { metadata: { resourceVersion: "7" }, spec: { replicas: 5 } } })]);
+    expect(writes()).toEqual([expect.objectContaining({ method: "PATCH", path: "/apis/apps/v1/namespaces/corev/deployments/demo-corev-worker/scale", query: "?fieldManager=corev", body: { metadata: { resourceVersion: "7" }, spec: { replicas: 5 } } })]);
     expect((await inst.control.auditLog(5))[0]).toMatchObject({ action: "system.kubernetes.scale", target: "demo-corev-worker" });
     expect((await get()).pods.filter((p) => p.status === "Starting" || p.status === "Waiting for a node")).toHaveLength(2);
     for (const b of [{ role: "worker", replicas: 0 }, { role: "worker", replicas: 21 }, { role: "web", replicas: 2.5 }, { role: "db", replicas: 2 }, {}]) expect((await post("scale", b)).status).toBe(400);
@@ -72,6 +72,9 @@ describe("System → Kubernetes", () => {
   test("an autoscaler's Deployment isn't scaled by hand", async () => {
     k.hpa["demo-corev-worker"] = fakeHpa(2, 10, 3);
     expect((await get()).deployments[1]!.autoscale).toEqual({ min: 2, max: 10, desired: 3, metrics: [{ label: "CPU", now: "41%", target: "70%" }, { label: "Waiting reviews per pod", now: "1.7", target: "4" }], problem: null });
+    // One without a reading, in a cluster without metrics-server say, reports 0.
+    k.hpa["demo-corev-worker"].status.desiredReplicas = 0;
+    expect((await get()).deployments[1]!.autoscale!.desired).toBeNull();
     expect(await post("scale", { role: "worker", replicas: 5 })).toMatchObject({ status: 409, body: { error: expect.stringContaining("autoscaler") } });
     expect(writes()).toEqual([]);
   });

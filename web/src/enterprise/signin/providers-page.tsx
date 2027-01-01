@@ -244,7 +244,7 @@ export default function Page() {
             <Alert>
               <Terminal />
               <AlertTitle>First run</AlertTitle>
-              <AlertDescription>While no instance admin exists, corev prints a one-time setup link at start-up. Whoever signs in through it becomes instance admin.</AlertDescription>
+              <AlertDescription>While no instance admin exists, corev makes a one-time setup link at start-up; its log says which file has it. Whoever signs in through it becomes instance admin.</AlertDescription>
             </Alert>
           </div>
 

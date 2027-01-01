@@ -7,6 +7,7 @@ import { Capacity, type CapacityKind } from "./capacity";
 import { DEFAULT_PORT, readWorkspace, writeWorkspace } from "./config";
 import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
 import { enterprise, loadEdition } from "./edition-ext";
+import { startUrl } from "./origin";
 import { openPrivateLog, paths, privateDir } from "./paths";
 import { selfCommand } from "./self";
 import { createApp } from "./server";
@@ -104,7 +105,7 @@ function die(msg: string): never {
   process.exit(1);
 }
 
-const url = (o: Opts) => `http://corev.localhost:${o.publicPort}`;
+const url = (o: Opts) => startUrl(o.publicPort, o.extraHosts);
 
 async function healthy(o: Opts): Promise<string | null> {
   try {
@@ -236,6 +237,11 @@ async function openStores() {
 }
 
 async function serve(o: Opts) {
+  // Before anything that takes time, like the database and its migrations: the first process in a container
+  // never gets a signal it has no handler for, so it would go on starting and take work until it's killed.
+  let shutdown = async () => process.exit(0);
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
   privateDir(paths.dir);
   const { control, vault } = await openStores();
   // The vault has it now. A subprocess, or a dump of this process's environment, shouldn't.
@@ -262,7 +268,7 @@ async function serve(o: Opts) {
   console.log(`corev ${VERSION} (${EDITION}) listening on ${server.hostname}:${server.port}; ${what}`);
   if (o.role !== "web") console.log(`capacity: ${caps.workers.value} workers, ${caps.concurrency.value} model calls${o.role === "worker" ? " (all replicas together)" : ""}, ${caps.sandboxes.value} sandboxes at once`);
   let stopping = false;
-  const shutdown = async () => {
+  shutdown = async () => {
     // A second signal: now.
     if (stopping) process.exit(1);
     stopping = true;
@@ -282,8 +288,6 @@ async function serve(o: Opts) {
     control.close();
     process.exit(0);
   };
-  process.on("SIGINT", () => void shutdown());
-  process.on("SIGTERM", () => void shutdown());
 }
 
 /** How long a worker replica's running reviews get to finish when it's asked to stop. */

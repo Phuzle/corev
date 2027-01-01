@@ -150,7 +150,8 @@ export class Kube {
     if (await this.maybe(`${this.ns("/apis/autoscaling/v2")}/horizontalpodautoscalers/${name}`)) throw new HttpError(409, `an autoscaler sets the number of ${role} pods: change ${role}.autoscaling in the chart's values`);
     const path = `${this.ns("/apis/apps/v1")}/deployments/${name}/scale`;
     const was = await this.call("GET", path);
-    await this.call("PATCH", path, { metadata: { resourceVersion: was.metadata?.resourceVersion }, spec: { replicas } }, "application/merge-patch+json");
+    // Helm names whoever set a field it wants to change: without this it would say "Bun".
+    await this.call("PATCH", `${path}?fieldManager=corev`, { metadata: { resourceVersion: was.metadata?.resourceVersion }, spec: { replicas } }, "application/merge-patch+json");
     return { name, from: was.spec?.replicas ?? 0 };
   }
 
@@ -184,7 +185,8 @@ function autoscale(h: any): KubeAutoscale {
   return {
     min: h.spec?.minReplicas ?? 1,
     max: h.spec?.maxReplicas ?? 1,
-    desired: h.status?.desiredReplicas ?? 0,
+    // 0 while it has no reading: it never wants fewer than minReplicas.
+    desired: h.status?.desiredReplicas || null,
     metrics: (h.spec?.metrics ?? []).map((m: any, i: number) => ({
       label: m.type === "Resource" ? (m.resource?.name === "cpu" ? "CPU" : String(m.resource?.name)) : m.pods?.metric?.name === "corev_queue_depth" ? "Waiting reviews per pod" : String(m.pods?.metric?.name ?? m.type),
       now: now(m, i),

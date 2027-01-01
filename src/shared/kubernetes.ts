@@ -5,8 +5,8 @@ export type KubeRole = "web" | "worker";
 export interface KubeAutoscale {
   min: number;
   max: number;
-  /** What the autoscaler wants now. */
-  desired: number;
+  /** What the autoscaler wants now; null while it can't tell. */
+  desired: number | null;
   /** What it goes by: "CPU" 41% of 70%, say. `now` is null while it has no reading. */
   metrics: { label: string; now: string | null; target: string }[];
   /** Why it can't scale, in the autoscaler's words. */

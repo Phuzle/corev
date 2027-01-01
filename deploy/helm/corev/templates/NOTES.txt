@@ -1,5 +1,4 @@
 {{- $name := include "corev.name" . }}
-{{- $front := eq .Values.mode "replicas" | ternary "web" "all" }}
 {{- if .Values.ingress.enabled }}
 corev will be at {{ if .Values.ingress.tlsSecret }}https{{ else }}http{{ end }}://{{ .Values.host }}
 {{- else }}
@@ -11,9 +10,17 @@ then http://corev.localhost:4985
 {{- end }}
 {{- if eq .Values.edition "enterprise" }}
 
-The first person to open the setup link becomes the instance admin. It works for 24 hours, and only the newest pod has it:
+{{- if eq .Values.mode "replicas" }}
 
-  kubectl -n {{ .Release.Namespace }} exec "$(kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component={{ $front }} --sort-by=.metadata.creationTimestamp -o name | tail -1)" -- cat /data/corev/setup-link
+While corev has no instance admin, whoever signs in through its setup link becomes one. This prints a new link, which works once, for 24 hours, until a web pod starts:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ $name }}-web -- corev admin reset
+{{- else }}
+
+While corev has no instance admin, whoever signs in through its setup link becomes one. The link works once, for 24 hours, until corev restarts:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ $name }} -- cat /data/corev/setup-link
+{{- end }}
 {{- else }}
 
 corev Personal has no sign-in: whoever reaches this service can use it and its keys.

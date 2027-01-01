@@ -100,7 +100,7 @@ export interface SignInOptions {
   instance: string;
   buttons: { id: string; kind: Exclude<ProviderKind, "email">; name: string; brand: string }[];
   email: { mode: "link" | "code" | "both"; expires_min: number } | null;
-  /** No instance admin yet: the setup link is in the server log. */
+  /** No instance admin yet: the server's log says which file has the setup link. */
   setup_needed: boolean;
   /** Source checkouts only: seeded people to sign in as without a provider. */
   dev_users?: { id: string; name: string; email: string; summary: string }[];
