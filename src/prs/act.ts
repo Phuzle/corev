@@ -1,6 +1,7 @@
 import { accountOf, myGitHub, type MyGitHub, refused } from "../accounts/github";
 import { type Person, personOf } from "../accounts/person";
 import { allowed, requireOn } from "../auth/worker";
+import { enterprise } from "../edition-ext";
 import { getWorkspace, type Workspace } from "../config";
 import { HttpError } from "../exec";
 import { ghRef, parseGitHubRef, rest } from "../providers/github";
@@ -30,8 +31,8 @@ const ACTIONS: Record<string, DoneAsYou["what"]> = {
 const policyAllows = (key: string) => policy<boolean>("review.act_as_self", key.slice(key.indexOf(":") + 1));
 
 /** What the asker can do on this PR. Asks the host nothing. */
-export async function actOf(p: any, pr: { key: string; host: PrHost; author: string }): Promise<PanelAct> {
-  const no: PanelAct = { state: "no", login: null, own: false };
+export async function actOf(p: any, pr: { key: string; host: PrHost; author: string; own_counts: boolean }): Promise<PanelAct> {
+  const no: PanelAct = { state: "no", login: null, own: false, own_counts: false };
   let me: Person;
   try {
     me = personOf(p, "review");
@@ -41,7 +42,7 @@ export async function actOf(p: any, pr: { key: string; host: PrHost; author: str
   if (pr.host !== "github" || !allowed("review.act", pr.key) || !(await policyAllows(pr.key))) return no;
   const a = await accountOf(me);
   const own = !!a.login && a.login.toLowerCase() === pr.author.toLowerCase();
-  return { ...no, state: a.state === "connected" ? "ready" : a.state === "none" ? "connect" : a.state, login: a.login, own };
+  return { ...no, state: a.state === "connected" ? "ready" : a.state === "none" ? "connect" : a.state, login: a.login, own, own_counts: own && pr.own_counts };
 }
 
 /** One call at a time per person and PR: a double click must not review twice. */
@@ -114,12 +115,20 @@ export async function review(p: any, pr: { ref: string; repo_key: string }): Pro
     const now = await rest(a.w.github.host, a.me.token, "GET", path);
     if (now.state !== "open" && verdict !== "comment") throw new HttpError(409, "this pull request isn't open any more");
     if (now.head?.sha !== seen) throw new HttpError(412, "new commits came since you opened this");
-    if (now.user?.id === a.me.id && verdict !== "comment") throw new HttpError(409, "GitHub doesn't allow this on your own pull request");
-    const event = { approve: "APPROVE", changes: "REQUEST_CHANGES", comment: "COMMENT" }[verdict];
+    const own = now.user?.id === a.me.id && verdict !== "comment";
+    const rules = enterprise()?.approvals;
+    if (own && (verdict !== "approve" || !rules)) throw new HttpError(409, "GitHub doesn't allow this on your own pull request");
+    // GitHub takes no approval from an author, so it counts for corev's rules only; what they wrote goes out as a comment.
+    if (own) await rules!.approveOwn({ ref: a.ref, key: a.key }, { person: a.who.id, login: a.me.login, github_id: a.me.id, sha: seen });
+    if (own && !body) {
+      await audit(a, "pr.approved", { commit: seen.slice(0, 12), corev_only: true });
+      return { url: null, corev_only: true };
+    }
+    const event = own ? "COMMENT" : { approve: "APPROVE", changes: "REQUEST_CHANGES", comment: "COMMENT" }[verdict];
     // commit_id: a push that lands right now leaves the review on the commit the person read.
     const out = await rest(a.w.github.host, a.me.token, "POST", `${path}/reviews`, { body: { commit_id: seen, event, ...(body ? { body } : {}) } });
-    await audit(a, { approve: "pr.approved", changes: "pr.changes_requested", comment: "pr.commented" }[verdict], { commit: seen.slice(0, 12) });
-    return { url: out?.html_url ?? null };
+    await audit(a, { approve: "pr.approved", changes: "pr.changes_requested", comment: "pr.commented" }[verdict], { commit: seen.slice(0, 12), ...(own ? { corev_only: true } : {}) });
+    return { url: out?.html_url ?? null, corev_only: own };
   });
 }
 

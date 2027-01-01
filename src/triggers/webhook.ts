@@ -18,6 +18,8 @@ export interface WebhookDeps extends StartDeps {
   self(provider: TriggerHost, ref: string): Promise<string | null>;
   allow(): string[] | Promise<string[]>;
   ciFinished(ref: string, sha: string): Promise<void> | void;
+  /** A pull request or a review of one changed in this repo (GitHub). */
+  heard?(key: string): void;
 }
 
 export interface WebhookResult {
@@ -95,6 +97,7 @@ export async function handleWebhook(store: TriggerStore, deps: WebhookDeps, inpu
   }
 
   if (!await store.firstDelivery(`${provider}:${deliveryId(headers, input.body)}`, deps.now())) return { status: 200, outcome: "duplicate delivery" };
+  if (/^pull_request(_review)?$/.test(headers["x-github-event"] ?? "")) deps.heard?.(match.key);
   if (!event) return { status: 202, outcome: "ignored: not an event corev acts on" };
 
   if (!refInRepo(event.ref, match.repo)) {

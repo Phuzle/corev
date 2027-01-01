@@ -1,5 +1,7 @@
 import { getWorkspace, publicWorkspace, updateWorkspace } from "../config";
 import { forgetAccounts } from "../accounts/github";
+import { EDITION } from "../edition";
+import { enterprise } from "../edition-ext";
 import { HttpError } from "../exec";
 import type { GhLoginState, GitHubAppInstallsResponse, GitHubInstallation } from "../shared/connections";
 import type { Handler } from "../worker/rpc";
@@ -69,13 +71,20 @@ export async function setPicked(repos: unknown): Promise<{ picked: string[] }> {
 export function githubHandlers(): Record<string, Handler> {
   const ws = () => tenant().id;
   return {
-    "github.manifest": async (p) => appManifest(await getWorkspace(ws()), String(p.origin ?? ""), String(p.org ?? "").trim()),
+    "github.manifest": async (p) => {
+      const w = await getWorkspace(ws());
+      if (w.github.app) await enterprise()?.approvals.needsApp("replace the GitHub App");
+      return appManifest(w, String(p.origin ?? ""), String(p.org ?? "").trim(), EDITION === "enterprise" && p.enforce === true);
+    },
     "github.finish": async (p) => {
+      // Again: enforcing can have begun while the person was on GitHub's page.
+      if ((await getWorkspace(ws())).github.app) await enterprise()?.approvals.needsApp("replace the GitHub App");
       const out = await finishAppManifest(String(p.code ?? ""), String(p.state ?? ""));
       await forgetAccounts();
       return out;
     },
     "github.remove": async () => {
+      await enterprise()?.approvals.needsApp("remove the GitHub App");
       forgetAppTokens();
       await forgetAccounts();
       await tenant().store.set(PICKED_REPOS_KEY, []);

@@ -212,6 +212,21 @@ export interface PanelAct {
   login: string | null;
   /** They wrote this pull request. */
   own: boolean;
+  /** And an approval rule of corev's counts their own approval. */
+  own_counts: boolean;
+}
+
+/** One of corev's approval rules, as it stands on a pull request (Enterprise). */
+export interface PanelApproval {
+  name: string;
+  have: number;
+  need: number;
+  /** "anyone who can write", or teams and people by name. */
+  from: string;
+  /** Logins whose approval counts. */
+  approved: string[];
+  /** Approvals that don't count. old: of an earlier commit. not_asked: the rule asks for others. no_write: can't write there. */
+  ignored: { login: string; why: "old" | "not_asked" | "no_write" }[];
 }
 
 export type PrVerdict = "approve" | "changes" | "comment";
@@ -226,6 +241,8 @@ export interface PrReviewRequest {
 }
 export interface PrReviewResult {
   url: string | null;
+  /** An approval of their own pull request: it counts for corev's rules, and GitHub doesn't know of it. */
+  corev_only: boolean;
 }
 
 /** prs.panel: who reviewed one PR, what its host still asks for, corev's runs, and its threads. */
@@ -239,6 +256,8 @@ export interface PrPanelResponse {
   runs: PanelPart<PanelList<PanelRun>>;
   threads: PanelPart<PanelList<PanelThread>>;
   act: PanelAct;
+  /** corev's own approval rules for it; null when there are none to show. */
+  approvals: PanelPart<PanelApproval[]> | null;
   /** The head commit when the host was read; "" when it couldn't be. */
   head_sha: string;
   /** ms since epoch: when the host was read. */

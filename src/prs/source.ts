@@ -1,5 +1,6 @@
 import { checkScope, getWorkspace, type Workspace } from "../config";
 import { IS_DEV } from "../edition";
+import { enterprise } from "../edition-ext";
 import { HttpError } from "../exec";
 import { bindAccount, isV2Kind, resolveHostRef, resolveHostRepo, tenantAccounts } from "../hosts";
 import { hostLoginsOf, refreshHostMembers } from "../auth/hosts";
@@ -197,7 +198,8 @@ export function forgetPrs() {
   meCache = null;
 }
 
-async function fixture(): Promise<PrFixture | null> {
+/** The development snapshot `corev dev seed` wrote; null outside development. */
+export async function fixture(): Promise<PrFixture | null> {
   if (!IS_DEV) return null;
   const f = await tenant().store.get<PrFixture>(FIXTURE_KEY);
   if (!f?.prs?.length) return null;
@@ -331,8 +333,9 @@ export async function readRefs(refs: string[], opts: { refresh?: boolean } = {})
 // ---------------------------------------------------------------- the review panel of one PR
 
 /** Reads one PR again after something changed on it, and puts it where the lists look. */
-export async function rereadPr(ref: string): Promise<void> {
+export async function rereadPr(ref: string, repoKey: string): Promise<void> {
   const key = ref.toLowerCase();
+  enterprise()?.approvals.changed({ ref, key: repoKey });
   panelCache.delete(key);
   byRefCache.delete(key);
   const pr = (await readRefs([ref], { refresh: true })).found.get(key);
@@ -419,7 +422,7 @@ export async function panelRef(input: string): Promise<{ ref: string; repo_key: 
 
 /** The review panel of a PR. The caller has checked that the asker (the call's params) may see `repoKey`. */
 export async function prPanel(ref: string, repoKey: string, refresh: boolean, asker: unknown = {}): Promise<PrPanelResponse> {
-  const [host, corev] = await Promise.all([hostParts(ref, refresh), corevRuns(ref, repoKey).catch((e: Error) => e)]);
+  const [host, corev, corevRules] = await Promise.all([hostParts(ref, refresh), corevRuns(ref, repoKey).catch((e: Error) => e), enterprise()?.approvals.progress({ ref, key: repoKey }, refresh)]);
   const own = corev instanceof Error ? { ids: new Set<string>(), urls: new Set<string>() } : corev;
   const { people, rules, threads } = host;
   const kind = repoKey.slice(0, repoKey.indexOf(":")) as PrHost;
@@ -435,7 +438,8 @@ export async function prPanel(ref: string, repoKey: string, refresh: boolean, as
     rules,
     runs: corev instanceof Error ? { state: "failed", why: "corev couldn't read its own reviews." } : { state: "ok", data: corev.runs },
     threads: threads.state !== "ok" ? threads : { state: "ok", data: { ...threads.data, items: threads.data.items.map((t) => (own.ids.has(t.id) ? { ...t, corev: true, text: t.text.replace(AI_MARK, "") } : { ...t, corev: false })) } },
-    act: await actOf(asker, { key: repoKey, host: kind, author: host.author }),
+    act: await actOf(asker, { key: repoKey, host: kind, author: host.author, own_counts: !!corevRules?.own_counts }),
+    approvals: corevRules?.part ?? null,
     head_sha: host.head_sha,
     fetched_at: host.fetched_at,
   };

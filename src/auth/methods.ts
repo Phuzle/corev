@@ -31,6 +31,9 @@ export const METHOD_PERMS: Record<string, MethodRule> = {
   ...of("review.act", ["reviews.post_as_me", "prs.act.review", "prs.act.reply", "prs.act.resolve", "accounts.github.connect", "accounts.github.finish"]),
   ...of("member", ["accounts.list", "accounts.github.disconnect"]),
   ...of("webhook", ["accounts.forget"]),
+  // T-21: corev's own approval rules, and making GitHub ask for them. Changes also need a signed-in person.
+  ...of("review.view", ["approvals.rules"]),
+  ...of("approvals.manage", ["approvals.rule.save", "approvals.rules.bulk", "approvals.enforce.list", "approvals.enforce.preview", "approvals.enforce.apply", "approvals.enforce.stop"]),
   ...of("repos.manage", ["prs.repos.add", "prs.repos.remove"]),
   ...of("review.run", ["reviews.start", "reviews.cancel", "reviews.estimate", "reviews.finding", "preview"]),
   ...of("review.post", ["reviews.post", "reviews.description.post", "ci.post"]),

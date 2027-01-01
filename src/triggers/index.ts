@@ -1,6 +1,7 @@
 import { notifyCiFinished } from "../ci";
 import { getWorkspace } from "../config";
 import { EDITION } from "../edition";
+import { enterprise } from "../edition-ext";
 import { resolveAll } from "../policy/resolve";
 import { changeComments, openChanges, parseWebhook, providerFor, replyTo } from "../providers";
 import type { ProviderId } from "../providers/types";
@@ -60,6 +61,7 @@ export function workerDeps(): PollDeps & WebhookDeps {
     },
     allow: () => triggerStore().allow(),
     ciFinished: (ref, sha) => notifyCiFinished(ws, ref, sha),
+    heard: (key) => enterprise()?.approvals.heard(key),
     describer: {
       repos: () => describedRepos(tenant().store),
       describe: (ref, cause, by, at) => runAs(by ? commenter(by) : SYSTEM_ACTOR, () => describe(ref, cause, { at })),

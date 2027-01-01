@@ -3,6 +3,7 @@ import type { ApiArea } from "./api/types";
 import type { HostMember } from "./auth/members";
 import type { Actor, Perm } from "./auth/rbac";
 import { EDITION } from "./edition";
+import type { PanelApproval, PanelPart } from "./shared/prs";
 import type { BlockedOrg } from "./shared/signin";
 import type { ControlStore } from "./store/control";
 import type { Vault } from "./vault";
@@ -41,6 +42,20 @@ export interface EnterpriseDeps {
   need(c: Context, perm: Perm): Promise<void>;
 }
 
+/** corev's own approval rules (src/enterprise/approvals/), in the worker. */
+export interface Approvals {
+  /** Where a PR stands with each rule that applies to it; null when none does. */
+  progress(pr: { ref: string; key: string }, refresh: boolean): Promise<{ part: PanelPart<PanelApproval[]>; own_counts: boolean } | null>;
+  /** Keeps an author's approval of their own commit, in corev only. Throws when no rule counts it. */
+  approveOwn(pr: { ref: string; key: string }, by: { person: string; login: string; github_id: number; sha: string }): Promise<void>;
+  /** Someone acted on this PR. */
+  changed(pr: { ref: string; key: string }): void;
+  /** A verified webhook said something happened in this repo. */
+  heard(key: string): void;
+  /** Throws while GitHub holds merges back for corev's check, which needs the workspace's app. */
+  needsApp(what: string): Promise<void>;
+}
+
 export type EnterpriseRoutes = (app: Hono, deps: EnterpriseDeps) => void;
 
 /** What core calls in the Enterprise edition. src/enterprise/ext.ts implements it. */
@@ -62,6 +77,7 @@ export interface Enterprise {
   hostMembers(control: ControlStore, tenant: string): Promise<HostMember[]>;
   /** Worker API areas that exist only in Enterprise. */
   areas: readonly ApiArea[];
+  approvals: Approvals;
   /** What a worker may ask main for in Enterprise, on top of core's (src/worker/supervisor.ts). */
   mainHandlers(control: ControlStore, vault: Vault, tenant: () => string): Record<string, (p: any) => unknown>;
   /** `corev dev seed`: demo users, orgs and teams. Returns a line to print. */

@@ -10,6 +10,7 @@ import { githubHandlers } from "../providers/github-app";
 import { expandPath, repoRoot } from "../providers/local";
 import { listPresets, probe, testConnection } from "../connectors";
 import { EDITION, IS_DEV } from "../edition";
+import { enterprise } from "../edition-ext";
 import type { AgentDef, GroupDef } from "../engine/types";
 import { outboundFetch } from "../engine/models";
 import { apiAreas } from "../api";
@@ -57,7 +58,11 @@ export function handlers(): Record<string, Handler> {
     "settings.get": async () => publicWorkspace(await getWorkspace(ws())),
     /** Main starts a worker with background duties this way (src/worker/supervisor.ts revive). */
     "worker.ping": () => ({ ok: true, background: backgroundReasons() }),
-    "settings.patch": async (p) => publicWorkspace(await updateWorkspace(ws(), (w) => applyPatch(w, p.patch ?? {}))),
+    "settings.patch": async (p) => {
+      const host = p.patch?.github?.host;
+      if (typeof host === "string" && host.trim().toLowerCase() !== (await getWorkspace(ws())).github.host) await enterprise()?.approvals.needsApp("change the GitHub address");
+      return publicWorkspace(await updateWorkspace(ws(), (w) => applyPatch(w, p.patch ?? {})));
+    },
 
     identity: async () => {
       const w = await getWorkspace(ws());
