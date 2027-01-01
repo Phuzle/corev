@@ -1,4 +1,5 @@
-// The review panel of a pull request, read-only: what the host's rule still needs, people, corev's runs, threads.
+// The review panel of a pull request: what the host's rule still needs, people, corev's runs, threads.
+// Read-only unless `act` is given: then a person can review, reply and resolve as themselves.
 import { ArrowRight, BellDot, ChevronDown, CircleCheck, CircleDashed, CircleDot, CircleX, ExternalLink, History, LoaderCircle, Lock, type LucideIcon, MessageSquare, MessagesSquare, Play, ShieldCheck, Sparkles, UsersRound } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +12,8 @@ import { hostMeta, severities } from "../data";
 import { PersonAvatar, severityDot } from "../kit";
 import { useNav } from "../lib/nav";
 import { Hint, IconTip, LoadFailed } from "../lib/states";
+import type { Act } from "../act/review-as-you";
+import { RuleCount, ThreadActions } from "../act/review-as-you";
 import type { CorevRun, PanelReviewer, PrReview, Rule, Thread } from "./review-data";
 
 const good = "text-emerald-600 dark:text-emerald-400";
@@ -51,7 +54,7 @@ function Section({ icon: Icon, title, count, hint, action, children }: { icon: L
 
 const Nothing = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
 
-export function ReviewPanel({ review, failed }: { review: PrReview; /** The host didn't answer. corev's own runs still show. */ failed?: boolean }) {
+export function ReviewPanel({ review, failed, act }: { review: PrReview; /** The host didn't answer. corev's own runs still show. */ failed?: boolean; /** What the person looking can do as themselves. */ act?: Act }) {
   const { go } = useNav();
   const host = hostMeta[review.host].name;
   const open = review.threads.filter((t) => !t.resolved);
@@ -73,11 +76,14 @@ export function ReviewPanel({ review, failed }: { review: PrReview; /** The host
                     </li>
                   );
                 })}
+                {act?.rules.map((r) => (
+                  <RuleCount key={r.name} r={r} />
+                ))}
               </ul>
             </Section>
           )}
 
-          <Section icon={UsersRound} title="People">
+          <Section icon={UsersRound} title="People" action={act?.button}>
             {review.reviewers.length ? (
               <ul className="space-y-3">
                 {review.reviewers.map((r) => (
@@ -96,9 +102,11 @@ export function ReviewPanel({ review, failed }: { review: PrReview; /** The host
         title="corev"
         hint="corev only comments. It never approves, and its review doesn't count for the rule above."
         action={
-          <Button size="xs" variant="outline" onClick={() => go("new-review")}>
-            <Play /> {review.runs.length ? "Review again" : "Review"}
-          </Button>
+          act?.run ?? (
+            <Button size="xs" variant="outline" onClick={() => go("new-review")}>
+              <Play /> {review.runs.length ? "Review again" : "Review"}
+            </Button>
+          )
         }
       >
         {review.runs.length ? (
@@ -118,13 +126,13 @@ export function ReviewPanel({ review, failed }: { review: PrReview; /** The host
             <Nothing>No threads.</Nothing>
           ) : review.knowsResolved ? (
             <div className="space-y-2">
-              <ThreadGroup key={`o${open.length}`} title="Open" icon={CircleDot} tone={warn} threads={open} host={host} startOpen />
-              <ThreadGroup title="Resolved" icon={CircleCheck} tone={good} threads={resolved} host={host} />
+              <ThreadGroup key={`o${open.length}`} title="Open" icon={CircleDot} tone={warn} threads={open} host={host} act={act} startOpen />
+              <ThreadGroup title="Resolved" icon={CircleCheck} tone={good} threads={resolved} host={host} act={act} />
             </div>
           ) : (
             <ul className="divide-y rounded-lg border">
               {review.threads.map((t) => (
-                <ThreadRow key={t.id} t={t} host={host} />
+                <ThreadRow key={t.id} t={t} host={host} act={act} />
               ))}
             </ul>
           )}
@@ -164,6 +172,11 @@ function Run({ r, onOpen }: { r: CorevRun; onOpen: () => void }) {
       <button type="button" onClick={onOpen} className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50">
         {r.state === "running" ? <LoaderCircle className="size-4 shrink-0 animate-spin text-sky-600 dark:text-sky-400" /> : r.state === "failed" ? <CircleX className="size-4 shrink-0 text-destructive" /> : <CircleCheck className={cn("size-4 shrink-0", good)} />}
         <span className="shrink-0 font-medium tabular-nums">Run {r.n}</span>
+        {r.private && (
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+            <Lock className="size-3.5" /> Only you
+          </span>
+        )}
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {r.when} · <span className="font-mono">{r.commit}</span>
         </span>
@@ -196,7 +209,7 @@ function Run({ r, onOpen }: { r: CorevRun; onOpen: () => void }) {
   );
 }
 
-function ThreadGroup({ title, icon: Icon, tone, threads, host, startOpen }: { title: string; icon: LucideIcon; tone: string; threads: Thread[]; host: string; startOpen?: boolean }) {
+function ThreadGroup({ title, icon: Icon, tone, threads, host, act, startOpen }: { title: string; icon: LucideIcon; tone: string; threads: Thread[]; host: string; act?: Act; startOpen?: boolean }) {
   const [open, setOpen] = useState(!!startOpen && threads.length > 0);
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border">
@@ -208,7 +221,7 @@ function ThreadGroup({ title, icon: Icon, tone, threads, host, startOpen }: { ti
       <CollapsibleContent>
         <ul className="divide-y border-t">
           {threads.map((t) => (
-            <ThreadRow key={t.id} t={t} host={host} />
+            <ThreadRow key={t.id} t={t} host={host} act={act} />
           ))}
         </ul>
       </CollapsibleContent>
@@ -216,7 +229,7 @@ function ThreadGroup({ title, icon: Icon, tone, threads, host, startOpen }: { ti
   );
 }
 
-function ThreadRow({ t, host }: { t: Thread; host: string }) {
+function ThreadRow({ t, host, act }: { t: Thread; host: string; act?: Act }) {
   return (
     <li className="flex min-w-0 items-start gap-3 px-3 py-3">
       {t.initials ? (
@@ -231,6 +244,7 @@ function ThreadRow({ t, host }: { t: Thread; host: string }) {
         <p className="truncate font-mono text-xs text-muted-foreground">
           {t.file}:{t.line}
         </p>
+        {act?.threads && <ThreadActions t={t} act={act.threads} />}
       </div>
       <Tooltip>
         <TooltipTrigger asChild>

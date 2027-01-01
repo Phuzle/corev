@@ -22,6 +22,8 @@ export interface CorevRun {
   commit: string;
   state: "done" | "running" | "failed";
   findings: Partial<Record<Severity, number>>;
+  /** A run one person started for themselves. Nobody else sees it until they post it. */
+  private?: boolean;
 }
 
 export interface Thread {
@@ -33,6 +35,8 @@ export interface Thread {
   line: number;
   text: string;
   resolved: boolean;
+  /** Replies written in this mockup. */
+  replies?: string[];
 }
 
 export interface PrReview {
