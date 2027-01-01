@@ -209,13 +209,12 @@ spec:
         periodSeconds: 20
         timeoutSeconds: 10
         failureThreshold: 6
-      {{- if eq .role "web" }}
-      # Time for the load balancer to hear that this pod is going.
+      # Web: time for the load balancer to hear that this pod is going. Others: a pod deleted the moment it
+      # starts would miss the signal to stop, which corev can only hear once it runs.
       lifecycle:
         preStop:
           exec:
-            command: ["sleep", "5"]
-      {{- end }}
+            command: ["sleep", {{ eq .role "web" | ternary "5" "2" | quote }}]
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true

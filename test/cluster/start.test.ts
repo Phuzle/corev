@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { Cluster, REPLICA_PATH } from "../../src/cluster";
 import { Nodes } from "../../src/cluster/nodes";
-import { tempHome, testInstance } from "../helpers";
+import { MAIN, tempHome, testInstance } from "../helpers";
 
 // A worker replica that crashed and starts again at its address, step by step, without a database server.
 
@@ -47,4 +47,23 @@ test("a call that arrives before a restarted replica has joined waits for it", a
   expect(fresh.ready).toBe(true);
   expect(await early).toBe(401);
   expect(await call).toBe("did some.method");
+}, 20_000);
+
+// Kubernetes may stop a pod the moment it starts. The first process in a container misses a signal it has no handler for.
+test.if(process.platform !== "win32")("SIGTERM while the database has yet to answer: it stops", async () => {
+  const home = tempHome();
+  end.push(async () => home.done());
+  const asked = Promise.withResolvers<void>();
+  const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open: () => asked.resolve(), data() {} } });
+  end.push(async () => silent.stop(true));
+  const proc = Bun.spawn([process.execPath, MAIN, "serve", "--role=worker", "--port=1"], {
+    env: { PATH: process.env.PATH!, HOME: home.dir, COREV_HOME: home.dir, COREV_DATABASE_URL: `postgres://corev@127.0.0.1:${silent.port}/corev?sslmode=disable`, COREV_MASTER_KEY: Buffer.alloc(32, 7).toString("base64") },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  end.push(async () => proc.kill("SIGKILL"));
+  await asked.promise;
+  proc.kill("SIGTERM");
+  // Without a handler the signal itself ends it here, and does nothing to a container's first process.
+  expect({ code: await proc.exited, signal: proc.signalCode }).toEqual({ code: 0, signal: null });
 }, 20_000);
