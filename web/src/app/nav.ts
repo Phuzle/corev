@@ -1,4 +1,4 @@
-import { Bell, BookOpen, Bot, Brain, Building2, ChartColumn, FileClock, FolderGit2, GitBranch, GitPullRequest, Inbox, LayoutDashboard, Layers, KeyRound, LogIn, type LucideIcon, Blocks, Mail, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, UserCog, UserRound, Users, UsersRound, Workflow } from "lucide-react";
+import { Bell, BookOpen, Bot, Brain, Building2, ChartColumn, FileClock, FolderGit2, GitBranch, GitPullRequest, Inbox, LayoutDashboard, Layers, KeyRound, LogIn, type LucideIcon, Blocks, Mail, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, UserCheck, UserCog, UserRound, Users, UsersRound, Workflow } from "lucide-react";
 
 export interface NavItem {
   id: string;
@@ -60,6 +60,7 @@ export const ORG_NAV: NavItem[] = [
   { id: "teams", label: "Teams", icon: UsersRound, to: "/w/$ws/teams", keywords: "repos grants budgets" },
   { id: "roles", label: "Roles", icon: UserCog, to: "/w/$ws/roles", keywords: "permissions matrix" },
   { id: "invites", label: "Invites", icon: Mail, to: "/w/$ws/invites", perm: "members.manage", keywords: "invite link" },
+  { id: "approvals", label: "Approval rules", icon: UserCheck, to: "/w/$ws/approvals", keywords: "approve merge required ruleset enforce" },
   { id: "tokens", label: "API tokens", icon: KeyRound, to: "/w/$ws/tokens", keywords: "ci cli automation" },
   { id: "audit", label: "Audit log", icon: FileClock, to: "/w/$ws/audit", perm: "audit.view", keywords: "history who" },
   { id: "signin", label: "Sign-in", icon: LogIn, to: "/w/$ws/signin", perm: "org.manage", keywords: "sso required provider domains" },

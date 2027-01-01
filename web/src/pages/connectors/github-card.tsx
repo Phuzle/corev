@@ -13,12 +13,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { useMeta } from "@/app/meta";
 import { api, qk, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { useSaveSettings } from "./hooks";
 import { ActorChoice, CopyButton, IdentityLine, SecretField } from "./git-hosts-parts";
@@ -35,11 +36,13 @@ export function GitHubCard({ ws, w, who, idLoading, retest, testing }: { ws: str
   const [clear, setClear] = useState(false);
   const [org, setOrg] = useState(w.orgs[0] ?? "");
   const [forget, setForget] = useState(false);
+  const [enforce, setEnforce] = useState(false);
+  const enterprise = useMeta()?.edition === "enterprise";
   const app = w.github.app;
   const actor = w.github.actor;
   const dirty = host.trim() !== w.github.host || ghUser.trim() !== w.github.gh_user || !!token.trim() || clear;
 
-  const create = useWsMutation(ws, () => api<{ action: string; manifest: string }>(wsPath(ws, "/github/app/manifest"), { body: { org: org.trim() } }), {
+  const create = useWsMutation(ws, () => api<{ action: string; manifest: string }>(wsPath(ws, "/github/app/manifest"), { body: { org: org.trim(), enforce } }), {
     onSuccess: ({ action, manifest }) => {
       // GitHub's manifest flow takes a form POST from the browser.
       const f = document.createElement("form");
@@ -183,19 +186,30 @@ export function GitHubCard({ ws, w, who, idLoading, retest, testing }: { ws: str
             </>
           ) : (
             <form
-              className="flex flex-col gap-2 sm:flex-row sm:items-end"
+              className="space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 create.mutate();
               }}
             >
-              <Field className="sm:max-w-xs">
-                <FieldLabel htmlFor="gh-app-org">Create it in</FieldLabel>
-                <Input id="gh-app-org" value={org} onChange={(e) => setOrg(e.target.value)} placeholder="org name, or empty for your account" />
-              </Field>
-              <Button type="submit" disabled={create.isPending || actor === "off"}>
-                {create.isPending ? <Spinner data-icon="inline-start" /> : <BrandIcon brand="github" tone="mono" />} Create GitHub App
-              </Button>
+              {enterprise && (
+                <Field orientation="horizontal">
+                  <Checkbox id="gh-app-enforce" checked={enforce} onCheckedChange={(v) => setEnforce(v === true)} />
+                  <FieldContent>
+                    <FieldLabel htmlFor="gh-app-enforce">Let corev enforce approval rules</FieldLabel>
+                    <FieldDescription>Adds two permissions: administration and commit statuses (write). You can add them on GitHub later.</FieldDescription>
+                  </FieldContent>
+                </Field>
+              )}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                <Field className="sm:max-w-xs">
+                  <FieldLabel htmlFor="gh-app-org">Create it in</FieldLabel>
+                  <Input id="gh-app-org" value={org} onChange={(e) => setOrg(e.target.value)} placeholder="org name, or empty for your account" />
+                </Field>
+                <Button type="submit" disabled={create.isPending || actor === "off"}>
+                  {create.isPending ? <Spinner data-icon="inline-start" /> : <BrandIcon brand="github" tone="mono" />} Create GitHub App
+                </Button>
+              </div>
             </form>
           )}
           <p className="text-xs text-muted-foreground">Permissions: pull requests and issues (read & write); contents, checks, commit statuses, actions and metadata (read). The webhook is off: reviews start when you ask, or by polling.</p>

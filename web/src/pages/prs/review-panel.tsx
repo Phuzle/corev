@@ -2,7 +2,7 @@
 // corev's runs, threads. Each part of the answer (@shared/prs PrPanelResponse) says itself
 // when it couldn't be read, so one that fails leaves the others on screen. Reviewing, replying and
 // resolving as the person looking is ./act.tsx.
-import type { PanelList, PanelPart, PanelReviewer, PanelRule, PanelRun, PanelThread, PrPanelResponse, PrView } from "@shared/prs";
+import type { PanelApproval, PanelList, PanelPart, PanelReviewer, PanelRule, PanelRun, PanelThread, PrPanelResponse, PrView } from "@shared/prs";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -42,6 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, qk, useWsQuery, wsPath } from "@/lib/client";
 import { useServerEvent } from "@/lib/events";
+import { sentence } from "@/lib/utils";
 import { type Acting, ThreadActions, useActing } from "./act";
 import { ago, hostName, initialsOf, plural } from "./lib";
 
@@ -128,7 +129,7 @@ export function ReviewPanel({ ws, pr, action, onLeave }: { ws: string; pr: PrVie
     );
   }
 
-  const { open, people, rules, runs, threads } = q.data;
+  const { open, people, rules, approvals, runs, threads } = q.data;
   const problem = { host, retry: () => void again(), busy: retrying };
   // The host didn't answer at all: say it once.
   const down = people.state === "failed" && rules.state === "failed" && threads.state === "failed";
@@ -154,6 +155,17 @@ export function ReviewPanel({ ws, pr, action, onLeave }: { ws: string; pr: PrVie
                   </>
                 )}
               </Part>
+              {approvals && (
+                <Part part={approvals} what="corev's approval rules" {...problem}>
+                  {(d) => (
+                    <ul className="space-y-2">
+                      {d.map((r, i) => (
+                        <Approval key={`${i} ${r.name}`} r={r} />
+                      ))}
+                    </ul>
+                  )}
+                </Part>
+              )}
             </Section>
           )}
           <Section icon={UsersRound} title="People" action={button}>
@@ -210,8 +222,6 @@ function Section({ icon: Icon, title, count, hint, action, children }: { icon: L
 }
 
 const Nothing = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
-/** An error message as a sentence ("corev" keeps its small c). */
-const sentence = (s: string) => `${s.startsWith("corev") ? "c" : s.slice(0, 1).toUpperCase()}${s.slice(1)}${/[.!?…]$/.test(s) ? "" : "."}`;
 
 function Failed({ title, retry, busy, children }: { title: string; retry: () => void; busy: boolean; children: ReactNode }) {
   return (
@@ -283,6 +293,38 @@ function Rule({ r }: { r: PanelRule }) {
       <span className="min-w-0 break-words">
         {M.says && <span className="sr-only">{M.says}: </span>}
         {r.text}
+      </span>
+    </li>
+  );
+}
+
+const notCounted: Record<PanelApproval["ignored"][number]["why"], string> = {
+  old: "approved an older commit",
+  not_asked: "isn't someone this rule asks",
+  no_write: "can't write to this repository",
+};
+
+/** One of corev's own approval rules: "1 of 2 approvals from Payments", with who approved. */
+function Approval({ r }: { r: PanelApproval }) {
+  const M = ruleMeta[r.have >= r.need ? "met" : "needs"];
+  return (
+    <li className="flex items-start gap-2 text-sm font-medium">
+      <M.icon className={cn("mt-0.5 size-4 shrink-0", M.tone)} />
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="min-w-0 break-words">
+          <span className="sr-only">{M.says}: </span>
+          {r.have} of {plural(r.need, "approval")} from {r.from}
+        </span>
+        {r.approved.length > 0 && (
+          <span className="flex -space-x-1.5" role="img" aria-label={`Approved by ${r.approved.join(" and ")}`}>
+            {r.approved.map((a) => (
+              <PersonAvatar key={a} initials={initialsOf(a)} className="size-5 ring-2 ring-background [&_[data-slot=avatar-fallback]]:text-[8px]" />
+            ))}
+          </span>
+        )}
+        <Hint about={`the rule ${r.name}`} className="-ml-1">
+          corev's rule "{r.name}".{r.ignored.map((i) => ` @${i.login} ${notCounted[i.why]}, so that approval doesn't count.`).join("")}
+        </Hint>
       </span>
     </li>
   );
