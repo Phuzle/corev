@@ -2,7 +2,7 @@
 import type { EnforcedRepo, Enforced, EnforcePlan, EnforcePreview, EnforceResponse, EnforceResult } from "@shared/approvals";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Ban, CircleCheck, CircleDashed, CirclePlus, Clock, ExternalLink, LoaderCircle, Lock, type LucideIcon, Plug, RefreshCw, Search, SearchX, ShieldCheck, ShieldOff, TriangleAlert } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, CircleDashed, CirclePlus, Clock, ExternalLink, LoaderCircle, Lock, type LucideIcon, Plug, RefreshCw, Search, SearchX, ShieldCheck, ShieldOff, Trash2, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -141,7 +141,7 @@ function Repos({ ws, repos }: { ws: string; repos: EnforcedRepo[] }) {
   const stop = useWsMutation(ws, ({ keys, forget }: { keys: string[]; forget: boolean }) => api<EnforceResult>(wsPath(ws, "/approvals/enforce/stop"), { body: { repos: keys, forget } }), {
     invalidate: [["approvals", "enforce"]],
     onSuccess: (r, { forget }) => {
-      if (r.done.length) toast.success(forget ? "corev stopped enforcing there" : "corev's ruleset was removed from GitHub");
+      if (r.done.length) toast.success(forget ? "corev stopped enforcing there" : "corev's rulesets were removed from GitHub");
       const gone = r.failed.filter((f) => f.lost);
       if (gone.length) setLost(gone.map((f) => f.key));
       if (report({ ...r, failed: r.failed.filter((f) => !f.lost) }, repos) && !gone.length) sel.clear();
@@ -285,7 +285,7 @@ function Repos({ ws, repos }: { ws: string; repos: EnforcedRepo[] }) {
           setLost(null);
         }}
       >
-        Its GitHub App can't change rules there any more, so corev can't delete its ruleset. If you stop anyway, delete the ruleset "corev approvals" on GitHub too: while it is there, merges keep waiting for a check that corev no longer sets.
+        Its GitHub App can't change rules there any more, so corev can't delete its rulesets. If you stop anyway, delete the rulesets called "corev approvals" on GitHub too: while they are there, merges keep waiting for a check that corev no longer sets.
       </ConfirmBulk>
     </div>
   );
@@ -377,17 +377,27 @@ const Branches = ({ of }: { of: string[] }) => of.map((b, i) => [i > 0 && ", ", 
 function Plan({ plans }: { plans: EnforcePlan[] }) {
   const sum = (f: (p: EnforcePlan) => number) => plans.reduce((a, p) => a + f(p), 0);
   const [others, kept, waiting] = [sum((p) => p.others), sum((p) => p.kept), sum((p) => p.waiting)];
-  const made = plans.filter((p) => p.action === "create").length;
-  const alike = plans.every((p) => p.branches.join() === plans[0]!.branches.join());
-  const count = plans.length > 1 && made > 0 && made < plans.length;
+  const same = (a: EnforcePlan, b: EnforcePlan) => [a.branches, a.add, a.fix, a.drop].join("|") === [b.branches, b.add, b.fix, b.drop].join("|");
+  const alike = plans.every((p) => same(p, plans[0]!));
   const lines: { icon: LucideIcon; quiet?: boolean; text: ReactNode }[] = [
-    ...(made ? [{ icon: CirclePlus, text: <>Add a ruleset called <Code>corev approvals</Code>{count && ` to ${countOf(made, "repository", "repositories")}`}</> }] : []),
-    ...(made < plans.length ? [{ icon: RefreshCw, text: <>Turn on and correct corev's ruleset{count && ` in ${countOf(plans.length - made, "repository", "repositories")}`}</> }] : []),
-    ...(alike
-      ? [{ icon: CirclePlus, text: <>Require the check <Code>corev/approvals</Code> before merging into <Branches of={plans[0]!.branches} /></> }]
-      : plans.map((p) => ({ icon: CirclePlus, text: <>{p.name}: require the check <Code>corev/approvals</Code> before merging into <Branches of={p.branches} /></> }))),
+    ...(alike ? plans.slice(0, 1) : plans).flatMap((p) => {
+      const where = alike ? null : <>{p.name}: </>;
+      return [
+        ...(p.add.length ? [{ icon: CirclePlus, text: <>{where}{p.add.length === 1 ? "Add a ruleset for " : "Add a ruleset each for "}<Branches of={p.add} /></> }] : []),
+        ...(p.fix.length ? [{ icon: RefreshCw, text: <>{where}Turn on and correct corev's {p.fix.length === 1 ? "ruleset" : "rulesets"} for <Branches of={p.fix} /></> }] : []),
+        ...(p.drop.length ? [{ icon: Trash2, text: <>{where}Delete corev's {p.drop.length === 1 ? "ruleset" : "rulesets"} for <Branches of={p.drop} />, which no rule names any more</> }] : []),
+        {
+          icon: ShieldCheck,
+          text: (
+            <>
+              {where}Merging into <Branches of={p.branches} /> needs {p.branches.length === 1 ? <>the check <Code>{`corev/approvals (${p.branches[0]})`}</Code></> : <>a check of its own for each, like <Code>{`corev/approvals (${p.branches[0]})`}</Code></>}
+            </>
+          ),
+        },
+      ];
+    }),
     { icon: Ban, quiet: true, text: "Pushing straight to these branches, force pushing and deleting them stop working too" },
-    ...(kept ? [{ icon: Lock, quiet: true, text: `${countOf(kept, "change")} other people made to corev's ruleset ${kept === 1 ? "stays" : "stay"}` }] : []),
+    ...(kept ? [{ icon: Lock, quiet: true, text: `${countOf(kept, "change")} other people made to corev's rulesets ${kept === 1 ? "stays" : "stay"}` }] : []),
     { icon: Lock, quiet: true, text: others ? `${countOf(others, "other ruleset")} there ${others === 1 ? "stays as it is" : "stay as they are"}` : "Nothing else changes" },
   ];
   return (
@@ -404,7 +414,7 @@ function Plan({ plans }: { plans: EnforcePlan[] }) {
         {waiting ? <TriangleAlert /> : <CircleCheck />}
         <AlertTitle className="flex items-center gap-1">
           {waiting ? `${countOf(waiting, "open pull request")} will wait for approvals` : "No open pull request has to wait"}
-          <Hint about="what happens when corev is down">If corev is down, its check can't turn green and merges wait. An admin can turn the ruleset off on GitHub.</Hint>
+          <Hint about="what happens when corev is down">If corev is down, its check can't turn green and merges wait. An admin can turn the rulesets off on GitHub.</Hint>
         </AlertTitle>
         <AlertDescription>{waiting ? "They don't meet the rules yet." : "They all meet the rules."}</AlertDescription>
       </Alert>

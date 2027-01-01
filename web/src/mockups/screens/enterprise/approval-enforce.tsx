@@ -256,8 +256,8 @@ function WriteDialog({ repos, onClose, onDone }: { repos: EnforcedRepo[]; onClos
   const back = repos.every((r) => r.state === "changed");
   const others = repos.reduce((a, r) => a + r.others, 0);
   const lines: { icon: LucideIcon; text: ReactNode }[] = [
-    back ? { icon: Power, text: <>Turn the ruleset <Code>corev approvals</Code> back on</> } : { icon: CirclePlus, text: <>Add a ruleset called <Code>corev approvals</Code></> },
-    { icon: CirclePlus, text: <>Require the check <Code>corev/approvals</Code> before merging into <Code>main</Code></> },
+    back ? { icon: Power, text: <>Turn on and correct corev's ruleset for <Code>main</Code></> } : { icon: CirclePlus, text: <>Add a ruleset for <Code>main</Code></> },
+    { icon: CirclePlus, text: <>Merging into <Code>main</Code> needs the check <Code>corev/approvals (main)</Code></> },
   ];
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
