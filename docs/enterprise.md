@@ -238,6 +238,7 @@ Each org member has one role. The roles nest: each one has everything the one be
 | `memory.view` | yes | yes | yes | yes | yes |
 | `review.run` | yes | yes | yes | yes | |
 | `review.post` | yes | yes | yes | yes | |
+| `review.act` | yes | yes | yes | yes | |
 | `mcp.use` | yes | yes | yes | yes | |
 | `review.autopost` | yes | yes | yes | | |
 | `review.edit_description` | yes | yes | yes | | |
@@ -261,6 +262,7 @@ What each permission allows:
 | `review.view` | See reviews, findings, diffs, costs and guardrail events for repos in your teams |
 | `review.run` | Start, estimate and cancel reviews; preview a change; mark findings |
 | `review.post` | Post reviews, suggested descriptions and CI comments to the PR; file issues from findings |
+| `review.act` | Connect their own GitHub account and [review, reply and resolve as themselves](git-hosts.md#review-as-yourself) (the `review.act_as_self` policy must allow it too) |
 | `review.autopost` | Start runs that post without a person approving (the `posting.autopost_allowed` policy must allow it too) |
 | `review.edit_description` | Apply corev's suggested title and description to the PR, and apply, edit, dismiss or remove [corev's part of a description](git-hosts.md#pr-descriptions) (the `review.edit_description` policy must allow it too) |
 | `memory.view` | Read and export memory |

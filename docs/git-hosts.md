@@ -6,7 +6,7 @@ How corev connects to GitHub, GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps
 
 corev reads the change (title, description, diff, files at the base and head commits) and, when you post, writes comments. On every host it:
 
-- posts comments only. It never approves, requests changes, votes, merges, or touches reviewers, labels or state.
+- posts comments only. Its agents never approve, request changes, vote, merge, or touch reviewers, labels or state. A person can [review from corev as themselves](#review-as-yourself).
 - starts the review with a line saying an AI agent wrote it, and which model.
 - puts comments the host refuses as line comments into the summary, so nothing is dropped silently.
 - makes one other edit, to a pull request's description, in two ways. **Apply to PR** on a suggested description replaces the title and description when you click it. [PR descriptions](#pr-descriptions) add a part of corev's own and leave the author's text alone. Both need the **Allow Apply to PR** policy (`review.edit_description`), which is off by default.
@@ -24,7 +24,7 @@ A workspace's **Allowed orgs and groups** (on the **Repositories** page) apply o
 
 ### The review panel on a pull request
 
-Opening a pull request on the **Pull requests** page shows where its review stands: what the host's own rule still needs before a merge, who reviewed and how, corev's runs on it, and the review threads with their file, line and link. The panel only reads. It has no buttons to approve, request changes, reply or resolve; use the link to do that on the host.
+Opening a pull request on the **Pull requests** page shows where its review stands: what the host's own rule still needs before a merge, who reviewed and how, corev's runs on it, and the review threads with their file, line and link. On GitHub you can also [review, reply and resolve from it](#review-as-yourself), with your own account; on other hosts, use the link to do that there.
 
 What each host can tell corev:
 
@@ -40,6 +40,25 @@ What each host can tell corev:
 When a host doesn't offer something, or the token may not read it, that part of the panel says so and why, and the other parts still show. corev shows up to 50 people and 200 threads, and says when there are more. Links go only to the pull request's own host. The host's answer is kept for a minute, and closed or merged pull requests show no merge rule.
 
 The panel is open to whoever may see the pull request. In Enterprise that means members whose teams have the repo, and a run that also covers a repo they can't see isn't listed.
+
+### Review as yourself
+
+On GitHub, **Your review** on the review panel approves, requests changes or comments, and each thread has **Reply** and **Resolve**. They use your own GitHub account, so GitHub shows them as yours and counts them like any other review.
+
+- It needs the workspace's own [GitHub App](#github-app), installed on the repository. Apps created before corev had this can't connect people: **Git hosts → GitHub** says so and how to create the app again.
+- The first time, corev asks you to connect your account on GitHub. See it, or disconnect it, under **Your git accounts** in the menu with your name.
+- corev uses your account only when you click. No agent, trigger, chat command, API token or MCP client can, and nobody else can either, admins included.
+- It reaches only what both you and the app can: repositories where the app is installed and you have access.
+- Your review goes on the commit you were looking at. If new commits came meanwhile, nothing is posted and corev shows you what changed.
+- GitHub doesn't let anyone approve their own pull request or request changes on it; you can comment.
+
+The **Review as yourself** policy (`review.act_as_self`, on by default) turns this off for an organization, a team or a repo. Enterprise also needs the `review.act` permission. Each action is in the audit log with who did it.
+
+### Reviews only you can see
+
+In corev-enterprise, **Review → Only for me** on the panel (or the switch in **New review**) runs a review that nobody else sees, whatever their role. It raises no alerts, files no issues and adds nothing to memory. The audit log still says that you started one, and its cost counts in usage and budgets like any other.
+
+**Post as yourself** puts it on the pull request with your GitHub account. It still starts with the line that says an AI agent wrote it. From then on everyone who can see the repository sees the review in corev. A private review you never post is deleted when you leave the organization, or after the organization's usual retention.
 
 ## GitHub
 
@@ -86,6 +105,8 @@ The app asks for these permissions:
 | Checks, Commit statuses, Actions | Read |
 
 The app's own webhook is off. Reviews start when you ask, by polling, or through a repo webhook you add (see [Triggers](#triggers)). Under **Repos corev reviews** you can narrow which of the app's repos show up in your lists and can be polled.
+
+The app also lets people [connect their own account](#review-as-yourself). GitHub sends them back to the address corev had when the app was created: if that address changes, create the app again.
 
 An app made with an older corev may lack some of these. Add them to the app on GitHub (app settings → Permissions & events), then accept the new permissions on each installation: Checks, Commit statuses and Actions for CI-aware reviews, Issues for GitHub Issues.
 
