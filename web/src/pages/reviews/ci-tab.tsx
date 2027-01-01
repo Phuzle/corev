@@ -185,7 +185,7 @@ function Suggestions({ ws, review, change, openFile }: { ws: string; review: Rev
   });
   const mode = policy.data?.["ci.post_suggestions"]?.value as string | undefined;
   const postingOff = policy.data?.["posting.enabled"]?.value === false || mode === "off";
-  const block = !c.can_post ? "Local changes can't be posted" : postingOff ? `Posting CI suggestions is off by policy (${mode === "off" ? "ci.post_suggestions" : "posting.enabled"})` : review.state !== "done" ? "Available when the review finishes" : null;
+  const block = review.private_to ? "Only you see this review: post it as yourself first" : !c.can_post ? "Local changes can't be posted" : postingOff ? `Posting CI suggestions is off by policy (${mode === "off" ? "ci.post_suggestions" : "posting.enabled"})` : review.state !== "done" ? "Available when the review finishes" : null;
 
   return (
     <Card>

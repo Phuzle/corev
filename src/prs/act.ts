@@ -5,6 +5,7 @@ import { getWorkspace, type Workspace } from "../config";
 import { HttpError } from "../exec";
 import { ghRef, parseGitHubRef, rest } from "../providers/github";
 import { graphqlRaw } from "../providers/github-pulls";
+import { getJob, postReview } from "../review";
 import type { DoneAsYou } from "../shared/accounts";
 import type { PanelAct, PrHost, PrReviewResult, PrVerdict } from "../shared/prs";
 import { policy, tenant } from "../worker/context";
@@ -166,6 +167,24 @@ export async function resolve(p: any, pr: { ref: string; repo_key: string }): Pr
     if (data?.[name]?.thread?.isResolved !== want) throw new HttpError(403, errors[0]?.message ?? "GitHub didn't change the thread");
     await audit(a, want ? "pr.thread_resolved" : "pr.thread_reopened", { thread: t.comment ?? t.node });
     return { resolved: want };
+  });
+}
+
+/**
+ * Posts one change of the person's private review with their own account. It still says that AI agents
+ * wrote it. After this everyone who can see the repo sees the review.
+ */
+export async function postAsMe(p: any) {
+  const id = String(p.id ?? "");
+  const change = Number(p.change) || 0;
+  const c = (await getJob(tenant().id, id)).changes[change];
+  if (!c) throw new HttpError(400, "no such change in this review");
+  const key = `${c.provider}:${c.repo}`;
+  return asPerson(p, { ref: c.ref, repo_key: key }, "post", async (a) => {
+    const w: Workspace = { ...a.w, github: { ...a.w.github, actor: "token", token: a.me.token } };
+    const posted = await postReview(tenant().id, id, { change, summary: String(p.summary ?? ""), findings: Array.isArray(p.findings) ? p.findings : [] }, { as: { w, login: a.me.login } });
+    await audit(a, "pr.review_posted", { review: id });
+    return posted;
   });
 }
 

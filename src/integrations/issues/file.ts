@@ -5,7 +5,7 @@ import { redactFromPolicy } from "../../engine/run";
 import { repoKey } from "../../engine/setup";
 import { HttpError } from "../../exec";
 import { resolveAll } from "../../policy/resolve";
-import { type Finding, getJob, type Job, type JobChange } from "../../review";
+import { type Finding, getJob, type Job, type JobChange, onlyPublic } from "../../review";
 import type { IssueFileResult, IssueKind, IssueLink } from "../../shared/issues";
 import { policyLayers, tenant } from "../../worker/context";
 import { using } from "../../worker/in-use";
@@ -123,6 +123,7 @@ async function policyValues(repo: string): Promise<Record<string, unknown>> {
 /** The finished review, the findings asked for, and the person's right to file for each repo. */
 async function loadFindings(review: string, ids: string[], rule: boolean): Promise<{ job: Job; picked: Finding[] }> {
   const job = await getJob(tenant().id, review);
+  onlyPublic(job);
   if (job.state !== "done") throw new HttpError(409, "this review isn't finished");
   const wanted = [...new Set(ids.map(String))];
   if (!wanted.length) throw new HttpError(400, "pick at least one finding");

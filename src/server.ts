@@ -416,6 +416,12 @@ export function createApp(o: ServeOptions, d: AppDeps) {
       const ended = new Promise<void>((r) => (end = r));
       const send = (e: { name: string; data: unknown }) => {
         if (!who) return;
+        // Someone's private review: their own sign-in, and nobody else (src/review.ts tell).
+        if (e.name === "private") {
+          const mine = e.data as { to: string; name: string; data: unknown };
+          if (who.kind !== "user" || who.id !== mine.to) return;
+          e = { name: mine.name, data: mine.data };
+        }
         // Reviews of repos outside the member's teams don't reach them: review events name their repos (src/review.ts).
         const repos = (e.data as { repos?: unknown } | null)?.repos;
         if (ent && who.repos && Array.isArray(repos) && !repos.every((r) => can(who, "review.view", String(r)))) return;
@@ -522,6 +528,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   app.get("/api/w/:ws/reviews/:id", async (c) => c.json(await call(c, "reviews.get", { id: c.req.param("id") })));
   app.get("/api/w/:ws/reviews/:id/markdown", async (c) => c.text(await call<string>(c, "reviews.markdown", { id: c.req.param("id") })));
   app.delete("/api/w/:ws/reviews/:id", async (c) => c.json(await call(c, "reviews.delete", { id: c.req.param("id") })));
+  app.post("/api/w/:ws/reviews/:id/post-as-me", async (c) => c.json(await call(c, "reviews.post_as_me", { id: c.req.param("id"), ...(await c.req.json<any>()) }, 600_000)));
   app.post("/api/w/:ws/reviews/:id/post", async (c) => c.json(await call(c, "reviews.post", { id: c.req.param("id"), ...(await c.req.json<any>()) }, 600_000)));
 
   // ---------------------------------------------------------------- GitHub App (bring your own)

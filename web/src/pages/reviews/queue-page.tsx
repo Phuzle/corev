@@ -29,6 +29,7 @@ import {
   Trash2,
   UserRound,
   Workflow,
+  Lock,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -574,7 +575,14 @@ function Recent({ ws, all }: { ws: string; all: ReviewSummary[] }) {
         <div className="flex min-w-0 items-center gap-2.5">
           <HostTile host={hostOfReview(r)} size="sm" />
           <div className="min-w-0">
-            <div className="truncate font-medium">{title(r)}</div>
+            <div className="flex min-w-0 items-center gap-1.5 font-medium">
+              <span className="truncate">{title(r)}</span>
+              {r.private && (
+                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground">
+                  <Lock className="size-3" /> Only you
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-1 truncate font-mono text-xs text-muted-foreground">
               {r.refs.length > 1 ? (
                 <>

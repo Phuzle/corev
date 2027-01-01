@@ -27,7 +27,7 @@ const busy = new Set<string>();
 export async function replyWhenFixed(store: TenantStore, job: Job, deps: FixedDeps): Promise<number> {
   const fixed = (job.followup?.resolved ?? []).filter((r) => r.status === "fixed");
   const c = job.changes[0];
-  if (job.state !== "done" || !job.thread || !fixed.length || !c?.can_post || job.changes.length !== 1) return 0;
+  if (job.state !== "done" || job.private_to || !job.thread || !fixed.length || !c?.can_post || job.changes.length !== 1) return 0;
   const values = await deps.policy(c.repo);
   if (values["review.reply_when_fixed"] !== true || values["posting.enabled"] === false) return 0;
   if (busy.has(job.thread)) return 0;

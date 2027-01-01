@@ -127,6 +127,7 @@ interface JobLike {
   title: string;
   state: string;
   created: number;
+  private_to?: string;
   error?: string | null;
   changes: { repo: string; url?: string; provider?: string }[];
   findings?: { id: string; severity: string; title: string; path: string; line: number; category: string; state?: string }[];
@@ -227,6 +228,7 @@ async function onAudit(e: { action: string; target?: string | null; detail?: unk
   const d = (e.detail ?? {}) as Record<string, unknown>;
   if (e.action !== "guardrail.post_blocked" && e.action !== "review.posted") return;
   const job = await tenant().store.review<JobLike>(e.target);
+  if (job?.private_to && e.action !== "review.posted") return;
   const base = { review_id: e.target, ...(job ? { title: job.title, ...(job.changes[0]?.url ? { url: job.changes[0].url } : {}) } : {}) };
   const repo = job ? repoOf(job) : undefined;
   if (e.action === "guardrail.post_blocked") raise("review.post_blocked", { repo, data: { ...base, reason: `blocked by ${String(d.by ?? "policy")}`, policy: typeof d.by === "string" ? d.by : undefined } });

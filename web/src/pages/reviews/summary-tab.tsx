@@ -148,14 +148,15 @@ function DescriptionCard({ ws, review, change, openFile }: { ws: string; review:
   const allowEdit = policy.data?.["review.edit_description"]?.value === true;
   const postingOn = policy.data?.["posting.enabled"]?.value !== false;
   const lockedBy = policy.data?.["review.edit_description"]?.locked_by;
-  const applyBlock: Block | undefined = !c.can_post
+  const mine: Block | undefined = review.private_to ? { icon: Lock, text: "Only you see this review: post it as yourself first" } : undefined;
+  const applyBlock: Block | undefined = mine ?? (!c.can_post
     ? { icon: Lock, text: "Local changes can't be updated: copy the suggestion instead" }
     : policy.data && !allowEdit
       ? { icon: Lock, text: `Editing PR descriptions is off for ${c.repo} (review.edit_description${lockedBy ? `, locked at the ${lockedBy.layer} level` : ""})`, link: { label: "Open policies", to: "/w/$ws/policies" } }
       : error?.kind === "apply" && error.err instanceof ApiError && (error.err.status === 403 || error.err.status === 401)
         ? { icon: KeyRound, text: error.err.message, link: { label: "Open git hosts", to: "/w/$ws/git-hosts" } }
-        : undefined;
-  const postBlock: Block | undefined = !c.can_post ? { icon: Lock, text: "Local changes can't be posted" } : policy.data && !postingOn ? { icon: Lock, text: "Posting is turned off by policy (posting.enabled)", link: { label: "Open policies", to: "/w/$ws/policies" } } : undefined;
+        : undefined);
+  const postBlock: Block | undefined = mine ?? (!c.can_post ? { icon: Lock, text: "Local changes can't be posted" } : policy.data && !postingOn ? { icon: Lock, text: "Posting is turned off by policy (posting.enabled)", link: { label: "Open policies", to: "/w/$ws/policies" } } : undefined);
   const busy = post.isPending || apply.isPending;
 
   return (

@@ -59,6 +59,7 @@ import { missingReason, useAccess } from "@/lib/can";
 import { useWsQuery } from "@/lib/client";
 import { NewGroupDialog } from "./dialogs";
 import { ReviewPanel } from "./review-panel";
+import { RunMenu } from "./run-menu";
 import { ago, ciMeta, ciRank, copyText, hostLinks, hostName, initialsOf, nextMeta, nextRank, prRef, reviewMeta, reviewRank, took, useGroupActions, usePrGroups } from "./lib";
 
 // ---------------------------------------------------------------- context
@@ -74,7 +75,8 @@ interface PrCtx {
   open: (pr: PrView) => void;
   add: (g: PrGroupSummary, prs: PrView[]) => void;
   newGroup: (prs: PrView[]) => void;
-  review: (prs: PrView[]) => void;
+  /** `mine`: only for the person who starts it. */
+  review: (prs: PrView[], mine?: boolean) => void;
 }
 
 const Ctx = createContext<PrCtx | null>(null);
@@ -109,7 +111,7 @@ export function PrProvider({ ws, gaps, children }: { ws: string; gaps: Map<PrHos
       open: setOpen,
       add: (g, prs) => void actions.add(g, prs),
       newGroup: setCreating,
-      review: (prs) => startReview({ refs: prs.map((p) => p.ref) }),
+      review: (prs, mine) => startReview({ refs: prs.map((p) => p.ref), ...(mine ? { options: { private: true } } : {}) }),
     }),
     [ws, gaps, groups.data, writeWhy, actions, startReview],
   );
@@ -592,6 +594,7 @@ export function PrCard({ pr, selected, onSelect }: { pr: PrView; selected?: bool
 
 function PrSheet({ pr, onOpenChange }: { pr: PrView | null; onOpenChange: (open: boolean) => void }) {
   const { gaps, review, writeWhy, ws } = usePrCtx();
+  const { enterprise } = useAccess(ws);
   const navigate = useNavigate();
   const links = pr ? hostLinks(pr) : { open: null };
   // The review panel says what it can't know about threads itself.
@@ -684,9 +687,7 @@ function PrSheet({ pr, onOpenChange }: { pr: PrView | null; onOpenChange: (open:
                 onLeave={() => onOpenChange(false)}
                 action={(again) => (
                   <Disabled why={writeWhy}>
-                    <Button size="xs" variant="outline" disabled={!!writeWhy} onClick={() => (onOpenChange(false), review([pr]))}>
-                      <Play /> {again ? "Review again" : "Review"}
-                    </Button>
+                    <RunMenu again={again} choose={enterprise} disabled={!!writeWhy} onRun={(mine) => (onOpenChange(false), review([pr], mine))} />
                   </Disabled>
                 )}
               />

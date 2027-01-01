@@ -157,7 +157,7 @@ export function FindingCard({
   const can = useCan(ws);
   const change = review.changes[f.change];
   const repo = change ? `${change.provider}:${change.repo}` : undefined;
-  const canFile = review.state === "done" && f.state !== "rejected" && can("review.post", repo);
+  const canFile = review.state === "done" && !review.private_to && f.state !== "rejected" && can("review.post", repo);
   const issues = useIssueLinks(ws, review.id).byFinding.get(f.id) ?? [];
   const d = draft ?? defaultDraft(f);
   const [body, setBody] = useState(d.body);
@@ -462,7 +462,7 @@ export function FindingsTab({
   const c = review.changes[change];
   // The bulk action files the findings ticked for posting.
   const picked = all.filter((f) => f.state !== "rejected" && (drafts[f.id] ?? defaultDraft(f)).on);
-  const canFile = review.state === "done" && !!c && can("review.post", `${c.provider}:${c.repo}`);
+  const canFile = review.state === "done" && !review.private_to && !!c && can("review.post", `${c.provider}:${c.repo}`);
 
   const keyOf = (f: Finding) => (groupBy === "severity" ? f.severity : groupBy === "category" ? f.category : groupBy === "file" ? f.path : (f.agents[0] ?? "unknown"));
   const groups = new Map<string, Finding[]>();

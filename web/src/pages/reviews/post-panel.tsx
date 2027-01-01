@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Bot, Check, CircleCheck, Copy, ExternalLink, KeyRound, Lock, MessageSquare, Send, Stethoscope, TriangleAlert } from "lucide-react";
+import { Bot, Check, CircleCheck, Copy, ExternalLink, Eye, KeyRound, Lock, MessageSquare, Send, Stethoscope, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import type { ResolvedPolicy } from "@shared/reviews";
@@ -20,10 +20,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ago, api, type PostRequest, type Review, type Severity, shortRef, useWsMutation, useWsQuery, wsPath } from "@/lib/client";
 import { hostOf } from "@/lib/refs";
+import { ConnectDialog, useGitAccounts } from "@/pages/account/connect";
 import { defaultDraft, type Draft, plural, SEVERITIES } from "./lib";
 import { Need } from "@/lib/can-gate";
 
@@ -45,10 +47,20 @@ export function PostPanel({ ws, review, change, drafts, summary, setSummary, bar
   const inline = postable.filter((f) => f.inline).slice(0, maxComments);
   const toSummary = postable.length - inline.length;
   const done = review.state === "done";
+  // Only its owner sees this review, and only they can post it, with their own account.
+  const mine = !!review.private_to;
+  const accounts = useGitAccounts(ws, { enabled: mine && c.can_post && !c.posted });
+  const account = accounts.data?.accounts.find((a) => a.host === c.provider);
+  const [connecting, setConnecting] = useState(false);
+  const ask = () => {
+    setError(null);
+    if (mine && account?.state !== "connected") setConnecting(true);
+    else setConfirm(true);
+  };
   const post = useWsMutation(
     ws,
     () =>
-      api<NonNullable<Review["changes"][number]["posted"]>>(wsPath(ws, `/reviews/${review.id}/post`), {
+      api<NonNullable<Review["changes"][number]["posted"]>>(wsPath(ws, `/reviews/${review.id}/${mine ? "post-as-me" : "post"}`), {
         body: { change, summary, findings: picked.map((f) => ({ id: f.id, body: (drafts[f.id] ?? defaultDraft(f)).body, suggestion: (drafts[f.id] ?? defaultDraft(f)).suggestion })) } satisfies PostRequest,
       }),
     {
@@ -108,6 +120,20 @@ export function PostPanel({ ws, review, change, drafts, summary, setSummary, bar
           )}
         </span>
       </div>
+    );
+  else if (mine && c.provider !== "github")
+    body = (
+      <p className="flex items-start gap-2 text-sm text-muted-foreground">
+        <Lock className="mt-0.5 size-4 shrink-0" /> Only you see this review. corev can post as you on GitHub only for now: copy the review as Markdown instead.
+      </p>
+    );
+  else if (mine && accounts.isPending)
+    body = <Skeleton className="h-32 rounded-lg" />;
+  else if (mine && (!account || account.state === "no_app" || account.state === "old_app"))
+    body = (
+      <p className="flex items-start gap-2 text-sm text-muted-foreground">
+        <Lock className="mt-0.5 size-4 shrink-0" /> {accounts.error ? accounts.error.message : "Only you see this review. To post it as yourself, corev needs its own GitHub App: an admin sets it up in Git hosts."}
+      </p>
     );
   else
     body = (
@@ -175,9 +201,9 @@ export function PostPanel({ ws, review, change, drafts, summary, setSummary, bar
             </Link>
           </p>
         ) : (
-          <Need ws={ws} perm="review.post">
-            <Button className="w-full" disabled={!done || post.isPending || (!postable.length && !summary.trim())} onClick={() => (setError(null), setConfirm(true))}>
-              {post.isPending ? <Spinner /> : <Send />} Post {postable.length ? plural(postable.length, "finding") : "the summary"}
+          <Need ws={ws} perm={mine ? "review.act" : "review.post"}>
+            <Button className="w-full" disabled={!done || post.isPending || (!postable.length && !summary.trim())} onClick={ask}>
+              {post.isPending ? <Spinner /> : <Send />} Post {postable.length ? plural(postable.length, "finding") : "the summary"} {mine && "as yourself"}
             </Button>
           </Need>
         )}
@@ -200,6 +226,16 @@ export function PostPanel({ ws, review, change, drafts, summary, setSummary, bar
           <CardContent>{body}</CardContent>
         </Card>
       )}
+      {connecting && (
+        <ConnectDialog
+          ws={ws}
+          onClose={() => setConnecting(false)}
+          onConnected={() => {
+            setConnecting(false);
+            setConfirm(true);
+          }}
+        />
+      )}
       <AlertDialog open={confirm} onOpenChange={(o) => !post.isPending && setConfirm(o)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -214,8 +250,13 @@ export function PostPanel({ ws, review, change, drafts, summary, setSummary, bar
                   {toSummary ? ` and ${plural(toSummary, "finding")} listed in the summary` : ""}. It won't approve or request changes.
                 </p>
                 <p className="flex items-center gap-1.5 rounded-md border-l-2 bg-muted p-2 text-xs">
-                  <Bot className="size-3.5 shrink-0" /> AI agent review: written by an AI model ({review.model || "unknown model"}) with corev and posted by you.
+                  <Bot className="size-3.5 shrink-0" /> AI agent review: written by an AI model ({review.model || "unknown model"}) with corev and posted by {mine ? `@${account?.login}` : "you"}.
                 </p>
+                {mine && (
+                  <p className="flex items-center gap-1.5 text-xs">
+                    <Eye className="size-3.5 shrink-0" /> After this, everyone who can see this repository sees the whole review in corev{review.changes.length > 1 ? ", with every change in this bundle" : ""}.
+                  </p>
+                )}
                 <p className="flex items-center gap-1.5 text-xs">
                   <MessageSquare className="size-3.5" /> You can't unpost from corev; delete the comments on the host if needed.
                 </p>

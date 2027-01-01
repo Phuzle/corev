@@ -9,7 +9,7 @@ import type { RedactOptions } from "../policy/redact";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
 import { and, asc, desc, eq, inArray, like, notInArray } from "drizzle-orm";
-import { type Orm, type OrmDb, type TenantTables, tenantOrm } from "./orm";
+import { jsonText, type Orm, type OrmDb, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
 import { type OpenedDb, openTenantDb } from "./open";
 
@@ -184,6 +184,12 @@ export class TenantStore {
     const { db, t } = this.orm;
     const rows = await db.select({ data: t.reviews.data }).from(t.reviews).orderBy(desc(t.reviews.created_at)).limit(limit);
     return rows.map((r) => JSON.parse(r.data));
+  }
+
+  /** Ids of the reviews only this member may see (Enterprise). */
+  async privateReviews(person: string): Promise<string[]> {
+    const { db, t } = this.orm;
+    return (await db.select({ id: t.reviews.id }).from(t.reviews).where(eq(jsonText(this.orm, t.reviews.data, "private_to"), person))).map((r) => r.id);
   }
 
   async deleteReview(id: string): Promise<boolean> {

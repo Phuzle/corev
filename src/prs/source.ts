@@ -406,7 +406,7 @@ async function corevRuns(ref: string, repoKey: string): Promise<{ runs: PanelLis
     if (c.posted?.url) urls.add(c.posted.url);
     const findings: PanelRun["findings"] = {};
     for (const f of job.findings ?? []) if (f.change === change) findings[f.severity] = (findings[f.severity] ?? 0) + 1;
-    return { review_id: job.id, n: hits.length - i, at: job.created, commit: c.head_sha ? c.head_sha.slice(0, 7) : null, state: RUN_STATE[job.state] ?? "queued", findings };
+    return { review_id: job.id, n: hits.length - i, at: job.created, commit: c.head_sha ? c.head_sha.slice(0, 7) : null, state: RUN_STATE[job.state] ?? "queued", findings, ...(job.private_to ? { private: true } : {}) };
   });
   return { runs: listOf(items.slice(0, RUNS), { total: items.length, cut: items.length > RUNS }), ids, urls };
 }
