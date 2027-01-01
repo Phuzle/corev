@@ -20,6 +20,7 @@ An AI code reviewer people run themselves, in two editions built from this one c
 | `src/store/` | `control.db` and per-tenant stores on SQLite or PostgreSQL: Drizzle schemas (`schema/`), migrations, `corev db` and backup |
 | `src/vault.ts`, `src/crypto.ts` | master key, per-tenant keys, sealed secrets |
 | `src/engine/` | agents, groups, tools, skills, languages, verify, runs |
+| `src/graph/` | the code graph: tree-sitter parsing (`parse.ts`) and which definition a call means (`match.ts`) |
 | `src/connectors/` | model connectors and presets, including the mock connector |
 | `src/providers/`, `src/hosts/` | git hosts: GitHub, GitLab, Gitea/Forgejo, Bitbucket, Azure DevOps, local |
 | `src/policy/` | policy registry, layers and locks, limits, guardrails, redaction |

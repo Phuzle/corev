@@ -24,8 +24,8 @@ year=$(date +%Y)
 
 for edition in $EDITIONS; do
   case $edition in
-    personal) bin=corev; licences="LICENSE" ;;
-    enterprise) bin=corev-enterprise; licences="LICENSE LICENSE-ENTERPRISE" ;;
+    personal) bin=corev; licences="LICENSE THIRD_PARTY_NOTICES.md" ;;
+    enterprise) bin=corev-enterprise; licences="LICENSE LICENSE-ENTERPRISE THIRD_PARTY_NOTICES.md" ;;
     *) echo "unknown edition $edition" >&2; exit 1 ;;
   esac
   COREV_BUILD_EDITION=$edition bun run embed

@@ -403,6 +403,8 @@ const sub = process.argv[2];
 if (sub === "review") process.exitCode = await (await import("./cli/review")).runReviewCli(process.argv.slice(3));
 else if (sub === "db" || sub === "backup") process.exitCode = await (await import("./cli/db")).runDbCli(sub, process.argv.slice(3));
 else if (sub === "mcp") process.exitCode = await (await import("./integrations/mcp/stdio")).runMcpStdio(process.argv.slice(3));
+// Not in the help: for the smoke test of a built binary, and for support.
+else if (sub === "parser-check") process.exitCode = await (await import("./graph/check")).runParserCheck();
 else if (sub === "admin") {
   const ext = enterprise();
   if (!ext) die("`admin` is for corev-enterprise: corev for one person has no accounts");
