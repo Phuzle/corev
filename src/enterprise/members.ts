@@ -32,6 +32,12 @@ interface MemberRow {
 
 export const isSuspended = (data: string | null | undefined) => !!parseJson<{ suspended?: boolean }>(data, {}).suspended;
 
+/** Everyone in an org, suspended members too. */
+export async function memberIds(control: ControlStore, tenant: string): Promise<string[]> {
+  const { db, t } = control.orm;
+  return (await db.select({ id: t.memberships.user_id }).from(t.memberships).where(eq(t.memberships.tenant, tenant))).map((r) => r.id);
+}
+
 /** Active Owners of an org (suspended ones don't count). */
 export async function activeOwners(control: ControlStore, tenant: string): Promise<string[]> {
   const m = control.orm.t.memberships;

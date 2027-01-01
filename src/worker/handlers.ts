@@ -138,8 +138,8 @@ export function handlers(): Record<string, Handler> {
     "usage.now": () => usageNow(ws()),
     "reviews.estimate": (p) => estimateReview(ws(), Array.isArray(p.refs) ? p.refs.map(String) : [str(p.refs)], p.options ?? {}),
     "reviews.cancel": async (p) => {
-      await cancelJob(ws(), str(p.id));
-      await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.cancel", target: str(p.id) });
+      const job = await cancelJob(ws(), str(p.id));
+      if (!job.private_to) await tenant().store.audit({ actor: str(p.actor) || "user", action: "review.cancel", target: job.id });
       return { ok: true };
     },
 
@@ -318,7 +318,10 @@ export function handlers(): Record<string, Handler> {
  */
 async function visibleRuns<T extends { review_id: string }>(rows: T[]): Promise<T[]> {
   const who = currentWho();
-  if (!who?.repos) return rows;
+  if (!who?.repos) {
+    const others = new Set((await tenant().store.privateReviews()).filter((r) => !(who?.kind === "user" && who.id === r.person)).map((r) => r.id));
+    return rows.filter((r) => !others.has(r.review_id));
+  }
   const seen = new Map<string, boolean>();
   for (const id of new Set(rows.map((r) => r.review_id))) {
     seen.set(

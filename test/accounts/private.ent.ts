@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { forgetAccounts } from "../../src/accounts/github";
 import { accounts } from "../../src/api/accounts";
+import { system } from "../../src/api/system";
 import { type Actor, ROLE_PERMS } from "../../src/auth/rbac";
 import { SYSTEM_ACTOR, withWho } from "../../src/auth/worker";
 import { updateWorkspace } from "../../src/config";
@@ -42,11 +43,13 @@ let home: ReturnType<typeof tempHome>;
 let control: ControlStore;
 let store: TenantStore;
 let hub: FakeGitHub;
+/** Who main says is in the org. */
+let members: string[] = [];
 let events: { name: string; data: any }[] = [];
 const realFetch = globalThis.fetch;
 const gh = providers.github;
 const real = { fetch: gh.fetch, whoami: gh.whoami, checks: gh.checks, branchChecks: gh.branchChecks };
-const h = withWho({ ...handlers(), ...accounts.handlers() }) as Record<string, (p: any) => any>;
+const h = withWho({ ...handlers(), ...accounts.handlers(), ...system.handlers() }) as Record<string, (p: any) => any>;
 const as = (who: Actor, m: string, p: Record<string, unknown> = {}) => Promise.resolve().then(() => h[m]!({ ...p, who, actor: who.name }));
 
 beforeAll(async () => {
@@ -56,7 +59,7 @@ beforeAll(async () => {
   const id = await seed(control, vault);
   store = await TenantStore.open(id, await vault.tenantKey(id));
   const main: Endpoint = new Endpoint((m) => {
-    if (m.t === "req") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: m.method === "policy.upper" || m.method === "members.hosts" ? [] : null }));
+    if (m.t === "req") queueMicrotask(() => main.receive({ t: "res", id: m.id, ok: true, result: m.method === "members.ids" ? members : m.method === "policy.upper" || m.method === "members.hosts" ? [] : null }));
   }, id);
   setTenant({ id, store, hostCredentials: false, main, emit: (name, data) => void events.push({ name, data }), setBusy() {} });
   await store.setPolicy("tenant", "", "ci.wait", { value: "off", locked: false });
@@ -80,7 +83,7 @@ beforeEach(async () => {
     w.orgs = [];
     w.github.actor = "app";
     w.github.host = "github.com";
-    w.github.app = { id: 777, slug: "corev-acme", name: "corev acme", owner: "acme", client_id: "Iv1.abc", pem: "pem", webhook_secret: "w", html_url: "https://github.com/apps/corev-acme", client_secret: hub.secret, user_callback: `${ORIGIN}/api/github/user/callback` };
+    w.github.app = { host: "github.com", id: 777, slug: "corev-acme", name: "corev acme", owner: "acme", client_id: "Iv1.abc", pem: "pem", webhook_secret: "w", html_url: "https://github.com/apps/corev-acme", client_secret: hub.secret, user_callback: `${ORIGIN}/api/github/user/callback` };
   });
 });
 afterAll(() => {
@@ -193,4 +196,61 @@ test("when its owner leaves, it is deleted, and nobody else's is", async () => {
   for (let i = 0; i < 300 && (await store.review(going.id)); i++) await Bun.sleep(20);
   expect([await store.review(mine.id), await store.review(going.id)]).toEqual([undefined, undefined]);
   expect([(await store.review<Job>(theirs.id))?.id, (await store.review<Job>(all.id))?.id]).toEqual([theirs.id, all.id]);
+});
+
+test("agent history names it to its owner only", async () => {
+  const j = await run(maya, { private: true });
+  const agent = (await store.history.forReview(j.id))[0]!.agent;
+  const ids = async (who: Actor) => (await as(who, "agents.history", { id: agent })).map((r: any) => r.review_id);
+  expect(await ids(maya)).toContain(j.id);
+  for (const other of [owner, member("u_viewer", "viewer"), mayasToken]) expect(await ids(other)).not.toContain(j.id);
+});
+
+test("her next private run doesn't build on it, so posting that one shows nothing of this one", async () => {
+  const first = await run(maya, { private: true });
+  await as(maya, "reviews.finding", { id: first.id, finding: first.findings[0]!.id, state: "rejected", reason: "only I think so" });
+  const second = await run(maya, { private: true });
+  expect([second.followup, second.rejected ?? []]).toEqual([undefined, []]);
+  await connect();
+  await as(maya, "reviews.post_as_me", { id: second.id, change: 0, summary: "Looks fine.", findings: [] });
+  expect(JSON.stringify(await as(owner, "reviews.get", { id: second.id }))).not.toContain("only I think so");
+  // Of a private review, the audit log says only that someone ran it and posted it.
+  const said = (await store.auditLog(200)).filter((e) => e.target?.startsWith(first.id) || e.target?.startsWith(second.id)).map((e) => e.action);
+  expect(said.sort()).toEqual(["review.posted", "review.start", "review.start"]);
+});
+
+test("once posted, issue rules still leave it alone", async () => {
+  const j = await run(maya, { private: true });
+  await connect();
+  await as(maya, "reviews.post_as_me", wanted(j));
+  const seen = (await store.review<Job>(j.id))!;
+  expect([seen.private_to, seen.was_private]).toEqual([undefined, true]);
+  await runRules(j.id);
+  expect((await store.review<Job>(j.id))!.notes).toEqual(j.notes);
+});
+
+test("it covers one pull request", async () => {
+  await expect(as(maya, "reviews.start", { refs: [REF, "github.com/acme/web#8"], options: { private: true } })).rejects.toMatchObject({ status: 400 });
+});
+
+test("a mark made while it is being posted isn't lost, and doesn't undo the post", async () => {
+  const j = await run(maya, { private: true });
+  await connect();
+  const marks = j.findings.map((f) => as(maya, "reviews.finding", { id: j.id, finding: f.id, state: "accepted" }));
+  await Promise.all([as(maya, "reviews.post_as_me", wanted(j)), ...marks]);
+  const now = (await store.review<Job>(j.id))!;
+  expect([now.private_to, now.changes[0]!.posted?.by, now.findings.map((f) => f.state)]).toEqual([undefined, "maya-chen", j.findings.map(() => "accepted")]);
+});
+
+test("the daily pass forgets someone who left while corev was down", async () => {
+  const mine = await run(maya, { private: true });
+  const theirs = await run(owner, { private: true });
+  await connect();
+  members = ["u_maya", "u_owner"];
+  await h["system.retention"]!({ actor: "system" });
+  expect(await store.review(mine.id)).toBeDefined();
+  members = ["u_owner"];
+  await h["system.retention"]!({ actor: "system" });
+  expect([await store.review(mine.id), (await store.review<Job>(theirs.id))?.id]).toEqual([undefined, theirs.id]);
+  expect((await as(maya, "accounts.list")).accounts[0].state).toBe("none");
 });

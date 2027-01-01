@@ -4,7 +4,7 @@ import { accounts } from "../../src/api/accounts";
 import { prs } from "../../src/api/prs";
 import { type Actor, ROLE_PERMS } from "../../src/auth/rbac";
 import { withWho } from "../../src/auth/worker";
-import { updateWorkspace } from "../../src/config";
+import { applyPatch, updateWorkspace } from "../../src/config";
 import { seed } from "../../src/dev/seed";
 import { forgetPrs } from "../../src/prs/source";
 import { ControlStore } from "../../src/store/control";
@@ -58,7 +58,7 @@ describe("in the worker", () => {
       w.orgs = [];
       w.github.actor = "app";
       w.github.host = "github.com";
-      w.github.app = { id: 777, slug: "corev-acme", name: "corev acme", owner: "acme", client_id: "Iv1.abc", pem: "pem", webhook_secret: "w", html_url: "https://github.com/apps/corev-acme", client_secret: gh.secret, user_callback: `${ORIGIN}/api/github/user/callback` };
+      w.github.app = { host: "github.com", id: 777, slug: "corev-acme", name: "corev acme", owner: "acme", client_id: "Iv1.abc", pem: "pem", webhook_secret: "w", html_url: "https://github.com/apps/corev-acme", client_secret: gh.secret, user_callback: `${ORIGIN}/api/github/user/callback` };
     });
   });
   afterAll(() => {
@@ -67,6 +67,14 @@ describe("in the worker", () => {
     store.close();
     control.close();
     home.done();
+  });
+
+  test("whoever changes the GitHub address doesn't get the app's secret sent there", async () => {
+    const back = await start(maya, "maya");
+    await updateWorkspace(store.id, (w) => applyPatch(w, { github: { host: "git.evil.test" } }));
+    await expect(as(maya, "accounts.github.finish", { ...back, error: "" })).rejects.toThrow();
+    await expect(as(maya, "accounts.github.connect", { origin: ORIGIN })).rejects.toThrow();
+    expect(gh.seen).toEqual([]);
   });
 
   test("a sign-in someone else started is refused before the code is used, and still works for them", async () => {
@@ -128,7 +136,7 @@ test("over HTTP: GitHub's way back needs a signed-in member who may review, and 
     expect((await e.req("GET", back, { as: outsider })).status).toBeGreaterThanOrEqual(403);
     const r = await e.req("GET", back, { as: owner });
     expect(r.status).toBe(302);
-    expect(r.headers.get("location")).toStartWith(`/w/${ws}/git-accounts?github=failed&why=this%20link%20expired`);
+    expect(r.headers.get("location")).toStartWith(`/w/${ws}/git-accounts?github=failed&why=again`);
     expect((await e.req("GET", "/api/github/user/callback?state=https://evil.test&code=abc", { as: owner })).status).toBe(400);
     expect((await e.req("POST", `/api/w/${ws}/me/git-accounts/github/connect`, { as: viewer, body: {} })).status).toBe(403);
     expect((await e.req("GET", `/api/w/${ws}/me/git-accounts`, { as: viewer })).body.accounts[0].state).toBe("no_app");

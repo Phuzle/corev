@@ -56,7 +56,7 @@ The **Review as yourself** policy (`review.act_as_self`, on by default) turns th
 
 ### Reviews only you can see
 
-In corev-enterprise, **Review → Only for me** on the panel (or the switch in **New review**) runs a review that nobody else sees, whatever their role. It raises no alerts, files no issues and adds nothing to memory. The audit log still says that you started one, and its cost counts in usage and budgets like any other.
+In corev-enterprise, **Review → Only for me** on the panel (or the switch in **New review**) runs a review of one pull request that nobody else sees, whatever their role. It raises no alerts, files no issues, adds nothing to memory, and later reviews don't build on it. The audit log still says that you started one, and its cost counts in usage and budgets like any other.
 
 **Post as yourself** puts it on the pull request with your GitHub account. It still starts with the line that says an AI agent wrote it. From then on everyone who can see the repository sees the review in corev. A private review you never post is deleted when you leave the organization, or after the organization's usual retention.
 

@@ -15,6 +15,8 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const ANTHROPIC_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
 export interface GitHubApp {
+  /** The GitHub it lives on: its keys go nowhere else. Absent in apps made before people could sign in. */
+  host?: string;
   id: number;
   slug: string;
   name: string;
@@ -182,7 +184,7 @@ export function publicWorkspace(w: Workspace) {
   return {
     ...w,
     llm: { ...llm, has_anthropic_key: !!anthropic_key, has_openai_key: !!openai_key, anthropic_credential: anthropicCredential(w), openai_credential: openaiCredential(w) },
-    github: { ...github, has_token: !!ghToken, app: app ? { id: app.id, slug: app.slug, name: app.name, owner: app.owner, html_url: app.html_url, people: !!app.client_secret && !!app.user_callback } : null },
+    github: { ...github, has_token: !!ghToken, app: app ? { id: app.id, slug: app.slug, name: app.name, owner: app.owner, html_url: app.html_url, people: !!app.client_secret && !!app.user_callback && app.host === w.github.host } : null },
     gitlab: { ...gitlab, has_token: !!glToken },
   };
 }
@@ -214,6 +216,8 @@ export function applyPatch(w: Workspace, b: any) {
     if (g.actor === "app" && !w.github.app) throw new HttpError(400, "create the GitHub App first");
     w.github.actor = g.actor;
   }
+  // An app made before corev noted its host stays tied to the one it was made on.
+  if (w.github.app && !w.github.app.host) w.github.app.host = w.github.host;
   if (typeof g.host === "string" && /^[a-z0-9.-]+$/i.test(g.host.trim())) w.github.host = g.host.trim().toLowerCase();
   if (typeof g.gh_user === "string") w.github.gh_user = g.gh_user.trim();
   if (typeof g.token === "string" && g.token.trim()) w.github.token = g.token.trim();

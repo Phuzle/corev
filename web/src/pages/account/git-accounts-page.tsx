@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useCan } from "@/lib/can";
 import { ago, api, shortRef, useWsMutation, wsPath } from "@/lib/client";
 import { ConnectDialog, useAccountChanged, useGitAccounts } from "./connect";
+import { WHY } from "./why";
 
 const LATER: HostId[] = ["gitlab", "azure", "gitea", "bitbucket"];
 const good = "text-emerald-600 dark:text-emerald-400";
@@ -50,7 +51,7 @@ export default function GitAccountsPage() {
         <Alert variant="destructive" className="mb-6">
           <TriangleAlert />
           <AlertTitle>Your account wasn't connected</AlertTitle>
-          <AlertDescription className="break-words">{search.why ?? "Try again."}</AlertDescription>
+          <AlertDescription className="break-words">{WHY[search.why ?? "again"]}</AlertDescription>
         </Alert>
       )}
       {q.isPending ? (

@@ -8,7 +8,7 @@ import { MemoryStore } from "../memory";
 import type { RedactOptions } from "../policy/redact";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
-import { and, asc, desc, eq, inArray, like, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, like, notInArray } from "drizzle-orm";
 import { jsonText, type Orm, type OrmDb, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
 import { type OpenedDb, openTenantDb } from "./open";
@@ -186,10 +186,11 @@ export class TenantStore {
     return rows.map((r) => JSON.parse(r.data));
   }
 
-  /** Ids of the reviews only this member may see (Enterprise). */
-  async privateReviews(person: string): Promise<string[]> {
+  /** Reviews only one member may see (Enterprise), and who that is: all of them, or one person's. */
+  async privateReviews(person?: string): Promise<{ id: string; person: string }[]> {
     const { db, t } = this.orm;
-    return (await db.select({ id: t.reviews.id }).from(t.reviews).where(eq(jsonText(this.orm, t.reviews.data, "private_to"), person))).map((r) => r.id);
+    const to = jsonText(this.orm, t.reviews.data, "private_to");
+    return (await db.select({ id: t.reviews.id, person: to }).from(t.reviews).where(person === undefined ? isNotNull(to) : eq(to, person))) as { id: string; person: string }[];
   }
 
   async deleteReview(id: string): Promise<boolean> {

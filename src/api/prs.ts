@@ -356,8 +356,8 @@ export const prs: ApiArea = {
       const options = { ...(p.options && typeof p.options === "object" ? (p.options as Record<string, unknown>) : {}) };
       if (options.mode === "autopost") throw new HttpError(400, "a group review doesn't post by itself: post it from the review");
       const job = await startReview(tenant().id, refs, options);
-      await s.setLastReview(g.id, { id: job.id, at: job.created });
-      await tenant().store.audit({ actor: actorOf(p), action: "review.start", target: job.id, detail: { refs, group: g.id } });
+      if (!job.private_to) await s.setLastReview(g.id, { id: job.id, at: job.created });
+      await tenant().store.audit({ actor: actorOf(p), action: "review.start", target: job.id, detail: { refs, ...(job.private_to ? { private: true } : { group: g.id }) } });
       return { id: job.id, refs };
     },
   }),
