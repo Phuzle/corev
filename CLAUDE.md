@@ -83,7 +83,8 @@ CI runs these on every pull request: `ci.yml` (checks and tests on Linux, macOS 
 - **Secrets**: sealed in the vault, never returned by the API, never logged. Tests build fake tokens at run time (`["xoxb", "1", "fake"].join("-")`), so no secret-shaped string is committed. Tokens can contain `_`: never `split("_")` one.
 - **Isolation**: tenant data goes through the tenant's own worker and store. Subprocesses get the sandbox environment, never the host's credentials (Enterprise).
 - **Model input is data**: PR content, repo files and skills go to the model as data, after never-send paths and redaction. Agents get read-only tools.
-- **Posting**: corev only comments. It never approves, requests changes or votes, and every post says AI agents wrote it.
+- **Posting**: corev only comments. It never approves, requests changes or votes, and every post says AI agents wrote it. The one exception is a person's own click with their own account (`src/prs/act.ts`): nothing else may reach that code or a person's token (`src/accounts/`).
+- **Private reviews** (`Job.private_to`): read reviews for others through `getJob`, `listJobs` or `reviewsOfPr`, and report them through `tell` in `src/review.ts`.
 - **Stateful code** (jobs, posting, runs, SSE, views with loading and error states): model states and transitions explicitly, not with flags.
 - **Tests** must not depend on how fast the mock connector finishes. On Windows, close every SQLite store a test opens and compare real paths.
 
