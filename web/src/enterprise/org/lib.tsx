@@ -1,7 +1,7 @@
 // Shared by the Enterprise org pages: data hooks, role icons and small helpers.
 import type { MyAccess, OrgMember, OrgRole, OrgSettings, OrgTeam, RolesInfo } from "@shared/orgs";
 import { useParams } from "@tanstack/react-router";
-import { Blocks, BookOpen, Bot, Brain, Building2, Cable, CheckCheck, Crown, Eye, FileClock, FileText, FolderGit2, GitPullRequest, type LucideIcon, Mail, Pencil, PenLine, Play, Plug, Send, SendHorizontal, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Upload, UserCog, Users, Wrench } from "lucide-react";
+import { Blocks, BookOpen, Bot, Brain, Building2, Cable, CheckCheck, Crown, Eye, FileClock, FileText, FolderGit2, GitPullRequest, type LucideIcon, Mail, Pencil, PenLine, Play, Plug, Send, SendHorizontal, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Upload, UserCheck, UserCog, Users, Wrench } from "lucide-react";
 import type { ReactElement } from "react";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -129,6 +129,7 @@ export const PERM_META: Record<string, { label: string; group: "Organization" | 
   "org.manage": { label: "Org settings, sign-in rules and Owners", group: "Organization" },
   "members.manage": { label: "Invite and manage members and teams", group: "Organization" },
   "policy.manage": { label: "Policies, limits and guardrails", group: "Organization" },
+  "approvals.manage": { label: "Approval rules, and enforcing them on GitHub", group: "Organization" },
   "audit.view": { label: "Read the audit log", group: "Organization" },
   "connectors.manage": { label: "Model connectors and git hosts", group: "Configuration" },
   "integrations.manage": { label: "Alerts, email and chat", group: "Configuration" },
@@ -153,6 +154,7 @@ const permIcons: Record<string, LucideIcon> = {
   "org.manage": Building2,
   "members.manage": Users,
   "policy.manage": SlidersHorizontal,
+  "approvals.manage": UserCheck,
   "audit.view": FileClock,
   "connectors.manage": Plug,
   "integrations.manage": Blocks,

@@ -111,7 +111,7 @@ function ReviewDialog({ ws, pr, act, head, reload, onClose }: { ws: string; pr: 
     try {
       const body: PrReviewRequest = { ref: pr.ref, verdict, body: text, head_sha: seen };
       const r = await api<PrReviewResult>(wsPath(ws, "/prs/pr/review"), { body });
-      toast.success(picked.done, r.url ? { action: { label: "Open", onClick: () => window.open(r.url!, "_blank", "noopener") } } : undefined);
+      toast.success(r.corev_only ? "Approved in corev" : picked.done, r.url ? { action: { label: "Open", onClick: () => window.open(r.url!, "_blank", "noopener") } } : undefined);
       onClose();
       void reload();
     } catch (err) {
@@ -165,14 +165,15 @@ function ReviewDialog({ ws, pr, act, head, reload, onClose }: { ws: string; pr: 
 
           <RadioGroup value={verdict} onValueChange={(v) => setVerdict(v as PrVerdict)} aria-label="Your decision" disabled={sending}>
             {verdicts.map((v) => {
-              const off = act.own && v.value !== "comment";
+              const corevOnly = act.own && act.own_counts && v.value === "approve";
+              const off = act.own && v.value !== "comment" && !corevOnly;
               return (
                 <FieldLabel key={v.value} htmlFor={`${id}-${v.value}`}>
                   <Field orientation="horizontal" data-disabled={off || undefined}>
                     <v.icon className={cn("mt-0.5 size-4 shrink-0", off ? "text-muted-foreground" : v.tone)} />
                     <FieldContent>
                       <FieldTitle>{v.label}</FieldTitle>
-                      <FieldDescription>{off ? "GitHub doesn't allow this on your own pull request." : v.text}</FieldDescription>
+                      <FieldDescription>{off ? "GitHub doesn't allow this on your own pull request." : corevOnly ? "Counts for corev's rules only. GitHub doesn't take your own approval." : v.text}</FieldDescription>
                     </FieldContent>
                     <RadioGroupItem id={`${id}-${v.value}`} value={v.value} disabled={off} />
                   </Field>
