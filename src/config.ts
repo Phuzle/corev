@@ -22,6 +22,10 @@ export interface GitHubApp {
   client_id: string;
   pem: string;
   webhook_secret: string;
+  /** For people signing in with their own account (src/accounts/); absent in apps made before that. */
+  client_secret?: string;
+  /** The one address GitHub may send those people back to. */
+  user_callback?: string;
   html_url: string;
 }
 
@@ -89,6 +93,7 @@ const SECRETS = {
   "github.token": [(w: Workspace) => w.github.token, (w: Workspace, v?: string) => (w.github.token = v)],
   "github.app.pem": [(w: Workspace) => w.github.app?.pem, (w: Workspace, v?: string) => w.github.app && (w.github.app.pem = v ?? "")],
   "github.app.webhook_secret": [(w: Workspace) => w.github.app?.webhook_secret, (w: Workspace, v?: string) => w.github.app && (w.github.app.webhook_secret = v ?? "")],
+  "github.app.client_secret": [(w: Workspace) => w.github.app?.client_secret, (w: Workspace, v?: string) => w.github.app && (w.github.app.client_secret = v)],
   "gitlab.token": [(w: Workspace) => w.gitlab.token, (w: Workspace, v?: string) => (w.gitlab.token = v)],
 } as const satisfies Record<string, readonly [(w: Workspace) => string | undefined, (w: Workspace, v?: string) => unknown]>;
 
@@ -115,6 +120,7 @@ export async function writeWorkspace(store: TenantStore, w: Workspace, db?: OrmD
   if (plain.github.app) {
     delete (plain.github.app as Partial<GitHubApp>).pem;
     delete (plain.github.app as Partial<GitHubApp>).webhook_secret;
+    delete plain.github.app.client_secret;
   }
   await store.set("workspace", { ...plain, id: store.id }, db);
 }
@@ -176,7 +182,7 @@ export function publicWorkspace(w: Workspace) {
   return {
     ...w,
     llm: { ...llm, has_anthropic_key: !!anthropic_key, has_openai_key: !!openai_key, anthropic_credential: anthropicCredential(w), openai_credential: openaiCredential(w) },
-    github: { ...github, has_token: !!ghToken, app: app ? { id: app.id, slug: app.slug, name: app.name, owner: app.owner, html_url: app.html_url } : null },
+    github: { ...github, has_token: !!ghToken, app: app ? { id: app.id, slug: app.slug, name: app.name, owner: app.owner, html_url: app.html_url, people: !!app.client_secret && !!app.user_callback } : null },
     gitlab: { ...gitlab, has_token: !!glToken },
   };
 }

@@ -2,9 +2,10 @@ import type { Context } from "hono";
 import { getWorkspace, type Workspace } from "../config";
 import { HttpError } from "../exec";
 import { requireOn, visible } from "../auth/worker";
+import { reply, resolve, review } from "../prs/act";
 import { byAttention, overviewOf, progressOf, statusOf, suggestGroups } from "../prs/next";
 import type { PrGroupRecord } from "../prs/store";
-import { canonicalRef, gather, groupStore, hostGaps, panelRef, parseRefs, prPanel, prRepos, readRefs, trackableKey, views } from "../prs/source";
+import { canonicalRef, gather, groupStore, hostGaps, panelRef, parseRefs, prPanel, prRepos, readRefs, rereadPr, trackableKey, views } from "../prs/source";
 import { startReview } from "../review";
 import type {
   PrGroupDetail,
@@ -145,6 +146,17 @@ function membersToRemove(w: Workspace, g: PrGroupRecord, list: unknown) {
   return [...known, ...(rest.length ? parseRefs(w, rest, "remove") : [])];
 }
 
+/** One action of the person calling on a PR they may see. What corev last read of it is out of date after. */
+async function acting<T>(p: any, act: (p: any, pr: { ref: string; repo_key: string }) => Promise<T>): Promise<T> {
+  const pr = await panelRef(str(p.ref));
+  if (!visible(pr.repo_key)) throw new HttpError(404, `${pr.ref} isn't in your teams' repos`);
+  try {
+    return await act(p, pr);
+  } finally {
+    await rereadPr(pr.ref).catch((e) => console.error("[prs] reading a PR again:", (e as Error).message));
+  }
+}
+
 // ---------------------------------------------------------------- area
 
 export const prs: ApiArea = {
@@ -156,6 +168,10 @@ export const prs: ApiArea = {
     app.get("/api/w/:ws/prs/overview", async (c) => c.json(await call(c, "prs.overview", q(c), READ_MS)));
     app.get("/api/w/:ws/prs/pr", async (c) => c.json(await call(c, "prs.get", q(c), READ_MS)));
     app.get("/api/w/:ws/prs/pr/panel", async (c) => c.json(await call(c, "prs.panel", q(c), READ_MS)));
+    // As the person calling, with their own account (src/prs/act.ts).
+    app.post("/api/w/:ws/prs/pr/review", async (c) => c.json(await call(c, "prs.act.review", await body(c), READ_MS)));
+    app.post("/api/w/:ws/prs/pr/threads/reply", async (c) => c.json(await call(c, "prs.act.reply", await body(c), READ_MS)));
+    app.post("/api/w/:ws/prs/pr/threads/resolve", async (c) => c.json(await call(c, "prs.act.resolve", await body(c), READ_MS)));
     app.get("/api/w/:ws/prs/repos", async (c) => c.json(await call(c, "prs.repos.list")));
     app.post("/api/w/:ws/prs/repos", async (c) => c.json(await call(c, "prs.repos.add", await body(c)), 201));
     app.delete("/api/w/:ws/prs/repos", async (c) => c.json(await call(c, "prs.repos.remove", { key: c.req.query("key") })));
@@ -207,8 +223,12 @@ export const prs: ApiArea = {
     "prs.panel": async (p): Promise<PrPanelResponse> => {
       const { ref, repo_key } = await panelRef(str(p.ref));
       if (!visible(repo_key)) throw new HttpError(404, `${ref} isn't in your teams' repos`);
-      return prPanel(ref, repo_key, bool(p.refresh));
+      return prPanel(ref, repo_key, bool(p.refresh), p);
     },
+
+    "prs.act.review": (p) => acting(p, review),
+    "prs.act.reply": (p) => acting(p, reply),
+    "prs.act.resolve": (p) => acting(p, resolve),
 
     "prs.repos.list": async (): Promise<PrReposResponse> => ({ repos: await prRepos() }),
 

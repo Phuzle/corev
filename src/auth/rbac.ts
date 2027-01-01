@@ -19,6 +19,7 @@ export const PERMS = [
   "review.view",
   "review.run",
   "review.post",
+  "review.act",
   "review.autopost",
   "review.edit_description",
   "memory.view",
@@ -33,7 +34,7 @@ export const ROLES = ["owner", "admin", "maintainer", "reviewer", "viewer"] as c
 export type Role = (typeof ROLES)[number];
 
 const VIEWER: Perm[] = ["review.view", "memory.view"];
-const REVIEWER: Perm[] = [...VIEWER, "review.run", "review.post", "mcp.use"];
+const REVIEWER: Perm[] = [...VIEWER, "review.run", "review.post", "review.act", "mcp.use"];
 const MAINTAINER: Perm[] = [...REVIEWER, "review.autopost", "review.edit_description", "repos.manage", "agents.manage", "skills.manage", "skills.publish", "memory.manage", "memory.approve"];
 const ADMIN: Perm[] = [...MAINTAINER, "members.manage", "policy.manage", "connectors.manage", "integrations.manage", "audit.view"];
 

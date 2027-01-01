@@ -1,4 +1,5 @@
 import { getWorkspace, publicWorkspace, updateWorkspace } from "../config";
+import { forgetAccounts } from "../accounts/github";
 import { HttpError } from "../exec";
 import type { GhLoginState, GitHubAppInstallsResponse, GitHubInstallation } from "../shared/connections";
 import type { Handler } from "../worker/rpc";
@@ -69,9 +70,14 @@ export function githubHandlers(): Record<string, Handler> {
   const ws = () => tenant().id;
   return {
     "github.manifest": async (p) => appManifest(await getWorkspace(ws()), String(p.origin ?? ""), String(p.org ?? "").trim()),
-    "github.finish": (p) => finishAppManifest(String(p.code ?? ""), String(p.state ?? "")),
+    "github.finish": async (p) => {
+      const out = await finishAppManifest(String(p.code ?? ""), String(p.state ?? ""));
+      await forgetAccounts();
+      return out;
+    },
     "github.remove": async () => {
       forgetAppTokens();
+      await forgetAccounts();
       await tenant().store.set(PICKED_REPOS_KEY, []);
       return publicWorkspace(
         await updateWorkspace(ws(), (w) => {

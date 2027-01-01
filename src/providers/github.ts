@@ -775,7 +775,8 @@ export function parseGitHubWebhook(headers: Record<string, string>, body: string
 
 // ---------------------------------------------------------------- GitHub App (manifest flow)
 
-const pendingApps = new Map<string, { ws: string; host: string; at: number }>();
+const pendingApps = new Map<string, { ws: string; host: string; origin: string; at: number }>();
+export const userCallback = (origin: string) => `${origin}/api/github/user/callback`;
 
 /**
  * The manifest form the browser posts to GitHub. GitHub creates the app, then
@@ -784,13 +785,15 @@ const pendingApps = new Map<string, { ws: string; host: string; at: number }>();
 export function appManifest(w: Workspace, origin: string, org: string) {
   // The tenant id leads the state so main can route GitHub's callback to this worker.
   const state = `${w.id}.${randomBytes(16).toString("hex")}`;
-  pendingApps.set(state, { ws: w.id, host: w.github.host, at: Date.now() });
+  pendingApps.set(state, { ws: w.id, host: w.github.host, origin, at: Date.now() });
   const suffix = randomBytes(2).toString("hex");
   const manifest = {
     name: `corev ${w.name}`.slice(0, 28) + ` ${suffix}`,
     url: "https://github.com/phuzle/corev",
     description: "corev: AI code review that you run yourself. It only comments; it never approves.",
     redirect_url: `${origin}/api/github/app/callback`,
+    // Where people come back to after they connect their own account (src/accounts/).
+    callback_urls: [userCallback(origin)],
     setup_url: `${origin}/w/${encodeURIComponent(w.id)}/git-hosts?app=installed`,
     public: false,
     // Off until a trigger sets a public webhook URL; polling works without it.
@@ -819,6 +822,7 @@ export async function finishAppManifest(code: string, state: string): Promise<{ 
     client_id: a.client_id,
     pem: a.pem,
     webhook_secret: a.webhook_secret ?? "",
+    ...(a.client_secret ? { client_secret: a.client_secret, user_callback: userCallback(p.origin) } : {}),
     html_url: a.html_url,
   };
   forgetAppTokens();

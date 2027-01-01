@@ -19,6 +19,7 @@ import { tenant } from "../worker/context";
 import { loginKey, viewsOf } from "./next";
 import { describedRepos } from "../describe/settings";
 import { cannot, type HostPanel, listOf, tidy } from "./panel";
+import { actOf } from "./act";
 import { PrGroupStore } from "./store";
 
 // Where the PR pages' data comes from: the hosts, read through their providers (read only),
@@ -329,7 +330,16 @@ export async function readRefs(refs: string[], opts: { refresh?: boolean } = {})
 
 // ---------------------------------------------------------------- the review panel of one PR
 
-type HostParts = Pick<PrPanelResponse, "open" | "fetched_at"> & Omit<HostPanel, "link_hosts">;
+/** Reads one PR again after something changed on it, and puts it where the lists look. */
+export async function rereadPr(ref: string): Promise<void> {
+  const key = ref.toLowerCase();
+  panelCache.delete(key);
+  byRefCache.delete(key);
+  const pr = (await readRefs([ref], { refresh: true })).found.get(key);
+  if (pr && cache) cache.data = { ...cache.data, prs: cache.data.prs.map((p) => (p.ref.toLowerCase() === key ? pr : p)) };
+}
+
+type HostParts = Pick<PrPanelResponse, "open" | "head_sha" | "fetched_at"> & { author: string } & Omit<HostPanel, "link_hosts">;
 
 /** What the PR's host says for its panel, from the cache when fresh. Never throws: each part carries its own error. */
 async function hostParts(ref: string, refresh: boolean): Promise<HostParts> {
@@ -351,21 +361,21 @@ async function hostParts(ref: string, refresh: boolean): Promise<HostParts> {
 }
 
 async function readParts(ref: string, refresh: boolean): Promise<HostParts> {
-  const all = (p: PanelPart<never>, open = true): HostParts => ({ open, people: p, rules: p, threads: p, fetched_at: Date.now() });
+  const all = (p: PanelPart<never>, pr?: PrInfo): HostParts => ({ open: !pr || pr.state === "open", head_sha: pr?.head_sha ?? "", author: pr?.author ?? "", people: p, rules: p, threads: p, fetched_at: Date.now() });
+  const read = (pr: PrInfo, panel: Omit<HostPanel, "link_hosts">): HostParts => ({ open: pr.state === "open", head_sha: pr.head_sha, author: pr.author, ...panel, fetched_at: Date.now() });
   try {
     const { found, missing } = await readRefs([ref], { refresh });
     const pr = found.get(ref.toLowerCase());
     if (!pr) return all({ state: "failed", why: missing.get(ref.toLowerCase()) ?? "not found" });
-    const open = pr.state === "open";
     const fx = await fixture();
     if (fx) {
       const seeded = fx.panels?.[pr.ref];
-      return seeded ? { open, ...tidy(seeded, pr), fetched_at: Date.now() } : all(cannot("The dev snapshot has no reviews for this pull request: seed again."), open);
+      return seeded ? read(pr, tidy(seeded, pr)) : all(cannot("The dev snapshot has no reviews for this pull request: seed again."), pr);
     }
     const w = await getWorkspace(tenant().id);
     const { provider } = resolveRef(w, pr.ref);
-    if (!provider.panel) return all(cannot("corev can't read reviews from this host yet."), open);
-    return { open, ...tidy(await provider.panel(w, pr), pr), fetched_at: Date.now() };
+    if (!provider.panel) return all(cannot("corev can't read reviews from this host yet."), pr);
+    return read(pr, tidy(await provider.panel(w, pr), pr));
   } catch (e) {
     return all({ state: "failed", why: (e as Error).message });
   }
@@ -407,14 +417,15 @@ export async function panelRef(input: string): Promise<{ ref: string; repo_key: 
   return seeded ? { ref: seeded.ref, repo_key: seeded.key } : canonicalRef(await getWorkspace(tenant().id), input);
 }
 
-/** The review panel of a PR. The caller has checked that the asker may see `repoKey`. */
-export async function prPanel(ref: string, repoKey: string, refresh: boolean): Promise<PrPanelResponse> {
+/** The review panel of a PR. The caller has checked that the asker (the call's params) may see `repoKey`. */
+export async function prPanel(ref: string, repoKey: string, refresh: boolean, asker: unknown = {}): Promise<PrPanelResponse> {
   const [host, corev] = await Promise.all([hostParts(ref, refresh), corevRuns(ref, repoKey).catch((e: Error) => e)]);
   const own = corev instanceof Error ? { ids: new Set<string>(), urls: new Set<string>() } : corev;
   const { people, rules, threads } = host;
+  const kind = repoKey.slice(0, repoKey.indexOf(":")) as PrHost;
   return {
     ref,
-    host: repoKey.slice(0, repoKey.indexOf(":")) as PrHost,
+    host: kind,
     open: host.open,
     // corev posts as the account it reads with: a comment-only review it wrote isn't a person's.
     people:
@@ -424,6 +435,8 @@ export async function prPanel(ref: string, repoKey: string, refresh: boolean): P
     rules,
     runs: corev instanceof Error ? { state: "failed", why: "corev couldn't read its own reviews." } : { state: "ok", data: corev.runs },
     threads: threads.state !== "ok" ? threads : { state: "ok", data: { ...threads.data, items: threads.data.items.map((t) => (own.ids.has(t.id) ? { ...t, corev: true, text: t.text.replace(AI_MARK, "") } : { ...t, corev: false })) } },
+    act: await actOf(asker, { key: repoKey, host: kind, author: host.author }),
+    head_sha: host.head_sha,
     fetched_at: host.fetched_at,
   };
 }

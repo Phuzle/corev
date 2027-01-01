@@ -8,7 +8,7 @@ import { MemoryStore } from "../memory";
 import type { RedactOptions } from "../policy/redact";
 import { paths } from "../paths";
 import type { PolicyEntry } from "../policy/resolve";
-import { and, asc, desc, eq, like, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, notInArray } from "drizzle-orm";
 import { type Orm, type OrmDb, type TenantTables, tenantOrm } from "./orm";
 import { openStoreDb } from "./sqlite";
 import { type OpenedDb, openTenantDb } from "./open";
@@ -243,6 +243,17 @@ export class TenantStore {
   async audit(e: { actor: string; action: string; target?: string | null; detail?: unknown; ip?: string | null }): Promise<void> {
     const { db, t } = this.orm;
     await db.insert(t.audit).values({ at: Date.now(), actor: e.actor, action: e.action, target: e.target ?? null, detail: e.detail === undefined ? null : JSON.stringify(e.detail), ip: e.ip ?? null });
+  }
+
+  /** The latest rows of these actions whose detail says they were `member`'s. */
+  async auditOf(member: string, actions: string[], limit: number) {
+    const { db, t } = this.orm;
+    // The id is matched as the JSON writes it, then checked: LIKE's "_" and "%" match too much.
+    const rows = await db.select().from(t.audit).where(and(inArray(t.audit.action, actions), like(t.audit.detail, `%${JSON.stringify({ member }).slice(1, -1)}%`))).orderBy(desc(t.audit.id)).limit(limit * 2);
+    return rows
+      .map((r) => ({ at: r.at, action: r.action, target: r.target, detail: JSON.parse(r.detail ?? "{}") as Record<string, unknown> }))
+      .filter((r) => r.detail.member === member)
+      .slice(0, limit);
   }
 
   async auditLog(limit = 200) {

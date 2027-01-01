@@ -21,6 +21,7 @@ import { randomToken } from "./crypto";
 import { COPYRIGHT, EDITION, SITE_URL, TENANT_WORD, VERSION } from "./edition";
 import { enterprise } from "./edition-ext";
 import { HttpError } from "./exec";
+import { pageOrigin } from "./origin";
 import { paths } from "./paths";
 import { SETTINGS } from "./policy/registry";
 import { checkWrite, resolveAll } from "./policy/resolve";
@@ -188,8 +189,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     setTenantActor(c, await scopedActor(c));
     return next();
   });
-  async function scopedActor(c: Context): Promise<Actor> {
-    const id = c.req.param("ws") ?? "";
+  const scopedActor = (c: Context) => actorIn(c, c.req.param("ws") ?? "");
+  async function actorIn(c: Context, id: string): Promise<Actor> {
     if (!ent) return PERSONAL_ACTOR;
     const a = requestActor(c);
     const s = a && (await control.tenant(id)) ? await ent.inTenant(a, id, { ip: clientIp(c) }) : null;
@@ -527,7 +528,7 @@ export function createApp(o: ServeOptions, d: AppDeps) {
 
   app.post("/api/w/:ws/github/app/manifest", async (c) => {
     const { org } = await c.req.json<any>();
-    return c.json(await call(c, "github.manifest", { org, origin: `http://${c.req.header("host")}` }));
+    return c.json(await call(c, "github.manifest", { org, origin: await pageOrigin(control, c) }));
   });
 
   app.get("/api/github/app/callback", async (c) => {
@@ -539,6 +540,24 @@ export function createApp(o: ServeOptions, d: AppDeps) {
     const { ws, install_url } = await sup.call<{ ws: string; install_url: string }>(id, "github.finish", { code: c.req.query("code") ?? "", state });
     await control.audit({ tenant: id, actor: requestActor(c)?.name ?? "user", action: "github_app.created" });
     return c.redirect(install_url || `/w/${encodeURIComponent(ws)}/git-hosts?app=created`);
+  });
+
+  app.post("/api/w/:ws/me/git-accounts/github/connect", async (c) => c.json(await call(c, "accounts.github.connect", { origin: await pageOrigin(control, c) })));
+
+  // A person connected their own GitHub account (src/accounts/): GitHub sends their browser back here. The
+  // worker checks that they are the one who started; it opened in a tab of its own, so it ends on their page.
+  app.get("/api/github/user/callback", async (c) => {
+    const state = c.req.query("state") ?? "";
+    const id = state.split(".")[0]!;
+    if (!(await control.tenant(id))) throw new HttpError(400, "this link expired: connect again");
+    const who = await actorIn(c, id);
+    if (ent) requirePerm(who, "review.act");
+    let end = "connected";
+    await sup.call(id, "accounts.github.finish", { state, code: c.req.query("code") ?? "", error: c.req.query("error") ?? "", actor: who.name, who }, 60_000).catch((e) => {
+      end = (e as Error).message;
+    });
+    const q = end === "connected" ? "github=connected" : `github=failed&why=${encodeURIComponent(end.slice(0, 300))}`;
+    return c.redirect(`/w/${encodeURIComponent(id)}/git-accounts?${q}`);
   });
 
   app.delete("/api/w/:ws/github/app", async (c) => c.json(await withControl(await tenantOf(c), await call(c, "github.remove"))));
