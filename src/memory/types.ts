@@ -6,7 +6,7 @@
  */
 import { HttpError } from "../exec";
 import { isLanguageId, type LanguageId } from "../engine/languages";
-import { globToRegExp } from "../engine/skills";
+import { compileGlob } from "../engine/skills";
 
 export const MEMORY_SOURCES = [
   "person",
@@ -187,7 +187,7 @@ export function checkPaths(value: unknown, limits: MemoryLimits): string[] {
   for (const g of globs) {
     if (g.length > 300) throw new MemoryError(400, "a path glob is over 300 characters");
     try {
-      globToRegExp(g);
+      compileGlob(g);
     } catch (e) {
       throw new MemoryError(400, `path glob ${JSON.stringify(g)} is not valid: ${(e as Error).message}`);
     }

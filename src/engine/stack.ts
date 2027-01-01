@@ -8,7 +8,7 @@
  * applyProposal (stack/propose.ts) turn a profile into settings.
  */
 import { detectLanguage, LANGUAGES, type LanguageId } from "./languages";
-import { globToRegExp } from "./skills";
+import { compileGlob } from "./skills";
 import { neverSend, ruleMatches } from "../policy/never-send";
 import { parseFile, type Dep, type Parsed } from "./stack/manifests";
 import { CONFIG_FILES, IGNORED_DIRS, MANIFESTS, MIGRATION_DIRS, RULE_FILES, SENSITIVE, SNIFF_CODE, SNIFF_YAML_DIRS, TECH_RULES, type TechRule } from "./stack/rules";
@@ -129,7 +129,7 @@ function globHits(glob: string, index: FileIndex): string[] {
     const nested = (index.byName.get(baseOf(glob).toLowerCase()) ?? []).filter((p) => p.toLowerCase().endsWith(`/${glob.toLowerCase()}`));
     return exact ? [exact, ...nested] : nested;
   }
-  const re = globToRegExp(glob);
+  const re = compileGlob(glob);
   return index.all.filter((p) => re.test(p));
 }
 
