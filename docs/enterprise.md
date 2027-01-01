@@ -295,7 +295,7 @@ A rule has:
 - where it applies: the organization, the repositories of one team, or one repository;
 - the branches pull requests merge into, such as `main` or `release/*` (a `*` stands for any text without a `/`), and optionally files: the rule then applies only when one of them changes;
 - how many approvals it needs, 1 to 6, from anyone who can write to the repository or from teams and people you pick;
-- **Ask again after new commits**: only approvals of the latest commit count (on by default);
+- **Ask again after new commits** (on by default): only approvals of the latest commit count, and only those given since the pull request was last pointed at another branch;
 - **Count the author's own approval** (off by default). GitHub never lets authors approve, so they do it in corev, and it counts for this rule only.
 
 Every rule that applies has to be met. The review panel of a pull request shows each one, who approved, and which approvals don't count and why. Everyone can read the rules; changing them needs `approvals.manage` and a signed-in person, and each change is in the audit log.
@@ -310,7 +310,7 @@ Approval rules work with GitHub for now.
 
 ### Enforce on GitHub
 
-On its own a rule shows what is missing but stops nobody. **Enforce on GitHub** makes GitHub hold back the merge, one repository at a time. It needs the workspace's own [GitHub App](git-hosts.md#github-app) with two more permissions, Administration and Commit statuses (both read and write), which an owner accepts on GitHub.
+On its own a rule shows what is missing but stops nobody. **Enforce on GitHub** makes GitHub hold back the merge, one repository at a time. It needs the workspace's own [GitHub App](git-hosts.md#github-app) with two more permissions, Administration and Checks (both read and write), which an owner accepts on GitHub.
 
 Before it writes anything, corev shows what it will change and how many open pull requests will have to wait. It then:
 
@@ -323,11 +323,11 @@ Know before you turn it on:
 
 - If corev is down or can't reach GitHub, the check can't turn green and merges wait. A check that is already green stays green until corev can reach GitHub again. An admin can turn the rulesets off on GitHub.
 - Nobody can push straight to these branches, force push or delete them, also branches like `release/1` that a pattern covers.
-- Creating a branch isn't checked. Anyone who can write to the repository can make a new branch that a pattern such as `release/*` covers, with anything in it.
+- Creating a branch isn't checked. Anyone who can write to the repository can make a new branch that your rules cover, with anything in it: one behind a pattern such as `release/*`, or one a rule names that doesn't exist yet.
 - corev looks for changes every 45 seconds, and sooner with a [webhook](git-hosts.md#triggers), so a check can be that far behind. When someone loses access to the repository, their approvals stop counting within about ten minutes for a rule that asks for anyone who can write. Teams and people you pick count while they are active members of the organization in corev, whatever their access on GitHub.
 - When corev can't count a pull request's approvals for more than a moment, its check goes back to waiting.
 - A green check for one branch says nothing about another: a commit that is green for `release/*` still waits on `main`. Branches behind the same pattern share a check, though. Anyone who can write to the repository can make a branch such as `release/tmp`, get a green check there, sometimes without any approval, and merge the same commit into `release/1` before corev looks. Name the branches that matter one by one, such as `main` and `release/1`, and each gets its own check.
-- Two branches or patterns that differ only in upper and lower case can't both be enforced, because GitHub takes their checks for the same one. GitHub allows 75 rulesets in a repository.
+- Two branches or patterns that differ only in upper and lower case can't both be enforced, because GitHub may take their checks for the same one. GitHub allows 75 rulesets in a repository.
 - corev can check up to 3,000 open pull requests in a repository, and up to 5,000 reviews on one. Above that, checks go back to waiting.
 - A branch with GitHub's merge queue can't be enforced yet.
 - If you forget the GitHub App, or change the GitHub address, GitHub would wait forever. corev refuses both until you stop enforcing. Before you delete an organization or remove corev, stop enforcing too, or delete the rulesets on GitHub.

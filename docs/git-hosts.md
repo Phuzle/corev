@@ -108,7 +108,7 @@ The app's own webhook is off. Reviews start when you ask, by polling, or through
 
 The app also lets people [connect their own account](#review-as-yourself). GitHub sends them back to the address corev had when the app was created: if that address changes, create the app again.
 
-To let corev-enterprise [enforce approval rules on GitHub](enterprise.md#enforce-on-github), tick **Let corev enforce approval rules** when you create the app. It then also asks for Administration (read and write), and for Commit statuses with write. You can add both to an existing app later.
+To let corev-enterprise [enforce approval rules on GitHub](enterprise.md#enforce-on-github), tick **Let corev enforce approval rules** when you create the app. It then also asks for Administration (read and write), and for Checks with write. You can add both to an existing app later.
 
 An app made with an older corev may lack some of these. Add them to the app on GitHub (app settings → Permissions & events), then accept the new permissions on each installation: Checks, Commit statuses and Actions for CI-aware reviews, Issues for GitHub Issues.
 
