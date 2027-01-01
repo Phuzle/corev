@@ -9,6 +9,11 @@ const render = async (...args: string[]) => {
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, err, docs: code === 0 ? (Bun.YAML.parse(out) as any[]).flat().filter(Boolean) : [] };
 };
+/** What `helm install` prints at the end. No cluster, and not the one in anybody's kubeconfig either. */
+const notes = async (...args: string[]) => {
+  const p = Bun.spawn([helm!, "install", "demo", chart, "-n", "reviews", "--dry-run=client", ...args], { env: { ...process.env, KUBECONFIG: "/dev/null" }, stdout: "pipe", stderr: "ignore" });
+  return (await new Response(p.stdout).text()).split("NOTES:")[1] ?? "";
+};
 const values = (name: string) => ["-f", join(chart, "ci", `${name}-values.yaml`)];
 const of = (docs: any[], kind: string) => docs.filter((d) => d.kind === kind);
 const envOf = (d: any) => Object.fromEntries(d.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? e.valueFrom]));
@@ -45,6 +50,24 @@ describe.if(!!helm)("the Helm chart", () => {
     expect(policy.ingress[0].from).toEqual([{ podSelector: { matchLabels: expect.objectContaining({ "app.kubernetes.io/component": "web" }) } }]);
     expect(docs.every((d) => !["Role", "RoleBinding", "ClusterRole", "Secret"].includes(d.kind))).toBe(true);
     for (const d of [web, worker]) expect(d.spec.template.spec).toMatchObject({ automountServiceAccountToken: false, containers: [{ securityContext: { readOnlyRootFilesystem: true } }] });
+  }, SLOW);
+
+  test("every pod waits a moment before it is told to stop, so one deleted at its start hears it", async () => {
+    const all = (await Promise.all([render(...values("sqlite")), render(...values("postgres"))])).flatMap((r) => of(r.docs, "Deployment"));
+    expect(all.map((d) => [d.metadata.name, d.spec.template.spec.containers[0].lifecycle.preStop.exec.command.join(" ")])).toEqual([
+      ["demo-corev", "sleep 2"],
+      ["demo-corev-web", "sleep 5"],
+      ["demo-corev-worker", "sleep 2"],
+    ]);
+  }, SLOW);
+
+  test("says how to get a setup link that works", async () => {
+    const [one, many, personal] = await Promise.all([notes(...values("sqlite")), notes(...values("postgres")), notes("--set", "image.tag=t,edition=personal")]);
+    expect(one).toContain("kubectl -n reviews exec deploy/demo-corev -- cat /data/corev/setup-link");
+    // Of web pods that start together, only one has the link that works.
+    expect(many).toContain("kubectl -n reviews exec deploy/demo-corev-web -- corev admin reset");
+    expect(many).not.toContain("cat /data");
+    expect(personal).not.toContain("setup");
   }, SLOW);
 
   test("the System page's rights: this release's Deployments and pods, for the web pods only", async () => {
