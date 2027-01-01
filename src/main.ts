@@ -7,6 +7,7 @@ import { Capacity, type CapacityKind } from "./capacity";
 import { DEFAULT_PORT, readWorkspace, writeWorkspace } from "./config";
 import { COPYRIGHT, EDITION, IS_DEV, SITE_URL, VERSION } from "./edition";
 import { enterprise, loadEdition } from "./edition-ext";
+import { startUrl } from "./origin";
 import { openPrivateLog, paths, privateDir } from "./paths";
 import { selfCommand } from "./self";
 import { createApp } from "./server";
@@ -104,7 +105,7 @@ function die(msg: string): never {
   process.exit(1);
 }
 
-const url = (o: Opts) => `http://corev.localhost:${o.publicPort}`;
+const url = (o: Opts) => startUrl(o.publicPort, o.extraHosts);
 
 async function healthy(o: Opts): Promise<string | null> {
   try {

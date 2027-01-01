@@ -138,7 +138,7 @@ function PickScreen({ options, error: initialError, returnTo, invite, setup }: {
               <KeyRound />
               <AlertTitle>No sign-in methods yet</AlertTitle>
               <AlertDescription>
-                {options.setup_needed ? "Open the one-time setup link from the server log to set up sign-in." : "Ask the instance admin to turn on a sign-in provider."}
+                {options.setup_needed ? "Open the one-time setup link to set up sign-in. The server's log says which file has it." : "Ask the instance admin to turn on a sign-in provider."}
               </AlertDescription>
             </Alert>
           )}

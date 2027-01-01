@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink } from "../../src/enterprise/signin/setup";
+import { checkSetupToken, consumeSetupToken, issueSetupToken, saveSetupLink, setupUrl } from "../../src/enterprise/signin/setup";
 import { openPrivateLog, paths, privateDir } from "../../src/paths";
 import { ControlStore } from "../../src/store/control";
 import { tempHome } from "../helpers";
@@ -63,6 +63,23 @@ describe("the setup link", () => {
     if (unix) chmodSync(paths.setupLink, 0o644);
     saveSetupLink("http://corev.localhost:4985/setup/next");
     if (unix) expect(mode(paths.setupLink)).toBe(0o600);
+  });
+
+  test("opens where people open corev: behind a proxy, under its name", async () => {
+    const at = (...flags: string[]) => setupUrl(control, "t", ["corev", "serve", ...flags]);
+    expect(await at("--port=4999")).toBe("http://corev.localhost:4999/setup/t");
+    expect(await at("--public-port=443", "--allow-host=corev.example.com", "--allow-host=other.example.com")).toBe("https://corev.example.com/setup/t");
+    expect(await at("--public-port=80", "--allow-host=corev.example.com")).toBe("http://corev.example.com/setup/t");
+    // Another port: the name may be a proxy's, which listens somewhere else.
+    expect(await at("--port=4985", "--allow-host=corev.example.com")).toBe("http://corev.localhost:4985/setup/t");
+    // As the Helm chart sets it.
+    Object.assign(process.env, { COREV_PUBLIC_PORT: "443", COREV_ALLOWED_HOSTS: "corev.example.com,b.example.com" });
+    try {
+      expect(await at("--port=4985")).toBe("https://corev.example.com/setup/t");
+    } finally {
+      delete process.env.COREV_PUBLIC_PORT;
+      delete process.env.COREV_ALLOWED_HOSTS;
+    }
   });
 
   test("works for 24 hours", async () => {
