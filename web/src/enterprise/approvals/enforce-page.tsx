@@ -74,7 +74,7 @@ function Content({ ws, data }: { ws: string; data: EnforceResponse }) {
     );
   if (data.app === "no_permission")
     return (
-      <Nothing icon={ShieldOff} title="corev can't change GitHub's rules yet" text="Its app needs two permissions: Administration, and Commit statuses, both read and write. An owner on GitHub accepts them. Until then your rules show on pull requests but don't stop a merge.">
+      <Nothing icon={ShieldOff} title="corev can't change GitHub's rules yet" text="Its app needs two permissions: Administration and Checks, both read and write. An owner on GitHub accepts them. Until then your rules show on pull requests but don't stop a merge.">
         {data.url && (
           <Button asChild>
             <a href={data.url} target="_blank" rel="noreferrer">
@@ -285,7 +285,7 @@ function Repos({ ws, repos }: { ws: string; repos: EnforcedRepo[] }) {
           setLost(null);
         }}
       >
-        Its GitHub App can't change rules there any more, so corev can't delete its rulesets. If you stop anyway, delete the rulesets called "corev approvals" on GitHub too: while they are there, merges keep waiting for a check that corev no longer sets.
+        Its GitHub App can't change rules there any more, so corev can't delete its rulesets. If you stop anyway, delete the rulesets whose names start with "corev approvals" on GitHub too: while they are there, merges keep waiting for a check that corev no longer sets.
       </ConfirmBulk>
     </div>
   );
@@ -383,14 +383,14 @@ function Plan({ plans }: { plans: EnforcePlan[] }) {
     ...(alike ? plans.slice(0, 1) : plans).flatMap((p) => {
       const where = alike ? null : <>{p.name}: </>;
       return [
-        ...(p.add.length ? [{ icon: CirclePlus, text: <>{where}{p.add.length === 1 ? "Add a ruleset for " : "Add a ruleset each for "}<Branches of={p.add} /></> }] : []),
+        ...(p.add.length ? [{ icon: CirclePlus, text: <>{where}Add {p.add.length === 1 ? "a ruleset" : `${p.add.length} rulesets, one each`} for <Branches of={p.add} /></> }] : []),
         ...(p.fix.length ? [{ icon: RefreshCw, text: <>{where}Turn on and correct corev's {p.fix.length === 1 ? "ruleset" : "rulesets"} for <Branches of={p.fix} /></> }] : []),
         ...(p.drop.length ? [{ icon: Trash2, text: <>{where}Delete corev's {p.drop.length === 1 ? "ruleset" : "rulesets"} for <Branches of={p.drop} />, which no rule names any more</> }] : []),
         {
           icon: ShieldCheck,
           text: (
             <>
-              {where}Merging into <Branches of={p.branches} /> needs {p.branches.length === 1 ? <>the check <Code>{`corev/approvals (${p.branches[0]})`}</Code></> : <>a check of its own for each, like <Code>{`corev/approvals (${p.branches[0]})`}</Code></>}
+              {where}{p.branches.length === 1 ? <>Merging into <Branches of={p.branches} /> needs the check</> : "Merging needs the branch's own check, such as"} <Code>{`corev/approvals (${p.branches[0]})`}</Code>
             </>
           ),
         },
