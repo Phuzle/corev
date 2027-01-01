@@ -39,7 +39,7 @@ test("it shows what it will write, then writes exactly that, with the check up f
 
   await call("apply", { hash: p.hash });
   expect([t.hub.check(sha("a")), t.hub.check(sha("b")), t.hub.check(sha("c")) ?? null]).toEqual(["pending", "success", null]);
-  expect(t.hub.writes().map((x) => x.path.split("/")[4])).toEqual(["statuses", "statuses", "rulesets", "rulesets"]);
+  expect(t.hub.writes().map((x) => x.path.split("/")[4])).toEqual(["check-runs", "check-runs", "rulesets", "rulesets"]);
   for (const b of ["main", "release/*"]) expect(t.hub.rulesets.find((r) => r.name === `corev approvals (${b})`)).toMatchObject({
     target: "branch", enforcement: "active", bypass_actors: [], conditions: { ref_name: { include: [`refs/heads/${b}`], exclude: [] } },
     rules: [{ type: "deletion" }, { type: "non_fast_forward" }, { type: "pull_request", parameters: { required_approving_review_count: 0 } }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: `corev/approvals (${b})`, integration_id: APP }] } }],
@@ -48,7 +48,6 @@ test("it shows what it will write, then writes exactly that, with the check up f
   expect((await t.store.auditLog(3)).find((a) => a.action === "approvals.enforced")).toMatchObject({ actor: admin.name, target: WEB });
   // What GitHub shows everyone names no rule and no person.
   expect(t.hub.statuses.map((s) => s.description).sort()).toEqual(["0 of 1 approval", "Approved as the rules ask"]);
-  expect(t.hub.statuses.every((s) => !("target_url" in s))).toBe(true);
 });
 
 test("nothing is written when the rules changed since the preview, or a token asks", async () => {
@@ -60,15 +59,15 @@ test("nothing is written when the rules changed since the preview, or a token as
   expect(t.hub.writes()).toEqual([]);
 });
 
-test("corev's everyday token can't change rules or set statuses; the ones that can are cancelled", async () => {
+test("corev's everyday token can't change rules or set checks; the ones that can are cancelled", async () => {
   await t.rule();
   t.hub.open({ number: 7 });
   await enforce();
   const token = await githubToken(await getWorkspace(t.store.id), "acme", "web");
-  expect(t.hub.tokens.get(token)).toMatchObject({ statuses: "read", pull_requests: "write" });
+  expect(t.hub.tokens.get(token)).toMatchObject({ checks: "read", pull_requests: "write" });
   expect(t.hub.tokens.get(token)).not.toHaveProperty("administration");
-  for (const p of t.hub.tokens.values()) expect(["administration" in p, p.statuses === "write"]).toEqual([false, false]);
-  for (const w of t.hub.writes()) expect(Object.keys(w.permissions!).sort()).toEqual(w.path.includes("rulesets") ? ["administration", "metadata"] : ["metadata", "statuses"]);
+  for (const p of t.hub.tokens.values()) expect(["administration" in p, p.checks === "write"]).toEqual([false, false]);
+  for (const w of t.hub.writes()) expect(Object.keys(w.permissions!).sort()).toEqual(w.path.includes("rulesets") ? ["administration", "metadata"] : ["checks", "metadata"]);
 });
 
 test("the check follows approvals, new commits and rule changes", async () => {
@@ -142,7 +141,7 @@ test("if the check can't be set, GitHub isn't asked to wait for it", async () =>
   await t.rule();
   t.hub.open({ number: 7 });
   const { hash } = await call("preview");
-  t.hub.fail.set(`POST /repos/acme/web/statuses/${sha("a")}`, () => Response.json({ message: "no" }, { status: 403 }));
+  t.hub.fail.set(`POST /repos/acme/web/check-runs ${sha("a")}`, () => Response.json({ message: "no" }, { status: 403 }));
   const r = await call("apply", { hash });
   expect(r.failed[0].why).toContain("nothing was written");
   expect([t.hub.rulesets, await enforcementOf(WEB)]).toEqual([[], undefined]);
@@ -223,7 +222,7 @@ test("a lost answer to a green check doesn't leave it green", async () => {
   t.hub.open({ number: 7 });
   await enforce();
   t.hub.review(7, "maya");
-  t.hub.fail.set(`POST /repos/acme/web/statuses/${A}`, () => {
+  t.hub.fail.set(`POST /repos/acme/web/check-runs ${A}`, () => {
     t.hub.statuses.push({ sha: A, state: "success", context: "corev/approvals (main)", description: "x" });
     throw new Error("socket closed");
   });
@@ -234,7 +233,7 @@ test("a lost answer to a green check doesn't leave it green", async () => {
   expect(t.hub.check(A)).toBe("pending");
   // The same when the worker stopped before it heard back.
   t.hub.review(7, "maya");
-  t.hub.fail.set(`POST /repos/acme/web/statuses/${A}`, () => {
+  t.hub.fail.set(`POST /repos/acme/web/check-runs ${A}`, () => {
     t.hub.statuses.push({ sha: A, state: "success", context: "corev/approvals (main)", description: "x" });
     throw new Error("stopped");
   });
@@ -387,7 +386,7 @@ test("an edit made on GitHub while corev sets its checks isn't overwritten", asy
   t.hub.rulesets[0].enforcement = "disabled";
   const { hash } = await call("preview");
   t.hub.then = (path) => {
-    if (path.includes("/statuses/")) Object.assign(t.hub.rulesets[0], { updated_at: "later", name: "Renamed" });
+    if (path.endsWith("/check-runs")) Object.assign(t.hub.rulesets[0], { updated_at: "later", name: "Renamed" });
   };
   expect((await call("apply", { hash })).failed[0].why).toContain("meanwhile");
   expect(t.hub.rulesets[0].name).toBe("Renamed");
@@ -529,7 +528,7 @@ test("a commit GitHub no longer has is let go of", async () => {
   await enforce();
   const no = () => Response.json({ message: "No commit found" }, { status: 422 });
   t.hub.fail.set(`GET /repos/acme/web/commits/${A}/pulls`, no);
-  t.hub.fail.set(`POST /repos/acme/web/statuses/${A}`, no);
+  t.hub.fail.set(`POST /repos/acme/web/check-runs ${A}`, no);
   t.hub.push(7, sha("b"));
   await lookAt(WEB);
   const before = t.hub.seen.length;
@@ -604,4 +603,91 @@ test("while GitHub can't say what changed, corev doesn't count everything at eve
   t.hub.review(7, "maya");
   await later(HOUR / 5, () => lookAt(WEB));
   expect(t.hub.check(A)).toBe("success");
+});
+
+const rename = (id: string, branches: string[]) => t.as(admin, "approvals.rule.save", { id, rule: { name: "Every change", layer: "org", need: 1, who: { kind: "anyone" }, branches } });
+
+test("an open pull request into a branch that was dropped holds up nothing", async () => {
+  const id = await t.rule({ branches: ["main", "dev"] });
+  t.hub.open({ number: 7, base: "dev" });
+  t.hub.review(7, "maya");
+  await enforce();
+  await rename(id, ["main"]);
+  await enforce();
+  await lookAt(WEB);
+  // Not green for when the branch is enforced again.
+  expect(t.hub.check(A, "dev")).toBe("pending");
+  await rename(id, ["main", "release/*"]);
+  await enforce();
+  await call("stop");
+  await enforce();
+  expect(await row()).toMatchObject({ state: "on" });
+});
+
+test("a branch whose spelling changes only in case has to be stopped first", async () => {
+  const id = await t.rule({ branches: ["Release/*"] });
+  t.hub.open({ number: 7, base: "release/1" });
+  t.hub.open({ number: 8, base: "Release/1", head: sha("b") });
+  t.hub.review(8, "maya");
+  await enforce();
+  await rename(id, ["release/*"]);
+  await expect(call("preview")).rejects.toThrow("stop enforcing here first");
+  await call("stop");
+  await enforce();
+  await lookAt(WEB);
+  expect([t.hub.check(A, "release/*"), t.hub.check(sha("b"), "Release/*")]).toEqual(["pending", "success"]);
+  const last = t.hub.statuses.findLast((x) => x.sha === sha("b"))!;
+  expect(last).toMatchObject({ context: "corev/approvals (release/*)", state: "pending" });
+});
+
+test("an approval given while the pull request pointed at another branch doesn't count", async () => {
+  await t.rule();
+  t.hub.open({ number: 7, base: "tmp", files: ["README.md"] });
+  t.hub.review(7, "maya");
+  t.hub.move(7, "main");
+  await enforce();
+  expect(t.hub.check(A)).toBe("pending");
+  expect((await t.progress())!.rules[0]).toMatchObject({ have: 0, ignored: [{ login: "maya", why: "moved" }] });
+  t.hub.review(7, "maya");
+  await lookAt(WEB);
+  expect(t.hub.check(A)).toBe("success");
+  // Away and back: what was approved is what GitHub shows again, but corev can't tell, so it asks.
+  t.hub.move(7, "dev");
+  t.hub.move(7, "main");
+  await lookAt(WEB);
+  expect(t.hub.check(A)).toBe("pending");
+});
+
+test("a new app that was only half written in leaves nobody waiting for the old one", async () => {
+  await t.rule({ branches: ["main", "release/*"] });
+  await enforce();
+  await updateWorkspace(t.store.id, (w) => void (w.github.app!.id = 888));
+  const second = t.hub.rulesets.find((r) => r.name === rulesetName("release/*"));
+  const { hash } = await call("preview");
+  t.hub.fail.set(`PUT /repos/acme/web/rulesets/${second.id}`, () => Response.json({ message: "no" }, { status: 403 }));
+  expect((await call("apply", { hash })).failed).toHaveLength(1);
+  t.hub.fail.clear();
+  await enforce();
+  for (const r of t.hub.rulesets) expect(r.rules.at(-1).parameters.required_status_checks).toEqual([{ context: expect.any(String), integration_id: 888 }]);
+  expect(await row()).toMatchObject({ state: "on" });
+  expect((await call("stop")).failed).toEqual([]);
+});
+
+test("the same write twice at once: one goes through, and its record stays", async () => {
+  await t.rule();
+  t.hub.open({ number: 7 });
+  const { hash } = await call("preview");
+  const both = await Promise.allSettled([call("apply", { hash }), call("apply", { hash })]);
+  expect(both.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect(await row()).toMatchObject({ state: "on" });
+  expect(t.hub.rulesets.length).toBe(1);
+});
+
+test("corev finds its ruleset behind a hundred others", async () => {
+  await t.rule();
+  for (let n = 1; n <= 75; n++) t.hub.rulesets.push({ id: n, name: `Org ${n}`, source_type: "Organization", enforcement: "active", rules: [] });
+  for (let n = 101; n <= 170; n++) t.hub.rulesets.push({ id: n, name: `Theirs ${n}`, source_type: "Repository", enforcement: "active", rules: [] });
+  await enforce();
+  await call("stop");
+  expect(t.hub.rulesets.length).toBe(145);
 });

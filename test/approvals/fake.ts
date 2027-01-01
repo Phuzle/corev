@@ -1,5 +1,5 @@
 // A small GitHub in memory for approval rules (T-21): an app's tokens with their permissions, pull
-// requests with reviews and files, commit statuses and rulesets. It refuses what a token may not do.
+// requests with reviews and files, check runs and rulesets. It refuses what a token may not do.
 import { generateKeyPairSync } from "node:crypto";
 import { type Actor, ROLE_PERMS } from "../../src/auth/rbac";
 import { updateWorkspace } from "../../src/config";
@@ -33,7 +33,9 @@ export interface FakePull {
   author: string;
   files: (string | { filename: string; previous_filename: string })[];
   changed_files?: number;
-  reviews: { user: { id: number; login: string; type: string } | null; state: string; commit_id: string }[];
+  reviews: { user: { id: number; login: string; type: string } | null; state: string; commit_id: string; submitted_at?: string }[];
+  /** When it was pointed at another branch. */
+  moves: string[];
   updated: number;
   state?: "open" | "closed";
   merged?: boolean;
@@ -41,10 +43,11 @@ export interface FakePull {
 
 export class FakeHub {
   pulls: FakePull[] = [];
+  /** Check runs, as "success" or "pending". */
   statuses: { sha: string; state: string; description: string; context: string }[] = [];
   rulesets: any[] = [];
   /** What the installation was granted. */
-  granted: Record<string, string> = { metadata: "read", contents: "read", pull_requests: "write", checks: "read", statuses: "write", administration: "write" };
+  granted: Record<string, string> = { metadata: "read", contents: "read", pull_requests: "write", checks: "write", statuses: "read", administration: "write" };
   appAsks: Record<string, string> = { ...this.granted };
   tokens = new Map<string, Record<string, string>>();
   seen: { method: string; path: string; body: any; permissions: Record<string, string> | null }[] = [];
@@ -57,14 +60,20 @@ export class FakeHub {
   private clock = 1;
 
   open(p: Partial<FakePull> & { number: number }): FakePull {
-    const pull: FakePull = { base: "main", head: sha("a"), author: "arjun", files: ["src/a.ts"], reviews: [], updated: this.clock++, ...p };
+    const pull: FakePull = { base: "main", head: sha("a"), author: "arjun", files: ["src/a.ts"], reviews: [], moves: [], updated: this.clock++, ...p };
     this.pulls.push(pull);
     return pull;
   }
   review(n: number, login: string, state = "APPROVED", commit?: string, type = "User") {
     const p = this.pulls.find((x) => x.number === n)!;
-    p.reviews.push({ user: { id: idOf(login), login, type }, state, commit_id: commit ?? p.head });
+    p.reviews.push({ user: { id: idOf(login), login, type }, state, commit_id: commit ?? p.head, submitted_at: this.time() });
     p.updated = this.clock++;
+  }
+  private time = () => new Date(1_700_000_000_000 + this.clock++ * 1000).toISOString();
+  move(n: number, base: string) {
+    const p = this.pulls.find((x) => x.number === n)!;
+    Object.assign(p, { base, updated: this.clock++ });
+    p.moves.push(this.time());
   }
   push(n: number, head: string) {
     const p = this.pulls.find((x) => x.number === n)!;
@@ -92,7 +101,8 @@ export class FakeHub {
     const method = init.method ?? "GET";
     const may = this.tokens.get(auth) ?? null;
     this.seen.push({ method, path: u.pathname, body, permissions: may });
-    const f = this.fail.get(`${method} ${u.pathname}`);
+    // A check run can fail for one commit: "POST …/check-runs <sha>".
+    const f = this.fail.get(`${method} ${u.pathname}`) ?? this.fail.get(`${method} ${u.pathname} ${body?.head_sha}`);
     if (f) return f();
     const json = (x: unknown, status = 200, h: Record<string, string> = {}) => Response.json(x, { status, headers: h });
     const no = (status: number, message: string) => json({ message }, status);
@@ -143,19 +153,29 @@ export class FakeHub {
       const a = ACCOUNTS[who[1]!];
       return a ? json({ permission: a.permission, user: { id: a.id, login: who[1] } }) : no(404, "Not Found");
     }
-    const st = /^\/statuses\/(\w+)$/.exec(at);
-    if (st) {
-      if (may.statuses !== "write") return no(403, "Resource not accessible by integration");
-      this.statuses.push({ sha: st[1]!, ...body });
+    const ev = /^\/issues\/(\d+)\/events$/.exec(at);
+    if (ev) return json([{ event: "labeled", created_at: "2030-01-01T00:00:00Z" }, ...(this.pulls.find((p) => p.number === Number(ev[1]))?.moves ?? []).map((created_at) => ({ event: "base_ref_changed", created_at }))]);
+    if (at === "/check-runs") {
+      if (may.checks !== "write") return no(403, "Resource not accessible by integration");
+      if (!body.output?.title || !body.output.summary || (body.status === "completed") !== !!body.conclusion) return no(422, "Invalid request");
+      const green = body.conclusion === "success";
+      this.statuses.push({ sha: body.head_sha, context: body.name, state: green ? "success" : "pending", description: body.output.title });
       return json({ id: this.statuses.length }, 201);
     }
     if (/^\/rules\/branches\//.test(at)) return json(this.queue && (this.queue === true || at.endsWith(encodeURIComponent(this.queue))) ? [{ type: "merge_queue" }] : []);
-    if (at === "/rulesets" && method === "GET") return json(this.rulesets.map(({ id, name, enforcement, source_type }) => ({ id, name, enforcement, source_type })));
+    if (at === "/rulesets" && method === "GET") {
+      const page = Number(u.searchParams.get("page") ?? 1);
+      const next = new URL(u);
+      next.searchParams.set("page", String(page + 1));
+      const list = this.rulesets.slice((page - 1) * 100, page * 100).map(({ id, name, enforcement, source_type }) => ({ id, name, enforcement, source_type }));
+      return json(list, 200, this.rulesets.length > page * 100 ? { link: `<${next}>; rel="next"` } : {});
+    }
     if (at.startsWith("/rulesets")) {
       const id = Number(at.split("/")[2]);
       const live = this.rulesets.find((r) => r.id === id);
       if (method !== "GET" && may.administration !== "write") return no(403, "Resource not accessible by integration");
       if (method === "POST") {
+        if (this.rulesets.some((r) => r.name === body.name)) return no(422, "Validation Failed: Name must be unique");
         const r = { id: 900 + ++this.n, source_type: "Repository", updated_at: String(this.clock++), ...body };
         this.rulesets.push(r);
         return json(r, 201);

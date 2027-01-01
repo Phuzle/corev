@@ -9,10 +9,11 @@ import { people } from "./people";
 import { branchMatches, listRules } from "./rules";
 
 // corev's check on GitHub, "corev/approvals (main)", for repos where an admin made GitHub ask for it
-// (enforce.ts). It is a commit status: pending until every rule is met, then success. A commit without
-// one can't merge, so corev being down, or an error here, holds a merge back and never lets one through.
-// A status belongs to a commit, not to a branch, so each branch pattern has a check of its own: one that is
-// green for release/* says nothing about main.
+// (enforce.ts): in progress until every rule is met, then success. A commit without one can't merge, so corev
+// being down, or an error here, holds a merge back and never lets one through. It belongs to a commit, not to
+// a branch, so each branch pattern has a check of its own: one that is green for release/* says nothing about
+// main. It is a check run and not a commit status: only an app can make one, while anyone who can write to the
+// repo can set statuses until GitHub takes no more for that commit, and then a green one could never be taken back.
 
 export const contextOf = (branch: string) => `corev/approvals (${branch})`;
 
@@ -25,6 +26,8 @@ export interface Enforcement {
   rulesets: Record<string, number | null>;
   /** The GitHub App the rulesets take the check from. */
   app: number;
+  /** While corev writes: every app that one of the rulesets may still name. */
+  apps?: number[];
   by: string;
   at: number;
 }
@@ -88,8 +91,8 @@ const ofApprovals = (have: number, need: number) => `${have} of ${need} approval
 /** A PR's number, or a commit. */
 type Spot = number | string;
 
-/** One check: a commit and the branch pattern it is for. Neither has a space in it. */
-const checkId = (sha: string, branch: string) => `${sha} ${branch}`;
+/** One check: a commit and the branch pattern it is for, in lower case, as GitHub may see two spellings as one name. Neither has a space in it. */
+const checkId = (sha: string, branch: string) => `${sha} ${branch.toLowerCase()}`;
 export const shaOf = (id: string) => id.slice(0, id.indexOf(" "));
 const branchOf = (id: string) => id.slice(id.indexOf(" ") + 1);
 
@@ -137,7 +140,7 @@ export async function judge(w: Workspace, pulls: Pull[], branches: string[], onl
 
 /** One look at a repo at a time: an older answer must not overwrite a newer one. */
 const turns = new Map<string, Promise<unknown>>();
-function inTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export function inTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const k = `${tenant().id}|${key.toLowerCase()}`;
   const next = (turns.get(k) ?? Promise.resolve()).then(fn, fn);
   const done = next.then(
@@ -169,11 +172,14 @@ function tooLong(id: string): boolean {
 }
 const UNCOUNTED: Verdict = { state: "pending", text: "corev couldn't count the approvals" };
 
-/** Judges a repo's open PRs (or `only` these PRs and commits) and posts what changed. Returns the commits it couldn't judge or post; throws when it can't list the open PRs. */
-export function refresh(key: string, only?: Set<Spot>): Promise<string[]> {
+/**
+ * Judges a repo's open PRs (or `only` these PRs and commits) and posts what changed. Throws when it can't list
+ * the open PRs. `again`: the commits to look at again; `unset`: those of them in an open PR that needs a check.
+ */
+export function refresh(key: string, only?: Set<Spot>): Promise<{ again: string[]; unset: string[] }> {
   return inTurn(key, async () => {
     const e = await enforcementOf(key);
-    if (!e) return [];
+    if (!e) return { again: [], unset: [] };
     const w = await getWorkspace(tenant().id);
     const app = w.github.app?.id ?? 0;
     const repo = `${w.id}|${key.toLowerCase()}|`;
@@ -201,10 +207,12 @@ export function refresh(key: string, only?: Set<Spot>): Promise<string[]> {
     for (const id of left) if (!maybeGreen(posted[id]!)) delete posted[id];
     await pool(left.filter((id) => posted[id]), 4, async (id) => {
       try {
-        const now = await leftAs(w, o, r, shaOf(id), branchOf(id));
+        const branch = branches.find((b) => b.toLowerCase() === branchOf(id));
+        // No ruleset asks for it any more. Not left green: the branch may be enforced again.
+        const now = branch ? await leftAs(w, o, r, shaOf(id), branch) : "dropped";
         if (now === "merged") delete posted[id];
         else if (now === "open") failed.push(id);
-        else todo.push([id, { state: "pending", text: "Not in an open pull request here" }]);
+        else todo.push([id, { state: "pending", text: now === "dropped" ? "No approval rule covers this branch now" : "Not in an open pull request here" }]);
       } catch (err) {
         failed.push(id);
         console.error(`[approvals] ${key}@${id.slice(0, 7)}:`, (err as Error).message);
@@ -216,10 +224,17 @@ export function refresh(key: string, only?: Set<Spot>): Promise<string[]> {
       // check that corev takes for the old one.
       for (const [id] of todo) posted[id] = UNSURE;
       await store.set(at, posted);
-      await withScopedToken(w, o, r, { statuses: "write", metadata: "read" }, (token) =>
+      await withScopedToken(w, o, r, { checks: "write", metadata: "read" }, (token) =>
         pool(todo, 4, async ([id, v]) => {
           try {
-            await rest(w.github.host, token, "POST", `/repos/${o}/${r}/statuses/${shaOf(id)}`, { body: { state: v.state, context: contextOf(branchOf(id)), description: v.text } });
+            await rest(w.github.host, token, "POST", `/repos/${o}/${r}/check-runs`, {
+              body: {
+                name: contextOf(branches.find((b) => b.toLowerCase() === branchOf(id)) ?? branchOf(id)),
+                head_sha: shaOf(id),
+                ...(v.state === "success" ? { status: "completed", conclusion: "success" } : { status: "in_progress" }),
+                output: { title: v.text, summary: "corev sets this check from the organization's approval rules." },
+              },
+            });
             posted[id] = markOf(app, v);
           } catch (err) {
             if (left.includes(id) && noCommit(err)) {
@@ -234,7 +249,7 @@ export function refresh(key: string, only?: Set<Spot>): Promise<string[]> {
     }
     await store.set(at, posted);
     if (!pulls) throw unlisted;
-    return [...new Set(failed.map(shaOf))];
+    return { again: [...new Set(failed.map(shaOf))], unset: [...new Set(failed.filter((id) => needed.has(id)).map(shaOf))] };
   });
 }
 
@@ -345,7 +360,7 @@ async function look(key: string): Promise<void> {
     const todo = mine.again;
     mine.again = new Set();
     try {
-      for (const s of await refresh(key, all ? undefined : todo)) mine.again.add(s);
+      for (const s of (await refresh(key, all ? undefined : todo)).again) mine.again.add(s);
     } catch (e) {
       for (const s of todo) mine.again.add(s);
       // Checks may have been taken back: every PR at the next look.
