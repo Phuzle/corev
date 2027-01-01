@@ -182,7 +182,7 @@ describe("acting as yourself", () => {
   test("a review goes out with the person's own token, on the commit they read, without corev's AI line", async () => {
     await expect(act()).rejects.toThrow("connect your GitHub account first");
     await connect();
-    expect(await act()).toEqual({ url: "https://github.com/acme/web/pull/7#pullrequestreview-1" });
+    expect(await act()).toEqual({ url: "https://github.com/acme/web/pull/7#pullrequestreview-1", corev_only: false });
     await act({ verdict: "changes", body: " Use the helper. " });
     expect(gh.reviews).toEqual([
       { commit_id: sha("a"), event: "APPROVE", by: "maya-chen" },

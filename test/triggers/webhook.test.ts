@@ -42,6 +42,20 @@ describe("webhooks", () => {
     expect(h.s.started).toHaveLength(1);
   });
 
+  test("only GitHub's pull request and review events count as a change to look at, and only signed ones", async () => {
+    const heard: string[] = [];
+    const deps = { ...h.deps, heard: (key: string) => void heard.push(key) };
+    const send = (event: string, key: string) => {
+      const d = h.deliver(opened(), key);
+      return handleWebhook(t.store, deps, { ...d, headers: { ...d.headers, "X-GitHub-Event": event } });
+    };
+    await send("check_run", secret);
+    await send("pull_request", "not-the-secret");
+    expect(heard).toEqual([]);
+    await send("pull_request_review", secret);
+    expect(heard).toEqual(["github:acme/app"]);
+  });
+
   test("finds the right repo's secret among several", async () => {
     await t.store.save("github:acme/api", cfg({ on_open: true, webhook: true }));
     const other = await t.store.rotateSecret("github:acme/api");

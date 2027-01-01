@@ -534,8 +534,8 @@ export function createApp(o: ServeOptions, d: AppDeps) {
   // ---------------------------------------------------------------- GitHub App (bring your own)
 
   app.post("/api/w/:ws/github/app/manifest", async (c) => {
-    const { org } = await c.req.json<any>();
-    return c.json(await call(c, "github.manifest", { org, origin: await pageOrigin(control, c) }));
+    const { org, enforce } = await c.req.json<any>();
+    return c.json(await call(c, "github.manifest", { org, enforce: enforce === true, origin: await pageOrigin(control, c) }));
   });
 
   app.get("/api/github/app/callback", async (c) => {

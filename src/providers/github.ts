@@ -87,12 +87,41 @@ export async function installationToken(w: Workspace, installation: number): Pro
   const key = `${w.id}:${w.github.host}:${app.id}:${installation}`;
   const hit = installTokens.get(key);
   if (hit && hit.expires - Date.now() > 120_000) return hit.token;
-  const t = await rest(w.github.host, appJwt(app), "POST", `/app/installations/${installation}/access_tokens`);
+  const ask = (permissions?: Record<string, string>) => rest(w.github.host, appJwt(app), "POST", `/app/installations/${installation}/access_tokens`, permissions ? { body: { permissions } } : {});
+  let t = await ask();
+  // The everyday token can't change the repo's rules or set statuses, whatever the app was granted: scopedToken is for that.
+  const given: Record<string, string> = t.permissions ?? {};
+  if (given.administration || given.organization_administration || given.statuses === "write") {
+    await dropToken(w, t.token);
+    const { administration: _a, organization_administration: _o, ...rest_ } = given;
+    t = await ask({ ...rest_, ...(given.statuses ? { statuses: "read" } : {}) });
+  }
   installTokens.set(key, { token: t.token, expires: Date.parse(t.expires_at) || Date.now() + 3_000_000 });
   return t.token;
 }
 
-async function appToken(w: Workspace, owner: string, repo?: string): Promise<string> {
+const dropToken = (w: Workspace, token: string) => rest(w.github.host, token, "DELETE", "/installation/token").catch(() => {});
+
+/**
+ * Runs `fn` with an app token for one repo that carries only `permissions`, then cancels the token.
+ * GitHub answers 422 when the installation doesn't have one of them.
+ */
+export async function withScopedToken<T>(w: Workspace, owner: string, repo: string, permissions: Record<string, string>, fn: (token: string) => Promise<T>): Promise<T> {
+  const id = await installationId(w, owner, repo);
+  const t = await rest(w.github.host, appJwt(requireApp(w)), "POST", `/app/installations/${id}/access_tokens`, { body: { repositories: [repo], permissions } });
+  try {
+    return await fn(t.token);
+  } finally {
+    await dropToken(w, t.token);
+  }
+}
+
+/** A token of the app's for reading this repo, whatever the workspace's actor is now. */
+export const appReadToken = (w: Workspace, owner: string, repo: string) => appToken(w, owner, repo);
+
+const appToken = async (w: Workspace, owner: string, repo?: string) => installationToken(w, await installationId(w, owner, repo));
+
+async function installationId(w: Workspace, owner: string, repo?: string): Promise<number> {
   const app = requireApp(w);
   const what = repo ? `${owner}/${repo}` : owner;
   const key = `${w.id}:${w.github.host}:${app.id}:${what.toLowerCase()}`;
@@ -108,7 +137,7 @@ async function appToken(w: Workspace, owner: string, repo?: string): Promise<str
     id = { id: inst.id, at: Date.now() };
     installIds.set(key, id);
   }
-  return installationToken(w, id.id);
+  return id.id;
 }
 
 /** Forgets cached installation tokens (the app was removed or replaced). */
@@ -196,7 +225,7 @@ export async function rest(host: string, auth: string | null, method: string, pa
 }
 
 /** GETs every page of a list endpoint (following `Link: rel="next"`), up to `maxPages`. */
-async function paged(host: string, auth: string, path: string, opts: { key?: string; maxPages?: number } = {}): Promise<any[]> {
+export async function paged(host: string, auth: string, path: string, opts: { key?: string; maxPages?: number } = {}): Promise<any[]> {
   const out: any[] = [];
   let url: string | null = path;
   for (let page = 0; url && page < (opts.maxPages ?? 10); page++) {
@@ -408,7 +437,7 @@ function item(w: Workspace, p: any, repoFull: string): ListItem {
 }
 
 /** The app's installations and the repos each one covers (see github-app.ts for the picker). */
-export async function appInstallations(w: Workspace): Promise<{ id: number; account: any; repository_selection: string; html_url: string; suspended_at: string | null; app_slug?: string }[]> {
+export async function appInstallations(w: Workspace): Promise<{ id: number; account: any; permissions?: Record<string, string>; repository_selection: string; html_url: string; suspended_at: string | null; app_slug?: string }[]> {
   const app = requireApp(w);
   return paged(w.github.host, appJwt(app), "/app/installations?per_page=100", { maxPages: 5 });
 }
@@ -784,7 +813,8 @@ export const userCallback = (origin: string) => `${origin}/api/github/user/callb
  * The manifest form the browser posts to GitHub. GitHub creates the app, then
  * sends the browser back to `redirect_url` with a one-time code.
  */
-export function appManifest(w: Workspace, origin: string, org: string) {
+/** `enforce`: also ask for what enforcing approval rules takes (src/enterprise/approvals/enforce.ts). */
+export function appManifest(w: Workspace, origin: string, org: string, enforce = false) {
   // The tenant id leads the state so main can route GitHub's callback to this worker.
   const state = `${w.id}.${randomBytes(16).toString("hex")}`;
   pendingApps.set(state, { ws: w.id, host: w.github.host, origin, at: Date.now() });
@@ -801,7 +831,7 @@ export function appManifest(w: Workspace, origin: string, org: string) {
     // Off until a trigger sets a public webhook URL; polling works without it.
     hook_attributes: { url: "https://example.invalid/corev-webhook", active: false },
     // Read-only CI access lets corev wait for checks and read failed logs.
-    default_permissions: { pull_requests: "write", issues: "write", contents: "read", metadata: "read", checks: "read", statuses: "read", actions: "read" },
+    default_permissions: { pull_requests: "write", issues: "write", contents: "read", metadata: "read", checks: "read", statuses: enforce ? "write" : "read", actions: "read", ...(enforce ? { administration: "write" } : {}) },
     default_events: [],
   };
   const base = webBase(w.github.host);

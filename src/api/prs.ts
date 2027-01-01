@@ -153,7 +153,7 @@ async function acting<T>(p: any, act: (p: any, pr: { ref: string; repo_key: stri
   try {
     return await act(p, pr);
   } finally {
-    await rereadPr(pr.ref).catch((e) => console.error("[prs] reading a PR again:", (e as Error).message));
+    await rereadPr(pr.ref, pr.repo_key).catch((e) => console.error("[prs] reading a PR again:", (e as Error).message));
   }
 }
 
