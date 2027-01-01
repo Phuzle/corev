@@ -197,7 +197,7 @@ export function GitHubCard({ ws, w, who, idLoading, retest, testing }: { ws: str
                   <Checkbox id="gh-app-enforce" checked={enforce} onCheckedChange={(v) => setEnforce(v === true)} />
                   <FieldContent>
                     <FieldLabel htmlFor="gh-app-enforce">Let corev enforce approval rules</FieldLabel>
-                    <FieldDescription>Adds two permissions: administration and commit statuses (write). You can add them on GitHub later.</FieldDescription>
+                    <FieldDescription>Adds two permissions: administration and checks (write). You can add them on GitHub later.</FieldDescription>
                   </FieldContent>
                 </Field>
               )}

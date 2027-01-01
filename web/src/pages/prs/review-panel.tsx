@@ -301,6 +301,7 @@ function Rule({ r }: { r: PanelRule }) {
 const notCounted: Record<PanelApproval["ignored"][number]["why"], string> = {
   old: "approved an older commit",
   not_asked: "isn't someone this rule asks",
+  moved: "approved it for another branch",
   no_write: "can't write to this repository",
 };
 

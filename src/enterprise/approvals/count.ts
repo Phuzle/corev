@@ -8,14 +8,15 @@ import { type People, people } from "./people";
 import { askedOf, coversBranch, coversFiles, coversRepo, fromText, listRules } from "./rules";
 
 // Counts a pull request's approvals for the rules that apply to it, from what GitHub says now. Whatever
-// corev can't be sure of doesn't count: an approval of an older commit, one from someone it can't match,
-// an account that lost its access. An error is thrown, never counted as met.
+// corev can't be sure of doesn't count: an approval of an older commit, one given while the pull request
+// pointed at another branch, one from someone it can't match, an account that lost its access. An error is thrown, never counted as met.
 
-/** GitHub's number, login and commit of an approval that stands. */
+/** GitHub's number, login and commit of an approval that stands, and when it was given. */
 interface Approval {
   id: number;
   login: string;
   sha: string;
+  at: number;
 }
 
 /** A pull request as GitHub lists it. */
@@ -33,6 +34,8 @@ export interface Pull {
 /** Where the facts about a PR come from: GitHub, or the development snapshot. */
 export interface Source {
   approvals(p: Pull): Promise<Approval[]>;
+  /** When the PR was last pointed at another branch; 0: never. What people approved before was another diff. */
+  moved(p: Pull): Promise<number>;
   /** Changed files with their former names; null when GitHub doesn't list them all. */
   files(p: Pull): Promise<string[] | null>;
   canWrite(p: Pull, a: { id: number; login: string }): Promise<boolean>;
@@ -41,6 +44,8 @@ export interface Source {
 /** An author's approval of their own commit, kept by corev because GitHub takes none. */
 interface Own {
   sha: string;
+  /** The branch the PR pointed at. */
+  base: string;
   login: string;
   github_id: number;
   at: number;
@@ -58,6 +63,8 @@ export function pullOf(owner: string, repo: string, key: string, x: any): Pull {
 }
 
 const REVIEW_PAGES = 50;
+const EVENT_PAGES = 50;
+const MOVES = ["base_ref_changed", "automatic_base_change_succeeded"];
 const FILE_PAGES = 30;
 const filesCache = new Map<string, string[] | null>();
 const writeCache = new Map<string, { at: number; ok: boolean }>();
@@ -77,6 +84,12 @@ export function githubSource(w: Workspace, app = false): Source {
       // Oldest first: what takes an approval back would be on a page corev didn't read.
       if (list.length >= REVIEW_PAGES * 100) throw new Error(`more than ${REVIEW_PAGES * 100} reviews: corev can't read them all`);
       return standing(list);
+    },
+    async moved(p) {
+      const list = await paged(host, await auth(p), `/repos/${p.owner}/${p.repo}/issues/${p.number}/events?per_page=100`, { maxPages: EVENT_PAGES });
+      if (list.length >= EVENT_PAGES * 100) throw new Error(`more than ${EVENT_PAGES * 100} events: corev can't read them all`);
+      // A move whose time can't be read takes every approval back.
+      return list.filter((x) => MOVES.includes(x?.event)).reduce((last, x) => Math.max(last, Date.parse(x.created_at) || Number.POSITIVE_INFINITY), 0);
     },
     async files(p) {
       const key = [w.id, host, p.key.toLowerCase(), p.number, p.base, p.base_sha, p.head_sha].join("|");
@@ -121,7 +134,7 @@ export function standing(reviews: any[]): Approval[] {
     if (r.state === "COMMENTED" || r.state === "PENDING") continue;
     last.set(r.user.id, r);
   }
-  return [...last.values()].filter((r) => r.state === "APPROVED").map((r) => ({ id: r.user.id, login: r.user.login, sha: r.commit_id ?? "" }));
+  return [...last.values()].filter((r) => r.state === "APPROVED").map((r) => ({ id: r.user.id, login: r.user.login, sha: r.commit_id ?? "", at: Date.parse(r.submitted_at) || 0 }));
 }
 
 // ---------------------------------------------------------------- counting
@@ -145,6 +158,9 @@ export async function countPull(p: Pull, rules: ApprovalRule[], who: People, fro
   const memberOf = (id: number) => who.people.filter((m) => m.github.includes(id)).map((m) => m.id);
   const authors = memberOf(p.author.id);
   const approvals = (await from.approvals(p)).filter((a) => a.id !== p.author.id && !memberOf(a.id).some((m) => authors.includes(m)));
+  const moved = approvals.length && mine.some((r) => r.fresh) ? await from.moved(p) : 0;
+  const all = approvals.map((a) => ({ ...a, moved: moved > 0 && a.at <= moved }));
+  const owns = own.filter((o) => o.github_id === p.author.id).map((o) => ({ id: o.github_id, login: o.login, sha: o.sha, moved: o.base !== p.base }));
   const asked = async (r: ApprovalRule, a: { id: number; login: string }): Promise<{ ok: boolean; as: string[] }> => {
     const set = askedOf(r.who, who);
     const as = memberOf(a.id);
@@ -155,10 +171,9 @@ export async function countPull(p: Pull, rules: ApprovalRule[], who: People, fro
       const seen = new Set<string>();
       const approved: string[] = [];
       const ignored: PanelApproval["ignored"] = [];
-      const all = [...approvals, ...(r.author ? own.filter((o) => o.github_id === p.author.id).map((o) => ({ id: o.github_id, login: o.login, sha: o.sha })) : [])];
-      for (const a of all) {
-        if (r.fresh && a.sha !== p.head_sha) {
-          ignored.push({ login: a.login, why: "old" });
+      for (const a of [...all, ...(r.author ? owns : [])]) {
+        if (r.fresh && (a.sha !== p.head_sha || a.moved)) {
+          ignored.push({ login: a.login, why: a.sha !== p.head_sha ? "old" : "moved" });
           continue;
         }
         const { ok, as } = await asked(r, a);
@@ -215,7 +230,8 @@ export async function countSeeded(pr: PrInfo, reviewers: { login: string; state:
   const num = (login: string) => -1 - [...login].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1_000_003, 7);
   const pull: Pull = { owner, repo, key: pr.key, number: pr.number, base: pr.base, base_sha: "", head_sha: pr.head_sha, author: { id: num(pr.author), login: pr.author } };
   const from: Source = {
-    approvals: async () => reviewers.filter((r) => r.state === "approved").map((r) => ({ id: num(r.login), login: r.login, sha: r.stale ? "" : pr.head_sha })),
+    approvals: async () => reviewers.filter((r) => r.state === "approved").map((r) => ({ id: num(r.login), login: r.login, sha: r.stale ? "" : pr.head_sha, at: 1 })),
+    moved: async () => 0,
     files: async () => null,
     canWrite: async () => true,
   };

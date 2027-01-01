@@ -153,7 +153,7 @@ export const approvals: Approvals = {
     const now = await countRef(pr.ref, pr.key);
     if (!now?.counted.some((c) => c.author_asked) || now.pull.author.id !== by.github_id) throw new HttpError(409, "GitHub doesn't allow this on your own pull request, and no approval rule here counts your own approval");
     if (now.pull.head_sha !== by.sha) throw new HttpError(412, "new commits came since you opened this");
-    await keepOwn(pr.ref.toLowerCase(), by.person, { sha: by.sha, login: by.login, github_id: by.github_id });
+    await keepOwn(pr.ref.toLowerCase(), by.person, { sha: by.sha, base: now.pull.base, login: by.login, github_id: by.github_id });
   },
   changed(pr) {
     panel.delete(pr.ref.toLowerCase());

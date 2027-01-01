@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { getWorkspace, type GitHubApp, type Workspace } from "../../config";
 import { HttpError } from "../../exec";
 import { prRepos } from "../../prs/source";
-import { appInstallations, appJwt, appReadToken, installationRepos, rest, webBase, withScopedToken } from "../../providers/github";
+import { appInstallations, appJwt, appReadToken, installationRepos, paged, rest, webBase, withScopedToken } from "../../providers/github";
 import { pool } from "../../providers/host";
 import type { EnforcedRepo, EnforcePlan, EnforcePreview, EnforceResponse, EnforceResult } from "../../shared/approvals";
 import { tenant } from "../../worker/context";
-import { contextOf, dropEnforcement, type Enforcement, enforcementOf, enforcements, judge, nameOf, openPulls, refresh, saveEnforcement, shaOf } from "./check";
+import { contextOf, dropEnforcement, type Enforcement, enforcementOf, enforcements, inTurn, judge, nameOf, openPulls, refresh, saveEnforcement, shaOf } from "./check";
 import { type People, people } from "./people";
 import { branchMatches, coversRepo, listRules } from "./rules";
 
@@ -94,7 +94,7 @@ interface Installed {
   url: string;
 }
 
-const mayEnforce = (p: Record<string, string> | undefined) => p?.administration === "write" && p.statuses === "write";
+const mayEnforce = (p: Record<string, string> | undefined) => p?.administration === "write" && p.checks === "write";
 
 async function installed(w: Workspace): Promise<Installed[]> {
   const out: Installed[] = [];
@@ -184,7 +184,7 @@ interface Planned {
 
 /** corev's own rulesets there: the ones it noted, or made before it lost the note. */
 async function ownRulesets(host: string, token: string, at: string, apps: number[], noted: Enforcement["rulesets"], branches: string[]): Promise<{ own: Map<string, any>; others: number; list: any[] }> {
-  const list: any[] = await rest(host, token, "GET", `${at}/rulesets?includes_parents=true&per_page=100`);
+  const list = await paged(host, token, `${at}/rulesets?includes_parents=true&per_page=100`);
   const here = list.filter((x) => x.source_type === "Repository");
   const own = new Map<string, any>();
   await pool(branches, 4, async (b) => {
@@ -203,7 +203,7 @@ function mayDelete(live: any, branch: string, apps: number[]) {
   if (more) throw new HttpError(409, `someone added ${many(more, "other rule")} to corev's ruleset for ${branch}: move them to a ruleset of their own on GitHub first`);
 }
 
-const appsOf = (w: Workspace, e: Enforcement | undefined) => [...new Set([w.github.app?.id, e?.app].filter((x): x is number => x !== undefined))];
+const appsOf = (w: Workspace, e: Enforcement | undefined) => [...new Set([w.github.app?.id, e?.app, ...(e?.apps ?? [])].filter((x): x is number => x !== undefined))];
 
 /** Branches with GitHub's merge queue that `patterns` cover. The queue builds commits of its own, which never get corev's check. */
 async function queued(host: string, token: string, at: string, patterns: string[], rulesets: any[]): Promise<string | undefined> {
@@ -231,13 +231,16 @@ async function planFor(w: Workspace, token: string, key: string, who: People): P
   const at = `/repos/${o}/${r}`;
   const { branches } = await branchesFor(key, who);
   if (!branches.length) throw new HttpError(409, "no approval rule is on for this repository");
-  // GitHub ignores case in a status's name, so these two would share one check.
-  const twins = branches.filter((b) => branches.some((x) => x !== b && x.toLowerCase() === b.toLowerCase()));
-  if (twins.length) throw new HttpError(409, `GitHub can't tell the checks for ${twins[0]} and ${twins.find((x) => x !== twins[0])} apart: use one spelling in your rules`);
+  // GitHub may ignore case in a check's name, so these two would share one check.
   const e = await enforcementOf(key);
+  const named = [...new Set([...branches, ...Object.keys(e?.rulesets ?? {})])];
+  for (const b of branches) {
+    const twin = named.find((x) => x !== b && x.toLowerCase() === b.toLowerCase());
+    if (twin) throw new HttpError(409, `GitHub can't tell the checks for ${b} and ${twin} apart: ${branches.includes(twin) ? "use one spelling in your rules" : `stop enforcing here first, or write ${twin} in your rules again`}`);
+  }
   const apps = appsOf(w, e);
   const noted = e?.rulesets ?? {};
-  const { own, others, list } = await ownRulesets(w.github.host, token, at, apps, noted, [...new Set([...branches, ...Object.keys(noted)])]);
+  const { own, others, list } = await ownRulesets(w.github.host, token, at, apps, noted, named);
   const queue = await queued(w.github.host, token, at, branches, list);
   if (queue) throw new HttpError(409, `${queue} uses GitHub's merge queue, which corev's check doesn't work with yet`);
   const add = branches.filter((b) => !own.has(b));
@@ -285,7 +288,11 @@ export async function previewEnforce(v: unknown): Promise<EnforcePreview> {
 }
 
 /** Writes what previewEnforce showed. Refuses when GitHub or the rules changed since. */
-export async function applyEnforce(v: unknown, hash: string, by: string): Promise<EnforceResult> {
+export const applyEnforce = (v: unknown, hash: string, by: string) => inTurn(WRITING, () => applyNow(v, hash, by));
+/** One write at a time: two at once would undo each other's notes. */
+const WRITING = "enforce";
+
+async function applyNow(v: unknown, hash: string, by: string): Promise<EnforceResult> {
   const w = await getWorkspace(tenant().id);
   const keys = await keysOf(v, w);
   const who = await people(w, true);
@@ -310,17 +317,17 @@ async function write(w: Workspace, { plan, own }: Planned, by: string) {
   const apps = appsOf(w, before);
   // Noted first: if corev stops halfway, the page says so, and the checks are already being kept. The
   // rulesets to delete stay noted until they are gone.
-  const note: Enforcement = { key: plan.key, state: "turning_on", rulesets: Object.fromEntries([...plan.branches, ...plan.drop].map((b) => [b, own.get(b)?.id ?? null])), app, by, at: Date.now() };
+  const note: Enforcement = { key: plan.key, state: "turning_on", rulesets: Object.fromEntries([...plan.branches, ...plan.drop].map((b) => [b, own.get(b)?.id ?? null])), app, apps, by, at: Date.now() };
   await saveEnforcement(note);
   const undo = async () => (before ? saveEnforcement(before) : dropEnforcement(plan.key));
   // The checks go up before GitHub asks for them, so what is approved already doesn't wait.
-  const failed = await refresh(plan.key).catch(async (e) => {
+  const { unset } = await refresh(plan.key).catch(async (e) => {
     await undo();
     throw e;
   });
-  if (failed.length) {
+  if (unset.length) {
     await undo();
-    throw new HttpError(502, `corev couldn't set its check on ${many(failed.length, "open pull request")}, so nothing was written`);
+    throw new HttpError(502, `corev couldn't set its check on ${many(unset.length, "open pull request")}, so nothing was written`);
   }
   const at = `/repos/${o}/${r}/rulesets`;
   let wrote = false;
@@ -356,12 +363,14 @@ async function write(w: Workspace, { plan, own }: Planned, by: string) {
     if (!wrote && e instanceof HttpError && e.status !== 502) await undo();
     throw e;
   });
-  await saveEnforcement({ ...note, state: "on" });
+  await saveEnforcement({ ...note, apps: undefined, state: "on" });
   await tenant().store.audit({ actor: by, action: before ? "approvals.enforce_updated" : "approvals.enforced", target: plan.key, detail: { branches: plan.branches, rulesets: Object.values(note.rulesets) } });
 }
 
 /** `forget`: drop corev's record of repos it has no access to any more, and leave GitHub as it is. */
-export async function stopEnforce(v: unknown, by: string, forget = false): Promise<EnforceResult> {
+export const stopEnforce = (v: unknown, by: string, forget = false) => inTurn(WRITING, () => stopNow(v, by, forget));
+
+async function stopNow(v: unknown, by: string, forget: boolean): Promise<EnforceResult> {
   const w = await getWorkspace(tenant().id);
   const keys = await keysOf(v, w);
   const out: EnforceResult = { done: [], failed: [] };

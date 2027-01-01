@@ -89,12 +89,12 @@ export async function installationToken(w: Workspace, installation: number): Pro
   if (hit && hit.expires - Date.now() > 120_000) return hit.token;
   const ask = (permissions?: Record<string, string>) => rest(w.github.host, appJwt(app), "POST", `/app/installations/${installation}/access_tokens`, permissions ? { body: { permissions } } : {});
   let t = await ask();
-  // The everyday token can't change the repo's rules or set statuses, whatever the app was granted: scopedToken is for that.
+  // The everyday token can't change the repo's rules or set checks, whatever the app was granted: scopedToken is for that.
   const given: Record<string, string> = t.permissions ?? {};
-  if (given.administration || given.organization_administration || given.statuses === "write") {
+  if (given.administration || given.organization_administration || given.checks === "write" || given.statuses === "write") {
     await dropToken(w, t.token);
     const { administration: _a, organization_administration: _o, ...rest_ } = given;
-    t = await ask({ ...rest_, ...(given.statuses ? { statuses: "read" } : {}) });
+    t = await ask({ ...rest_, ...(given.checks ? { checks: "read" } : {}), ...(given.statuses ? { statuses: "read" } : {}) });
   }
   installTokens.set(key, { token: t.token, expires: Date.parse(t.expires_at) || Date.now() + 3_000_000 });
   return t.token;
@@ -386,7 +386,8 @@ async function checksOn(w: Workspace, owner: string, repo: string, sha: string, 
     }),
   ]);
   const req = (name: string) => (required ? { required: required.has(name) } : {});
-  const out: CheckRun[] = runs.map((c: any) => ({
+  // corev's own approval check waits for people: it isn't CI, and a review that waited for it could wait for itself.
+  const out: CheckRun[] = runs.filter((c: any) => !String(c.name).startsWith("corev/approvals")).map((c: any) => ({
     id: `check:${c.id}`,
     name: c.name,
     state: runState(c.status, c.conclusion),
@@ -831,7 +832,7 @@ export function appManifest(w: Workspace, origin: string, org: string, enforce =
     // Off until a trigger sets a public webhook URL; polling works without it.
     hook_attributes: { url: "https://example.invalid/corev-webhook", active: false },
     // Read-only CI access lets corev wait for checks and read failed logs.
-    default_permissions: { pull_requests: "write", issues: "write", contents: "read", metadata: "read", checks: "read", statuses: enforce ? "write" : "read", actions: "read", ...(enforce ? { administration: "write" } : {}) },
+    default_permissions: { pull_requests: "write", issues: "write", contents: "read", metadata: "read", checks: enforce ? "write" : "read", statuses: "read", actions: "read", ...(enforce ? { administration: "write" } : {}) },
     default_events: [],
   };
   const base = webBase(w.github.host);

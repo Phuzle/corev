@@ -225,8 +225,8 @@ export interface PanelApproval {
   from: string;
   /** Logins whose approval counts. */
   approved: string[];
-  /** Approvals that don't count. old: of an earlier commit. not_asked: the rule asks for others. no_write: can't write there. */
-  ignored: { login: string; why: "old" | "not_asked" | "no_write" }[];
+  /** Approvals that don't count. old: of an earlier commit. moved: given while the PR pointed at another branch. not_asked: the rule asks for others. no_write: can't write there. */
+  ignored: { login: string; why: "old" | "moved" | "not_asked" | "no_write" }[];
 }
 
 export type PrVerdict = "approve" | "changes" | "comment";

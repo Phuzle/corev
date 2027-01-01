@@ -173,6 +173,23 @@ describe("github: CI checks", () => {
     r.done();
   });
 
+  test("corev's own approval check isn't CI: a review that waits for CI doesn't wait for people", async () => {
+    const run = (id: number, name: string) => ({ id, name, status: "in_progress", conclusion: null, app: { slug: "x" } });
+    const r = replay(
+      [
+        { url: `${API}/pulls/12`, json: fx("pull.json") },
+        { url: `${API}/branches/main`, status: 404, json: {} },
+        { url: `${API}/rules/branches/main`, json: [] },
+        { url: `${API}/commits/${HEAD}/check-runs?filter=latest&per_page=100`, json: { total_count: 2, check_runs: [run(1, "corev/approvals (main)"), run(2, "test")] } },
+        { url: `${API}/commits/${HEAD}/status?per_page=100`, json: { statuses: [] } },
+      ],
+      AUTH,
+    );
+    use(r);
+    expect((await github.checks!(ws(), REF, HEAD)).map((c) => c.name)).toEqual(["test"]);
+    r.done();
+  });
+
   test("check runs page by total_count", async () => {
     const many = { total_count: 101, check_runs: Array.from({ length: 100 }, (_, i) => ({ id: i, name: `job ${i}`, status: "queued", conclusion: null, app: { slug: "github-actions" } })) };
     const page2 = `${API}/commits/${HEAD}/check-runs?filter=latest&per_page=100&page=2`;
